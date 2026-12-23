@@ -1,0 +1,133 @@
+# Project Hula
+
+The goal of project hula is to play around with looped transformers.
+
+We want to create heavily looped transformer based LLMs that are fast to train on our hardware.
+
+By fast I mean takes 1-2 hours on my desktop.
+
+
+
+# Our Process 
+
+1. Come up with ideas for tiny LLMs
+2. Create custom kernels for them 
+3. Train them 
+4. See how they work 
+5. Post on twitter and make jokes
+6. Repeat 
+
+
+
+
+
+
+
+## Tooling
+
+- Use Rust, Python, and C as needed.
+- Use `uv` for Python.
+
+## Hardware (`popos` Desktop)
+
+- **OS**: Pop!_OS 22.04 LTS (`x86_64`, kernel `7.2.15-76070215-generic`)
+- **GPU**: NVIDIA GeForce RTX 5070 Ti
+  - **VRAM**: 16 GB (`16303 MiB` total; ~250 MiB used by desktop session)
+  - **Architecture / Compute Capability**: Blackwell (`sm_120` / compute cap `12.0`)
+  - **Power Limit**: 300 W
+  - **Driver / CUDA**: `595.104.02` / CUDA `13.2`
+- **CPU**: AMD Ryzen 9 9950X
+  - **Cores / Threads**: 16 cores / 32 threads (up to 5.76 GHz)
+  - **Cache**: 16 MiB L2, 64 MiB L3
+- **RAM**: 64 GB nominal (`60 GiB` / `63,333,816 kB` usable; ~52–55 GiB typically available) + 16 GB zram swap
+- **Storage**: Dual 2 TB NVMe SSDs (Samsung 990 PRO 2TB + Crucial P510 2TB); `/` is 1.8 TB (~488 GB available)
+
+## Training Data (`popos:~/Projects/trainingdata`)
+
+Location on `popos`: `/home/nsledgianowski/Projects/trainingdata` (~48 GB total on disk).
+
+Contains **Proof-Pile-2** (`EleutherAI/proof-pile-2`, ~55B tokens of mathematical and scientific text and code) in `proof-pile-2/`:
+
+| Subset | Approx. Tokens | Disk Size | Train Split | Validation Split | Test Split | Description |
+| --- | ---: | ---: | --- | --- | --- | --- |
+| `arxiv` | ~29B | 25 GB | 100 shards (24 GB) | 100 shards (127 MB) | 100 shards (129 MB) | ArXiv subset of RedPajama |
+| `open-web-math` | ~15B | 17 GB | 63 shards (17 GB) | 1 file (84 MB) | 1 file (85 MB) | High-quality mathematical web text (OpenWebMath) |
+| `algebraic-stack` | ~11B | 7.2 GB | 79 shards (7.1 GB) | 19 shards (39 MB) | 19 shards (39 MB) | Mathematical code across 17 languages (Python, Isabelle, C++, Fortran, TeX, Julia, Lean, Coq, etc.) |
+
+- **File format**: Zstandard-compressed JSON Lines (`.jsonl.zst`), each row containing `{"text": ..., "meta": ...}`.
+- **Included assets**:
+  - `tokenizer.model` — SentencePiece Llama tokenizer (`492 KB`).
+  - `proof-pile-2.py` — Hugging Face `datasets` loading script.
+  - `test_dataloader.py` — Example script for loading and tokenizing the dataset.
+
+## Live Training Dashboard (`hula.dashboard`)
+
+Training runs write flushed JSONL telemetry (`metrics.jsonl`, `evals.jsonl`, `config.json`) under `runs/<run_name>/` on `popos`. The self-hosted dashboard watches `runs/` live with zero external dependencies and displays multi-run FLOP/token/step loss overlays, GPU telemetry, the 16 Loop30 gates + relative residual updates + cross-pass cosine similarity, Pass-2 local attention mass vs. context position, the 2D pointer-chasing heatmap, and the 4-way gate ablation table.
+
+### Start on `popos`
+```bash
+ssh popos 'cd ~/Projects/hula && nohup ~/.local/bin/uv run python -m hula.dashboard --runs-dir runs --host 127.0.0.1 --port 8787 > runs/dashboard.log 2>&1 &'
+```
+
+### View from Mac
+Open an SSH port forward from your Mac and visit **http://localhost:8787**:
+```bash
+ssh -N -L 8787:127.0.0.1:8787 popos
+```
+
+### Quick Training Commands (on `popos`)
+```bash
+# Sync code from Mac -> popos
+./scripts/sync_to_popos.sh
+
+# 100M-token pilot (~11 min GPU time: Stage 1 -> Stage 2A -> Stage 2B)
+uv run python -m hula.train --stage stage1 --pilot-scale 0.1 --log-every 10 --val-every 100
+uv run python -m hula.train --stage stage2a --pilot-scale 0.1 --init-from runs/pilot_stage1_100M/ckpt_final.pt --log-every 5 --val-every 30 --diag-every 30
+uv run python -m hula.train --stage stage2b --pilot-scale 0.1 --init-from runs/pilot_stage1_100M/ckpt_final.pt --log-every 5 --val-every 45
+
+# Full Loop30 spec run (~1.9 hr GPU time: 1B base -> 200M 2-pass + 295.4M FLOP-matched control)
+uv run python -m hula.train --stage stage1
+uv run python -m hula.train --stage stage2a --init-from runs/stage1_base/ckpt_final.pt
+uv run python -m hula.train --stage stage2b --init-from runs/stage1_base/ckpt_final.pt
+```
+
+
+### Custom Code & Docs Corpus (`hula_custom/`)
+
+Built from local projects and verified permissive open-source repositories (`~51.4 MB` compressed, Proof-Pile-2 `.jsonl.zst` format, secret-scrubbed and cross-split decontaminated):
+
+| Track | Directory / Shards | Files | Packed Docs | Uncompressed | Compressed | Est. Tokens | Purpose |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| **Track A (Holdout)** | `holdout_native/holdout_000.jsonl.zst` | 1,057 | 134 | 2.22 MB | 0.47 MB | ~0.58M | Pre-2025 native Sledge-written code (zero-contamination eval/perplexity/FIM holdout — **never train on**) |
+| **Track B (Code)** | `code_corpus/sledge_2025plus_000.jsonl.zst`<br>`code_corpus/oss_permissive_000..003.jsonl.zst` | 30,086 | 9,402 | 206.65 MB | 40.46 MB | ~54.17M | 2025+ Sledge source code (~6.87M tok) + permissive OSS code (~47.31M tok; `pico-sdk` capped; balanced across Go, Java, Scala, Python, TS, Rust, C/C++, JS, LaTeX, etc.) |
+| **Track C (Docs)** | `docs_corpus/sledge_docs_000.jsonl.zst`<br>`docs_corpus/oss_docs_000.jsonl.zst` | 5,138 | 5,138 | 28.83 MB | 8.07 MB | ~7.56M | Separate Markdown/reST/design-doc dataset from 2025+ Sledge & permissive OSS (excludes Track A docs and fiction) |
+
+- **Metadata & audit**: `MANIFEST.json` (repo/language counts, licenses, shard SHA-256s) and `audit_report.md` in `hula_custom/`.
+- **Rebuilding & syncing**: Configured in `data_build/manifest.json` and built via `python3 data_build/build_corpus.py`, then synced with `rsync -avh data_build/out/ popos:~/Projects/trainingdata/hula_custom/`. See `TRAINING_DATA_PLAN.md` for details.
+
+## Sub agents 
+
+You are authorized to use Deepseek 4.1 Flash subagents via opencode using our OPENCODE_API_KEY
+It is in secrets.env
+
+# Structure
+
+Model specific code goes in models/$model_name
+Shared code can go in a shared folder 
+
+
+
+# The Desktop 
+Use `ssh popos`
+
+
+
+# Verification 
+
+Reasoning Gym 
+/Users/nicholassledgianowski/Projects/llms/reasoning-gym
+
+
+
+
+

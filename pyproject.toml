@@ -1,0 +1,43 @@
+[project]
+name = "hula"
+version = "0.1.0"
+description = "Project Hula — Loop30 GLM-inspired looped transformer training, evaluation, and custom kernel harness"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "torch>=2.7.0",
+    "numpy>=2.0.0",
+    "tokenizers>=0.20.0,<0.23.0",
+    "rich>=13.9.0",
+    "zstandard>=0.23.0",
+    "pyarrow>=17.0.0",
+    "huggingface-hub>=0.26.0",
+    "ninja>=1.11.1",
+    "nvidia-ml-py>=12.560.0; sys_platform == 'linux'",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["hula"]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cu130", marker = "sys_platform == 'linux'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
