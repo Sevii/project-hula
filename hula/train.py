@@ -309,6 +309,7 @@ def parse_args() -> TrainConfig:
     p.add_argument("--init-from", default=None)
     p.add_argument("--pilot-scale", type=float, default=1.0, help="0.1 runs a 100M/20M pilot")
     p.add_argument("--total-tokens", type=int, default=None)
+    p.add_argument("--warmup-steps", type=int, default=None)
     p.add_argument("--micro-batch-size", type=int, default=4)
     p.add_argument("--seq-len", type=int, default=4096)
     p.add_argument("--no-compile", action="store_true")
@@ -319,6 +320,8 @@ def parse_args() -> TrainConfig:
     p.add_argument("--kernels", default="torch", choices=["ref", "torch", "custom"])
     p.add_argument("--gate-lr-mult", type=float, default=1.0, help="LR multiplier for core gate weights")
     p.add_argument("--gate-bias-lr-mult", type=float, default=None, help="LR multiplier for scalar gate biases (defaults to --gate-lr-mult)")
+    p.add_argument("--init-gate-bias-p2", type=float, default=None, help="Override Pass-2 gate init bias (e.g. -2.19722 for 0.10)")
+    p.add_argument("--unshare-pass2-norms", action="store_true", help="v0.2 +4,096-param ablation: dedicated Pass-2 RMSNorm scales")
     p.add_argument("--use-local-kv-head-bias", action="store_true", help="v0.2 +32-param ablation")
     p.add_argument("--tb", action="store_true", help="Also write TensorBoard scalars")
     p.add_argument("--device", default="cuda")
@@ -335,6 +338,8 @@ def parse_args() -> TrainConfig:
     cfg.data_dir = args.data_dir
     if args.total_tokens is not None:
         cfg.total_tokens = args.total_tokens
+    if args.warmup_steps is not None:
+        cfg.warmup_steps = args.warmup_steps
     cfg.micro_batch_size = args.micro_batch_size
     cfg.seq_len = args.seq_len
     cfg.compile_model = not args.no_compile
@@ -345,6 +350,9 @@ def parse_args() -> TrainConfig:
     cfg.kernels = KernelConfig(default=args.kernels)
     cfg.gate_lr_mult = args.gate_lr_mult
     cfg.gate_bias_lr_mult = args.gate_bias_lr_mult
+    if args.init_gate_bias_p2 is not None:
+        cfg.model.init_gate_bias_p2 = args.init_gate_bias_p2
+    cfg.model.unshare_pass2_norms = args.unshare_pass2_norms
     cfg.model.use_local_kv_head_bias = args.use_local_kv_head_bias
     cfg.enable_tensorboard = args.tb
     cfg.device = args.device

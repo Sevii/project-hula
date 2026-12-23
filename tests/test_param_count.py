@@ -27,6 +27,22 @@ def test_exact_param_counts():
     m2_bias = Loop30Transformer(Loop30ModelConfig(mode="two_pass_gated", use_local_kv_head_bias=True))
     assert m2_bias.count_parameters() == LOOP30_STAGE2_EXACT_PARAMS + 32
 
+    # Optional v0.2 +4,096-param unshared Pass-2 core RMSNorms + warm gate init
+    m2_v02 = Loop30Transformer(
+        Loop30ModelConfig(mode="two_pass_gated", init_gate_bias_p2=-2.197224577, unshare_pass2_norms=True)
+    )
+    assert m2_v02.count_parameters() == LOOP30_STAGE2_EXACT_PARAMS + 4_096
+    assert m2_v02.cfg.expected_param_count() == LOOP30_STAGE2_EXACT_PARAMS + 4_096
+    # Verify Stage 1 norm weights copy cleanly into unshared Pass-2 norms and stay in no_decay
+    with torch.no_grad():
+        m1.core_blocks[2].attn_norm.weight.fill_(1.75)
+    m2_v02.load_from_one_pass_state(m1.state_dict())
+    assert torch.allclose(m2_v02.core_p2_norms["c2_attn"].weight, torch.full((512,), 1.75))
+    v02_groups = m2_v02.param_groups(weight_decay=0.1)
+    v02_no_decay = {id(p) for g in v02_groups if g["weight_decay"] == 0 for p in g["params"]}
+    for p in m2_v02.core_p2_norms.parameters():
+        assert id(p) in v02_no_decay
+
 
 def test_persistent_kv_budget_4k_bf16():
     cfg1 = Loop30ModelConfig(mode="one_pass")

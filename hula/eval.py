@@ -72,6 +72,21 @@ def greedy_generate(
     return generated
 
 
+def _stratified_sample(rows: list[dict[str, Any]], max_examples: int) -> list[dict[str, Any]]:
+    """Sample evenly across task families (or (target_tokens, hops) cells for pointer_grid)."""
+    if max_examples <= 0 or len(rows) <= max_examples:
+        return rows
+    groups: dict[tuple, list[dict[str, Any]]] = defaultdict(list)
+    for r in rows:
+        key = (r.get("task"), r.get("target_tokens"), r.get("hops"))
+        groups[key].append(r)
+    per_group = max(1, max_examples // max(1, len(groups)))
+    out: list[dict[str, Any]] = []
+    for k in sorted(groups.keys(), key=str):
+        out.extend(groups[k][:per_group])
+    return out
+
+
 def eval_exact_match_file(
     model: Loop30Transformer,
     tokenizer: Tokenizer,
@@ -84,14 +99,14 @@ def eval_exact_match_file(
     eos_id = tokenizer.token_to_id("<|eos|>")
     assert eos_id is not None
     rows = [json.loads(line) for line in jsonl_path.open() if line.strip()]
-    if max_examples > 0:
-        rows = rows[:max_examples]
+    rows = _stratified_sample(rows, max_examples)
 
     by_task: dict[str, list[int]] = defaultdict(list)
     grid: dict[str, dict[str, list[int]]] = defaultdict(lambda: defaultdict(list))
 
     for rec in rows:
-        prompt = rec["prompt"] + " "
+        # Use exact rec["prompt"] without trailing space so BPE boundary matches training (e.g. 'Ġ=' followed by 'Ġn')
+        prompt = rec["prompt"]
         expected = rec["answer"].strip()
         prompt_ids = tokenizer.encode(prompt).ids
         if len(prompt_ids) >= model.cfg.max_seq_len - max_new_tokens:

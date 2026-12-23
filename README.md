@@ -64,6 +64,10 @@ Contains **Proof-Pile-2** (`EleutherAI/proof-pile-2`, ~55B tokens of mathematica
 
 [Run Quick and Mid](docs/evaluation.md) with a frozen set of examples. Both suites use standard greedy generation for answer accuracy. See the [evaluation plan](EVALUATION_PLAN.md) for task counts and controls.
 
+## Reinforcement learning
+
+The [Loop30 RL pilot plan](RL_PLAN.md) starts with 256 sampled answers to simple addition problems. If the model produces enough correct and incorrect answers for the same prompts, compare RL with supervised fine-tuning. A separate one-line Python task comes next if the result holds up.
+
 ## Live Training Dashboard (`hula.dashboard`)
 
 Training runs write flushed JSONL telemetry (`metrics.jsonl`, `evals.jsonl`, `config.json`) under `runs/<run_name>/` on `popos`. The self-hosted dashboard watches `runs/` live with zero external dependencies and displays multi-run FLOP/token/step loss overlays, GPU telemetry, the 16 Loop30 gates + relative residual updates + cross-pass cosine similarity, Pass-2 local attention mass vs. context position, the 2D pointer-chasing heatmap, and the 4-way gate ablation table.

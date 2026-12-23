@@ -57,8 +57,11 @@ class Loop30ModelConfig:
     dropout: float = 0.0
     mode: ModelMode = "one_pass"
     init_std: float = 0.02
-    # Optional v0.2 follow-up ablation: learned per-head bias on Pass-2 local KV scores (+32 params)
-    use_local_kv_head_bias: bool = False
+    # Optional v0.2 ablations
+    init_gate_bias_p1: float = LOOP30_INIT_GATE_BIAS_P1
+    init_gate_bias_p2: float = LOOP30_INIT_GATE_BIAS_P2
+    unshare_pass2_norms: bool = False  # +4,096 params: dedicated Pass-2 RMSNorm scales on core blocks
+    use_local_kv_head_bias: bool = False  # +32 params: learned per-head bias on Pass-2 local KV scores
 
     def __post_init__(self) -> None:
         if self.n_q_heads * self.head_dim != self.d_model:
@@ -96,7 +99,12 @@ class Loop30ModelConfig:
             if (self.mode == "two_pass_gated" and self.use_local_kv_head_bias)
             else 0
         )
-        return embed + blocks + final_norm + gates + local_bias
+        p2_norms = (
+            self.n_core_blocks * 2 * self.d_model
+            if (self.mode == "two_pass_gated" and self.unshare_pass2_norms)
+            else 0
+        )
+        return embed + blocks + final_norm + gates + local_bias + p2_norms
 
     def persistent_kv_bytes(self, seq_len: int | None = None, batch_size: int = 1, dtype_bytes: int = 2) -> int:
         """Exact persistent KV cache footprint in bytes."""

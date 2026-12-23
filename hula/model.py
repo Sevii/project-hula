@@ -254,9 +254,16 @@ class Loop30Transformer(nn.Module):
         self.core_gates = nn.ModuleDict()
         if cfg.mode == "two_pass_gated":
             for l_idx in range(cfg.n_core_blocks):
-                for p_idx, bias in ((1, LOOP30_INIT_GATE_BIAS_P1), (2, LOOP30_INIT_GATE_BIAS_P2)):
+                for p_idx, bias in ((1, cfg.init_gate_bias_p1), (2, cfg.init_gate_bias_p2)):
                     for branch in ("attn", "mlp"):
                         self.core_gates[f"c{l_idx}_p{p_idx}_{branch}"] = ScalarGate(cfg.d_model, bias)
+
+        # Optional v0.2 ablation: dedicated Pass-2 RMSNorm scales on the 4 core blocks (+4,096 params)
+        self.core_p2_norms = nn.ModuleDict()
+        if cfg.mode == "two_pass_gated" and cfg.unshare_pass2_norms:
+            for l_idx in range(cfg.n_core_blocks):
+                self.core_p2_norms[f"c{l_idx}_attn"] = RMSNorm(cfg.d_model, eps=cfg.rmsnorm_eps)
+                self.core_p2_norms[f"c{l_idx}_mlp"] = RMSNorm(cfg.d_model, eps=cfg.rmsnorm_eps)
 
         # Optional v0.2 ablation: learned per-head logit bias on Pass-2 local KV scores (+32 params)
         if cfg.mode == "two_pass_gated" and cfg.use_local_kv_head_bias:
@@ -340,8 +347,18 @@ class Loop30Transformer(nn.Module):
         if unexpected:
             raise ValueError(f"Unexpected keys when loading Stage 1 state: {unexpected}")
         for key in missing:
-            if not (key.startswith("core_gates.") or key == "local_kv_head_bias"):
+            if not (
+                key.startswith("core_gates.")
+                or key.startswith("core_p2_norms.")
+                or key == "local_kv_head_bias"
+            ):
                 raise ValueError(f"Missing non-gate key when loading Stage 1 state: {key}")
+        # Initialize unshared Pass-2 core norms from the trained Stage 1 core norms
+        if self.cfg.unshare_pass2_norms:
+            with torch.no_grad():
+                for l_idx, blk in enumerate(self.core_blocks):
+                    self.core_p2_norms[f"c{l_idx}_attn"].weight.copy_(blk.attn_norm.weight)
+                    self.core_p2_norms[f"c{l_idx}_mlp"].weight.copy_(blk.mlp_norm.weight)
 
     def _causal_block_forward(
         self,
@@ -395,7 +412,12 @@ class Loop30Transformer(nn.Module):
         # --- Attention branch ---
         attn_key = f"c{core_idx}_p{pass_idx}_attn"
         gate_attn: ScalarGate = self.core_gates[attn_key]  # type: ignore[assignment]
-        z_attn, g_attn = rmsnorm_gate_fn(x, blk.attn_norm.weight, gate_attn.weight, gate_attn.bias, blk.attn_norm.eps)
+        attn_norm = (
+            self.core_p2_norms[f"c{core_idx}_attn"]
+            if (pass_idx == 2 and self.cfg.unshare_pass2_norms)
+            else blk.attn_norm
+        )
+        z_attn, g_attn = rmsnorm_gate_fn(x, attn_norm.weight, gate_attn.weight, gate_attn.bias, attn_norm.eps)
         g_attn = _apply_gate_override(g_attn, attn_key, pass_idx, gate_override)
 
         q, k, v = blk.project_qkv(z_attn, cos, sin, rope_b)
@@ -436,7 +458,12 @@ class Loop30Transformer(nn.Module):
         # --- MLP branch ---
         mlp_key = f"c{core_idx}_p{pass_idx}_mlp"
         gate_mlp: ScalarGate = self.core_gates[mlp_key]  # type: ignore[assignment]
-        z_mlp, g_mlp = rmsnorm_gate_fn(x, blk.mlp_norm.weight, gate_mlp.weight, gate_mlp.bias, blk.mlp_norm.eps)
+        mlp_norm = (
+            self.core_p2_norms[f"c{core_idx}_mlp"]
+            if (pass_idx == 2 and self.cfg.unshare_pass2_norms)
+            else blk.mlp_norm
+        )
+        z_mlp, g_mlp = rmsnorm_gate_fn(x, mlp_norm.weight, gate_mlp.weight, gate_mlp.bias, mlp_norm.eps)
         g_mlp = _apply_gate_override(g_mlp, mlp_key, pass_idx, gate_override)
         f_mlp = blk.mlp(z_mlp, swiglu_b)
         upd_mlp = g_mlp * f_mlp
@@ -651,7 +678,8 @@ class Loop30Transformer(nn.Module):
         for c_idx in range(self.cfg.n_core_blocks):
             blk = self.core_blocks[c_idx]
             gate_attn: ScalarGate = self.core_gates[f"c{c_idx}_p2_attn"]  # type: ignore[assignment]
-            z_attn, g_attn = rmsnorm_gate_fn(x, blk.attn_norm.weight, gate_attn.weight, gate_attn.bias, blk.attn_norm.eps)
+            attn_norm = self.core_p2_norms[f"c{c_idx}_attn"] if self.cfg.unshare_pass2_norms else blk.attn_norm
+            z_attn, g_attn = rmsnorm_gate_fn(x, attn_norm.weight, gate_attn.weight, gate_attn.bias, attn_norm.eps)
             q2, k2, v2 = blk.project_qkv(z_attn, cos, sin, rope_b)
             k1, v1 = p1_kvs[c_idx]
             bias_vec = self.local_kv_head_bias[c_idx] if self.local_kv_head_bias is not None else None
@@ -669,7 +697,8 @@ class Loop30Transformer(nn.Module):
             attn_out = pass2_fn(q2, k1, v1, k2, v2, window=self.cfg.local_window, local_head_bias=bias_vec)
             x = x + g_attn * blk.attn_out_proj(attn_out)
             gate_mlp: ScalarGate = self.core_gates[f"c{c_idx}_p2_mlp"]  # type: ignore[assignment]
-            z_mlp, g_mlp = rmsnorm_gate_fn(x, blk.mlp_norm.weight, gate_mlp.weight, gate_mlp.bias, blk.mlp_norm.eps)
+            mlp_norm = self.core_p2_norms[f"c{c_idx}_mlp"] if self.cfg.unshare_pass2_norms else blk.mlp_norm
+            z_mlp, g_mlp = rmsnorm_gate_fn(x, mlp_norm.weight, gate_mlp.weight, gate_mlp.bias, mlp_norm.eps)
             x = x + g_mlp * blk.mlp(z_mlp, swiglu_b)
 
         # Theoretical uniform-score baseline per bin: min(p+1, W) / (p+1 + min(p+1, W))

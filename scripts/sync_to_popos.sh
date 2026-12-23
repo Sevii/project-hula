@@ -8,6 +8,7 @@ rsync -avh --delete \
   --exclude 'runs/' \
   --exclude 'uv.lock' \
   --exclude 'Cargo.lock' \
+  --exclude 'data/eval/manifest.json' \
   --exclude '__pycache__/' \
   --exclude '.pytest_cache/' \
   --exclude 'secrets.env' \
