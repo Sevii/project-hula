@@ -257,6 +257,12 @@ def parse_args() -> TrainConfig:
     p.add_argument("--diag-every", type=int, default=100)
     p.add_argument("--ckpt-every", type=int, default=1000)
     p.add_argument("--kernels", default="torch", choices=["ref", "torch", "custom"])
+    p.add_argument("--kernel-rmsnorm-gate", default=None, choices=["ref", "torch", "custom"])
+    p.add_argument("--kernel-pass2-attn", default=None, choices=["ref", "torch", "custom"])
+    p.add_argument("--kernel-rmsnorm", default=None, choices=["ref", "torch", "custom"])
+    p.add_argument("--kernel-swiglu", default=None, choices=["ref", "torch", "custom"])
+    p.add_argument("--kernel-rope", default=None, choices=["ref", "torch", "custom"])
+    p.add_argument("--kernel-cross-entropy", default=None, choices=["ref", "torch", "custom"])
     p.add_argument("--gate-lr-mult", type=float, default=1.0)
     p.add_argument("--gate-bias-lr-mult", type=float, default=None)
     p.add_argument("--init-gate-bias-p2", type=float, default=None)
@@ -282,7 +288,15 @@ def parse_args() -> TrainConfig:
     cfg.val_every = args.val_every
     cfg.diag_every = args.diag_every
     cfg.ckpt_every = args.ckpt_every
-    cfg.kernels = KernelConfig(default=args.kernels)
+    cfg.kernels = KernelConfig(
+        default=args.kernels,
+        rmsnorm_gate=args.kernel_rmsnorm_gate,
+        pass2_attn=args.kernel_pass2_attn,
+        rmsnorm=args.kernel_rmsnorm,
+        swiglu=args.kernel_swiglu,
+        rope=args.kernel_rope,
+        cross_entropy=args.kernel_cross_entropy,
+    )
     cfg.gate_lr_mult = args.gate_lr_mult
     cfg.gate_bias_lr_mult = args.gate_bias_lr_mult
     if args.init_gate_bias_p2 is not None:

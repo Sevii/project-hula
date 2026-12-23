@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import torch
 
 from hula.dashboard import list_runs, load_run_payload
@@ -18,11 +19,25 @@ def test_rmsnorm_gate_parity():
     verify_rmsnorm_gate("torch", dev)
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required for custom CUDA kernel")
+def test_rmsnorm_gate_custom_cuda_parity():
+    verify_rmsnorm_gate("custom", "cuda")
+
+
 def test_custom_kernel_registration():
-    register_custom_kernel("rmsnorm_gate", rmsnorm_gate_ref)
-    assert "rmsnorm_gate" in list_custom_kernels()
-    fn = get_op("rmsnorm_gate", "custom")
-    assert fn is rmsnorm_gate_ref
+    from shared.kernels import registry
+
+    prev = registry._CUSTOM_OPS.get("rmsnorm_gate")
+    try:
+        register_custom_kernel("rmsnorm_gate", rmsnorm_gate_ref)
+        assert "rmsnorm_gate" in list_custom_kernels()
+        fn = get_op("rmsnorm_gate", "custom")
+        assert fn is rmsnorm_gate_ref
+    finally:
+        if prev is not None:
+            registry._CUSTOM_OPS["rmsnorm_gate"] = prev
+        else:
+            registry._CUSTOM_OPS.pop("rmsnorm_gate", None)
 
 
 def test_telemetry_and_dashboard_loader(tmp_path: Path):

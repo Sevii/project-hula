@@ -153,3 +153,40 @@ Evaluated offline on `popos` (`data/eval/manifest.json`, `4,464` Mid base items 
 
 - **Takeaway:** On the pointer-chasing grid, Pass-2-only ablations barely move accuracy or answer loss (`Δloss ≤ 0.0005`), confirming that Pass 2 is still operating at low amplitude (`mean ≤ 0.124` from `b = -4.595`). Yet **both** Loop30 conversions already show **statistically significant paired wins** (`p < 0.05`, 95% CIs excluding zero) over the FLOP-matched 1-pass control on **Synth OOD Exact Match (`+1.8 pp`)**, **bAbI Answer Loss (`-0.0461`)**, **Paired Pointer Edit Answer Loss (`-0.0329`, irrelevant flips `7.0%` vs `11.7%`)**, and **Reasoning Gym Answer Loss (`-0.0202`)**, while trailing on raw LM loss (`+0.0058`) and LAMBADA (`+0.0297`).
 
+---
+
+## 8. Loop30 v0.2 Experiment — Warm Gate Init + Unshared Pass-2 Norms (`400M` vs. `591M` FLOP-Matched Control)
+
+Started cleanly from frozen `stage1_base` (`1B`), consuming 100% fresh unseen tokens (`1.0B -> 1.59B`, zero wraparound) at **`163.6 PF`** matched training compute (`91m 17s` total wall time including both sandboxed **Mid** evaluations with `Python execution available` via `python:3.12-slim`):
+- **`stage2a_v02_warm_unshared_400M`** (`45.2 min`, `3,052` steps, `400.0M` tok, `29,381,136` params): `init_gate_bias_p2 = -2.1972` (`0.10`), unshared Pass-2 core RMSNorms (`+4,096` params), `--gate-lr-mult 10 --gate-bias-lr-mult 40`, warmup `100`.
+- **`stage2b_v02_ctrl_591M`** (`41.6 min`, `4,508` steps, `590.8M` tok, `29,368,832` params): exact FLOP-matched 1-pass control, warmup `100`.
+- **Paired report on `popos`:** `runs/comparison_mid_v02_vs_ctrl591M.json` (manifest `355ac0d5`).
+
+### 8.1 Mid Suite Paired Comparison (`stage2a_v02_warm_unshared_400M` vs. `stage2b_v02_ctrl_591M`)
+
+| Metric (`Mid` Suite, Sandboxed) | `stage2a_v02` (`400M`, 2-pass) | `stage2b_v02_ctrl` (`591M`, 1-pass) | v0.2 − Ctrl (`95% CI`) | Verdict |
+| --- | ---: | ---: | --- | --- |
+| **Weighted Val Loss** (`32×4K`/dom) | `2.4350` | **`2.4221`** | `+0.0130` *(unweighted `+0.0092` `[+0.0084, +0.0099]`)* | Ctrl wins |
+| **LAMBADA Word NLL** (`n=512`) | **`6.2058`** | `6.2422` | **`-0.0364` `[-0.0672, -0.0069]`** | **Loop30 v0.2 wins** |
+| **LAMBADA Context Gain** (`n=512`) | **`4.2252`** | `4.1872` | **`+0.0380` `[+0.0024, +0.0722]`** | **Loop30 v0.2 wins** |
+| **Synth OOD Answer Loss** (`n=500`) | **`1.6709`** | `1.7058` | **`-0.0349` `[-0.0468, -0.0223]`** | **Loop30 v0.2 wins** |
+| **Paired Pointer Edit Loss** (`n=128×3`) | **`4.0868`** | `4.1176` | **`-0.0308` `[-0.0479, -0.0141]`** | **Loop30 v0.2 wins** |
+| **Pointer Grid Overall** (`n=1,000`) | **`15.8%`** | `15.7%` | `+0.1 pp` `[-1.6, +1.8]` (`depth_interaction = -0.50 pp`) | Tied *(closed v0.1 gap)* |
+| **Pointer Shallow / Deep** (`n=400` ea) | **`21.8%`** / `10.5%` | `21.5%` / **`10.8%`** | `+0.25 pp` / `-0.25 pp` | Tied |
+| **Synth ID / OOD EM** (`n=500` ea) | **`13.8%`** / `4.6%` | `13.4%` / **`5.4%`** | `+0.4 pp` / `-0.8 pp` | Tied |
+| **BLiMP / HellaSwag `acc_norm`** | `83.59%` / `31.25%` | **`84.38%`** / **`32.03%`** | `-0.78 pp` / `-0.78 pp` | Tied |
+| **Reasoning Gym / bAbI Ans Loss** | `4.1462` / `5.1182` | **`4.1139`** / **`5.1054`** | `+0.0323` / `+0.0128` | Ctrl wins |
+| **Private Track A Code `bpb`** (`n=128`) | `1.4749` | **`1.4625`** | `+0.0124` `[+0.0067, +0.0184]` | Ctrl wins |
+| **Python Parse / `pass@1`** (`n=48`) | `89.6%` (`43/48`) / `0/48` | **`97.9%`** (`47/48`) / `0/48` | `-8.3 pp` `[-16.7, -2.1]` / `0` | Ctrl wins parse |
+
+### 8.2 v0.2 Pass-2 Gate Dynamics & Mid 1,000-Item Grid Gate Replay
+
+- **Pass-2 gates opened meaningfully** (`c3_p2_mlp`: `mean=0.209`, `p90=0.323`, **`rel_update=10.2%`**; `c3_p2_attn`: `mean=0.168`, `rel_update=6.9%`; `c2_p2_mlp`: `mean=0.158`, `cos=+0.438`; while `c0_p2_attn` again self-closed to `mean=0.017`).
+- **Mid 1,000-item Pointer Grid Pass-2 Replay (Pass 1 unchanged):**
+  - `normal_learned`: `15.80%` (`158/1000`, `ans_loss = 0.6447`)
+  - `disable_p2`: `15.60%` (`156/1000`, `ans_loss = 0.6408`)
+  - `p2_mean` (constant calibrated Pass-2 gates): **`16.20%`** (`162/1000`, `ans_loss = 0.6393`)
+  - `p2_shuffle`: `16.10%` (`161/1000`, `ans_loss = 0.6445`)
+- **Scientific Conclusion:** Warm gate init + unshared Pass-2 RMSNorms + 400M tokens pushed Loop30 v0.2 to statistically significant FLOP-matched wins on **LAMBADA long-range context integration (`+0.038` context gain, `-0.036` word NLL)**, **Synth OOD likelihood (`-0.035`)**, and **Paired Pointer Edit likelihood (`-0.031`)**, and closed the Pointer Grid accuracy gap (`15.8%` vs `15.7%`). However, `p2_mean` slightly outperforming `normal_learned` on pointer chasing and `stage2b_v02_ctrl` winning raw LM/code loss (`2.422` vs `2.435`) confirm that a **pure shared-weight dense 2-pass retrofit** has modest returns on algorithmic depth without either pass-specific capacity (e.g. LoRA / sparse experts) or training recurrence from scratch.
+
+

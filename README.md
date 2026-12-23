@@ -60,6 +60,10 @@ Contains **Proof-Pile-2** (`EleutherAI/proof-pile-2`, ~55B tokens of mathematica
   - `proof-pile-2.py` — Hugging Face `datasets` loading script.
   - `test_dataloader.py` — Example script for loading and tokenizing the dataset.
 
+## Lua instruction following
+
+The [Lua SFT plan](LUA_SFT_PLAN.md) covers 100, 1,000 and 20,000 training conversations. [Generate or verify the pilot](docs/lua_sft_generation.md) using the [100 authoring briefs](docs/lua_sft_pilot.md).
+
 ## Checkpoint evaluation
 
 [Run Quick and Mid](docs/evaluation.md) with a frozen set of examples. Both suites use standard greedy generation for answer accuracy. See the [evaluation plan](EVALUATION_PLAN.md) for task counts and controls.
@@ -67,6 +71,10 @@ Contains **Proof-Pile-2** (`EleutherAI/proof-pile-2`, ~55B tokens of mathematica
 ## Reinforcement learning
 
 The [Loop30 RL pilot plan](RL_PLAN.md) starts with 256 sampled answers to simple addition problems. If the model produces enough correct and incorrect answers for the same prompts, compare RL with supervised fine-tuning. A separate one-line Python task comes next if the result holds up.
+
+## Custom CUDA & Triton kernels
+
+Follow the [Custom Kernel Authoring Guide](docs/kernel_authoring.md) (Blackwell `sm_120` / CUDA 13.2 rules, `torch.library.custom_op` pattern, 5-stage gatekeeper, and roofline profiling playbook) and the [LLM Kernel Prompt Kit](docs/kernel_prompts.md) (ready-to-run mission prompts for DeepSeek 4.1 Flash and other coding models targeting `pass2_attn`, `pass2_decode`, `resid_add_rmsnorm_gate`, and shared ops). See [`models/loop30/kernels/custom/rmsnorm_gate/`](models/loop30/kernels/custom/rmsnorm_gate/) for the verified reference CUDA kernel (`2.39×` faster GPU time than `torch.compile`, `884 GB/s` = `98.6%` peak GDDR7 bandwidth, `0` sanitizer errors).
 
 ## Live Training Dashboard (`hula.dashboard`)
 

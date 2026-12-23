@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -75,27 +76,53 @@ def _iter_run_dirs(runs_dir: Path) -> list[tuple[str, Path]]:
 def list_runs(runs_dir: Path) -> list[dict[str, Any]]:
     if not runs_dir.exists():
         return []
+    now = time.time()
     out: list[dict[str, Any]] = []
     for run_id, d in _iter_run_dirs(runs_dir):
         cfg_p = d / "config.json"
+        metrics_p = d / "metrics.jsonl"
         cfg = json.loads(cfg_p.read_text()) if cfg_p.exists() else {}
-        metrics = _read_jsonl(d / "metrics.jsonl")
+        metrics = _read_jsonl(metrics_p)
         last = metrics[-1] if metrics else {}
         val_rows = [r for r in metrics if "val_loss" in r]
         best_val = min((r["val_loss"] for r in val_rows), default=None)
         last_val_row = val_rows[-1] if val_rows else {}
         arch = cfg.get("arch") or cfg.get("model", {}).get("arch") or (run_id.split("/")[0] if "/" in run_id else "loop30")
+        total_steps = int(cfg.get("total_steps", 0) or 0)
+        last_step = int(last.get("step", 0) or 0)
+        if last.get("ts") is not None:
+            last_ts = float(last["ts"])
+        elif metrics_p.exists():
+            last_ts = metrics_p.stat().st_mtime
+        elif cfg_p.exists():
+            last_ts = cfg_p.stat().st_mtime
+        else:
+            last_ts = d.stat().st_mtime
+        age_sec = max(0.0, now - last_ts)
+
+        if total_steps > 0 and last_step >= total_steps:
+            status = "completed"
+        elif (last_step > 0 and age_sec < 120.0) or (last_step == 0 and age_sec < 240.0):
+            status = "active"
+        else:
+            status = "stopped"
+
         out.append(
             {
                 "name": run_id,
                 "arch": arch,
                 "stage": cfg.get("stage", "custom"),
                 "mode": cfg.get("model", {}).get("mode", "one_pass"),
+                "status": status,
+                "age_sec": age_sec,
+                "last_ts": last_ts,
+                "eta_sec": last.get("eta_sec"),
                 "param_count": cfg.get("param_count", 0),
-                "total_steps": cfg.get("total_steps", 0),
-                "last_step": last.get("step", 0),
+                "total_steps": total_steps,
+                "last_step": last_step,
                 "tokens_seen": last.get("tokens_seen", 0),
                 "wall_sec": last.get("wall_sec", 0.0),
+                "lr": last.get("lr"),
                 "last_loss": last.get("train_loss_ema", last.get("train_loss", last.get("val_loss"))),
                 "best_val": best_val,
                 "last_val": last_val_row.get("val_loss"),
@@ -105,12 +132,15 @@ def list_runs(runs_dir: Path) -> list[dict[str, Any]]:
                 "tok_per_sec": last.get("tok_per_sec"),
                 "tflops": last.get("tflops"),
                 "vram_peak_mib": last.get("vram_peak_mib"),
+                "gpu_temp_c": last.get("gpu_temp_c"),
+                "gpu_power_w": last.get("gpu_power_w"),
+                "gpu_util_pct": last.get("gpu_util_pct"),
                 "gate_lr_mult": cfg.get("gate_lr_mult", 1.0),
                 "gate_bias_lr_mult": cfg.get("gate_bias_lr_mult"),
                 "created_at": cfg.get("created_at", d.stat().st_mtime),
             }
         )
-    out.sort(key=lambda r: r["created_at"], reverse=True)
+    out.sort(key=lambda r: (0 if r["status"] == "active" else 1, -r["created_at"]))
     return out
 
 
@@ -144,7 +174,25 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
            justify-content: space-between; gap: 10px; padding: 10px 18px;
            background: rgba(17, 24, 39, 0.96); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
   header h1 { margin: 0; font-size: 15px; letter-spacing: 0.3px; display: flex; align-items: center; gap: 8px; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .dot.pulse { animation: pulse 1.6s ease-in-out infinite; }
+  .dot.idle { background: #5a6a85; box-shadow: none; animation: none; }
+  @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.85); } }
+  .live-banner { background: linear-gradient(135deg, rgba(22, 66, 40, 0.55), rgba(17, 24, 39, 0.96));
+                 border: 1px solid rgba(63, 185, 80, 0.65); border-radius: 10px; padding: 12px 16px;
+                 box-shadow: 0 0 18px rgba(63, 185, 80, 0.12); }
+  .live-banner.idle { background: var(--panel); border-color: var(--border); box-shadow: none; padding: 9px 14px; }
+  .live-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+  .live-title { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; font-size: 14px; font-weight: 700; }
+  .live-stats { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+  .live-stats b { color: var(--text); }
+  .badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.3px; }
+  .badge-live { background: rgba(63, 185, 80, 0.2); color: #56d364; border: 1px solid rgba(63, 185, 80, 0.6); }
+  .badge-done { background: rgba(88, 166, 255, 0.14); color: #79c0ff; border: 1px solid rgba(88, 166, 255, 0.35); }
+  .badge-stop { background: rgba(210, 153, 34, 0.15); color: #e3b341; border: 1px solid rgba(210, 153, 34, 0.4); }
+  .pill.live-pill { border-color: rgba(63, 185, 80, 0.75); box-shadow: 0 0 8px rgba(63, 185, 80, 0.2); }
+  tr.live-row { background: rgba(63, 185, 80, 0.11); }
+  tr.live-row td:first-child { font-weight: 700; color: #7ee787; }
   .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   select, button, label { background: var(--panel2); color: var(--text); border: 1px solid var(--border);
                           border-radius: 6px; padding: 4px 8px; font-size: 12px; cursor: pointer; }
@@ -215,12 +263,22 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     </label>
     <label title="Client-side exponential smoothing">Smooth: <input type="range" id="smooth" min="0" max="0.92" step="0.04" value="0" /><span id="smooth-val">0.00</span></label>
     <label><input type="checkbox" id="clip-step0" checked /> Clip Step-0</label>
+    <label><input type="checkbox" id="follow-live" checked /> Follow Active</label>
     <label><input type="checkbox" id="auto-refresh" checked /> Live</label>
     <button id="refresh-btn">Refresh</button>
   </div>
 </header>
 
 <div class="container">
+  <div class="live-banner idle" id="live-banner">
+    <div class="live-top">
+      <div class="live-title" id="live-title">Checking active training runs...</div>
+      <div id="live-actions"></div>
+    </div>
+    <div class="live-stats" id="live-stats"></div>
+    <div class="prog-bar" id="live-prog-wrap" style="display:none; height:8px; margin-top:8px;"><div class="prog-fill" id="live-prog" style="background:linear-gradient(90deg, var(--green), var(--cyan));"></div></div>
+  </div>
+
   <div class="card">
     <div class="card-head">
       <h2>Runs Comparison Scoreboard &amp; Overlay Selector</h2>
@@ -506,17 +564,88 @@ function getXVal(row, axis) {
   return row[axis] ?? row.step ?? 0;
 }
 
+function fmtAge(sec) {
+  if (sec === null || sec === undefined) return "-";
+  if (sec < 60) return `${Math.round(sec)}s ago`;
+  if (sec < 3600) return `${Math.round(sec / 60)}m ago`;
+  return `${(sec / 3600).toFixed(1)}h ago`;
+}
+
+function statusBadge(r) {
+  if (r.status === "active") return `<span class="badge badge-live"><span class="dot pulse" style="width:6px;height:6px;"></span>LIVE &middot; ${fmtAge(r.age_sec)}</span>`;
+  if (r.status === "completed") return `<span class="badge badge-done">DONE</span>`;
+  return `<span class="badge badge-stop">STOPPED</span>`;
+}
+
+function renderActiveBanner() {
+  const banner = document.getElementById("live-banner");
+  const title = document.getElementById("live-title");
+  const actions = document.getElementById("live-actions");
+  const stats = document.getElementById("live-stats");
+  const progWrap = document.getElementById("live-prog-wrap");
+  const progFill = document.getElementById("live-prog");
+  const hdrDot = document.getElementById("live-dot");
+
+  const activeRuns = allRuns.filter(r => r.status === "active");
+  if (activeRuns.length === 0) {
+    banner.className = "live-banner idle";
+    hdrDot.className = "dot idle";
+    const latest = allRuns[0];
+    title.innerHTML = `<span class="badge badge-done">IDLE</span><span style="font-weight:500;color:var(--muted);">No training run currently active${latest ? ` &mdash; latest completed: <b style="color:var(--text)">${latest.name}</b> (${fmtAge(latest.age_sec)})` : ""}</span>`;
+    actions.innerHTML = "";
+    stats.innerHTML = "";
+    progWrap.style.display = "none";
+    return;
+  }
+
+  const r = activeRuns[0];
+  const pct = r.total_steps > 0 ? Math.min(100, (100 * r.last_step) / r.total_steps) : 0;
+  banner.className = "live-banner";
+  hdrDot.className = "dot pulse";
+  const stageLabel = r.last_step === 0 ? "compiling / step 0" : `step ${r.last_step.toLocaleString()} / ${r.total_steps.toLocaleString()} (${pct.toFixed(1)}%)`;
+  title.innerHTML = `<span class="badge badge-live"><span class="dot pulse" style="width:7px;height:7px;"></span>TRAINING NOW</span>`
+    + `<span>${r.name}</span>`
+    + `<span class="sub">(${r.mode} &middot; ${stageLabel} &middot; updated ${fmtAge(r.age_sec)})</span>`
+    + (activeRuns.length > 1 ? `<span class="tag">+${activeRuns.length - 1} other active</span>` : "");
+
+  const primaryName = document.getElementById("primary-run").value;
+  actions.innerHTML = primaryName !== r.name
+    ? `<button id="btn-focus-live">Focus in Charts</button>`
+    : `<span class="sub" style="color:#7ee787;">Showing in primary charts</span>`;
+  const btn = document.getElementById("btn-focus-live");
+  if (btn) {
+    btn.onclick = async () => {
+      document.getElementById("follow-live").checked = true;
+      document.getElementById("primary-run").value = r.name;
+      selectedRuns.add(r.name);
+      await fetchNeeded();
+      renderAll();
+    };
+  }
+
+  stats.innerHTML =
+    `<span>Tokens: <b>${fmtNum(r.tokens_seen)}</b></span>`
+    + `<span>Loss: <b>${r.last_loss != null ? r.last_loss.toFixed(4) : "-"}</b>${r.last_val != null ? ` (val ${r.last_val.toFixed(4)})` : ""}</span>`
+    + `<span>Speed: <b>${r.tok_per_sec ? (r.tok_per_sec/1e3).toFixed(1)+"k tok/s" : "-"}</b>${r.tflops ? ` (${r.tflops.toFixed(1)} TF/s)` : ""}</span>`
+    + `<span>GPU: <b>${r.gpu_temp_c != null ? r.gpu_temp_c.toFixed(0)+"°C" : "-"} / ${r.gpu_power_w != null ? r.gpu_power_w.toFixed(0)+"W" : "-"}</b>${r.vram_peak_mib ? ` &middot; ${(r.vram_peak_mib/1024).toFixed(2)} GiB` : ""}</span>`
+    + `<span>Elapsed / ETA: <b>${fmtDur(r.wall_sec)} / ${fmtDur(r.eta_sec)}</b></span>`;
+  progWrap.style.display = "block";
+  progFill.style.width = `${pct.toFixed(1)}%`;
+}
+
 function renderScoreboard(primaryName) {
   const box = document.getElementById("scoreboard-box");
   if (!allRuns.length) { box.innerHTML = ""; return; }
-  let html = "<table><tr><th>Run</th><th>Mode</th><th>Steps</th><th>Tokens</th><th>Best Val</th><th>Last Val (P / C / S)</th><th>Tok/s</th><th>TF/s</th><th>Peak VRAM</th><th>Wall</th></tr>";
+  let html = "<table><tr><th>Run</th><th>Status</th><th>Mode</th><th>Steps</th><th>Tokens</th><th>Best Val</th><th>Last Val (P / C / S)</th><th>Tok/s</th><th>TF/s</th><th>Peak VRAM</th><th>Wall</th></tr>";
   allRuns.forEach(r => {
-    const cls = r.name === primaryName ? "primary-row" : "";
+    const classes = [];
+    if (r.status === "active") classes.push("live-row");
+    if (r.name === primaryName) classes.push("primary-row");
     const pcs = r.last_val !== null && r.last_val !== undefined
       ? `${r.last_val.toFixed(4)} (${r.last_val_prose?.toFixed(2) ?? "-"} / ${r.last_val_code?.toFixed(2) ?? "-"} / ${r.last_val_synth?.toFixed(2) ?? "-"})`
       : "-";
     const gtag = (r.gate_lr_mult && r.gate_lr_mult > 1) ? ` <span class="tag">${r.gate_lr_mult}x/${r.gate_bias_lr_mult ?? r.gate_lr_mult}x</span>` : "";
-    html += `<tr class="${cls}"><td>${r.name}${gtag}</td><td>${r.mode}</td><td>${r.last_step}/${r.total_steps}</td><td>${fmtNum(r.tokens_seen)}</td>`
+    html += `<tr class="${classes.join(" ")}"><td>${r.name}${gtag}</td><td>${statusBadge(r)}</td><td>${r.mode}</td><td>${r.last_step}/${r.total_steps}</td><td>${fmtNum(r.tokens_seen)}</td>`
       + `<td>${r.best_val !== null && r.best_val !== undefined ? r.best_val.toFixed(4) : "-"}</td>`
       + `<td>${pcs}</td>`
       + `<td>${r.tok_per_sec ? (r.tok_per_sec/1e3).toFixed(1)+"k" : "-"}</td>`
@@ -540,6 +669,7 @@ function renderAll() {
   const primaryName = document.getElementById("primary-run").value;
   const baselineName = document.getElementById("baseline-run").value;
 
+  renderActiveBanner();
   renderScoreboard(primaryName);
   const chosen = [...selectedRuns].filter(n => runCache[n]);
   document.getElementById("loss-sub").textContent = `${lossMetric} vs ${axis}${smoothAlpha > 0 ? ` (smooth=${smoothAlpha.toFixed(2)})` : ""}`;
@@ -743,14 +873,20 @@ async function poll() {
     allRuns.slice(0, 4).forEach(r => selectedRuns.add(r.name));
   }
 
-  // Update Primary & Baseline dropdowns while preserving selection
+  // Update Primary & Baseline dropdowns (auto-follow active run when checked)
   const pSel = document.getElementById("primary-run");
   const bSel = document.getElementById("baseline-run");
+  const followLive = document.getElementById("follow-live").checked;
+  const activeRun = allRuns.find(r => r.status === "active");
   const prevP = pSel.value, prevB = bSel.value;
-  pSel.innerHTML = allRuns.map(r => `<option value="${r.name}">${r.name}</option>`).join("");
+  pSel.innerHTML = allRuns.map(r => `<option value="${r.name}">${r.status === "active" ? "● LIVE " : ""}${r.name}</option>`).join("");
   bSel.innerHTML = allRuns.map(r => `<option value="${r.name}">${r.name}</option>`).join("");
-  if (prevP && allRuns.some(r => r.name === prevP)) pSel.value = prevP;
-  else {
+  if (followLive && activeRun) {
+    pSel.value = activeRun.name;
+    selectedRuns.add(activeRun.name);
+  } else if (prevP && allRuns.some(r => r.name === prevP)) {
+    pSel.value = prevP;
+  } else {
     const first2p = allRuns.find(r => r.mode === "two_pass_gated");
     if (first2p) pSel.value = first2p.name;
   }
@@ -763,8 +899,10 @@ async function poll() {
   const pillsEl = document.getElementById("run-pills");
   pillsEl.innerHTML = allRuns.map((r, idx) => {
     const act = selectedRuns.has(r.name) ? "active" : "";
+    const liveCls = r.status === "active" ? "live-pill" : "";
+    const liveTag = r.status === "active" ? ` <b style="color:#56d364;">LIVE</b>` : "";
     const col = PALETTE[idx % PALETTE.length];
-    return `<span class="pill ${act}" data-name="${r.name}"><span class="dot-sm" style="background:${col}"></span>${r.name} [${r.last_step}/${r.total_steps}]</span>`;
+    return `<span class="pill ${act} ${liveCls}" data-name="${r.name}"><span class="dot-sm" style="background:${col}"></span>${r.name}${liveTag} [${r.last_step}/${r.total_steps}]</span>`;
   }).join("");
   pillsEl.querySelectorAll(".pill").forEach(el => {
     el.onclick = async () => {
@@ -791,9 +929,14 @@ loadPrefs();
 ["x-axis","loss-metric","clip-step0","gate-filter","upd-mode","hm-mode","eval-suite"].forEach(id => {
   document.getElementById(id).onchange = renderAll;
 });
-["primary-run","baseline-run"].forEach(id => {
-  document.getElementById(id).onchange = async () => { await fetchNeeded(); renderAll(); };
-});
+document.getElementById("primary-run").onchange = async () => {
+  // Manual Primary selection pauses auto-follow until re-enabled
+  document.getElementById("follow-live").checked = false;
+  await fetchNeeded();
+  renderAll();
+};
+document.getElementById("baseline-run").onchange = async () => { await fetchNeeded(); renderAll(); };
+document.getElementById("follow-live").onchange = poll;
 document.getElementById("smooth").oninput = e => {
   document.getElementById("smooth-val").textContent = Number(e.target.value).toFixed(2);
   renderAll();

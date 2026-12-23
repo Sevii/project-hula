@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
+import shutil
 import subprocess
 import sys
 import time
@@ -112,12 +114,47 @@ def verify_rmsnorm_gate(backend: str, device: str) -> None:
             for name, a, b_ in (("dx", xr.grad, x.grad), ("dnw", nwr.grad, nw.grad), ("dgw", gwr.grad, gw.grad), ("dgb", gbr.grad, gb.grad)):
                 assert b_ is not None and torch.isfinite(b_).all(), f"Invalid {name}"
                 torch.testing.assert_close(a.float(), b_.float(), atol=grad_atol, rtol=grad_rtol)
-    print(f"[PASS] rmsnorm_gate fwd+bwd parity ({backend})")
+
+    # Also verify BF16 autocast with FP32 master weights + torch.compile(fullgraph=True) on CUDA
+    if device == "cuda":
+        torch.manual_seed(99)
+        x = torch.randn(2, 128, 512, device=device, dtype=torch.bfloat16, requires_grad=True)
+        nw = torch.ones(512, device=device, dtype=torch.float32, requires_grad=True)
+        gw = (torch.randn(512, device=device, dtype=torch.float32) * 0.05).requires_grad_(True)
+        gb = torch.tensor([-2.1972], device=device, dtype=torch.float32, requires_grad=True)
+        xr, nwr, gwr, gbr = [p.detach().clone().requires_grad_(True) for p in (x, nw, gw, gb)]
+        gz = torch.randn_like(x)
+        gg = torch.randn(2, 128, 1, device=device, dtype=torch.bfloat16)
+
+        with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16):
+            zr, gr = ref_fn(xr, nwr, gwr, gbr, 1e-6)
+            ((zr * gz).mean() + (gr * gg).mean()).backward()
+
+            compiled_cand = torch.compile(cand_fn, fullgraph=True)
+            zc, gc = compiled_cand(x, nw, gw, gb, 1e-6)
+            ((zc * gz).mean() + (gc * gg).mean()).backward()
+
+        torch.testing.assert_close(zr.float(), zc.float(), atol=2e-2, rtol=2e-2)
+        torch.testing.assert_close(gr.float(), gc.float(), atol=2e-2, rtol=2e-2)
+        for name, a, b_ in (("dx", xr.grad, x.grad), ("dnw", nwr.grad, nw.grad), ("dgw", gwr.grad, gw.grad), ("dgb", gbr.grad, gb.grad)):
+            assert b_ is not None and torch.isfinite(b_).all(), f"Invalid autocast+compile {name}"
+            torch.testing.assert_close(a.float(), b_.float(), atol=2e-2, rtol=3e-2)
+    print(f"[PASS] rmsnorm_gate fwd+bwd parity + autocast + fullgraph compile ({backend})")
 
 
-def benchmark_op(op: str, backend: str, device: str, iters: int = 30) -> float:
-    fn = get_op(op, backend)  # type: ignore[arg-type]
+def benchmark_op(
+    op: str,
+    backend: str,
+    device: str,
+    iters: int = 50,
+    compiled: bool = False,
+    profile_run: bool = False,
+) -> tuple[float, float]:
+    """Return (median_fwd_us, median_fwd_bwd_us) using CUDA events (zero host dispatch jitter)."""
+    raw_fn = get_op(op, backend)  # type: ignore[arg-type]
+    fn = torch.compile(raw_fn) if (compiled and device == "cuda") else raw_fn
     dtype = torch.bfloat16 if device == "cuda" else torch.float32
+
     if op == "pass2_attn":
         b, hq, hkv, t, d = 4, 8, 4, 4096, 64
         q = torch.randn(b, hq, t, d, device=device, dtype=dtype, requires_grad=True)
@@ -127,7 +164,11 @@ def benchmark_op(op: str, backend: str, device: str, iters: int = 30) -> float:
         v2 = torch.randn(b, hkv, t, d, device=device, dtype=dtype, requires_grad=True)
         go = torch.randn(b, hq, t, d, device=device, dtype=dtype)
 
-        def step():
+        def fwd_only():
+            with torch.no_grad():
+                fn(q, k1, v1, k2, v2, window=256)
+
+        def fwd_bwd():
             out = fn(q, k1, v1, k2, v2, window=256)
             out.backward(go)
             q.grad = k1.grad = v1.grad = k2.grad = v2.grad = None
@@ -136,27 +177,58 @@ def benchmark_op(op: str, backend: str, device: str, iters: int = 30) -> float:
         nw = torch.ones(512, device=device, dtype=dtype, requires_grad=True)
         gw = (torch.randn(512, device=device, dtype=dtype) * 0.05).requires_grad_(True)
         gb = torch.tensor([-4.595], device=device, dtype=dtype, requires_grad=True)
+        gz = torch.randn_like(x)
+        gg = torch.randn(4, 4096, 1, device=device, dtype=dtype)
 
-        def step():
+        def fwd_only():
+            with torch.no_grad():
+                fn(x, nw, gw, gb, 1e-6)
+
+        def fwd_bwd():
             z, g = fn(x, nw, gw, gb, 1e-6)
-            (z.sum() + g.sum()).backward()
+            torch.autograd.backward((z, g), (gz, gg))
             x.grad = nw.grad = gw.grad = gb.grad = None
     else:
         raise ValueError(f"Benchmark not implemented for {op}")
 
-    for _ in range(5):
-        step()
-    if device == "cuda":
-        torch.cuda.synchronize()
-    times = []
-    for _ in range(iters):
-        t0 = time.perf_counter()
-        step()
+    def _measure(call) -> float:
+        for _ in range(10):
+            call()
         if device == "cuda":
             torch.cuda.synchronize()
-        times.append((time.perf_counter() - t0) * 1e6)
-    times.sort()
-    return times[len(times) // 2]
+            times_us = []
+            for _ in range(iters):
+                ev0 = torch.cuda.Event(enable_timing=True)
+                ev1 = torch.cuda.Event(enable_timing=True)
+                ev0.record()
+                call()
+                ev1.record()
+                torch.cuda.synchronize()
+                times_us.append(ev0.elapsed_time(ev1) * 1000.0)
+            times_us.sort()
+            return times_us[len(times_us) // 2]
+        times_us = []
+        for _ in range(iters):
+            t0 = time.perf_counter()
+            call()
+            times_us.append((time.perf_counter() - t0) * 1e6)
+        times_us.sort()
+        return times_us[len(times_us) // 2]
+
+    fwd_us = _measure(fwd_only)
+    fb_us = _measure(fwd_bwd)
+
+    if profile_run and device == "cuda":
+        from torch.profiler import ProfilerActivity, profile
+
+        tag = f"{op} ({backend}{'+compile' if compiled else ''})"
+        with profile(activities=[ProfilerActivity.CUDA]) as prof:
+            fwd_bwd()
+            torch.cuda.synchronize()
+        print(f"\n=== torch.profiler: {tag} (fwd+bwd) ===")
+        print(prof.key_averages().table(sort_by="self_cuda_time_total", row_limit=10))
+
+    return fwd_us, fb_us
 
 
 def main() -> None:
@@ -165,12 +237,16 @@ def main() -> None:
     parser.add_argument("--backend", default="torch", choices=["ref", "torch", "custom"])
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--bench", action="store_true")
+    parser.add_argument("--profile", action="store_true")
     parser.add_argument("--sanitizer", action="store_true")
     args = parser.parse_args()
 
     if args.sanitizer:
+        sanitizer_bin = "/usr/local/cuda/bin/compute-sanitizer"
+        if not os.path.exists(sanitizer_bin):
+            sanitizer_bin = shutil.which("compute-sanitizer") or "compute-sanitizer"
         cmd = [
-            "compute-sanitizer",
+            sanitizer_bin,
             "--tool",
             "memcheck",
             sys.executable,
@@ -192,11 +268,20 @@ def main() -> None:
     elif args.op == "rmsnorm_gate":
         verify_rmsnorm_gate(args.backend, args.device)
 
-    if args.bench:
-        med_us = benchmark_op(args.op, args.backend, args.device)
-        base_us = benchmark_op(args.op, "torch", args.device) if args.backend != "torch" else med_us
-        speedup = base_us / med_us if med_us > 0 else 1.0
-        print(f"[BENCH] {args.op} ({args.backend}): median={med_us:.1f} us vs torch={base_us:.1f} us ({speedup:.2f}x)")
+    if args.bench or args.profile:
+        cand_fwd, cand_fb = benchmark_op(args.op, args.backend, args.device, profile_run=args.profile)
+        eager_fwd, eager_fb = benchmark_op(args.op, "torch", args.device, compiled=False, profile_run=args.profile and args.backend != "torch")
+        comp_fwd, comp_fb = benchmark_op(args.op, "torch", args.device, compiled=True, profile_run=args.profile and args.backend != "torch")
+        print(
+            f"[BENCH] {args.op} ({args.backend}): "
+            f"fwd={cand_fwd:.1f} us (vs eager {eager_fwd:.1f} us [{eager_fwd/cand_fwd:.2f}x], vs compile {comp_fwd:.1f} us [{comp_fwd/cand_fwd:.2f}x]) | "
+            f"fwd+bwd={cand_fb:.1f} us (vs eager {eager_fb:.1f} us [{eager_fb/cand_fb:.2f}x], vs compile {comp_fb:.1f} us [{comp_fb/cand_fb:.2f}x])"
+        )
+        if args.op == "rmsnorm_gate":
+            # Exact minimum HBM bytes: fwd = read x + write z = 33.55 MB; bwd = read x + read dz + write dx = 50.33 MB
+            fwd_gbps = (33.554432e6 / (cand_fwd * 1e-6)) / 1e9
+            fb_gbps = (83.886080e6 / (cand_fb * 1e-6)) / 1e9
+            print(f"[BW]    {args.op} ({args.backend}): fwd={fwd_gbps:.1f} GB/s | fwd+bwd={fb_gbps:.1f} GB/s (RTX 5070 Ti peak ~896 GB/s)")
 
 
 if __name__ == "__main__":
