@@ -1,5 +1,7 @@
 # Evaluating Hula’s tiny looping LLMs
 
+[Run the implemented Quick and Mid suites](docs/evaluation.md) to prepare the data, evaluate a checkpoint and compare results.
+
 **Does another pass help the model follow more steps, and what does it cost in language quality, code quality and latency?** Start with [Loop30](docs/loop30_glm_inspired_spec.md), a 29.4M-parameter base model with a 4,096-token context. Use plain continuations, short answers and executable tasks. Measure how much probability the model gives the right answer even when it rarely gets the whole thing right.
 
 | Suite | When to run | Target per checkpoint on the RTX 5070 Ti |

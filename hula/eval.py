@@ -142,14 +142,34 @@ def calibrate_gate_means(
 def main() -> None:
     p = argparse.ArgumentParser(description="Loop30 Acceptance & Scientific Evaluation Suite")
     p.add_argument("--ckpt", required=True)
-    p.add_argument("--data-dir", required=True)
-    p.add_argument("--synth-eval-dir", required=True, help="Directory with val_id.jsonl, val_ood.jsonl, pointer_grid.jsonl")
-    p.add_argument("--tokenizer", required=True)
-    p.add_argument("--val-batches", type=int, default=16)
-    p.add_argument("--max-em", type=int, default=300, help="Max examples per eval file (0 = all)")
+    p.add_argument("--suite", choices=("quick", "mid"))
+    p.add_argument("--manifest", type=Path, default=Path("data/eval/manifest.json"))
+    p.add_argument("--sandbox-image", help="Explicit local Docker Python image for isolated execution")
+    p.add_argument("--output", type=Path, help="Separate suite output root (defaults to checkpoint directory)")
+    p.add_argument("--data-dir")
+    p.add_argument("--synth-eval-dir", help="Directory with val_id.jsonl, val_ood.jsonl, pointer_grid.jsonl")
+    p.add_argument("--tokenizer", help="Required for legacy eval. Optional additional identity check for suites.")
+    p.add_argument("--val-batches", type=int)
+    p.add_argument("--max-em", type=int, help="Legacy max examples per file (0 = all)")
     p.add_argument("--skip-gate-ablation", action="store_true")
     p.add_argument("--device", default="cuda")
     args = p.parse_args()
+    if args.suite:
+        from hula.evaluation.runner import run
+
+        if (args.data_dir or args.synth_eval_dir or args.skip_gate_ablation
+                or args.max_em is not None or args.val_batches is not None):
+            p.error("Suites use frozen data and fixed counts. Pass --manifest instead of legacy eval options.")
+        if args.sandbox_image and args.sandbox_image.startswith("-"):
+            p.error("Invalid image name")
+        run(args)
+        return
+    if not args.data_dir or not args.synth_eval_dir or not args.tokenizer:
+        p.error("Legacy evaluation requires --data-dir, --synth-eval-dir and --tokenizer")
+    if args.max_em is None:
+        args.max_em = 300
+    if args.val_batches is None:
+        args.val_batches = 16
 
     device = torch.device(args.device if (args.device != "cuda" or torch.cuda.is_available()) else "cpu")
     ckpt_path = Path(args.ckpt)

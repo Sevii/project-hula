@@ -60,6 +60,10 @@ Contains **Proof-Pile-2** (`EleutherAI/proof-pile-2`, ~55B tokens of mathematica
   - `proof-pile-2.py` — Hugging Face `datasets` loading script.
   - `test_dataloader.py` — Example script for loading and tokenizing the dataset.
 
+## Checkpoint evaluation
+
+[Run Quick and Mid](docs/evaluation.md) with a frozen set of examples. Both suites use standard greedy generation for answer accuracy. See the [evaluation plan](EVALUATION_PLAN.md) for task counts and controls.
+
 ## Live Training Dashboard (`hula.dashboard`)
 
 Training runs write flushed JSONL telemetry (`metrics.jsonl`, `evals.jsonl`, `config.json`) under `runs/<run_name>/` on `popos`. The self-hosted dashboard watches `runs/` live with zero external dependencies and displays multi-run FLOP/token/step loss overlays, GPU telemetry, the 16 Loop30 gates + relative residual updates + cross-pass cosine similarity, Pass-2 local attention mass vs. context position, the 2D pointer-chasing heatmap, and the 4-way gate ablation table.

@@ -59,7 +59,7 @@ def list_runs(runs_dir: Path) -> list[dict[str, Any]]:
         if not d.is_dir():
             continue
         cfg_p = d / "config.json"
-        if not cfg_p.exists() and not (d / "metrics.jsonl").exists():
+        if not cfg_p.exists() and not (d / "metrics.jsonl").exists() and not (d / "evals.jsonl").exists():
             continue
         cfg = json.loads(cfg_p.read_text()) if cfg_p.exists() else {}
         metrics = _read_jsonl(d / "metrics.jsonl")
@@ -276,7 +276,13 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
   <div class="grid2">
     <div class="card">
-      <div class="card-head"><h2>4-Way Zero-Training Gate Selectivity Ablation</h2><span class="sub">Same trained Stage 2A checkpoint</span></div>
+      <div class="card-head"><h2>Evaluation</h2>
+        <select id="eval-suite" aria-label="Evaluation suite">
+          <option value="">Latest</option><option value="quick">Quick</option><option value="mid">Mid</option>
+        </select>
+      </div>
+      <div id="suite-scores" class="sub"></div>
+      <h2>Gate ablation</h2>
       <div id="ablation-box" class="sub">No eval results logged yet.</div>
     </div>
     <div class="card">
@@ -624,9 +630,43 @@ function renderAll() {
 
   // 6. 4-Way Gate Ablation
   const evals = primary.evals || [];
-  const lastEval = evals[evals.length - 1];
+  const suite = document.getElementById("eval-suite").value;
+  const lastEval = evals.findLast(e => !suite || e.suite === suite);
+  const baseEval = runCache[baselineName]?.evals?.findLast(e =>
+    e.suite === lastEval?.suite && e.version === lastEval?.version &&
+    e.manifest_hash === lastEval?.manifest_hash && e.tokenizer === lastEval?.tokenizer);
+  const scores = document.getElementById("suite-scores");
+  scores.replaceChildren();
+  if (lastEval?.suite) {
+    const label = document.createElement("p");
+    label.textContent = `${lastEval.suite} · step ${lastEval.step} · ${lastEval.elapsed_s.toFixed(1)} s · ${lastEval.manifest_hash.slice(0,8)}` +
+      (baseEval ? ` · baseline step ${baseEval.step}` : " · no matching baseline");
+    scores.append(label);
+    const table = document.createElement("table");
+    const headings = table.insertRow();
+    for (const title of ["Measure", "Primary", "Baseline"]) headings.insertCell().textContent = title;
+    for (const [name, key, field] of [
+      ["8–10 hops","deep"], ["2–4 hops","shallow"], ["Synthetic ID","synth/id"],
+      ["Synthetic OOD","synth/ood"], ["bAbI","babi"], ["Gym","gym"], ["Final word","lambada"],
+      ["Grammar","blimp"], ["HellaSwag","hellaswag","acc_norm"], ["Next line","code"],
+      ["Python parse","python","parse"], ["Python pass@1","python","pass_at_1"]]) {
+      const row = table.insertRow();
+      row.insertCell().textContent = name;
+      for (const result of [lastEval,baseEval]) {
+        const value = result?.metrics?.[key]?.[field || "accuracy"];
+        row.insertCell().textContent = value == null ? "—" : (100*value).toFixed(1)+"%";
+      }
+    }
+    scores.append(table);
+  }
   const ablBox = document.getElementById("ablation-box");
-  if (lastEval && lastEval.gate_ablation) {
+  if (lastEval?.suite && lastEval.gate_ablation) {
+    let html = "<table><tr><th>Condition</th><th>Grid accuracy</th><th>Answer loss</th></tr>";
+    for (const [mode,v] of Object.entries(lastEval.gate_ablation)) {
+      html += `<tr><td>${mode}</td><td>${(100*v.accuracy).toFixed(1)}%</td><td>${v.answer_loss.toFixed(4)}</td></tr>`;
+    }
+    ablBox.innerHTML = html + "</table>";
+  } else if (lastEval && lastEval.gate_ablation) {
     const baseLoss = lastEval.gate_ablation.normal_learned?.val_loss;
     let html = "<table><tr><th>Config</th><th>Val Loss</th><th>&Delta; vs Normal</th><th>ID EM</th><th>OOD EM</th></tr>";
     for (const [mode, v] of Object.entries(lastEval.gate_ablation)) {
@@ -644,7 +684,6 @@ function renderAll() {
 
   // 7. 2D Pointer-Chasing Heatmap (Raw OR Primary - Baseline Delta!)
   const hmBox = document.getElementById("heatmap-box");
-  const baseEval = runCache[baselineName]?.evals?.slice(-1)[0];
   if (lastEval && lastEval.pointer_grid && Object.keys(lastEval.pointer_grid).length > 0) {
     const g = lastEval.pointer_grid;
     const bg = (hmMode === "delta" && baseEval && baseEval.pointer_grid) ? baseEval.pointer_grid : null;
@@ -729,7 +768,7 @@ async function fetchNeeded() {
 }
 
 loadPrefs();
-["x-axis","loss-metric","clip-step0","gate-filter","upd-mode","hm-mode"].forEach(id => {
+["x-axis","loss-metric","clip-step0","gate-filter","upd-mode","hm-mode","eval-suite"].forEach(id => {
   document.getElementById(id).onchange = renderAll;
 });
 ["primary-run","baseline-run"].forEach(id => {

@@ -200,6 +200,20 @@ def _apply_gate_override(
     mode = gate_override.get("mode")
     if mode == "disable_p2":
         return torch.zeros_like(g) if pass_idx == 2 else g
+    if mode in ("p2_mean", "p2_shuffle"):
+        if pass_idx == 1:
+            return g
+        if mode == "p2_mean":
+            return torch.full_like(g, float(gate_override["values"][key]))
+        # A single real prompt per cache. Leave decoded tokens and any
+        # reference suffix in a diagnostic likelihood pass untouched.
+        n = gate_override["prompt_length"]
+        if g.shape[1] == 1:
+            return g
+        if not 0 < n <= g.shape[1]:
+            raise ValueError("Invalid gate shuffle span")
+        perm = torch.randperm(n, generator=gate_override["generator"], device=g.device)
+        return torch.cat((g[:, perm], g[:, n:]), dim=1)
     if mode == "constant":
         val = float(gate_override["values"][key])
         return torch.full_like(g, val)
