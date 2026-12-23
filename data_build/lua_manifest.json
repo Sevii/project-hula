@@ -1,0 +1,114 @@
+{
+  "version": "1.0",
+  "dataset_name": "lua_corpus",
+  "projects_root": "/Users/nicholassledgianowski/Projects",
+  "output_dir": "/Users/nicholassledgianowski/Projects/hula/data_build/out_lua",
+  "holdout_manifest": "/Users/nicholassledgianowski/Projects/hula/data_build/manifest.json",
+  "shard_uncompressed_bytes": 52428800,
+  "pack_max_chars": 24000,
+  "file_limits": {
+    "min_bytes": 100,
+    "max_bytes": 250000,
+    "max_line_length": 1000,
+    "min_alpha_ratio": 0.25
+  },
+  "global_exclude_dirs": [
+    ".git",
+    ".github",
+    ".idea",
+    ".vscode",
+    "node_modules",
+    "target",
+    "__pycache__",
+    "dist",
+    "build",
+    "out",
+    "vendor",
+    "third_party",
+    "3rdparty",
+    "3rd",
+    "external",
+    "deps",
+    "coverage",
+    ".cache",
+    "bin",
+    "obj"
+  ],
+  "global_exclude_filenames": [
+    "CHANGELOG.md",
+    "CHANGES.md",
+    "HISTORY.md",
+    "NEWS.md",
+    "CODE_OF_CONDUCT.md"
+  ],
+  "code_extensions": {
+    ".lua": "Lua"
+  },
+  "doc_extensions": {
+    ".md": "Markdown",
+    ".rst": "reST"
+  },
+  "tracks": {
+    "code_corpus": {
+      "description": "Permissively licensed (MIT / Apache-2.0) Lua source code corpus, split into balanced core OSS Lua (`lua_oss`) and embedded IoT Lua (`luatos_iot`)",
+      "pack_by_repo": true,
+      "groups": {
+        "lua_oss": [
+          { "name": "Reference_Repositories/lua/kong", "path": "Reference_Repositories/lua/kong", "license": "Apache-2.0", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/xmake", "path": "Reference_Repositories/lua/xmake", "license": "Apache-2.0", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/lua-language-server", "path": "Reference_Repositories/lua/lua-language-server", "license": "MIT", "exclude_subdirs": ["locale/zh-cn", "3rd"] },
+          { "name": "Reference_Repositories/lua/apisix", "path": "Reference_Repositories/lua/apisix", "license": "Apache-2.0", "exclude_subdirs": ["docs/zh"] },
+          { "name": "Reference_Repositories/lua/hammerspoon", "path": "Reference_Repositories/lua/hammerspoon", "license": "MIT", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/luarocks", "path": "Reference_Repositories/lua/luarocks", "license": "MIT", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/Penlight", "path": "Reference_Repositories/lua/Penlight", "license": "MIT", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/lite-xl", "path": "Reference_Repositories/lua/lite-xl", "license": "MIT", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/skynet", "path": "Reference_Repositories/lua/skynet", "license": "MIT", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/lua-http", "path": "Reference_Repositories/lua/lua-http", "license": "MIT", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/tokyonight.nvim", "path": "Reference_Repositories/lua/tokyonight.nvim", "license": "Apache-2.0", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/luvit", "path": "Reference_Repositories/lua/luvit", "license": "Apache-2.0", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/busted", "path": "Reference_Repositories/lua/busted", "license": "MIT", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/nvim-treesitter", "path": "Reference_Repositories/lua/nvim-treesitter", "license": "Apache-2.0", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/Lua", "path": "Reference_Repositories/lua/Lua", "license": "MIT", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/lite", "path": "Reference_Repositories/lua/lite", "license": "MIT", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/LuaMinify", "path": "Reference_Repositories/lua/LuaMinify", "license": "MIT", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/redis-lua", "path": "Reference_Repositories/lua/redis-lua", "license": "MIT", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/lua-stdlib", "path": "Reference_Repositories/lua/lua-stdlib", "license": "MIT", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/luautf8", "path": "Reference_Repositories/lua/luautf8", "license": "MIT", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/nginx-lua-prometheus", "path": "Reference_Repositories/lua/nginx-lua-prometheus", "license": "MIT", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/lua-nginx-redis", "path": "Reference_Repositories/lua/lua-nginx-redis", "license": "MIT", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/z.lua", "path": "Reference_Repositories/lua/z.lua", "license": "MIT", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/knife", "path": "Reference_Repositories/lua/knife", "license": "MIT", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/bump.lua", "path": "Reference_Repositories/lua/bump.lua", "license": "MIT", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/inspect.lua", "path": "Reference_Repositories/lua/inspect.lua", "license": "MIT", "exclude_subdirs": [] },
+          { "name": "Reference_Repositories/lua/json.lua", "path": "Reference_Repositories/lua/json.lua", "license": "MIT", "exclude_subdirs": [] }
+        ],
+        "luatos_iot": [
+          {
+            "name": "Reference_Repositories/lua/LuatOS",
+            "path": "Reference_Repositories/lua/LuatOS",
+            "license": "MIT",
+            "exclude_subdirs": [
+              "olddemo",
+              "oldmodule",
+              "app_engine/factory_new",
+              "bsp",
+              "components",
+              "luat",
+              "tools"
+            ],
+            "max_bytes": 15000000
+          }
+        ]
+      }
+    },
+    "docs_corpus": {
+      "description": "English Markdown/reST documentation from the 27 core permissive Lua OSS repositories (kept separate from code)",
+      "pack_by_repo": false,
+      "source_groups": ["lua_oss"],
+      "extra_exclude_subdirs": {
+        "Reference_Repositories/lua/apisix": ["docs/zh"],
+        "Reference_Repositories/lua/lua-language-server": ["locale/zh-cn"]
+      }
+    }
+  }
+}

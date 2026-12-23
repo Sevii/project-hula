@@ -21,13 +21,17 @@ def greedy_generate(
     forward_kwargs: dict[str, Any] | None = None,
 ) -> list[int]:
     dtype = torch.bfloat16 if device.type == "cuda" else torch.float32
+    kwargs = forward_kwargs or {}
+    cache_kwargs: dict[str, Any] = {}
+    if "n_passes" in kwargs:
+        cache_kwargs["n_passes"] = kwargs["n_passes"]
     cache = model.make_cache(
         batch_size=1,
         max_seq_len=min(model.cfg.max_seq_len, len(prompt_ids) + max_new_tokens + 2),
         dtype=dtype,
         device=device,
+        **cache_kwargs,
     )
-    kwargs = forward_kwargs or {}
     x = torch.tensor([prompt_ids], dtype=torch.long, device=device)
     with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=(device.type == "cuda")):
         logits, _, _ = model(x, cache=cache, **kwargs)

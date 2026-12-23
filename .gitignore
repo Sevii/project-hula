@@ -30,6 +30,7 @@ data/
 datasets/
 trainingdata/
 data_build/out/
+data_build/out_lua/
 *.bin
 *.idx
 *.npy

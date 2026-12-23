@@ -15,4 +15,5 @@ rsync -avh --delete \
   --exclude '.env*' \
   --exclude '.DS_Store' \
   --exclude 'data_build/out/' \
+  --exclude 'data_build/out_lua/' \
   ./ popos:~/Projects/hula/

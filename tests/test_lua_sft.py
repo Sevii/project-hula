@@ -1,17 +1,15 @@
 """Offline tests for the Lua pilot generator. Never use the user's credentials."""
 
 import json
-import runpy
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-gen = SimpleNamespace(
-    **runpy.run_path(
-        str(Path(__file__).resolve().parents[1] / "scripts/generate_lua_sft.py")
-    )
-)
+with pytest.MonkeyPatch.context() as imports:
+    imports.syspath_prepend(str(Path(__file__).resolve().parents[1]))
+    from scripts import generate_lua_sft as gen
+
 WASM = gen.OUTPUT.parent / "lua.wasm"
 
 

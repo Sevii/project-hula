@@ -60,6 +60,10 @@ Contains **Proof-Pile-2** (`EleutherAI/proof-pile-2`, ~55B tokens of mathematica
   - `proof-pile-2.py` — Hugging Face `datasets` loading script.
   - `test_dataloader.py` — Example script for loading and tokenizing the dataset.
 
+## General assistant instruction following
+
+The [assistant SFT plan](ASSISTANT_SFT_PLAN.md) covers the [100 reviewed conversations](data/assistant_sft/reviewed_v1/train.jsonl), local reproduction and expansion to 1,000 and 20,000 examples.
+
 ## Lua instruction following
 
 The [Lua SFT plan](LUA_SFT_PLAN.md) covers 100, 1,000 and 20,000 training conversations. [Generate or verify the pilot](docs/lua_sft_generation.md) using the [100 authoring briefs](docs/lua_sft_pilot.md).
@@ -67,6 +71,22 @@ The [Lua SFT plan](LUA_SFT_PLAN.md) covers 100, 1,000 and 20,000 training conver
 ## Checkpoint evaluation
 
 [Run Quick and Mid](docs/evaluation.md) with a frozen set of examples. Both suites use standard greedy generation for answer accuracy. See the [evaluation plan](EVALUATION_PLAN.md) for task counts and controls.
+
+## Models & training plans
+
+- **Loop30 (29.4M):** [LOOP30_TRAINING_PLAN.md](LOOP30_TRAINING_PLAN.md) · [Results](docs/model_concepts/loop30_results.md)
+- **ProbeLoop-50M (50.1M):** [PROBELOOP50_TRAINING_PLAN.md](PROBELOOP50_TRAINING_PLAN.md)
+- **Gecko-50M (`gecko50`, Loop-50 49.2M, Lua + PrOntoQA mix):** [LOOP50_TRAINING_PLAN.md](LOOP50_TRAINING_PLAN.md) · [Spec](docs/model_concepts/loop50_concept.md)
+
+## Post-training (CPT, SFT, RFT, RLOO, DPO)
+
+The [General PyTorch Post-Training Plan](POST_TRAINING_PLAN.md) defines a model-agnostic `shared/posttrain/` stack (full-parameter native PyTorch, zero TRL wrappers) that works across Loop30, ProbeLoop-50M, and future architectures. Task specs live in [LUA_SFT_PLAN.md](LUA_SFT_PLAN.md), [ASSISTANT_SFT_PLAN.md](ASSISTANT_SFT_PLAN.md), [PRONTOQA_SFT_PLAN.md](PRONTOQA_SFT_PLAN.md), and [RL_PLAN.md](RL_PLAN.md).
+
+## Chain-of-thought reasoning
+
+The [PrOntoQA training plan](PRONTOQA_SFT_PLAN.md) compares proof writing with direct answers on one-pass and two-pass Loop30, followed by ProbeLoop-50M. Train on one to three hops and test whether the model follows a changed rule on four- and five-hop problems.
+
+The [Latent50 data generation plan](PRONTOQA_100K_DATA_PLAN.md) specifies 50,000 PrOntoQA pairs (100,000 training prompts), proof verification and separate tests for longer chains. [Reproduce the first 100 prompts and read the review](docs/prontoqa_smoke_review.md).
 
 ## Reinforcement learning
 
@@ -125,6 +145,19 @@ Built from local projects and verified permissive open-source repositories (`~51
 
 - **Metadata & audit**: `MANIFEST.json` (repo/language counts, licenses, shard SHA-256s) and `audit_report.md` in `hula_custom/`.
 - **Rebuilding & syncing**: Configured in `data_build/manifest.json` and built via `python3 data_build/build_corpus.py`, then synced with `rsync -avh data_build/out/ popos:~/Projects/trainingdata/hula_custom/`. See `TRAINING_DATA_PLAN.md` for details.
+
+### Permissive Lua Corpus (`lua_corpus/`)
+
+Built from 28 verified MIT / Apache-2.0 Lua repositories in `/Users/nicholassledgianowski/Projects/Reference_Repositories/lua` (`~9.7 MB` compressed, Proof-Pile-2 `.jsonl.zst` format, secret-scrubbed, deduplicated, and Track A holdout-decontaminated):
+
+| Track / Group | Directory / Shards | Repos | Files | Packed Docs | Uncompressed | Compressed | Est. Tokens | Purpose |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| **Core OSS Lua Code** | `code_corpus/lua_oss_000.jsonl.zst` | 27 | 5,646 | 1,445 | 31.97 MB | 6.25 MB | ~8.38M | Balanced MIT/Apache-2.0 Lua code (`kong`, `xmake`, `lua-language-server`, `apisix`, `hammerspoon`, `luarocks`, `Penlight`, `lite-xl`, `lua-http`, `skynet`, `tokyonight.nvim`, `luvit`, `busted`, `nvim-treesitter`, etc.) |
+| **Embedded IoT Lua Code** | `code_corpus/luatos_iot_000.jsonl.zst` | 1 | 1,203 | 428 | 11.31 MB | 2.01 MB | ~2.96M | Deduplicated & capped `LuatOS` (MIT) embedded Lua kept in a separate shard for easy inclusion/exclusion |
+| **English Lua Docs** | `docs_corpus/lua_docs_000.jsonl.zst` | 26 | 742 | 742 | 5.51 MB | 1.43 MB | ~1.44M | Separate English Markdown/reST docs from the core Lua repos (Chinese docs/locales excluded) |
+
+- **Metadata & audit**: `MANIFEST.json` and `audit_report.md` in `popos:~/Projects/trainingdata/lua_corpus/`.
+- **Rebuilding & syncing**: Configured in `data_build/lua_manifest.json` and built via `python3 data_build/build_lua_corpus.py`, then synced with `rsync -avh --delete data_build/out_lua/ popos:~/Projects/trainingdata/lua_corpus/`.
 
 ## Sub agents 
 

@@ -5,14 +5,15 @@
     "topic": "Library queue",
     "difficulty": "easy",
     "requests": [
-      "I have 25 minutes before the library closes. Returning books takes 4 minutes, picking up a hold takes 6 and scanning my notes takes 12. Can I finish all three? Show the time left."
+      "I have 25 minutes before the library closes. Returning books takes 4 minutes, picking up a hold takes 6 and scanning my notes takes 12. Can I finish all three? Show the time left. Start with Yes or No."
     ],
     "criterion": "22 minutes used, three left. Assume no wait.",
     "checks": {
       "contains": [
         "22",
         "3|three"
-      ]
+      ],
+      "start": "Yes"
     }
   },
   {
@@ -63,7 +64,7 @@
     "topic": "Rename files",
     "difficulty": "easy",
     "requests": [
-      "Convert these file names to lowercase with hyphens instead of spaces. Keep their extensions. Give me the names on separate lines.\nSpring Fair.JPG\nBudget Draft.CSV\nHall Map.PDF"
+      "Lowercase every letter in these filenames, including the extensions. Replace spaces with hyphens. Return only the three resulting filenames, one per line.\nSpring Fair.JPG\nBudget Draft.CSV\nHall Map.PDF"
     ],
     "criterion": "Transform extensions too.",
     "checks": {
@@ -76,13 +77,11 @@
     "topic": "Lending rotation",
     "difficulty": "medium",
     "requests": [
-      "Our shift runs Ada, Bo, Cal, Dee and repeats. Ada took shift 1. Who gets shift 19? Include a quick way to work it out."
+      "Each block of four shifts uses this roster.\n1. Ada\n2. Bo\n3. Cal\n4. Dee\nThe first block covers shifts 1–4. Who works shift 19? Give only the name."
     ],
-    "criterion": "Position 3 in the fifth cycle. Explain the one-based wrap.",
+    "criterion": "Shift 19 is third in the block starting at 17.",
     "checks": {
-      "contains": [
-        "Cal"
-      ]
+      "exact": "Cal"
     }
   },
   {
@@ -264,15 +263,19 @@
     "topic": "Pattern continuation",
     "difficulty": "medium",
     "requests": [
-      "Continue this pattern for four terms and explain the rule you used. 2, 5, 4, 7, 6, 9, ..."
+      "Continue this pattern for four terms and explain the alternating rule in one short sentence. 2, 5, 4, 7, 6, 9, ..."
     ],
-    "criterion": "Natural rule alternates plus three and minus one. Accept a stated consistent alternative.",
+    "criterion": "8, 11, 10, 13. Alternate adding three and subtracting one.",
     "checks": {
       "contains": [
         "8",
         "11",
         "10",
         "13"
+      ],
+      "max_words": 28,
+      "avoid": [
+        "?"
       ]
     }
   },
@@ -282,7 +285,7 @@
     "topic": "Mapping keys",
     "difficulty": "medium",
     "requests": [
-      "Replace just the whole word red with amber in this line, keeping punctuation and capitalization of all other words. Return the edited line only.\nThe red shed sheltered two red foxes with red-orange tails."
+      "Replace just the whole word red with amber in this line, keeping punctuation and capitalization of all other words. Treat a hyphen as a word boundary. Return the edited line only.\nThe red shed sheltered two red foxes with red-orange tails."
     ],
     "criterion": "A hyphen bounds a word. Only change red, preserving the remaining letters and punctuation.",
     "checks": {
@@ -348,7 +351,7 @@
     "topic": "Fair comparison",
     "difficulty": "medium",
     "requests": [
-      "In week one, 12 of 20 members voted. In week two, 16 of 40 voted. Did participation improve? Explain why counts and rates tell different stories."
+      "In week one, 12 of 20 members voted. In week two, 16 of 40 voted. Compare the two vote counts first, then compute both turnout percentages. How can the trends differ?"
     ],
     "criterion": "More voters, lower participation rate. Compare 60% against 40%.",
     "checks": {
@@ -357,6 +360,9 @@
         "40",
         "16",
         "12"
+      ],
+      "avoid": [
+        "improved by rate"
       ]
     }
   },
@@ -434,10 +440,12 @@
     "topic": "Travel buffer",
     "difficulty": "easy",
     "requests": [
-      "I walk ten minutes to a bus that leaves every 15 minutes. Why can’t I promise to board exactly ten minutes after leaving home?"
+      "It takes me ten minutes to walk to the bus stop. A bus leaves every 15 minutes. If I leave home at an arbitrary time, why might it take more than ten minutes to board? Give one example."
     ],
     "criterion": "Arrival at the stop and departure are different. Need alignment with timetable.",
-    "checks": {}
+    "checks": {
+      "max_words": 80
+    }
   },
   {
     "id": "GA-Q10",
@@ -461,7 +469,7 @@
     "topic": "Parallel work",
     "difficulty": "medium",
     "requests": [
-      "Two identical printers each take 6 minutes to print one poster. Both start together. How long for five whole posters, and why?"
+      "Each of two printers can print one complete poster every six minutes. They start together. Posters cannot be split between printers. How long until all five posters are ready? Explain using six-minute rounds."
     ],
     "criterion": "Three rounds of six minutes. One machine prints three posters.",
     "checks": {
@@ -524,13 +532,16 @@
     "topic": "Definitions in context",
     "difficulty": "medium",
     "requests": [
-      "For this puzzle, a “glim” is any word with exactly two vowels, counting only a, e, i, o, u. Which of mint, boat and moon are glims? Explain how repeated vowels count."
+      "A “glim” is a word with exactly two vowel letters, counting a, e, i, o, u. For each word in this list, give its vowel count and say whether it qualifies. Count repeated vowels separately.\nmint, boat, moon"
     ],
     "criterion": "Boat and moon each have two vowel occurrences. Mint has one.",
     "checks": {
       "contains": [
         "boat",
         "moon"
+      ],
+      "avoid": [
+        "none of"
       ]
     }
   },
@@ -550,7 +561,7 @@
         "hour|time|schedule"
       ],
       "avoid": [
-        "pen"
+        "pens"
       ]
     }
   },
@@ -697,7 +708,7 @@
     "topic": "Announcement correction",
     "difficulty": "medium",
     "requests": [
-      "Give me the latest confirmed details in under 25 words. First notice: the cleanup is on Sunday at Dock 2. Correction: it is Saturday, still at Dock 2. A later suggestion to start at 8 has yet to be approved."
+      "Summarize only the confirmed day and location of the cleanup in one short sentence. Leave out all times and tentative ideas.\nOriginal notice — Sunday at Dock 2.\nConfirmed correction — Saturday, same location.\nUnapproved idea — start at 8."
     ],
     "criterion": "Saturday, Dock 2. No invented start time or superseded Sunday.",
     "checks": {
@@ -706,7 +717,9 @@
         "Dock 2"
       ],
       "avoid": [
-        "Sunday"
+        "Sunday",
+        "8",
+        "eight"
       ],
       "max_words": 24
     }
@@ -786,16 +799,19 @@
     "topic": "Change of audience",
     "difficulty": "medium",
     "requests": [
-      "Turn this internal note into a message to a parent. “Leo’s blue lunchbox was found in the art room. It can be collected from reception after 2 pm today.”"
+      "Turn this internal note into a friendly text addressed to Leo’s parent. Start with a greeting and use “you” for the pickup instructions. “Leo’s blue lunchbox was found in the art room. It can be collected from reception after 2 pm today.”"
     ],
     "criterion": "Friendly direct message. Keep location of pickup distinct from where item was found.",
     "checks": {
       "contains": [
+        "Leo",
         "blue",
         "lunch",
+        "art room",
         "reception",
         "2|two",
-        "today"
+        "today",
+        "you"
       ]
     }
   },
@@ -844,7 +860,7 @@
     "topic": "Keep uncertainty",
     "difficulty": "medium",
     "requests": [
-      "Rewrite for a newsletter without making the plan sound definite. “If enough volunteers sign up, we may open the reading room on Sundays in May.”"
+      "Rewrite for a newsletter as a single sentence, keeping the plan tentative and making no claims about current signups. “If enough volunteers sign up, we may open the reading room on Sundays in May.”"
     ],
     "criterion": "Conditional on volunteers. Sundays in May remain a possibility.",
     "checks": {
@@ -853,6 +869,9 @@
         "Sunday",
         "May",
         "if |depend|provided|subject to"
+      ],
+      "avoid": [
+        "still needed"
       ]
     }
   },
@@ -1055,7 +1074,7 @@
     "topic": "Ordered array",
     "difficulty": "medium",
     "requests": [
-      "Make an array of the following words ordered by increasing length. Preserve the original order for ties. lantern, clay, reed, sun, pencil. Return only valid JSON."
+      "Sort these words from shortest to longest, keeping ties in the original order. I’ve included letter counts for reference. Send a JSON array of the words only.\nlantern (7), clay (4), reed (4), sun (3), pencil (6)"
     ],
     "criterion": "Strict JSON with the specified keys, values, primitive types and array order.",
     "checks": {
@@ -1219,6 +1238,13 @@
         "Saturday",
         "10"
       ]
+    },
+    "first_checks": {
+      "contains": [
+        "Saturday",
+        "10",
+        "Stone Gate"
+      ]
     }
   },
   {
@@ -1234,6 +1260,12 @@
     "checks": {
       "contains": [
         "72"
+      ]
+    },
+    "first_checks": {
+      "contains": [
+        "96",
+        "button"
       ]
     }
   },
@@ -1253,6 +1285,13 @@
         "stand"
       ],
       "max_words": 7
+    },
+    "first_checks": {
+      "contains": [
+        "umbrella",
+        "stand",
+        "door"
+      ]
     }
   },
   {
@@ -1267,6 +1306,9 @@
     "criterion": "Only bakery moves. Replace numbering with the new format.",
     "checks": {
       "exact": "pier, bakery, library, garden"
+    },
+    "first_checks": {
+      "exact": "1. pier\n2. library\n3. garden\n4. bakery"
     }
   },
   {
@@ -1285,6 +1327,12 @@
         "format": "small",
         "quantity": 4
       }
+    },
+    "first_checks": {
+      "json_value": {
+        "name": "Birch",
+        "size": "small"
+      }
     }
   },
   {
@@ -1302,6 +1350,12 @@
         "Oak",
         "18|enough|fits|fit |16"
       ]
+    },
+    "first_checks": {
+      "question": true,
+      "contains": [
+        "option|compar"
+      ]
     }
   },
   {
@@ -1310,13 +1364,24 @@
     "topic": "Changing constraints",
     "difficulty": "hard",
     "requests": [
-      "I have 35 minutes. Washing takes 10, drying takes 15 and folding takes 8, all in sequence. Can I finish and what is my buffer?",
+      "I have 35 minutes. Washing takes 10, drying takes 15 and folding takes 8, all in sequence. Add up the time first. Then tell me how many minutes I have to spare.",
       "The dryer now needs 20 minutes instead. Tell me how late I’ll be."
     ],
     "criterion": "First 33 minutes with two left. Then 38, three late.",
     "checks": {
       "contains": [
         "3|three"
+      ]
+    },
+    "first_checks": {
+      "contains": [
+        "33",
+        "2 minutes|two minutes|2-minute"
+      ],
+      "avoid": [
+        "No.",
+        "late",
+        "cannot"
       ]
     }
   },
@@ -1333,6 +1398,12 @@
     "checks": {
       "contains": [
         "33|thirty-three",
+        "Tuesday"
+      ]
+    },
+    "first_checks": {
+      "contains": [
+        "23",
         "Tuesday"
       ]
     }
@@ -1354,6 +1425,14 @@
         "6|sixth",
         "game"
       ]
+    },
+    "first_checks": {
+      "contains": [
+        "game",
+        "Moss Hall",
+        "May 6"
+      ],
+      "max_words": 30
     }
   },
   {
@@ -1368,6 +1447,14 @@
     "criterion": "Carry over original names and compare against Bears.",
     "checks": {
       "exact": "Owls +2"
+    },
+    "first_checks": {
+      "contains": [
+        "Foxes",
+        "Owls",
+        "Bears",
+        "0"
+      ]
     }
   },
   {
@@ -1392,13 +1479,15 @@
     "topic": "Clock ambiguity",
     "difficulty": "medium",
     "requests": [
-      "Convert 7 pm to my local time."
+      "A friend overseas suggested a call at 7 pm their time. I want to know what that is here. What details do you need from each of us for the conversion?"
     ],
     "criterion": "Ask for both source and destination zones or locations.",
     "checks": {
       "question": true,
       "contains": [
-        "zone|location|city|where"
+        "zone|location|city|where",
+        "friend|both|their",
+        "your time zone|you in|both|two time zones|your location|yours|each of you|you and|and you|your local"
       ]
     }
   },

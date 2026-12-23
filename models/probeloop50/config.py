@@ -181,7 +181,7 @@ class ProbeLoop50TrainConfig:
     arch: str = "probeloop50"
     run_name: str = "stage1_warmstart"
     runs_dir: str = "runs/probeloop50"
-    data_dir: str = "/home/nsledgianowski/Projects/trainingdata/loop30_shards"
+    data_dir: str = "/home/nsledgianowski/Projects/trainingdata/probeloop50_shards"
     tokenizer_path: str = "/home/nsledgianowski/Projects/trainingdata/loop30_tokenizer/tokenizer.json"
 
     stage: Literal["warmstart", "probe", "ctrl_recurrence", "ctrl_random_probe", "ctrl_mean_only", "custom"] = "warmstart"

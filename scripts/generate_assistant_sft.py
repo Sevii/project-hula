@@ -143,12 +143,19 @@ def conversation(task, cache, tok, token=None, attempts=3):
     messages = []
     usage = Counter()
     traces = []
+    system = SYSTEM
+    if task["category"] == "C":
+        system += " Respond with exactly one direct question ending with a question mark, without a preamble or additional suggestions."
     for turn, request in enumerate(task["requests"], 1):
         messages.append({"role": "user", "content": request})
         path = cache / f"{key}-{turn}.json"
-        history = [{"role": "system", "content": SYSTEM}, *messages]
+        history = [{"role": "system", "content": system}, *messages]
         fingerprint = digest([MODEL, history])
-        rules = task["checks"] if turn == len(task["requests"]) else {}
+        rules = (
+            task["checks"]
+            if turn == len(task["requests"])
+            else task.get("first_checks", {})
+        )
         if path.exists():
             row = json.loads(path.read_text())
             if row["hash"] != fingerprint:
@@ -217,7 +224,13 @@ def export(out, tasks, tok, tok_path):
         r = conversation(task, out / "cache", tok)
         if r:
             records.append(r)
-            checks.append({k: task[k] for k in ("id", "criterion", "checks")})
+            checks.append(
+                {
+                    k: task[k]
+                    for k in ("id", "criterion", "checks", "first_checks")
+                    if k in task
+                }
+            )
     pairs = [{"id": r["id"], "messages": r["messages"]} for r in records]
     manifest = {
         "model": MODEL,
@@ -263,7 +276,7 @@ def main():
     if args.dry_run:
         return
     cache.mkdir(parents=True, exist_ok=True)
-    failed = []
+    failed = [task["id"] for task in pending] if args.offline else []
     try:
         if pending and not args.offline:
             token = api_key()
@@ -284,7 +297,7 @@ def main():
     finally:
         export(args.out, tasks, tok, args.tokenizer)
     if failed:
-        raise SystemExit("Failed checks, rerun to retry: " + ", ".join(sorted(failed)))
+        raise SystemExit("Incomplete conversations: " + ", ".join(sorted(failed)))
 
 
 if __name__ == "__main__":
