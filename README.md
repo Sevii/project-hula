@@ -94,9 +94,14 @@ uv run python -m hula.train --stage stage2a --pilot-scale 0.1 --init-from runs/p
 uv run python -m hula.train --stage stage2b --pilot-scale 0.1 --init-from runs/pilot_stage1_100M/ckpt_final.pt --log-every 5 --val-every 45
 
 # Full Loop30 spec run (~1.9 hr GPU time: 1B base -> 200M 2-pass + 295.4M FLOP-matched control)
-uv run python -m hula.train --stage stage1
-uv run python -m hula.train --stage stage2a --init-from runs/stage1_base/ckpt_final.pt
-uv run python -m hula.train --stage stage2b --init-from runs/stage1_base/ckpt_final.pt
+uv run python -m models.loop30.train --stage stage1
+uv run python -m models.loop30.train --stage stage2a --init-from runs/loop30/stage1_base/ckpt_final.pt
+uv run python -m models.loop30.train --stage stage2b --init-from runs/loop30/stage1_base/ckpt_final.pt
+
+# ProbeLoop-50M 10% pilot (strict IEEE FP32 paired core; wait until Loop30 finishes on popos!)
+uv run python -m models.probeloop50.train --stage warmstart --pilot-scale 0.1
+uv run python -m models.probeloop50.train --stage probe --pilot-scale 0.1 --init-from runs/probeloop50/pilot_warmstart_100M/ckpt_final.pt
+uv run python -m models.probeloop50.train --stage ctrl_recurrence --pilot-scale 0.1 --init-from runs/probeloop50/pilot_warmstart_100M/ckpt_final.pt
 ```
 
 
@@ -120,8 +125,9 @@ It is in secrets.env
 
 # Structure
 
-Model specific code goes in models/$model_name
-Shared code can go in a shared folder 
+- `shared/` — model-agnostic building blocks (`blocks.py`), uint16 multi-domain dataloader (`data.py`), kernel registry (`kernels/`), optimizer/checkpointing (`optim.py`), telemetry (`telemetry.py`), latency/memory profiler (`bench.py`), frozen evaluation suite (`evaluation/`), and multi-model dashboard (`dashboard.py`).
+- `models/<model_name>/` — self-contained tiny model packages (`models/loop30/`, `models/probeloop50/`, and future models), each with its own `config.py`, `model.py`, `kernels/`, `train.py`, `eval.py`, `bench.py`, and `tests/`.
+- `hula/` — thin backward-compatibility shims re-exporting `shared/` and `models/loop30/` so legacy commands keep working.
 
 
 

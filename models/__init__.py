@@ -1,0 +1,57 @@
+"""Project Hula model registry — dispatches checkpoints cleanly by architecture."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import torch
+
+from shared.kernels.registry import KernelConfig
+
+
+def detect_arch(ckpt: dict[str, Any]) -> str:
+    """Detect model architecture from checkpoint metadata (defaults to 'loop30' for legacy ckpts)."""
+    if "arch" in ckpt:
+        return str(ckpt["arch"])
+    mcfg = ckpt.get("model_config", {})
+    if "arch" in mcfg:
+        return str(mcfg["arch"])
+    if "probe_bottleneck" in mcfg or "update_bottleneck" in mcfg:
+        return "probeloop50"
+    return "loop30"
+
+
+def load_model_from_ckpt(
+    ckpt_path: Path | str,
+    device: torch.device | str,
+    kernel_backend: str = "torch",
+) -> tuple[Any, dict[str, Any]]:
+    """Load any Project Hula checkpoint (Loop30, ProbeLoop-50M, or future models)."""
+    ckpt = torch.load(Path(ckpt_path), map_location="cpu", weights_only=False)
+    arch = detect_arch(ckpt)
+    kernels = KernelConfig(default=kernel_backend)  # type: ignore[arg-type]
+
+    if arch == "loop30":
+        from models.loop30.config import Loop30ModelConfig
+        from models.loop30.model import Loop30Transformer
+
+        mcfg_dict = {k: v for k, v in ckpt["model_config"].items() if k != "arch"}
+        mcfg = Loop30ModelConfig(**mcfg_dict)
+        model = Loop30Transformer(mcfg, kernels).to(device)
+        model.load_state_dict(ckpt["model_state_dict"], strict=True)
+        model.eval()
+        return model, ckpt
+
+    if arch == "probeloop50":
+        from models.probeloop50.config import ProbeLoop50ModelConfig
+        from models.probeloop50.model import ProbeLoop50Transformer
+
+        mcfg_dict = {k: v for k, v in ckpt["model_config"].items() if k != "arch"}
+        mcfg = ProbeLoop50ModelConfig(**mcfg_dict)
+        model = ProbeLoop50Transformer(mcfg, kernels).to(device)
+        model.load_state_dict(ckpt["model_state_dict"], strict=True)
+        model.eval()
+        return model, ckpt
+
+    raise ValueError(f"Unknown model architecture in checkpoint {ckpt_path}: {arch}")

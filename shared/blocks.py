@@ -1,0 +1,122 @@
+"""Shared transformer building blocks (RMSNorm, RoPE cache, GQA + SwiGLU TransformerBlock)."""
+
+from __future__ import annotations
+
+from typing import Protocol
+
+import torch
+import torch.nn as nn
+
+from shared.kernels.registry import get_op
+
+
+class BlockConfigProtocol(Protocol):
+    d_model: int
+    d_ff: int
+    n_q_heads: int
+    n_kv_heads: int
+    head_dim: int
+    rmsnorm_eps: float
+
+
+def tensor_rms(x: torch.Tensor) -> float:
+    return float(x.detach().float().pow(2).mean().sqrt().item())
+
+
+def build_rope_cache(
+    max_seq_len: int,
+    head_dim: int,
+    base: float,
+    device: torch.device,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    inv_freq = 1.0 / (base ** (torch.arange(0, head_dim, 2, device=device, dtype=torch.float32) / head_dim))
+    pos = torch.arange(max_seq_len, device=device, dtype=torch.float32)
+    freqs = torch.outer(pos, inv_freq)  # [T, D//2]
+    cos = freqs.cos().view(1, 1, max_seq_len, head_dim // 2)
+    sin = freqs.sin().view(1, 1, max_seq_len, head_dim // 2)
+    return cos, sin
+
+
+class RMSNorm(nn.Module):
+    def __init__(self, dim: int, eps: float = 1e-6) -> None:
+        super().__init__()
+        self.weight = nn.Parameter(torch.ones(dim))
+        self.eps = eps
+
+    def forward(self, x: torch.Tensor, backend: str = "torch") -> torch.Tensor:
+        fn = get_op("rmsnorm", backend)  # type: ignore[arg-type]
+        return fn(x, self.weight, self.eps)
+
+
+class TransformerBlock(nn.Module):
+    """Bias-free GQA + SwiGLU Pre-RMSNorm block supporting both self- and cross-attention."""
+
+    def __init__(self, cfg: BlockConfigProtocol) -> None:
+        super().__init__()
+        self.cfg = cfg
+        self.n_q_heads = cfg.n_q_heads
+        self.n_kv_heads = cfg.n_kv_heads
+        self.head_dim = cfg.head_dim
+        kv_dim = cfg.n_kv_heads * cfg.head_dim
+
+        self.attn_norm = RMSNorm(cfg.d_model, eps=cfg.rmsnorm_eps)
+        self.wq = nn.Linear(cfg.d_model, cfg.d_model, bias=False)
+        self.wk = nn.Linear(cfg.d_model, kv_dim, bias=False)
+        self.wv = nn.Linear(cfg.d_model, kv_dim, bias=False)
+        self.wo = nn.Linear(cfg.d_model, cfg.d_model, bias=False)
+
+        self.mlp_norm = RMSNorm(cfg.d_model, eps=cfg.rmsnorm_eps)
+        self.w_gate = nn.Linear(cfg.d_model, cfg.d_ff, bias=False)
+        self.w_up = nn.Linear(cfg.d_model, cfg.d_ff, bias=False)
+        self.w_down = nn.Linear(cfg.d_ff, cfg.d_model, bias=False)
+
+    def project_qkv(
+        self,
+        z: torch.Tensor,
+        cos: torch.Tensor,
+        sin: torch.Tensor,
+        rope_backend: str,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        b, t, _ = z.shape
+        q = self.wq(z).view(b, t, self.n_q_heads, self.head_dim).transpose(1, 2)
+        k = self.wk(z).view(b, t, self.n_kv_heads, self.head_dim).transpose(1, 2)
+        v = self.wv(z).view(b, t, self.n_kv_heads, self.head_dim).transpose(1, 2)
+        rope_fn = get_op("rope", rope_backend)  # type: ignore[arg-type]
+        q, k = rope_fn(q, k, cos, sin)
+        return q, k, v
+
+    def project_q(
+        self,
+        z: torch.Tensor,
+        cos: torch.Tensor,
+        sin: torch.Tensor,
+        rope_backend: str,
+    ) -> torch.Tensor:
+        """Project only queries with RoPE (used by cross-attention cores like ProbeLoop-50M)."""
+        b, t, _ = z.shape
+        q = self.wq(z).view(b, t, self.n_q_heads, self.head_dim).transpose(1, 2)
+        rope_single = get_op("rope_single", rope_backend)  # type: ignore[arg-type]
+        return rope_single(q, cos, sin)
+
+    def project_kv(
+        self,
+        memory: torch.Tensor,
+        cos: torch.Tensor,
+        sin: torch.Tensor,
+        rope_backend: str,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Project only keys/values with RoPE from frozen memory C."""
+        b, t, _ = memory.shape
+        k = self.wk(memory).view(b, t, self.n_kv_heads, self.head_dim).transpose(1, 2)
+        v = self.wv(memory).view(b, t, self.n_kv_heads, self.head_dim).transpose(1, 2)
+        rope_single = get_op("rope_single", rope_backend)  # type: ignore[arg-type]
+        k = rope_single(k, cos, sin)
+        return k, v
+
+    def attn_out_proj(self, attn_out: torch.Tensor) -> torch.Tensor:
+        b, h, t, d = attn_out.shape
+        return self.wo(attn_out.transpose(1, 2).contiguous().view(b, t, h * d))
+
+    def mlp(self, z: torch.Tensor, swiglu_backend: str) -> torch.Tensor:
+        swiglu_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
+        return self.w_down(swiglu_fn(self.w_gate(z), self.w_up(z)))

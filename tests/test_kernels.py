@@ -32,12 +32,25 @@ def test_telemetry_and_dashboard_loader(tmp_path: Path):
     logger.log_eval({"step": 1, "pointer_grid": {"128": {"2": 0.5, "4": 0.25}}})
     logger.close()
 
+    # Also verify nested multi-model run layout (runs/<arch>/<run_name>)
+    pl_dir = tmp_path / "probeloop50" / "pilot_probe_20M"
+    logger2 = TelemetryLogger(pl_dir, config_dict={"arch": "probeloop50", "stage": "probe", "total_steps": 153, "model": {"mode": "probe"}})
+    logger2.log_step({"step": 1, "n_rounds": 3, "train_loss": 7.9, "tokens_seen": 131072, "cumulative_flops": 1.8e14})
+    logger2.close()
+
     runs = list_runs(tmp_path)
-    assert len(runs) == 1 and runs[0]["name"] == "pilot_stage2a"
+    by_name = {r["name"]: r for r in runs}
+    assert "pilot_stage2a" in by_name and by_name["pilot_stage2a"]["arch"] == "loop30"
+    assert "probeloop50/pilot_probe_20M" in by_name and by_name["probeloop50/pilot_probe_20M"]["arch"] == "probeloop50"
+
     payload = load_run_payload(tmp_path, "pilot_stage2a")
     assert payload is not None
     assert len(payload["metrics"]) == 1
     assert len(payload["evals"]) == 1
+
+    payload2 = load_run_payload(tmp_path, "probeloop50/pilot_probe_20M")
+    assert payload2 is not None and payload2["config"]["arch"] == "probeloop50"
+    assert len(payload2["metrics"]) == 1
 
 
 def test_stratified_dataloader_and_disjoint_stage_blocks(tmp_path: Path):

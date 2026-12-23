@@ -6,11 +6,11 @@ import math
 
 import torch
 
-from hula.config import KernelConfig, Loop30ModelConfig
-from hula.kernels.reference import measure_pass2_local_mass_chunked, pass2_attention_ref
-from hula.kernels.torch_ops import pass2_attention_torch
-from hula.kernels.verify import verify_two_key_softmax_grad
-from hula.model import Loop30KVCache, Loop30Transformer
+from models.loop30.config import KernelConfig, Loop30ModelConfig
+from models.loop30.kernels.reference import measure_pass2_local_mass_chunked, pass2_attention_ref
+from models.loop30.kernels.torch_ops import pass2_attention_torch
+from models.loop30.kernels.verify import verify_two_key_softmax_grad
+from models.loop30.model import Loop30KVCache, Loop30Transformer
 
 
 def _test_device() -> str:

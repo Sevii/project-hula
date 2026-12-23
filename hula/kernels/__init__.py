@@ -1,6 +1,7 @@
-"""Pluggable 3-backend kernel layer (ref / torch / custom) for Loop30."""
+"""Compatibility shim -> shared.kernels & models.loop30.kernels."""
 
-from hula.kernels.registry import (
+import models.loop30.kernels  # noqa: F401
+from shared.kernels.registry import (
     get_op,
     list_custom_kernels,
     register_custom_kernel,

@@ -57,8 +57,7 @@ data_build/out/
 *.tiktoken
 tokenizer.json
 
-# Models, checkpoints, training runs & telemetry
-models/
+# Checkpoints, training runs & telemetry (models/ holds source code; weights ignored by extension below)
 checkpoints/
 runs/
 outputs/

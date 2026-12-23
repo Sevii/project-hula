@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import torch
 
-from hula.config import (
+from models.loop30.config import (
     LOOP30_STAGE1_EXACT_PARAMS,
     LOOP30_STAGE2_EXACT_PARAMS,
     Loop30ModelConfig,
     TrainConfig,
 )
-from hula.model import Loop30KVCache, Loop30Transformer
+from models.loop30.model import Loop30KVCache, Loop30Transformer
 
 
 def test_exact_param_counts():

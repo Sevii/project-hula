@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import torch
 
-from hula.config import KernelConfig, Loop30ModelConfig
-from hula.model import Loop30Transformer
+from models.loop30.config import KernelConfig, Loop30ModelConfig
+from models.loop30.model import Loop30Transformer
 
 
 def _test_device() -> torch.device:
