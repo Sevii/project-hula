@@ -246,52 +246,44 @@ fn gen_var_tracking(rng: &mut ChaCha8Rng, ood: bool) -> (String, String) {
 }
 
 /// Task 4 (Flagship): Length-controlled Multi-Hop Pointer Chasing.
-/// Pads unused prompt space with irrelevant distractor mappings so prompt length
-/// is held constant while varying dependent hop depth.
-/// Each mapping " n012->n045;" is ~12 chars (~5-6 BPE tokens with digit split).
+/// Pads unused prompt space with indistinguishable distractor mappings drawn from
+/// the exact same random 0..1000 node pool so prompt length is held constant while
+/// varying dependent hop depth (zero node-ID range or out-degree leaks).
 fn gen_pointer_chasing(rng: &mut ChaCha8Rng, hops: usize, target_tokens: usize) -> (String, String) {
-    // With single-digit BPE splitting, " n012->n045;" is ~9 tokens (n + 3 digits + -> + n + 3 digits + ;)
-    // Use 2-digit node IDs "p12->p34;" (~7 tokens per edge) or 3-digit if >90 edges needed.
-    // Approximate tokens per edge: ~8 tokens; header/footer ~14 tokens.
-    let approx_tokens_per_edge = 8usize;
-    let overhead_tokens = 16usize;
+    // With single-digit BPE splitting, " n012>n045;" is 10 tokens; header/footer ~20 tokens.
+    let approx_tokens_per_edge = 10usize;
+    let overhead_tokens = 20usize;
     let total_edges = target_tokens
         .saturating_sub(overhead_tokens)
         .div_ceil(approx_tokens_per_edge)
-        .max(hops + 2);
+        .max(hops + 2)
+        .min(998);
 
-    // Build unique node IDs (zero-padded 3 digits for uniform token width: n000..n999)
-    let pool_size = (total_edges + hops + 4).min(999);
-    let mut nodes: Vec<u16> = (0..pool_size as u16).collect();
-    nodes.shuffle(rng);
+    // Sample all active node IDs uniformly from the full 0..1000 space (zero low-ID bias)
+    let mut all_ids: Vec<u16> = (0..1000u16).collect();
+    all_ids.shuffle(rng);
+    let active_nodes: &[u16] = &all_ids[0..total_edges];
 
     // True chain of length `hops`: chain[0] -> chain[1] -> ... -> chain[hops]
-    let chain: Vec<u16> = nodes[0..=hops].to_vec();
+    let chain: &[u16] = &active_nodes[0..=hops];
     let mut edges: Vec<(u16, u16)> = Vec::with_capacity(total_edges);
     for i in 0..hops {
         edges.push((chain[i], chain[i + 1]));
     }
+    // Give chain[hops] an outgoing edge (to a non-self active node) so it has identical out-degree 1
+    let tail_next = if total_edges > hops + 1 { active_nodes[hops + 1] } else { chain[0] };
+    edges.push((chain[hops], tail_next));
 
-    // Fill remaining edges with irrelevant distractor mappings whose keys don't collide with chain
-    let mut used_keys: HashSet<u16> = chain[0..hops].iter().copied().collect();
-    let mut idx = hops + 1;
-    while edges.len() < total_edges {
-        let src = if idx < nodes.len() {
-            let v = nodes[idx];
-            idx += 1;
-            v
-        } else {
-            // Pick a fresh unused key in 0..1000
-            let mut cand = rng.gen_range(0..1000u16);
-            while used_keys.contains(&cand) {
-                cand = (cand + 1) % 1000;
+    // Distractor edges: src in active_nodes[hops+1..], dst drawn uniformly from active_nodes (no self-loops)
+    for &src in &active_nodes[hops + 1..] {
+        let mut dst = active_nodes[rng.gen_range(0..active_nodes.len())];
+        if dst == src {
+            dst = active_nodes[(rng.gen_range(1..active_nodes.len())) % active_nodes.len()];
+            if dst == src {
+                dst = chain[0];
             }
-            cand
-        };
-        if used_keys.insert(src) {
-            let dst = rng.gen_range(0..1000u16);
-            edges.push((src, dst));
         }
+        edges.push((src, dst));
     }
 
     // Shuffle edge presentation order so hops jump backwards & forwards across the prompt
@@ -324,7 +316,7 @@ fn gen_dyck_counter(rng: &mut ChaCha8Rng, ood: bool) -> (String, String) {
             } else if stack.len() >= max_depth {
                 0.0
             } else {
-                0.55
+                0.50
             };
             if rng.gen_bool(push_prob) {
                 let kind = rng.gen_range(0..4);
@@ -375,32 +367,38 @@ struct EditTriple {
     irrelevant_answer: String,
 }
 
-/// Task 6 (ProbeLoop-50M): Counterfactual graph pointer-chasing with relevant vs. irrelevant edge edits.
+/// Task 6: Counterfactual graph pointer-chasing with relevant vs. irrelevant edge edits.
+/// Shortcut-free design:
+///   - All node IDs sampled uniformly from 0..1000.
+///   - Zero self-loops anywhere; every node has out-degree 1 (chain is a cycle, distractors form disjoint cycles of len >= 4).
+///   - Relevant edit redirects an active hop into a disjoint distractor cycle so the walk continues through multiple edges
+///     (relevant_answer != EDIT rhs whenever edit_hop < hops - 1, and rel_end != base_end always).
 fn gen_graph_edit_triple(rng: &mut ChaCha8Rng, ood: bool) -> EditTriple {
     let hops = if ood { rng.gen_range(7..=10) } else { rng.gen_range(2..=6) };
     let n_distractors = if ood { rng.gen_range(14..=24) } else { rng.gen_range(10..=18) };
-    let total_nodes = (hops + 1 + n_distractors + 4).min(999);
-    let mut nodes: Vec<u16> = (0..total_nodes as u16).collect();
-    nodes.shuffle(rng);
+    let mut all_ids: Vec<u16> = (0..1000u16).collect();
+    all_ids.shuffle(rng);
 
-    // Primary chain: chain[0] -> chain[1] -> ... -> chain[hops]
-    let chain: Vec<u16> = nodes[0..=hops].to_vec();
-    let alt_tail_node = nodes[hops + 1]; // Guaranteed distinct from chain[hops]
-    let distractors: Vec<u16> = nodes[hops + 2..hops + 2 + n_distractors].to_vec();
+    // Primary cycle of length `hops + 1`: chain[0] -> chain[1] -> ... -> chain[hops] -> chain[0]
+    let chain: Vec<u16> = all_ids[0..=hops].to_vec();
+    let distractors: Vec<u16> = all_ids[hops + 1..hops + 1 + n_distractors].to_vec();
+    let all_active: Vec<u16> = all_ids[0..hops + 1 + n_distractors].to_vec();
 
-    // Build edge map (src -> dst) so every node in the graph has a unique outgoing edge
-    let mut edges: Vec<(u16, u16)> = Vec::with_capacity(hops + n_distractors + 1);
-    for i in 0..hops {
-        edges.push((chain[i], chain[i + 1]));
+    // Build edge list where EVERY node has out-degree 1 and ZERO self-loops exist
+    let mut edges: Vec<(u16, u16)> = Vec::with_capacity(all_active.len());
+    for i in 0..chain.len() {
+        edges.push((chain[i], chain[(i + 1) % chain.len()]));
     }
-    // Give alt_tail_node a self-loop or chain so multi-hop walk from alt_tail_node stays deterministic
-    edges.push((alt_tail_node, alt_tail_node));
-    for (idx, &d_src) in distractors.iter().enumerate() {
-        let d_dst = distractors[(idx + 1) % distractors.len()];
-        edges.push((d_src, d_dst));
+    // Split distractors into 2 disjoint cycles of length >= 4 so no single cycle stands out
+    let split = distractors.len() / 2;
+    let cyc_a = &distractors[..split];
+    let cyc_b = &distractors[split..];
+    for cyc in [cyc_a, cyc_b] {
+        for i in 0..cyc.len() {
+            edges.push((cyc[i], cyc[(i + 1) % cyc.len()]));
+        }
     }
 
-    // Helper to walk `hops` steps from chain[0] with optional single-edge override
     let walk = |edge_list: &[(u16, u16)], patch: Option<(u16, u16)>| -> u16 {
         let mut cur = chain[0];
         for _ in 0..hops {
@@ -417,26 +415,33 @@ fn gen_graph_edit_triple(rng: &mut ChaCha8Rng, ood: bool) -> EditTriple {
         cur
     };
 
-    // Relevant edit: redirect an edge on the active chain to alt_tail_node (guaranteed different answer!)
-    let edit_hop = rng.gen_range(0..hops);
+    // Relevant edit: redirect an active hop into a distractor cycle (disjoint from chain -> guaranteed rel_end != base_end)
+    // Prefer edit_hop in 0..(hops-1) 80% of the time so the walk must traverse additional hops after the edit
+    let edit_hop = if hops >= 2 && rng.gen_bool(0.8) {
+        rng.gen_range(0..hops - 1)
+    } else {
+        rng.gen_range(0..hops)
+    };
     let rel_src = chain[edit_hop];
-    let rel_dst = alt_tail_node;
+    let rel_dst = *distractors.choose(rng).unwrap();
     let base_end = walk(&edges, None);
     let rel_end = walk(&edges, Some((rel_src, rel_dst)));
     debug_assert_eq!(base_end, chain[hops]);
     debug_assert_ne!(rel_end, base_end);
 
-    // Irrelevant edit: redirect a distractor edge (never touched by chain[0..hops]) to a different distractor
-    let irr_idx = rng.gen_range(0..distractors.len());
-    let irr_src = distractors[irr_idx];
-    let irr_dst = distractors[(irr_idx + 2) % distractors.len()];
+    // Irrelevant edit: redirect an off-path distractor edge to any non-self, non-identical active node
+    let irr_src = *distractors.choose(rng).unwrap();
+    let orig_irr_dst = edges.iter().find(|&&(u, _)| u == irr_src).unwrap().1;
+    let mut irr_dst = *all_active.choose(rng).unwrap();
+    while irr_dst == irr_src || irr_dst == orig_irr_dst {
+        irr_dst = *all_active.choose(rng).unwrap();
+    }
     let irr_end = walk(&edges, Some((irr_src, irr_dst)));
     debug_assert_eq!(irr_end, base_end);
 
-    // Shuffle presentation order of base edges
     edges.shuffle(rng);
     let mut graph_str = String::with_capacity(edges.len() * 12 + 16);
-    graph_str.push_str("GEDIT:");
+    graph_str.push_str("GRAPH:");
     for (u, v) in &edges {
         graph_str.push_str(&format!(" n{:03}>n{:03};", u, v));
     }
@@ -454,9 +459,10 @@ fn gen_graph_edit_triple(rng: &mut ChaCha8Rng, ood: bool) -> EditTriple {
 
 #[derive(Clone, Copy)]
 enum StmtOp {
-    AddConst(usize, usize, i32), // dst = src + k
-    SubConst(usize, usize, i32), // dst = src - k
-    AddVar(usize, usize, usize), // dst = s1 + s2
+    AddConst(usize, usize, i32),       // dst = src + k
+    SubConst(usize, usize, i32),       // dst = src - k
+    AddVar(usize, usize, usize),       // dst = s1 + s2
+    IfEven(usize, usize, usize),       // if cond%2==0 dst=src+3 else dst=src-2
 }
 
 fn eval_state_prog(init: &[i32], stmts: &[StmtOp], patch_init: Option<(usize, i32)>, query: usize) -> i32 {
@@ -469,102 +475,117 @@ fn eval_state_prog(init: &[i32], stmts: &[StmtOp], patch_init: Option<(usize, i3
             StmtOp::AddConst(d, s, k) => vals[d] = (vals[s] + k).rem_euclid(100),
             StmtOp::SubConst(d, s, k) => vals[d] = (vals[s] - k).rem_euclid(100),
             StmtOp::AddVar(d, s1, s2) => vals[d] = (vals[s1] + vals[s2]).rem_euclid(100),
+            StmtOp::IfEven(c, d, s) => {
+                if vals[c] % 2 == 0 {
+                    vals[d] = (vals[s] + 3).rem_euclid(100);
+                } else {
+                    vals[d] = (vals[s] - 2).rem_euclid(100);
+                }
+            }
         }
     }
     vals[query]
 }
 
-/// Task 7 (ProbeLoop-50M): Counterfactual register state-tracking with relevant vs. irrelevant input patches.
+/// Task 7: Counterfactual register state-tracking with relevant vs. irrelevant input patches.
+/// Shortcut-free design:
+///   - Generates natural unified programs (same op distribution as var_tracking, incl. overwrites & if/else).
+///   - No synthetic final statement and no isolated dead-variable syntax; discovers true relevant & irrelevant
+///     initial-register patches by executing candidate patches against the program.
 fn gen_state_edit_triple(rng: &mut ChaCha8Rng, ood: bool) -> EditTriple {
     let names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
     let n_vars = 6usize;
-    let n_stmts = if ood { rng.gen_range(14..=20) } else { rng.gen_range(6..=12) };
 
-    // Partition variables into a live subset (0..4) and a guaranteed-dead distractor subset (4..6)
-    let mut perm: Vec<usize> = (0..n_vars).collect();
-    perm.shuffle(rng);
-    let live = &perm[0..4];
-    let dead = &perm[4..6];
+    loop {
+        let n_stmts = if ood { rng.gen_range(14..=20) } else { rng.gen_range(6..=12) };
+        let mut init = vec![0i32; n_vars];
+        for v in &mut init {
+            *v = rng.gen_range(1..=19);
+        }
 
-    let mut init = vec![0i32; n_vars];
-    for v in &mut init {
-        *v = rng.gen_range(1..=19);
-    }
-
-    // Build statements: live vars depend on live vars; dead vars only update dead vars so patching dead vars never affects live query
-    let mut stmts: Vec<StmtOp> = Vec::with_capacity(n_stmts);
-    // Ensure live[0] definitely flows into live[3] via a chain
-    let q_var = live[3];
-    stmts.push(StmtOp::AddConst(live[1], live[0], rng.gen_range(1..=9)));
-    stmts.push(StmtOp::AddVar(live[2], live[1], live[0]));
-    stmts.push(StmtOp::AddVar(live[3], live[2], live[1]));
-    while stmts.len() < n_stmts {
-        if rng.gen_bool(0.35) {
-            // Distractor update exclusively on dead vars
-            let d = dead[rng.gen_range(0..dead.len())];
-            let s = dead[rng.gen_range(0..dead.len())];
-            stmts.push(StmtOp::AddConst(d, s, rng.gen_range(1..=9)));
-        } else {
-            let d = live[rng.gen_range(1..live.len())]; // preserve live[0] dependence
-            let kind = rng.gen_range(0..3);
-            match kind {
+        let mut stmts: Vec<StmtOp> = Vec::with_capacity(n_stmts);
+        for _ in 0..n_stmts {
+            let d = rng.gen_range(0..n_vars);
+            match rng.gen_range(0..4) {
                 0 => {
-                    let s = live[rng.gen_range(0..live.len())];
-                    stmts.push(StmtOp::AddConst(d, s, rng.gen_range(1..=9)));
+                    let s = rng.gen_range(0..n_vars);
+                    let k = rng.gen_range(1..=9);
+                    stmts.push(StmtOp::AddConst(d, s, k));
                 }
                 1 => {
-                    let s = live[rng.gen_range(0..live.len())];
-                    stmts.push(StmtOp::SubConst(d, s, rng.gen_range(1..=9)));
+                    let s = rng.gen_range(0..n_vars);
+                    let k = rng.gen_range(1..=9);
+                    stmts.push(StmtOp::SubConst(d, s, k));
+                }
+                2 => {
+                    let s1 = rng.gen_range(0..n_vars);
+                    let s2 = rng.gen_range(0..n_vars);
+                    stmts.push(StmtOp::AddVar(d, s1, s2));
                 }
                 _ => {
-                    let s1 = live[rng.gen_range(0..live.len())];
-                    let s2 = live[rng.gen_range(0..live.len())];
-                    stmts.push(StmtOp::AddVar(d, s1, s2));
+                    let c = rng.gen_range(0..n_vars);
+                    let s = rng.gen_range(0..n_vars);
+                    stmts.push(StmtOp::IfEven(c, d, s));
                 }
             }
         }
-    }
-    // Final statement guarantees q_var depends on live[0] + current q_var
-    stmts.push(StmtOp::AddVar(q_var, q_var, live[0]));
 
-    let base_ans = eval_state_prog(&init, &stmts, None, q_var);
+        let q_var = rng.gen_range(0..n_vars);
+        let base_ans = eval_state_prog(&init, &stmts, None, q_var);
 
-    // Relevant patch: change live[0]'s initial value so final answer strictly changes
-    let rel_var = live[0];
-    let mut rel_val = (init[rel_var] + rng.gen_range(1..=15)) % 20;
-    while eval_state_prog(&init, &stmts, Some((rel_var, rel_val)), q_var) == base_ans {
-        rel_val = (rel_val + 1) % 20;
-    }
-    let rel_ans = eval_state_prog(&init, &stmts, Some((rel_var, rel_val)), q_var);
+        let mut rel_cands: Vec<(usize, i32, i32)> = Vec::new();
+        let mut irr_cands: Vec<(usize, i32, i32)> = Vec::new();
 
-    // Irrelevant patch: change a dead variable's initial value (guaranteed unchanged answer)
-    let irr_var = dead[rng.gen_range(0..dead.len())];
-    let irr_val = (init[irr_var] + rng.gen_range(1..=15)) % 20;
-    let irr_ans = eval_state_prog(&init, &stmts, Some((irr_var, irr_val)), q_var);
-    debug_assert_eq!(irr_ans, base_ans);
-    debug_assert_ne!(rel_ans, base_ans);
-
-    let mut prog_str = String::with_capacity(n_stmts * 16 + 64);
-    prog_str.push_str("SEDIT:");
-    for i in 0..n_vars {
-        prog_str.push_str(&format!(" {}={};", names[i], init[i]));
-    }
-    for &st in &stmts {
-        match st {
-            StmtOp::AddConst(d, s, k) => prog_str.push_str(&format!(" {}={}+{};", names[d], names[s], k)),
-            StmtOp::SubConst(d, s, k) => prog_str.push_str(&format!(" {}={}-{};", names[d], names[s], k)),
-            StmtOp::AddVar(d, s1, s2) => prog_str.push_str(&format!(" {}={}+{};", names[d], names[s1], names[s2])),
+        for var in 0..n_vars {
+            let mut new_val = rng.gen_range(0..=19);
+            if new_val == init[var] {
+                new_val = (new_val + rng.gen_range(1..=19)) % 20;
+            }
+            let patched = eval_state_prog(&init, &stmts, Some((var, new_val)), q_var);
+            if patched != base_ans {
+                rel_cands.push((var, new_val, patched));
+            } else {
+                // Confirm variable is truly irrelevant across a second distinct delta (not an accidental mod-100 collision)
+                let alt_val = (init[var] + 7) % 20;
+                if eval_state_prog(&init, &stmts, Some((var, alt_val)), q_var) == base_ans {
+                    irr_cands.push((var, new_val, patched));
+                }
+            }
         }
-    }
-    let suffix = format!("mod100 {} =", names[q_var]);
 
-    EditTriple {
-        base_prompt: format!("{} | PATCH: none | {}", prog_str, suffix),
-        base_answer: format!("{}", base_ans),
-        relevant_prompt: format!("{} | PATCH: init {}={} | {}", prog_str, names[rel_var], rel_val, suffix),
-        relevant_answer: format!("{}", rel_ans),
-        irrelevant_prompt: format!("{} | PATCH: init {}={} | {}", prog_str, names[irr_var], irr_val, suffix),
-        irrelevant_answer: format!("{}", irr_ans),
+        if rel_cands.is_empty() || irr_cands.is_empty() {
+            continue;
+        }
+
+        let (rel_var, rel_val, rel_ans) = *rel_cands.choose(rng).unwrap();
+        let (irr_var, irr_val, irr_ans) = *irr_cands.choose(rng).unwrap();
+
+        let mut prog_str = String::with_capacity(n_stmts * 24 + 64);
+        prog_str.push_str("PROG:");
+        for i in 0..n_vars {
+            prog_str.push_str(&format!(" {}={};", names[i], init[i]));
+        }
+        for &st in &stmts {
+            match st {
+                StmtOp::AddConst(d, s, k) => prog_str.push_str(&format!(" {}={}+{};", names[d], names[s], k)),
+                StmtOp::SubConst(d, s, k) => prog_str.push_str(&format!(" {}={}-{};", names[d], names[s], k)),
+                StmtOp::AddVar(d, s1, s2) => prog_str.push_str(&format!(" {}={}+{};", names[d], names[s1], names[s2])),
+                StmtOp::IfEven(c, d, s) => prog_str.push_str(&format!(
+                    " if {}%2==0 {}={}+3 else {}={}-2;",
+                    names[c], names[d], names[s], names[d], names[s]
+                )),
+            }
+        }
+        let suffix = format!("mod100 {} =", names[q_var]);
+
+        return EditTriple {
+            base_prompt: format!("{} | PATCH: none | {}", prog_str, suffix),
+            base_answer: format!("{}", base_ans),
+            relevant_prompt: format!("{} | PATCH: init {}={} | {}", prog_str, names[rel_var], rel_val, suffix),
+            relevant_answer: format!("{}", rel_ans),
+            irrelevant_prompt: format!("{} | PATCH: init {}={} | {}", prog_str, names[irr_var], irr_val, suffix),
+            irrelevant_answer: format!("{}", irr_ans),
+        };
     }
 }
 
@@ -798,17 +819,15 @@ fn main() -> std::io::Result<()> {
         forbidden_prompts.len()
     );
 
-    // 2. Stream sharded .jsonl.zst training set (5 Loop30 families + optional 2 ProbeLoop edit-sensitivity families)
+    // 2. Stream sharded .jsonl.zst training set balanced BY TEXT BYTES (~equal token share per task!)
     let n_train_tasks = if args.no_edit_sensitivity { 5 } else { 7 };
     let mut rng_train = ChaCha8Rng::seed_from_u64(args.seed ^ 0x7777_0004);
     let mut total_bytes = 0usize;
+    let mut task_text_bytes = vec![0usize; n_train_tasks];
     let mut shard_idx = 0usize;
     let mut total_examples = 0usize;
     let mut skipped_collisions = 0usize;
 
-    // Task weights: slightly higher weight on pointer_chasing (longer) & arithmetic
-    // Pack multiple short examples per document with newline separation? Better: one example per record
-    // so hula-pack appends <|eos|> cleanly between independent problems!
     while total_bytes < args.train_bytes {
         let shard_path = train_dir.join(format!("synth_{:03}.jsonl.zst", shard_idx));
         let file = File::create(&shard_path)?;
@@ -817,13 +836,19 @@ fn main() -> std::io::Result<()> {
         let mut line_buf = Vec::with_capacity(4096);
 
         while shard_bytes < args.shard_bytes && total_bytes < args.train_bytes {
-            let task_idx = rng_train.gen_range(0..n_train_tasks);
+            // Pick randomly among tasks within 8 KB of the current minimum text-byte budget
+            let min_b = *task_text_bytes.iter().min().unwrap();
+            let eligible: Vec<usize> = (0..n_train_tasks)
+                .filter(|&i| task_text_bytes[i] <= min_b + 8192)
+                .collect();
+            let task_idx = *eligible.choose(&mut rng_train).unwrap();
             let (task, prompt, answer) = gen_task(&mut rng_train, task_idx, false);
             if forbidden_prompts.contains(&hash_str(&prompt)) {
                 skipped_collisions += 1;
                 continue;
             }
             let text = format!("{} {}", prompt, answer);
+            task_text_bytes[task_idx] += text.len();
             let rec = TrainRecord {
                 text: &text,
                 meta: TrainMeta {
@@ -851,8 +876,11 @@ fn main() -> std::io::Result<()> {
     }
 
     eprintln!(
-        "[hula-synth] Done: {} train examples across {} shards (skipped {} eval collisions)",
-        total_examples, shard_idx, skipped_collisions
+        "[hula-synth] Done: {} train examples across {} shards (skipped {} eval collisions); per-task text MB={:?}",
+        total_examples,
+        shard_idx,
+        skipped_collisions,
+        task_text_bytes.iter().map(|&b| (b as f64 / 1e6).round() as usize).collect::<Vec<_>>()
     );
     Ok(())
 }
@@ -862,30 +890,87 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_graph_edit_triple_invariants() {
+    fn test_graph_edit_triple_invariants_and_no_shortcuts() {
         let mut rng = ChaCha8Rng::seed_from_u64(12345);
+        let mut eq_rhs_count = 0usize;
+        let mut high_id_ans = 0usize;
+        let total = 200usize;
         for ood in [false, true] {
-            for _ in 0..50 {
+            for _ in 0..(total / 2) {
                 let tr = gen_graph_edit_triple(&mut rng, ood);
                 assert_ne!(tr.relevant_answer, tr.base_answer);
                 assert_eq!(tr.irrelevant_answer, tr.base_answer);
                 assert_ne!(tr.base_prompt, tr.relevant_prompt);
                 assert_ne!(tr.base_prompt, tr.irrelevant_prompt);
+
+                // Assert ZERO self-loops anywhere in the graph
+                let graph_part = tr.base_prompt.split('|').next().unwrap();
+                for tok in graph_part.split(';') {
+                    if let Some((u, v)) = tok.trim().strip_prefix("GRAPH:").unwrap_or(tok.trim()).trim().split_once('>') {
+                        assert_ne!(u, v, "Self-loop shortcut found: {u}>{v}");
+                    }
+                }
+                // Check EDIT rhs != relevant_answer on most examples (since multi-hop walk continues after edit)
+                let edit_part = tr.relevant_prompt.split('|').nth(1).unwrap();
+                let rhs = edit_part.split('>').nth(1).unwrap().trim();
+                if rhs == tr.relevant_answer {
+                    eq_rhs_count += 1;
+                }
+                let id_num: u16 = tr.base_answer[1..].parse().unwrap();
+                if id_num >= 200 {
+                    high_id_ans += 1;
+                }
             }
         }
+        // Previously 100% (200/200); now ~20% (only when edit_hop == hops - 1)
+        assert!(eq_rhs_count < 70, "Too many relevant_answer == EDIT rhs: {eq_rhs_count}/{total}");
+        // Node IDs must span the full 0..1000 range (not trapped in 0..35)
+        assert!(high_id_ans > 120, "Node IDs not uniform over 0..1000: {high_id_ans}/{total}");
     }
 
     #[test]
-    fn test_state_edit_triple_invariants() {
+    fn test_state_edit_triple_invariants_and_no_last_line_leak() {
         let mut rng = ChaCha8Rng::seed_from_u64(67890);
+        let mut in_last_stmt = 0usize;
+        let total = 200usize;
         for ood in [false, true] {
-            for _ in 0..50 {
+            for _ in 0..(total / 2) {
                 let tr = gen_state_edit_triple(&mut rng, ood);
                 assert_ne!(tr.relevant_answer, tr.base_answer);
                 assert_eq!(tr.irrelevant_answer, tr.base_answer);
                 assert_ne!(tr.base_prompt, tr.relevant_prompt);
                 assert_ne!(tr.base_prompt, tr.irrelevant_prompt);
+
+                let prog = tr.relevant_prompt.split('|').next().unwrap();
+                let last_stmt = prog.split(';').rev().find(|s| !s.trim().is_empty()).unwrap();
+                let patch = tr.relevant_prompt.split('|').nth(1).unwrap();
+                let pv = patch.split("init ").nth(1).unwrap().chars().next().unwrap();
+                if last_stmt.contains(pv) {
+                    in_last_stmt += 1;
+                }
             }
         }
+        // Previously 100% (200/200); now should be natural frequency (< 50%)
+        assert!(in_last_stmt < 110, "Relevant var leaks into last statement too often: {in_last_stmt}/{total}");
+    }
+
+    #[test]
+    fn test_pointer_chasing_uniform_ids_and_no_self_loops() {
+        let mut rng = ChaCha8Rng::seed_from_u64(999);
+        let mut high_ans = 0usize;
+        for _ in 0..100 {
+            let (p, ans) = gen_pointer_chasing(&mut rng, 4, 128);
+            let id_num: u16 = ans[1..].parse().unwrap();
+            if id_num >= 200 {
+                high_ans += 1;
+            }
+            let graph_part = p.split('|').next().unwrap();
+            for tok in graph_part.split(';') {
+                if let Some((u, v)) = tok.trim().strip_prefix("PTR:").unwrap_or(tok.trim()).trim().split_once('>') {
+                    assert_ne!(u, v, "Self-loop in pointer_chasing: {u}>{v}");
+                }
+            }
+        }
+        assert!(high_ans > 60, "Pointer chasing answers skewed to low IDs: {high_ans}/100");
     }
 }
