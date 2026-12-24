@@ -1,11 +1,12 @@
-"""Shared transformer building blocks (RMSNorm, RoPE cache, GQA + SwiGLU TransformerBlock)."""
+"""Shared transformer building blocks (RMSNorm, RoPE/Partial-RoPE, intra-doc attention, TransformerBlock)."""
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Any, Protocol
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from shared.kernels.registry import get_op
 
@@ -35,6 +36,91 @@ def build_rope_cache(
     cos = freqs.cos().view(1, 1, max_seq_len, head_dim // 2)
     sin = freqs.sin().view(1, 1, max_seq_len, head_dim // 2)
     return cos, sin
+
+
+def apply_partial_rope_single(
+    x: torch.Tensor,
+    cos: torch.Tensor,
+    sin: torch.Tensor,
+    rotary_dim: int,
+) -> torch.Tensor:
+    """Apply RoPE to the first `rotary_dim` channels of `[B, H, T, D]` and leave remaining channels unrotated."""
+    if rotary_dim == 0:
+        return x
+    x_rot = x[..., :rotary_dim]
+    x_pass = x[..., rotary_dim:]
+    orig_dtype = x_rot.dtype
+    x1 = x_rot[..., 0::2].float()
+    x2 = x_rot[..., 1::2].float()
+    c = cos[..., : rotary_dim // 2].float()
+    s = sin[..., : rotary_dim // 2].float()
+    y1 = x1 * c - x2 * s
+    y2 = x1 * s + x2 * c
+    y_rot = torch.stack((y1, y2), dim=-1).flatten(-2).to(orig_dtype)
+    if rotary_dim == x.shape[-1]:
+        return y_rot
+    return torch.cat((y_rot, x_pass), dim=-1)
+
+
+def compute_doc_ids(input_ids: torch.Tensor, eos_id: int) -> torch.Tensor:
+    """Assign monotonically increasing document IDs; `<|eos|>` belongs to the document it terminates."""
+    is_eos = (input_ids == int(eos_id)).to(torch.long)
+    return is_eos.cumsum(dim=-1) - is_eos
+
+
+def build_intra_doc_dense_mask(doc_ids: torch.Tensor) -> torch.Tensor:
+    """Build a 4D `[B, 1, T, T]` boolean causal intra-document attention mask safe for any `(B, H)`."""
+    if doc_ids.ndim != 2:
+        raise ValueError(f"doc_ids must have shape [B, T], got {tuple(doc_ids.shape)}")
+    t = doc_ids.shape[1]
+    same_doc = doc_ids[:, :, None] == doc_ids[:, None, :]
+    causal = torch.tril(torch.ones((t, t), dtype=torch.bool, device=doc_ids.device))
+    return (same_doc & causal)[:, None, :, :]
+
+
+def build_intra_doc_block_mask(doc_ids: torch.Tensor) -> Any:
+    """Build a reusable `flex_attention` BlockMask once per microbatch for fast tile-sparse CUDA attention."""
+    from torch.nn.attention.flex_attention import create_block_mask
+
+    b, t = doc_ids.shape
+
+    def mask_mod(batch_idx: Any, _head_idx: Any, q_idx: Any, kv_idx: Any) -> Any:
+        return (doc_ids[batch_idx, q_idx] == doc_ids[batch_idx, kv_idx]) & (q_idx >= kv_idx)
+
+    return create_block_mask(mask_mod, B=b, H=None, Q_LEN=t, KV_LEN=t, device=doc_ids.device)
+
+
+def intra_doc_sdpa(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    *,
+    doc_ids: torch.Tensor | None = None,
+    block_mask: Any = None,
+    dense_mask: torch.Tensor | None = None,
+    is_causal: bool = True,
+) -> torch.Tensor:
+    """Causal attention with optional intra-document isolation (`flex_attention` BlockMask or `[B,1,T,T]` SDPA)."""
+    enable_gqa = q.shape[1] != k.shape[1]
+    if block_mask is not None:
+        from torch.nn.attention.flex_attention import flex_attention
+
+        return flex_attention(q, k, v, block_mask=block_mask, enable_gqa=enable_gqa)
+
+    if dense_mask is not None or doc_ids is not None:
+        mask = dense_mask if dense_mask is not None else build_intra_doc_dense_mask(doc_ids)  # type: ignore[arg-type]
+        if mask.ndim != 4 or mask.shape[1] != 1:
+            raise ValueError(f"dense_mask must have shape [B, 1, T, T], got {tuple(mask.shape)}")
+        return F.scaled_dot_product_attention(
+            q,
+            k,
+            v,
+            attn_mask=mask,
+            is_causal=False,
+            enable_gqa=enable_gqa,
+        )
+
+    return F.scaled_dot_product_attention(q, k, v, is_causal=is_causal, enable_gqa=enable_gqa)
 
 
 class RMSNorm(nn.Module):

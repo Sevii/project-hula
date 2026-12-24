@@ -1,4 +1,6 @@
-use clap::Parser;
+mod lua_exec;
+
+use clap::{Parser, ValueEnum};
 use rand::seq::SliceRandom;
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -10,12 +12,26 @@ use std::hash::{Hash, Hasher};
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 
-/// Deterministic synthetic arithmetic & state-tracking generator for Loop30.
+#[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
+enum SynthMode {
+    Synth,
+    LuaExec,
+}
+
+/// Deterministic synthetic arithmetic, state-tracking & Lua 5.4 direct-execution generator.
 /// Generates strictly disjoint val_id, val_ood, flagship 2D pointer-chasing grid,
 /// and sharded .jsonl.zst training data with zero prompt leakage.
 #[derive(Parser, Debug)]
 #[command(name = "hula-synth")]
 struct Args {
+    /// Generator mode: 'synth' (legacy algorithmic tasks) or 'lua-exec' (procedural Lua 5.4 VM tasks)
+    #[arg(long, value_enum, default_value_t = SynthMode::Synth)]
+    mode: SynthMode,
+
+    /// Emit structured {"prompt", "answer", "meta"} rows for hula-pack --emit-roles (synth mode)
+    #[arg(long, default_value_t = false)]
+    structured: bool,
+
     /// Output directory for generated synth datasets
     #[arg(long)]
     out_dir: PathBuf,
@@ -77,6 +93,13 @@ struct EvalRecord {
 #[derive(Serialize)]
 struct TrainRecord<'a> {
     text: &'a str,
+    meta: TrainMeta<'a>,
+}
+
+#[derive(Serialize)]
+struct StructuredTrainRecord<'a> {
+    prompt: &'a str,
+    answer: String,
     meta: TrainMeta<'a>,
 }
 
@@ -759,9 +782,18 @@ fn write_pointer_grid(
     Ok(count)
 }
 
-fn main() -> std::io::Result<()> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
     fs::create_dir_all(&args.out_dir)?;
+    if args.mode == SynthMode::LuaExec {
+        return lua_exec::run_lua_exec_generation(
+            &args.out_dir,
+            args.train_bytes,
+            args.shard_bytes,
+            args.eval_per_task,
+            args.seed,
+        );
+    }
     let train_dir = args.out_dir.join("train");
     let eval_dir = args.out_dir.join("eval");
     fs::create_dir_all(&train_dir)?;
@@ -849,15 +881,27 @@ fn main() -> std::io::Result<()> {
             }
             let text = format!("{} {}", prompt, answer);
             task_text_bytes[task_idx] += text.len();
-            let rec = TrainRecord {
-                text: &text,
-                meta: TrainMeta {
-                    source: "hula_synth",
-                    task,
-                },
-            };
             line_buf.clear();
-            serde_json::to_writer(&mut line_buf, &rec)?;
+            if args.structured {
+                let rec = StructuredTrainRecord {
+                    prompt: &prompt,
+                    answer: format!(" {}", answer),
+                    meta: TrainMeta {
+                        source: "hula_synth",
+                        task,
+                    },
+                };
+                serde_json::to_writer(&mut line_buf, &rec)?;
+            } else {
+                let rec = TrainRecord {
+                    text: &text,
+                    meta: TrainMeta {
+                        source: "hula_synth",
+                        task,
+                    },
+                };
+                serde_json::to_writer(&mut line_buf, &rec)?;
+            }
             line_buf.push(b'\n');
             enc.write_all(&line_buf)?;
             shard_bytes += line_buf.len();

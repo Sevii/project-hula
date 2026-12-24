@@ -95,6 +95,23 @@ Gecko trains on a stratified 5-domain blend designed to test both everyday fluen
 
 ---
 
+## Experimental Results (1B Looped vs. FLOP-Matched 1.303B Control)
+
+Full report: [docs/gecko50_results.md](../../docs/gecko50_results.md)
+
+| Metric | `gecko50_1B` (`p=1`) | `gecko50_1B` (`p=2`) | `gecko50_1B` (`p=3`) | `ctrl_nonlooped_1303M` (`p=1`) |
+| --- | ---: | ---: | ---: | ---: |
+| **Training FLOPs / Wall time** | — | `426.0 PF` (`1h 53m`) | — | `425.2 PF` (`1h 51m`) |
+| **Overall `val_loss`** | `2.7527` | `2.7118` (`-0.0410`) | `2.7330` | **`2.6809`** |
+| `prose` / `code` / `lua` / `math` | `3.401` / `1.460` / `1.416` / `2.832` | `3.353` / `1.430` / `1.390` / `2.789` | `3.378` / `1.450` / `1.417` / `2.813` | **`3.310` / `1.400` / `1.349` / `2.751`** |
+| `prontoqa` val loss | `2.1051` | `2.0854` | **`2.0647`** | `2.1813` |
+| PrOntoQA `dev` / `test_in_range` (reason pair) | `99.0%` / `3.0%` | `98.0%` / `9.0%` | `98.0%` / `10.0%` | `92.0%` / **`14.0%`** |
+| Synth `val_id` / `val_ood` / `pointer_grid` EM | `12.9%` / **`10.4%`** / `18.0%` | `14.4%` / `9.8%` / `16.0%` | `12.4%` / `9.8%` / `13.3%` | **`17.5%`** / `9.8%` / **`18.7%`** |
+
+**Takeaway:** Pass 2 reliably improves over Pass 1 inside `gecko50_1B` (`-0.0410` val loss, `3×` jump on `test_in_range`), and Gecko slightly led token-for-token at `500M–750M` tokens. However, at an exact FLOP match (`425 PF`), spending those extra FLOPs on `+303M` more tokens in the non-looped control beat undifferentiated 2-pass weight tying on overall LM loss (`2.6809` vs `2.7118`) and most reasoning benchmarks.
+
+---
+
 ## Quickstart Commands
 
 ```bash
