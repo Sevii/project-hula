@@ -87,31 +87,33 @@ Evaluated on `16×8` val batches per domain and `200` stratified greedy-decoded 
 
 ## 5. Inference Latency, Memory Footprint & Custom Blackwell (`sm_120`) Decode Kernel
 
-### 5.1 Custom `micro_moe_decode` CUDA Kernel Verification (`models/shrew16/kernels/custom/micro_moe_decode/`)
+### 5.1 Custom `micro_moe_decode` CUDA Kernel Progression (`models/shrew16/kernels/custom/`)
 
-Implemented as a 2-kernel vectorized `uint4` (`8 × BF16`) L2-resident CUDA op (`micro_moe_gate_up_silu_bf16_vec_kernel` + `micro_moe_down_reduce_bf16_vec_kernel`, zero global atomics, zero expert-gather copies, wrapped with `torch.library.custom_op` + `register_fake` + `register_autograd`):
+Our winning **`micro_moe_decode_v2`** (`48 × 256 ZERO-SMEM` single-launch Blackwell `sm_120` kernel + native mixed-precision `BF16 z × FP32 weights` fast path) beats both the initial 2-launch kernel and DeepSeek 4.1 Flash's `micro_moe_decode_fused`:
 
 - **Gatekeeper parity:** `PASS` across FP32 (`1e-4`), BF16 (`2e-2`), non-multiple-of-8 scalar edge shapes, BF16 `autocast` with FP32 master weights, and `torch.compile(fullgraph=True)` (`0` graph breaks).
 - **NVIDIA `compute-sanitizer --tool memcheck`:** **`ERROR SUMMARY: 0 errors`**.
 - **CUDA `pytest` (`models/shrew16/tests/`):** **`31/31` passed**.
 - **Microbenchmark (`N=1, D=384, F_e=256, E=16, K=2`, BF16, `1.771 MB` min traffic):**
 
-| Implementation | CUDA Event Time | Effective BW | Speedup |
-| --- | ---: | ---: | ---: |
-| `torch` (eager) | `73.91 µs/call` | `24.0 GB/s` | `1.00×` |
-| `torch.compile` | `57.12 µs/call` | `31.0 GB/s` | `1.29×` |
-| **`custom` (`sm_120` CUDA)** | **`8.85 µs/call`** *(GPU self: **`4.99 µs`** = `2.38 µs` gate/up + `2.61 µs` down)* | **`200.2 GB/s`** *(GPU self: **`355 GB/s`**)* | **`8.35×` vs eager / `6.46×` vs compile** |
+| Implementation | CUDA Event Time | Pure GPU (`torch.profiler`) | Effective GPU BW | Speedup vs Eager / Compile |
+| --- | ---: | ---: | ---: | ---: |
+| `torch` (eager) | `74.20 µs/call` | — | `23.9 GB/s` | `1.00×` / — |
+| `torch.compile` | `56.40 µs/call` | — | `31.4 GB/s` | `1.32×` / `1.00×` |
+| `micro_moe_decode` v1 (2-kernel) | `8.85 µs/call` | `4.99 µs/call` | `355.0 GB/s` | `8.35×` / `6.46×` |
+| DeepSeek 4.1 Flash (`micro_moe_decode_fused`, `192×192`) | `4.86–5.07 µs/call` | `4.76–4.97 µs/call` | `372.3 GB/s` | `14.90×` / `11.13×` |
+| **`micro_moe_decode_v2` (`48×256` ZERO-SMEM)** | **`3.64 µs/call`** | **`3.43–3.55 µs/call`** | **`516.3 GB/s`** | **`20.36×` / `15.48×`** *(**`1.39×`** GPU vs DeepSeek)* |
 
 ### 5.2 End-to-End Batch-1 Decode (`RTX 5070 Ti`, `prompt = 512`, `gen = 64`, BF16, `per_loop` KV)
 
-| Depth `R` | Executed Blocks | `torch` Baseline (`tok/s`) | `custom` CUDA (`tok/s`) | End-to-End Speedup | Exact Token Match | KV (`T=2048`) |
-| --- | ---: | ---: | ---: | ---: | --- | ---: |
-| `R = 1` | `4` | `1.96 ms/tok` (`511.5 tok/s`) | **`1.61 ms/tok` (`619.7 tok/s`)** | **`1.21×`** | `True` | `4.0 MiB` |
-| `R = 2` | `6` | `2.97 ms/tok` (`337.2 tok/s`) | **`2.46 ms/tok` (`405.7 tok/s`)** | **`1.20×`** | `True` | `6.0 MiB` |
-| `R = 4` | `10` | `5.11 ms/tok` (`195.7 tok/s`) | **`4.13 ms/tok` (`242.0 tok/s`)** | **`1.24×`** | `True` | `10.0 MiB` |
-| **`R = 6`** | **`14`** | `7.22 ms/tok` (`138.5 tok/s`) | **`5.80 ms/tok` (`172.3 tok/s`)** | **`1.24×`** | `True` | `14.0 MiB` |
-| `R = 8` | `18` | `9.37 ms/tok` (`106.8 tok/s`) | **`7.47 ms/tok` (`133.9 tok/s`)** | **`1.25×`** | `True` | `18.0 MiB` |
-| `R = 12` | `26` | `13.56 ms/tok` (`73.8 tok/s`) | **`10.80 ms/tok` (`92.6 tok/s`)** | **`1.25×`** | `True` | `26.0 MiB` |
+| Depth `R` | Executed Blocks | `torch` Baseline (`tok/s`) | DeepSeek `fused` (`tok/s`) | **`v2` ZERO-SMEM (`tok/s`)** | End-to-End Speedup | Exact Match | KV (`T=2048`) |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| `R = 1` | `4` | `1.98 ms` (`506 tok/s`) | `1.61 ms` (`620 tok/s`) | **`1.52 ms` (`659 tok/s`)** | **`1.30×`** | `True` | `4.0 MiB` |
+| `R = 2` | `6` | `3.00 ms` (`333 tok/s`) | `2.44 ms` (`410 tok/s`) | **`2.27 ms` (`441 tok/s`)** | **`1.33×`** | `True` | `6.0 MiB` |
+| `R = 4` | `10` | `5.18 ms` (`193 tok/s`) | `4.10 ms` (`244 tok/s`) | **`3.75 ms` (`267 tok/s`)** | **`1.38×`** | `True` | `10.0 MiB` |
+| **`R = 6`** | **`14`** | `7.28 ms` (`137 tok/s`) | `5.75 ms` (`174 tok/s`) | **`5.21 ms` (`192 tok/s`)** | **`1.40×`** | `True` | `14.0 MiB` |
+| `R = 8` | `18` | `9.41 ms` (`106 tok/s`) | `7.37 ms` (`136 tok/s`) | **`6.68 ms` (`150 tok/s`)** | **`1.41×`** | `True` | `18.0 MiB` |
+| `R = 12` | `26` | `13.69 ms` (`73 tok/s`) | `10.61 ms` (`94 tok/s`) | **`9.62 ms` (`104 tok/s`)** | **`1.42×`** | `True` | `26.0 MiB` |
 
 *(With `kv_policy="loop1_shared"`, `T=2048` KV stays flat at **`4.0 MiB`** across all loop counts `R = 1..12`.)*
 

@@ -1,5 +1,7 @@
 # Project Hula — General PyTorch Post-Training Plan
 
+**Current implementation priority** — Follow the [Shrew16 SFT and evaluation plan](SHREW16_SFT_EVAL_PLAN.md) for the v9 pilot. It covers the three-value Shrew16 hidden-state API, the 2,048-token evaluation suite and tests required before training. The stage commands below describe proposed interfaces.
+
 A unified, **model-agnostic, pure-PyTorch** post-training stack under `shared/posttrain/` covering **Mid-Training (CPT), Completion-Only SFT, Verifier Rejection Sampling (RFT/STaR), On-Policy RL (RLOO), and Offline DPO**.
 
 Designed so **Loop30**, **ProbeLoop-50M**, and the next **3–5 experimental architectures** all share the exact same trainers, renderers, verifiers, checkpoints, Quick/Mid regression gates, and live dashboard — with zero HuggingFace/TRL wrapper glue.
