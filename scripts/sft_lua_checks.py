@@ -281,10 +281,15 @@ def validate_lua(record, check, wasm, flag, ran):
                     "edit_unchanged_passes",
                     "The starting function passes every supplied test for the edit.",
                 )
-        for probe in (
-            check.get("additional_lua_fresh_state"),
-            reviewed.PROBES.get(key),
-        ):
+        # A replacement can reuse an ID, but the original sample probe calls
+        # the old function. Require a digest-bound probe for the new contract.
+        sample_probe = reviewed.PROBES.get(key)
+        if sample_probe and record.get("provenance", {}).get("replaces_v7"):
+            sample_probe = check.get("replacement_probe")
+            if not sample_probe or not check.get("review_sha256"):
+                flag("fail", "missing_probe", "Missing reviewed replacement probe.")
+                return
+        for probe in (check.get("additional_lua_fresh_state"), sample_probe):
             if probe:
                 ran.append("independent_assertions")
                 status, out = lua.run_lua(code + "\n" + probe, wasm)

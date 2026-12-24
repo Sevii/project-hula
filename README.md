@@ -76,10 +76,10 @@ The [Lua SFT plan](LUA_SFT_PLAN.md) covers 100, 1,000 and 20,000 training conver
 
 ## Models & training plans
 
-- **Loop30 (29.4M):** [LOOP30_TRAINING_PLAN.md](LOOP30_TRAINING_PLAN.md) · [Results](docs/model_concepts/loop30_results.md)
-- **ProbeLoop-50M (50.1M):** [PROBELOOP50_TRAINING_PLAN.md](PROBELOOP50_TRAINING_PLAN.md)
-- **Gecko-50M (`gecko50`, Loop-50 49.2M, Lua + PrOntoQA mix):** [LOOP50_TRAINING_PLAN.md](LOOP50_TRAINING_PLAN.md) · [Spec](docs/model_concepts/loop50_concept.md)
-- **Shrew-16M (`shrew16`, RouteLoop-16M 16.6M tiny heavily-looped micro-MoE):** [Spec](docs/model_concepts/routeloop16_concept.md) · `models/shrew16/`
+- **Loop30 (29.4M):** [README](models/loop30/README.md) · [Plan](LOOP30_TRAINING_PLAN.md) · [Results](docs/model_concepts/loop30_results.md)
+- **ProbeLoop-50M (50.1M):** [README](models/probeloop50/README.md) · [Plan](PROBELOOP50_TRAINING_PLAN.md) · [Results](docs/probeloop50_results.md)
+- **Gecko-50M (`gecko50`, Loop-50 49.2M, Lua + PrOntoQA mix):** [README](models/gecko50/README.md) · [Plan](LOOP50_TRAINING_PLAN.md) · [Spec](docs/model_concepts/loop50_concept.md)
+- **Shrew-16M (`shrew16`, RouteLoop-16M 16.6M tiny heavily-looped micro-MoE):** [README](models/shrew16/README.md) · [Spec](docs/model_concepts/routeloop16_concept.md) · `models/shrew16/`
 
 ## Post-training (CPT, SFT, RFT, RLOO, DPO)
 
@@ -99,9 +99,11 @@ The [Loop30 RL pilot plan](RL_PLAN.md) starts with 256 sampled answers to simple
 
 Follow the [Custom Kernel Authoring Guide](docs/kernel_authoring.md) (Blackwell `sm_120` / CUDA 13.2 rules, `torch.library.custom_op` pattern, 5-stage gatekeeper, and roofline profiling playbook) and the [LLM Kernel Prompt Kit](docs/kernel_prompts.md) (ready-to-run mission prompts for DeepSeek 4.1 Flash and other coding models targeting `pass2_attn`, `pass2_decode`, `resid_add_rmsnorm_gate`, and shared ops). See [`models/loop30/kernels/custom/rmsnorm_gate/`](models/loop30/kernels/custom/rmsnorm_gate/) for the verified reference CUDA kernel (`2.39×` faster GPU time than `torch.compile`, `884 GB/s` = `98.6%` peak GDDR7 bandwidth, `0` sanitizer errors).
 
-## Live Training Dashboard (`hula.dashboard`)
+## Live Training Dashboard & Model X-Ray (`shared.dashboard` / `shared.inspection`)
 
 Training runs write flushed JSONL telemetry (`metrics.jsonl`, `evals.jsonl`, `config.json`) under `runs/<run_name>/` on `popos`. The self-hosted dashboard watches `runs/` live with zero external dependencies and displays multi-run FLOP/token/step loss overlays, GPU telemetry, the 16 Loop30 gates + relative residual updates + cross-pass cosine similarity, Pass-2 local attention mass vs. context position, the 2D pointer-chasing heatmap, and the 4-way gate ablation table.
+
+The integrated **Model X-Ray** tab (`/xray`, see [INSPECTION_PLAN.md](INSPECTION_PLAN.md)) inspects any checkpoint (`shared.inspection.runner --tier quick|deep`) for dead/sparse MLP units, verified Taylor pruning curves, full attention head knockout grids, exact FP32 Core Jacobian spectra, `SVD(W)` / `SVD(ΔW)` / activation PCA, Logit Lens, and Side-by-Side Model Diff Mode.
 
 ### Start on `popos`
 ```bash

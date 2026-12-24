@@ -155,6 +155,135 @@ def load_run_payload(runs_dir: Path, run_name: str) -> dict[str, Any] | None:
     return {"name": run_name, "config": cfg, "metrics": metrics, "evals": evals}
 
 
+def list_inspections(runs_dir: Path) -> list[dict[str, Any]]:
+    """Discover all X-Ray inspection reports (`inspect/<step>/<tier>/report.json`) under runs/."""
+    if not runs_dir.exists():
+        return []
+    root = runs_dir.resolve()
+    found: list[dict[str, Any]] = []
+    for rp in sorted(root.rglob("inspect/*/*/report.json")):
+        try:
+            rel = str(rp.relative_to(root))
+            data = json.loads(rp.read_text(encoding="utf-8"))
+            meta = data.get("meta", {})
+            du = data.get("dead_units", {}).get("totals", {})
+            jac = data.get("jacobian", {})
+            found.append(
+                {
+                    "id": rel,
+                    "run": str(rp.parents[3].relative_to(root)),
+                    "arch": meta.get("arch", "unknown"),
+                    "mode": meta.get("mode", ""),
+                    "step": meta.get("step", 0),
+                    "tier": meta.get("tier", rp.parent.name),
+                    "ts": meta.get("ts", rp.stat().st_mtime),
+                    "dead_frac": du.get("mlp_dead_frac"),
+                    "spectral_radius": jac.get("mean_spectral_radius"),
+                }
+            )
+        except Exception:
+            continue
+    found.sort(key=lambda r: r["ts"], reverse=True)
+    return found
+
+
+def load_inspection_report(runs_dir: Path, report_id: str) -> dict[str, Any] | None:
+    root = runs_dir.resolve()
+    p = (runs_dir / report_id).resolve()
+    if root not in p.parents or not p.is_file() or p.name != "report.json":
+        return None
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+XRAY_INDEX_HTML = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Project Hula — X-Ray Inspector</title>
+<style>
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, ui-monospace, monospace; background: #0a0e17; color: #e6edf7; font-size: 12px; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 16px; background: #111827; border-bottom: 1px solid #26334d; }
+  select, a, button { background: #182236; color: #e6edf7; border: 1px solid #26334d; border-radius: 6px; padding: 5px 10px; font-size: 12px; text-decoration: none; cursor: pointer; }
+  .diff-bar { display: none; padding: 10px 16px; background: #0f1626; border-bottom: 1px solid #26334d; overflow-x: auto; }
+  table { border-collapse: collapse; font-size: 12px; width: 100%; max-width: 1100px; }
+  th, td { padding: 4px 10px; border-bottom: 1px solid #26334d; text-align: left; }
+  th { color: #8ea0bd; }
+  iframe { width: 100%; height: calc(100vh - 50px); border: none; display: block; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <a href="/">← Mission Control</a>
+  <b>Primary X-Ray:</b>
+  <select id="rep-sel"></select>
+  <b>Compare With:</b>
+  <select id="cmp-sel"><option value="">(none)</option></select>
+</div>
+<div id="diff-bar" class="diff-bar"></div>
+<iframe id="frame"></iframe>
+<script>
+async function boot() {
+  const res = await fetch('/api/inspections');
+  const items = await res.json();
+  const sel = document.getElementById('rep-sel');
+  const cmp = document.getElementById('cmp-sel');
+  if (!items.length) {
+    sel.innerHTML = '<option>No inspection reports yet — run shared.inspection.runner</option>';
+    return;
+  }
+  const opts = items.map(r => `<option value="${r.id}">${r.run} [${r.arch} ${r.mode}] step=${r.step} (${r.tier}) ρ=${(r.spectral_radius||0).toFixed(2)}</option>`).join('');
+  sel.innerHTML = opts;
+  cmp.innerHTML = '<option value="">(none)</option>' + opts;
+  if (items.length >= 2) cmp.value = items[1].id;
+
+  async function renderDiff() {
+    const aId = sel.value, bId = cmp.value;
+    const box = document.getElementById('diff-bar');
+    if (!aId || !bId || aId === bId) { box.style.display = 'none'; return; }
+    const [ra, rb] = await Promise.all([
+      fetch('/api/inspection/' + encodeURIComponent(aId)).then(r => r.json()),
+      fetch('/api/inspection/' + encodeURIComponent(bId)).then(r => r.json()),
+    ]);
+    const row = (lbl, va, vb) => `<tr><td>${lbl}</td><td><b>${va}</b></td><td>${vb}</td></tr>`;
+    const fmtP = x => x == null ? '—' : (x * 100).toFixed(1) + '%';
+    const fmtF = x => x == null ? '—' : x.toFixed(4);
+    const pruneAt = (r, target) => {
+      const pc = (r.dead_units || {}).pruning_curve || [];
+      const m = pc.find(x => Math.abs(x.prune_frac - target) < 0.04);
+      return m ? ((m.delta_loss >= 0 ? '+' : '') + m.delta_loss.toFixed(4)) : '—';
+    };
+    box.style.display = 'block';
+    box.innerHTML = `<table>
+      <tr><th>Metric</th><th>Primary: ${ra.meta.arch} (${ra.meta.mode})</th><th>Compare: ${rb.meta.arch} (${rb.meta.mode})</th></tr>
+      ${row('Parameters', ra.meta.param_count.toLocaleString(), rb.meta.param_count.toLocaleString())}
+      ${row('Val Loss (scan batches)', fmtF(ra.dead_units.base_val_loss), fmtF(rb.dead_units.base_val_loss))}
+      ${row('Dead MLP Neurons', fmtP(ra.dead_units.totals.mlp_dead_frac), fmtP(rb.dead_units.totals.mlp_dead_frac))}
+      ${row('Low-Taylor MLP Neurons (<1% med)', fmtP(ra.dead_units.totals.mlp_low_importance_frac), fmtP(rb.dead_units.totals.mlp_low_importance_frac))}
+      ${row('Verified Prune 20% ΔLoss', pruneAt(ra, 0.20), pruneAt(rb, 0.20))}
+      ${row('Verified Prune 50% ΔLoss', pruneAt(ra, 0.50), pruneAt(rb, 0.50))}
+      ${row('Core Jacobian ρ(J_F)', fmtF(ra.jacobian.mean_spectral_radius), fmtF(rb.jacobian.mean_spectral_radius))}
+      ${row('Expansive Modes |λ|>1.05', fmtP(ra.jacobian.mean_expansive_frac), fmtP(rb.jacobian.mean_expansive_frac))}
+    </table>`;
+  }
+  const load = () => {
+    document.getElementById('frame').src = '/xray/view/' + encodeURIComponent(sel.value);
+    renderDiff();
+  };
+  sel.onchange = load;
+  cmp.onchange = renderDiff;
+  load();
+}
+boot();
+</script>
+</body>
+</html>
+"""
+
+
 DASHBOARD_HTML = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -266,6 +395,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <label><input type="checkbox" id="follow-live" checked /> Follow Active</label>
     <label><input type="checkbox" id="auto-refresh" checked /> Live</label>
     <button id="refresh-btn">Refresh</button>
+    <a href="/xray" style="background:var(--panel2);color:var(--cyan);border:1px solid var(--border);border-radius:6px;padding:4px 9px;font-size:12px;text-decoration:none;">X-Ray →</a>
   </div>
 </header>
 
@@ -969,6 +1099,41 @@ def make_handler(runs_dir: Path):
             parsed = urlparse(self.path)
             if parsed.path == "/" or parsed.path == "/index.html":
                 body = DASHBOARD_HTML.encode("utf-8")
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if parsed.path == "/xray" or parsed.path == "/xray/":
+                body = XRAY_INDEX_HTML.encode("utf-8")
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if parsed.path == "/api/inspections":
+                self._send_json(list_inspections(runs_dir))
+                return
+            if parsed.path.startswith("/api/inspection/"):
+                rep_id = unquote(parsed.path[len("/api/inspection/") :])
+                rep = load_inspection_report(runs_dir, rep_id)
+                if rep is None:
+                    self._send_json({"error": "not found"}, status=404)
+                else:
+                    self._send_json(rep)
+                return
+            if parsed.path.startswith("/xray/view/"):
+                from shared.inspection.html_export import XRAY_HTML_TEMPLATE
+
+                rep_id = unquote(parsed.path[len("/xray/view/") :])
+                rep = load_inspection_report(runs_dir, rep_id)
+                if rep is None:
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                    return
+                payload = json.dumps(rep, allow_nan=False).replace("</", "<\\/")
+                body = XRAY_HTML_TEMPLATE.replace("__REPORT_JSON__", payload).encode("utf-8")
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))

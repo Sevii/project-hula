@@ -163,3 +163,31 @@ Run locally with the original v6 bundles and validation queue, tokenizer and Lua
 ```
 
 The [cumulative](../data/sft_reviewed_v7/sft_validation/all/report.md) and [expansion](../data/sft_reviewed_v7/sft_validation/expansion/report.md) queues have no open findings. The checks cover specific examples and failure modes. They cannot guarantee the correctness of every response.
+
+## Diversity audit
+
+Run the [offline audit](../scripts/audit_sft_diversity.py) from the project root. The default input is v7. Supply `--root` for another reviewed export with both `candidates_1000` bundles, or `--out` to write the reports elsewhere.
+
+```sh
+.venv/bin/python scripts/audit_sft_diversity.py
+.venv/bin/python -m pytest tests/test_sft_diversity.py
+```
+
+The script checks both manifests, checksums, tokenizer, Lua worker and row alignment through the validation loader. It compares every unordered pair, including pairs across datasets. Only conversation text contributes to similarity scores. Family and intent metadata describe the matches. No text leaves the machine. The dense matrices are sized for the current 2,000 rows. Use a blocked or sparse implementation before scaling to 40,000.
+
+Start with the [report](../data/sft_reviewed_v7/diversity/report.md) and [groups](../data/sft_reviewed_v7/diversity/groups.csv). Filter groups by `solution_shape` to review one set of related implementations at a time. For `family` groups, `family_pairs` counts matches within that family. The [pair queue](../data/sft_reviewed_v7/diversity/pairs.csv) lists each pair once, with stronger structural evidence first and cross-family matches first within each priority. Join either ID to the [row index](../data/sft_reviewed_v7/diversity/rows.csv) to locate the one-based line in the corresponding candidates file. The [summary](../data/sft_reviewed_v7/diversity/summary.json) includes source hashes. Exclude these files from training.
+
+### Interpreting the signals
+
+- **Inspect** covers exact context matches including earlier assistant turns, and Lua solutions of at least 16 tokens with equal normalized sequences. The Lua scanner drops comments, numbers identifiers by first appearance and retains operators, keywords and common library calls. `renamed_solution` preserves literal values. `changed_literals` also abstracts numbers and strings. Field names, scope, quotation style and test data can change behavior even when sequences look alike.
+- **Compare** covers weaker signals. Lua solution and pasted code scores use cosine similarity on counts of four consecutive normalized tokens, with masked literals and a 16-token minimum. The thresholds are 0.90 for solutions and 0.92 for pasted code. A sentence preceding a fenced solution is excluded from the code comparison.
+- **Text** uses cosine similarity on TF-IDF weighted words and adjacent word pairs. User turns are combined, with fenced Lua removed. The prompt and non-code final-answer thresholds are 0.62 with minimum lengths of eight and twelve words respectively. For prompts with pasted Lua, a wording or topic match also needs input code similarity of at least 0.55. Groups separately track five-word openings and endings seen at least five times, plus identical answers including short outputs.
+- **Shared themes** use latent semantic analysis on the prompt matrix. The audit omits the first component and uses the next 128. A match needs cosine of at least 0.88 in that space and 0.20 in the original space, with the same prompt length and pasted-code safeguards. This corpus-based method can miss paraphrases and overrate boilerplate. Scores depend on the input population.
+
+Thresholds are review heuristics. A matched pair can teach two different bugs, and one example can occur in many pairs. Review each group for differences in the requested behavior, edge cases and solution strategy before deciding which examples to retain.
+
+### V7 spot checks
+
+- Seven adjacent-difference implementations including I115 and I145 share one normalized solution. These are strong candidates for diversification. The nine literal replacement test prompts in lua-T-4 also match in all 36 pairings. Compare the edge cases before consolidating them.
+- F01 and F217 share a solution but diagnose different failures. One loses a stored false value and the other adjusts a score incorrectly. E07 and E153 start with similar sorting code but request different edits. Preserve useful contrasts like these.
+- GA-E135 and GA-E165 both ask for a Friday deadline at 5 PM with nearly identical instructions. GA-E125 adds a conflicting earlier time. Prefer variants with a meaningful distractor when reducing repetition.
