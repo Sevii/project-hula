@@ -79,6 +79,7 @@ The [Lua SFT plan](LUA_SFT_PLAN.md) covers 100, 1,000 and 20,000 training conver
 - **Loop30 (29.4M):** [LOOP30_TRAINING_PLAN.md](LOOP30_TRAINING_PLAN.md) · [Results](docs/model_concepts/loop30_results.md)
 - **ProbeLoop-50M (50.1M):** [PROBELOOP50_TRAINING_PLAN.md](PROBELOOP50_TRAINING_PLAN.md)
 - **Gecko-50M (`gecko50`, Loop-50 49.2M, Lua + PrOntoQA mix):** [LOOP50_TRAINING_PLAN.md](LOOP50_TRAINING_PLAN.md) · [Spec](docs/model_concepts/loop50_concept.md)
+- **Shrew-16M (`shrew16`, RouteLoop-16M 16.6M tiny heavily-looped micro-MoE):** [Spec](docs/model_concepts/routeloop16_concept.md) · `models/shrew16/`
 
 ## Post-training (CPT, SFT, RFT, RLOO, DPO)
 
@@ -132,6 +133,13 @@ uv run python -m models.loop30.train --stage stage2b --init-from runs/loop30/sta
 uv run python -m models.probeloop50.train --stage warmstart --pilot-scale 0.1
 uv run python -m models.probeloop50.train --stage probe --pilot-scale 0.1 --init-from runs/probeloop50/pilot_warmstart_100M/ckpt_final.pt
 uv run python -m models.probeloop50.train --stage ctrl_recurrence --pilot-scale 0.1 --init-from runs/probeloop50/pilot_warmstart_100M/ckpt_final.pt
+
+# Shrew-16M (tiny heavily-looped micro-MoE: bench gate + 10% pilot + full 1B)
+uv run python -m models.shrew16.bench
+uv run python -m models.shrew16.train --stage shrew16 --pilot-scale 0.1
+uv run python -m models.shrew16.train --stage shrew16
+uv run python -m models.shrew16.train --stage ctrl_dense_loop
+uv run python -m models.shrew16.train --stage ctrl_dense_1pass
 ```
 
 

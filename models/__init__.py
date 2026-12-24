@@ -65,4 +65,15 @@ def load_model_from_ckpt(
         model.eval()
         return model, ckpt
 
+    if arch == "shrew16":
+        from models.shrew16.config import Shrew16ModelConfig
+        from models.shrew16.model import Shrew16Transformer
+
+        mcfg_dict = {k: v for k, v in ckpt["model_config"].items() if k != "arch"}
+        mcfg = Shrew16ModelConfig(**mcfg_dict)
+        model = Shrew16Transformer(mcfg, kernels).to(device)
+        model.load_state_dict(ckpt["model_state_dict"], strict=True)
+        model.eval()
+        return model, ckpt
+
     raise ValueError(f"Unknown model architecture in checkpoint {ckpt_path}: {arch}")

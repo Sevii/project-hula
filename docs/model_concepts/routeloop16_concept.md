@@ -1,6 +1,7 @@
-# RouteLoop-16M: Tiny Heavily-Looped Micro-MoE
+# Shrew-16M (`shrew16` / RouteLoop-16M): Tiny Heavily-Looped Micro-MoE
 
-**Version:** 0.1 · **Date:** 23 December 2026 · **Status:** proposed, untrained research model  
+**Codename:** `Shrew-16M` (`arch="shrew16"`, `models/shrew16/`, `runs/shrew16/`)  
+**Version:** 0.1 · **Date:** 23 December 2026 · **Status:** implemented, untrained research model  
 **Exact size:** **16,617,216** trainable parameters (`31.7 MiB` BF16 total; `20.7 MiB` BF16 shared core; `2.66M` active params/loop)
 
 ## 1. Concept and claim to test
