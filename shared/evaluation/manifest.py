@@ -16,6 +16,9 @@ from tokenizers import Tokenizer
 from .python_tasks import problems
 
 VERSION = "hula-1"
+SHORT_VERSION = "hula-2"
+LEGACY_CONTEXT = 4096
+SHORT_CONTEXT = 2048
 MIX = {"prose": 0.6, "code": 0.3, "synth": 0.1}
 LENGTHS = (128, 256, 512, 1024)
 HOPS = (2, 4, 6, 8, 10)
@@ -155,9 +158,59 @@ def bucket(prompt):
     return "all"
 
 
+def context_length(manifest):
+    """Version 1 implicitly uses 4,096 positions. Never infer context from the model."""
+    version = manifest["version"]
+    if version == VERSION:
+        if manifest.get("context_length", LEGACY_CONTEXT) != LEGACY_CONTEXT:
+            raise ValueError("Invalid legacy context length")
+        return LEGACY_CONTEXT
+    if version != SHORT_VERSION:
+        raise ValueError("Manifest version mismatch")
+    if manifest.get("context_length") != SHORT_CONTEXT:
+        raise ValueError("Invalid or missing hula-2 context length")
+    return SHORT_CONTEXT
+
+
+def prompt_ids(tok, item):
+    return item.get("prefix") or tok.encode(item["prompt"]).ids or [tok.token_to_id("<|eos|>")]
+
+
+def continuation_ids(tok, kind, text):
+    return tok.encode(text if kind == "code" else " " + text).ids
+
+
+def _variants(kind, item):
+    yield item
+    if kind == "edit":
+        yield item["other"]
+        yield item["control"]
+
+
+def _fits(tok, kind, variant, prefix, length):
+    """Generation reserves its entire cap. NLL inputs omit the final scored token."""
+    if len(prefix) + CAP.get(kind, 0) > length:
+        return False
+    if kind == "babi":
+        blind = tok.encode(variant["blind"]).ids
+        if not blind or len(blind) + CAP[kind] > length:
+            return False
+    if kind in ("body", "expression", "prose"):
+        return True
+    choices = variant["choices"] if kind in ("blimp", "hellaswag") else [variant["target"]]
+    for text in choices:
+        suffix = continuation_ids(tok, kind, text)
+        if not suffix or len(prefix) + len(suffix) - 1 > length:
+            return False
+    return True
+
+
 def build(args):
     from shared.data import DomainShardStream
 
+    length = getattr(args, "context_length", LEGACY_CONTEXT)
+    if length not in (SHORT_CONTEXT, LEGACY_CONTEXT):
+        raise ValueError("Unsupported context length")
     tok = Tokenizer.from_file(str(args.tokenizer))
     eos = tok.token_to_id("<|eos|>")
     if eos is None:
@@ -175,16 +228,16 @@ def build(args):
     def add(group, item, stratum="all"):
         kind = group.split("/")[0]
         if kind != "loss":
-            for variant in [item] + [item[k] for k in ("other", "control") if k in item]:
-                prefix = variant.get("prefix") or tok.encode(variant["prompt"]).ids or [eos]
-                space = max(
-                    [CAP.get(kind, 0)]
-                    + [
-                        len(tok.encode(" " + x).ids)
-                        for x in variant.get("choices", [variant.get("target", "")])
-                    ]
-                )
-                if len(prefix) + space > 4096:
+            for variant in _variants(kind, item):
+                prefix = prompt_ids(tok, variant)
+                # Preserve the original conservative candidate filter and RNG stream for v1.
+                if length == LEGACY_CONTEXT and any(
+                    len(prefix) + len(tok.encode(" " + x).ids) > length
+                    for x in variant.get("choices", [variant.get("target", "")])
+                ):
+                    rejects["context"] += 1
+                    return
+                if not _fits(tok, kind, variant, prefix, length):
                     rejects["context"] += 1
                     return
                 key = fingerprint([prefix, variant.get("choices")])
@@ -196,9 +249,10 @@ def build(args):
         pools[group][stratum].append(item)
 
     calibration = {}
+    calibration_offsets = {}
     for d in MIX:
         sub = args.data_dir / d / "val"
-        stream = DomainShardStream(sub, 4096)
+        stream = DomainShardStream(sub, length)
         sources[f"{d}/manifest"] = digest(sub / "manifest.json")
         if (
             stream.manifest.get("eos_id", eos) != eos
@@ -206,24 +260,29 @@ def build(args):
         ):
             raise ValueError(f"{d} tokenizer mismatch")
         if stream.num_blocks < 33:
-            raise ValueError(f"Need 33 validation blocks of 4096 tokens in {sub}")
+            raise ValueError(f"Need 33 validation blocks of {length} tokens in {sub}")
         # Keep one extra block per domain for disjoint calibration.
         blocks = rng.sample(range(stream.num_blocks), 33)
+        if length == SHORT_CONTEXT:
+            # A preceding loss block would use the first calibration token as its last target.
+            idx = next(i for i, b in enumerate(blocks) if b - 1 not in blocks)
+            blocks[0], blocks[idx] = blocks[idx], blocks[0]
+            calibration_offsets[d] = blocks[0] * length
         for i, b in enumerate(blocks):
-            ids = stream._read_slice(b * 4096, 4097).tolist()
+            ids = stream._read_slice(b * length, length + 1).tolist()
             if max(ids) >= tok.get_vocab_size():
                 raise ValueError(f"{d} vocabulary mismatch")
             if not i:
                 calibration[d] = ids[:-1]
             else:
-                add(f"loss/{d}", {"offset": b * 4096, "ids": ids})
+                add(f"loss/{d}", {"offset": b * length, "ids": ids})
         if d == "prose":
             # Start after EOS. Only take one prefix per document.
             for b in range(stream.num_blocks - 1):
                 if b in (blocks[0], blocks[0] - 1):
                     continue
-                ids = stream._read_slice(b * 4096, 4096 + 128).tolist()
-                for i, x in enumerate(ids[:4096]):
+                ids = stream._read_slice(b * length, length + 128).tolist()
+                for i, x in enumerate(ids[:length]):
                     if x == eos and eos not in ids[i + 1 : i + 129]:
                         add("prose", {"prefix": ids[i + 1 : i + 129]})
                 if len(pools["prose"]["all"]) >= 128:
@@ -310,7 +369,7 @@ def build(args):
                 item.update(group=group, quick=i < quick // len(parts), stratum=key)
                 item["id"] = fingerprint(item)
                 items.append(item)
-    return {
+    manifest = {
         "version": VERSION,
         "seed": args.seed,
         "tokenizer": digest(args.tokenizer),
@@ -321,11 +380,57 @@ def build(args):
         "rejected": dict(rejects),
         "overlap": {"synthetic": "checked" if forbidden else "unverified", "other": "unverified"},
     }
+    if length == SHORT_CONTEXT:
+        manifest.update(version=SHORT_VERSION, context_length=length, calibration_offsets=calibration_offsets)
+    return manifest
+
+
+def _validate_context(manifest, length):
+    """Check even the Mid-only items before a Quick run starts."""
+    raw = manifest["tokenizer_json"]
+    if hashlib.sha256(raw.encode()).hexdigest() != manifest["tokenizer"]:
+        raise ValueError("Manifest tokenizer checksum mismatch")
+    tok = Tokenizer.from_str(raw)
+    vocab = tok.get_vocab_size()
+    if tok.token_to_id("<|eos|>") is None:
+        raise ValueError("Missing EOS")
+
+    def check_ids(ids, size, label):
+        if len(ids) != size or any(type(i) is not int or not 0 <= i < vocab for i in ids):
+            raise ValueError(f"Invalid token IDs or length for {label}")
+
+    calibration = manifest.get("calibration", {})
+    if set(calibration) != set(MIX):
+        raise ValueError("Missing or unknown calibration domains")
+    offsets = manifest.get("calibration_offsets", {})
+    for domain, ids in calibration.items():
+        check_ids(ids, length, f"{domain} calibration")
+        if length == SHORT_CONTEXT:
+            offset = offsets.get(domain)
+            if type(offset) is not int or offset < 0 or offset % length:
+                raise ValueError(f"Invalid calibration offset for {domain}")
+    seen = set()
+    for item in manifest["items"]:
+        kind = item["group"].split("/")[0]
+        if kind == "loss":
+            domain = item["group"].split("/")[1]
+            check_ids(item["ids"], length + 1, item["group"])
+            offset = item["offset"]
+            if type(offset) is not int or offset < 0 or offset % length or (domain, offset) in seen:
+                raise ValueError(f"Invalid or duplicate loss offset for {domain}")
+            seen.add((domain, offset))
+            if length == SHORT_CONTEXT and offsets[domain] in (offset, offset + length):
+                raise ValueError(f"Calibration overlaps loss block for {domain}")
+        else:
+            for variant in _variants(kind, item):
+                prefix = prompt_ids(tok, variant)
+                check_ids(prefix, variant["length"], item["group"])
+                if not _fits(tok, kind, variant, prefix, length):
+                    raise ValueError(f"{item['group']} {item['id']} exceeds context length {length}")
 
 
 def validate(manifest, suite):
-    if manifest["version"] != VERSION:
-        raise ValueError("Manifest version mismatch")
+    length = context_length(manifest)
     all_items = manifest["items"]
     if len({x["id"] for x in all_items}) != len(all_items):
         raise ValueError("Duplicate item IDs")
@@ -337,6 +442,8 @@ def validate(manifest, suite):
         expected = Counter({k: v[idx] for k, v in quotas().items()})
         if actual != expected:
             raise ValueError(f"Invalid quotas: missing {expected - actual}, excess {actual - expected}")
+    if manifest["version"] == SHORT_VERSION or "tokenizer_json" in manifest:
+        _validate_context(manifest, length)
     return items if suite == "quick" else all_items
 
 
@@ -345,11 +452,13 @@ def main():
     for key in ("data-dir", "tokenizer", "synth-eval-dir", "sources", "holdout", "out"):
         p.add_argument("--" + key, type=Path, required=True)
     p.add_argument("--synth-train", type=Path)
+    p.add_argument("--context-length", type=int, choices=(SHORT_CONTEXT, LEGACY_CONTEXT), default=LEGACY_CONTEXT)
     p.add_argument("--seed", type=int, default=1729)
     args = p.parse_args()
     manifest = build(args)
-    for suite in ("quick", "mid"):
-        print(suite, len(validate(manifest, suite)), "base items")
+    items = validate(manifest, "mid")
+    print("quick", sum(item["quick"] for item in items), "base items")
+    print("mid", len(items), "base items")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("x") as f:
         json.dump(manifest, f, sort_keys=True)

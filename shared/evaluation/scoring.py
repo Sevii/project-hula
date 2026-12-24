@@ -8,7 +8,9 @@ import time
 import torch
 import torch.nn.functional as F
 
-from .manifest import CAP
+from shared.model_api import evaluation_kwargs, final_hidden
+
+from .manifest import CAP, continuation_ids, prompt_ids
 from .sandbox import grade
 
 
@@ -29,12 +31,11 @@ def stop_at(kind, text):
 
 def _call_forward_hidden(model, x, cache=None, override=None):
     """Dispatch architecture-specific override cleanly to `model.forward_hidden`."""
-    if override is None:
-        return model.forward_hidden(x, cache=cache)
-    arch = getattr(model, "ARCH", "loop30")
-    if arch == "probeloop50":
-        return model.forward_hidden(x, cache=cache, eval_override=override)
-    return model.forward_hidden(x, cache=cache, gate_override=override)
+    kwargs = evaluation_kwargs(model)
+    if override is not None:
+        arch = getattr(model, "ARCH", "loop30")
+        kwargs["eval_override" if arch == "probeloop50" else "gate_override"] = override
+    return final_hidden(model, x, cache=cache, **kwargs)
 
 
 def decode(model, tok, ids, kind, device, override=None):
@@ -44,7 +45,9 @@ def decode(model, tok, ids, kind, device, override=None):
         raise ValueError("Prompt and generation budget do not fit")
     eos = tok.token_to_id("<|eos|>")
     dtype = torch.bfloat16 if device.type == "cuda" else torch.float32
-    cache = model.make_cache(batch_size=1, max_seq_len=len(ids) + cap, dtype=dtype, device=device)
+    cache = model.make_cache(
+        batch_size=1, max_seq_len=len(ids) + cap, dtype=dtype, device=device, **evaluation_kwargs(model)
+    )
     x = torch.tensor([ids], device=device)
     emitted = []
     raw = ""
@@ -72,6 +75,7 @@ def decode(model, tok, ids, kind, device, override=None):
         "raw": raw,
         "completion": completion,
         "stop": reason,
+        "token_ids": emitted,
         "new_tokens": len(emitted),
         "prefill_s": prefilled - start,
         "decode_s": end - prefilled,
@@ -82,6 +86,8 @@ def nll(model, ids, target, device, override=None):
     """Sum causal NLL on the continuation only. No accuracy uses these logits."""
     if not ids or not target:
         raise ValueError("Empty context or continuation")
+    if len(ids) + len(target) - 1 > model.cfg.max_seq_len:
+        raise ValueError("Prompt and continuation do not fit")
     x = torch.tensor([ids + target[:-1]], device=device)
     hidden, _ = _call_forward_hidden(model, x, override=override)
     logits = F.linear(hidden[0, len(ids) - 1 :], model.tok_emb.weight)
@@ -106,7 +112,7 @@ def evaluate_item(model, tok, item, device, image=None, condition="normal_learne
     out = {"group": group, "id": item["id"], "condition": condition, "stratum": item["stratum"]}
     if kind == "loss":
         block = torch.tensor([item["ids"]], device=device)
-        _, loss, _ = model(block[:, :-1], targets=block[:, 1:])
+        _, loss, _ = model(block[:, :-1], targets=block[:, 1:], **evaluation_kwargs(model))
         return dict(out, loss=loss.item(), elapsed_s=time.perf_counter() - started)
 
     def encode(s):
@@ -120,10 +126,10 @@ def evaluate_item(model, tok, item, device, image=None, condition="normal_learne
             return {"mode": condition, "prompt_length": len(ids), "generator": gen}
         return {"mode": condition, "values": means}
 
-    ids = item.get("prefix") or encode(item["prompt"]) or [tok.token_to_id("<|eos|>")]
+    ids = prompt_ids(tok, item)
     out["length"] = len(ids)
     if kind in ("blimp", "hellaswag"):
-        scores = [-nll(model, ids, encode(" " + choice), device) for choice in item["choices"]]
+        scores = [-nll(model, ids, continuation_ids(tok, kind, choice), device) for choice in item["choices"]]
         norm = [s / len(c) for s, c in zip(scores, item["choices"], strict=True)]
         out.update(scores=scores, accuracy=int(scores.index(max(scores)) == item["gold"]))
         if kind == "hellaswag":
@@ -150,7 +156,7 @@ def evaluate_item(model, tok, item, device, image=None, condition="normal_learne
             if kind == "edit":
                 for name in ("other", "control"):
                     variant = item[name]
-                    generation = decode(model, tok, encode(variant["prompt"]), kind, device)
+                    generation = decode(model, tok, prompt_ids(tok, variant), kind, device)
                     generation["accuracy"] = judge(kind, generation, variant["target"], group)
                     out[name] = generation
                 both = out["accuracy"] * out["other"]["accuracy"]
@@ -162,7 +168,7 @@ def evaluate_item(model, tok, item, device, image=None, condition="normal_learne
             if group.startswith("gym/letter_counting"):
                 out["always_one"] = int(target == "1")
             t = time.perf_counter()
-            suffix = encode(target if kind == "code" else " " + target)
+            suffix = continuation_ids(tok, kind, target)
             score = nll(model, ids, suffix, device, override())
             out.update(target_nll=score, target_tokens=len(suffix), target_bytes=len(target.encode()))
             if mid and kind == "lambada" and len(ids) > 32:

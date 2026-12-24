@@ -4,6 +4,19 @@
 
 This is a proposed implementation sequence following the [readiness assessment](docs/shrew16_v9_readiness.md). The [general post-training plan](POST_TRAINING_PLAN.md) covers later stages. Keep RL, replay, custom kernel work and mixture sweeps outside this first experiment.
 
+## Implementation status
+
+**Phases 1–6 implemented, verified, and executed on `popos` (RTX 5070 Ti).** Full paired results, frozen artifact hashes, and the gating decision are documented in [docs/shrew16_sft_v9_results.md](docs/shrew16_sft_v9_results.md).
+
+- **Phases 1–2 (Model interface & 2,048-token Quick/Mid manifest):** Built `data/eval/quick_mid_2048_v1.json` (`6493756dbe402d0b5815422fc57f8d660f5e479e1e7f48d9fed67e0e8e57b819`) twice on `popos` with byte-identical output (`438` Quick / `4,464` Mid base items). Two Quick runs on frozen `runs/shrew16/shrew16_1B/ckpt_final.pt` matched across all `438/438` items with `0.0` delta.
+- **Phase 3 (v9 renderer, contracts & masked CE fix):** Fixed chunked denominator in `shared/kernels/torch_ops.py::cross_entropy_torch`, implemented `shared/posttrain/{format,contracts,datasets}.py`, verified dense FP32 gradient parity and the exact full-v9 audit (`2,000` conversations, `381,841` rendered tokens, `169,068` supervised tokens, max `721`).
+- **Phase 4 (Independent instruction panels & evaluator):** Implemented `shared/evaluation/instructions.py` with isolated Wasmoon Lua 5.4 grading, strict typed JSON/exact checks, explicit `rubric_pending` reporting, and family-cluster bootstrap 95% CIs. Froze `data/eval/instructions_v1/{dev,test}` (`120` dev / `240` blind test) with `0` cross-split hard overlaps against all 2,000 v9 training rows.
+- **Phase 5 (Restartable SFT trainer):** Extended `shared/optim.py::save_checkpoint` and implemented `shared/posttrain/{sft,cli,__main__}.py`. Verified deterministic CPU 5-step vs 2+3 resume parity, standard loader compatibility, and incompatible-resume rejection.
+- **Phase 6 (Matched `popos` experiment & decision):**
+  - 16-row overfit diagnostic passed (`2.9795 → 0.3810`, `87.2%` drop in `100` updates / `12.1s`, `load_balance_bias` unchanged, weights discarded).
+  - 1-epoch v9 SFT (`125` updates, `2,000` unique rows, `169,068` supervised tokens, `16.6s`, `1,582 MiB` peak VRAM) produced reloadable `runs/shrew16/shrew16_sft_v9_ep1/ckpt_final.pt` while keeping the parent read-only and routing entropy stable (`0.9685 → 0.9721`).
+  - Quick drift checks **passed** (`loss/prose` `+0.0271`, `loss/code` `+0.0478`, both `<= 0.05` nats/tok). On 120 dev prompts, EOS termination rose from `0.0% → 51.7%` and teacher-forced answer NLL dropped `-0.4005` nats/tok (`95% CI [-0.4501, -0.3549]`), but verified task passes remained `0/120 → 0/120` (all 7 newly format-compliant prose outputs failed semantic inspection). Per Section 6.4, the 240-item blind test panel remains **sealed** and frozen `shrew16_1B` stays the fallback.
+
 ## Work order
 
 | Change | Depends on | Evidence required before merging |

@@ -1,0 +1,31 @@
+"""Shared access to the final exit of native Hula models."""
+
+from typing import Any
+
+import torch
+
+
+def evaluation_kwargs(model: Any) -> dict[str, Any]:
+    """Use the same Shrew16 depth and KV layout for the entire frozen suite."""
+    if getattr(model, "ARCH", None) == "shrew16":
+        passes = 1 if model.cfg.mode == "ctrl_dense_1pass" else 6
+        return {"n_passes": passes, "kv_policy": "per_loop"}
+    return {}
+
+
+def final_hidden(
+    model: Any, input_ids: torch.Tensor, **kwargs: Any
+) -> tuple[torch.Tensor, dict[str, Any] | None]:
+    """Return differentiable final states and diagnostics, skipping any auxiliary exit."""
+    result = model.forward_hidden(input_ids, **kwargs)
+    if not isinstance(result, tuple) or len(result) not in (2, 3):
+        raise ValueError("forward_hidden must return (hidden, [mid_hidden,] diagnostics)")
+    hidden, diag = result[0], result[-1]
+    if not isinstance(hidden, torch.Tensor) or hidden.ndim != 3 or hidden.shape[:2] != input_ids.shape:
+        raise ValueError("forward_hidden must return [batch, sequence, width] final states")
+    mid = result[1] if len(result) == 3 else None
+    if mid is not None and (not isinstance(mid, torch.Tensor) or mid.shape != hidden.shape):
+        raise ValueError("forward_hidden intermediate exit must match the final state shape")
+    if diag is not None and not isinstance(diag, dict):
+        raise ValueError("forward_hidden diagnostics must be a dictionary or None")
+    return hidden, diag

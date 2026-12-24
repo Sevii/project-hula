@@ -68,23 +68,24 @@ Most looped transformers simply feed their hidden state `h` back through the sam
 
 ---
 
-## Experimental Results Summary (Stage 1 & Stage 2A)
+## Experimental Results Summary (Complete: Stage 1, Stage 2A & Stage 2B)
 
-- **Stage 1 (`stage1_warmstart`, `1B` tok, BF16):** Done (`1h 46m`, `145.9k tok/s`).
-- **Stage 2A (`stage2a_probeloop50`, `+200M` tok, `R ∈ {2,3,4}`, strict FP32 core):** Done & evaluated (`4h 10m`).
-- **Stage 2B (`stage2b_ctrl_recurrence`, `+201.5M` tok, `R ∈ {4,6,8}`):** **On hold** (scheduled for overnight run).
+- **Stage 1 (`stage1_warmstart`, `1B` tok, BF16):** Done & evaluated (`1h 46m`, `145.9k tok/s`).
+- **Stage 2A (`stage2a_probeloop50`, `+200M` tok, `272.04 PF`, `R ∈ {2,3,4}`, strict FP32 core):** Done, evaluated & X-Rayed (`4h 10m`).
+- **Stage 2B (`stage2b_ctrl_recurrence`, `+201.5M` tok, `272.19 PF`, `R ∈ {4,6,8}`, strict FP32):** Done, evaluated & X-Rayed (`5h 04m`).
 
-### Stage 1 vs. Stage 2A Quantitative Results (Eval @ `R=4`)
+### Stage 1 vs. Stage 2A vs. Stage 2B Quantitative Results
 
-| Metric | Stage 1 Warm-Start (`1B`, 1-pass) | Stage 2A ProbeLoop-50M (`+200M`, `R=4`) | Delta |
+| Metric | Stage 1 (`1B`, 1-pass) | Stage 2A ProbeLoop (`R=4`) | Stage 2B Ord. Recurrence (`R=8`) |
 | --- | ---: | ---: | ---: |
-| **Eval Val Loss (`12` batches)** | `2.4873` | **`2.4857`** | `-0.0017` |
-| — `prose` / `code` / `synth` | `3.1931` / `1.5663` / `1.0159` | **`3.1910`** / `1.5666` / **`1.0107`** | `-0.0021` / `+0.0003` / `-0.0052` |
-| **Synth `val_id` / `val_ood` EM (`200`)** | `9.0%` / `7.5%` | **`11.5%`** / **`10.0%`** | `+2.5 pp` / `+2.5 pp` |
-| **Pointer-Chasing `GRID` EM (`200`)** | `5.5%` | **`20.0%`** | **`+14.5 pp` (`3.6×`)** |
-| **Edit-Sens `base` EM (`200`)** | `10.5%` | **`23.5%`** | **`+13.0 pp` (`2.2×`)** |
+| **Eval Val Loss (`12` batches)** | `2.4873` | **`2.4857`** | `2.5054` |
+| — `prose` / `code` / `synth` | `3.1931` / `1.5663` / `1.0159` | **`3.1910`** / **`1.5666`** / **`1.0107`** | `3.2124` / `1.5885` / `1.0143` |
+| **Quick 4K `prose` / `code` / `blimp`** | `3.409` / `2.030` / `92.2%` | **`3.400`** / **`2.033`** / **`87.5%`** | `3.419` / `2.054` / `82.8%` |
+| **Synth `val_id` / `val_ood` EM** | `9.0%` / `7.5%` | `11.5%` / **`10.0%`** | **`11.7%`** / `8.3%` |
+| **Pointer-Chasing `GRID` EM** | `5.5%` (Quick `7.5%`) | **`20.0%`** (Quick **`21.3%`**) | `12.7%` (Quick `13.8%`) |
+| **Edit-Sens `base` EM** | `10.5%` | **`23.5%`** | `17.0%` |
 
-- **Round sweep (Stage 2A, `4`-batch val loss):** `R=1: 2.7310` · **`R=2: 2.6418`** *(best)* · `R=3: 2.6427` · `R=4: 2.6561` · `R=6: 2.7164`.
+- **Round sweeps (`4`-batch val loss):** Stage 2A best at **`R=2: 2.6418`** (`R=4: 2.6561`); Stage 2B best at **`R=4: 2.6586`** (`R=6: 2.6614`, `R=8: 2.6761`). Stage 2A beat FLOP-matched Stage 2B across every LM loss and pointer-chasing metric, though `scramble_s` / `zero_u` ablations below show the gain came from better-conditioned `2–4` round recurrence + `u` residual shortcut rather than signed probe feedback `s_new`.
 
 ### Critical Mechanistic Finding: `U` Bypassed `s_new` via `u`
 

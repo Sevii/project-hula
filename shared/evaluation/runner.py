@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import time
 from pathlib import Path
@@ -12,11 +11,32 @@ from tokenizers import Tokenizer
 
 from models import load_model_from_ckpt
 from shared.bench import profile_model
+from shared.model_api import evaluation_kwargs
 
-from .manifest import VERSION, digest, fingerprint, validate
+from .manifest import context_length, digest, fingerprint, validate
 from .report import summarize
 from .sandbox import checked_image
 from .scoring import evaluate_item
+
+
+def check_checkpoint(cfg, state, manifest, tokenizer):
+    required = context_length(manifest)
+    if cfg.max_seq_len < required:
+        raise ValueError(f"Manifest needs {required} positions, checkpoint supports {cfg.max_seq_len}")
+    if cfg.vocab_size != tokenizer.get_vocab_size():
+        raise ValueError("Checkpoint vocabulary incompatible with manifest")
+    training = state.get("train_config", {})
+    for source in (state, training):
+        checksum = source.get("tokenizer_sha256")
+        if checksum is not None and checksum != manifest["tokenizer"]:
+            raise ValueError("Checkpoint tokenizer checksum mismatch")
+    trained_tokenizer = training.get("tokenizer_path")
+    if (
+        trained_tokenizer
+        and Path(trained_tokenizer).is_file()
+        and digest(Path(trained_tokenizer)) != manifest["tokenizer"]
+    ):
+        raise ValueError("Checkpoint training tokenizer differs from evaluation tokenizer")
 
 
 @torch.inference_mode()
@@ -28,24 +48,14 @@ def run(args):
     items = validate(manifest, suite)
     if args.tokenizer and digest(args.tokenizer) != manifest["tokenizer"]:
         raise ValueError("Tokenizer differs from the frozen manifest")
-    if hashlib.sha256(manifest["tokenizer_json"].encode()).hexdigest() != manifest["tokenizer"]:
-        raise ValueError("Manifest tokenizer checksum mismatch")
     tokenizer = Tokenizer.from_str(manifest["tokenizer_json"])
     device = torch.device(args.device)
     model, state = load_model_from_ckpt(ckpt, device)
-    if model.cfg.max_seq_len < 4096 or model.cfg.vocab_size != tokenizer.get_vocab_size():
-        raise ValueError("Checkpoint context or vocabulary incompatible with manifest")
+    check_checkpoint(model.cfg, state, manifest, tokenizer)
     step = state.get("step", 0)
     output = (args.output or ckpt.parent) / "eval" / str(step) / suite / str(time.time_ns())
     output.mkdir(parents=True, exist_ok=False)
     meta = {key: state.get(key, 0) for key in ("tokens_seen", "cumulative_flops")}
-    trained_tokenizer = state.get("train_config", {}).get("tokenizer_path")
-    if (
-        trained_tokenizer
-        and Path(trained_tokenizer).is_file()
-        and digest(Path(trained_tokenizer)) != manifest["tokenizer"]
-    ):
-        raise ValueError("Checkpoint training tokenizer differs from evaluation tokenizer")
     del state
     mid = suite == "mid"
     arch = getattr(model, "ARCH", "loop30")
@@ -56,7 +66,9 @@ def run(args):
         **meta,
         arch=arch,
         suite=suite,
-        version=VERSION,
+        version=manifest["version"],
+        context_length=context_length(manifest),
+        inference=evaluation_kwargs(model),
         ts=time.time(),
         step=step,
         ckpt=str(ckpt),

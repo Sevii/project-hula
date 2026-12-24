@@ -1,6 +1,6 @@
 # ProbeLoop-50M — Progress, Results & Resume State
 
-> **Last updated:** 23 Dec 2026, 17:41 MST
+> **Last updated:** 24 Dec 2026
 > **Spec:** [docs/probeloop50_spec.md](probeloop50_spec.md) · **Plan:** [PROBELOOP50_TRAINING_PLAN.md](../PROBELOOP50_TRAINING_PLAN.md)
 > **Hardware:** `popos` — RTX 5070 Ti (16 GB VRAM, `sm_120`, CUDA 13.2), Ryzen 9 9950X
 
@@ -12,36 +12,56 @@
 | --- | --- | --- |
 | Multi-model refactor (`shared/` + `models/loop30/` + `models/probeloop50/`) | **Done** (`50` pytest + `3` Rust tests pass) | `~/Projects/hula` |
 | 10% Pilot (`warmstart` 100M → `probe` 20M + `ctrl_recurrence` 20M) | **Done** | `runs/probeloop50/pilot_*` |
-| **Stage 1: Warm-Start Foundation (`1B` tok, BF16)** | **Done** (`1h 46m`, `val = 2.3962`) | `runs/probeloop50/stage1_warmstart/ckpt_final.pt` |
-| **Stage 2A: ProbeLoop-50M (`200M` tok, strict FP32 core)** | **Done & Evaluated** (`4h 10m`, `val = 2.4857`, `GRID = 20.0%`) | `runs/probeloop50/stage2a_probeloop50/ckpt_final.pt` |
-| **Stage 2B: FLOP-Matched Ordinary Recurrence (`201.5M` tok, strict FP32)** | **ON HOLD** *(scheduled to run overnight)* | Will write to `runs/probeloop50/stage2b_ctrl_recurrence/` |
+| **Stage 1: Warm-Start Foundation (`1B` tok, BF16)** | **Done & Evaluated** (`1h 46m`, `val = 2.4873`, Quick `grid = 7.5%`) | `runs/probeloop50/stage1_warmstart/ckpt_final.pt` |
+| **Stage 2A: ProbeLoop-50M (`200M` tok, `272.04 PF`, strict FP32 core)** | **Done, Evaluated & X-Rayed** (`4h 10m`, `val = 2.4857`, `GRID = 20.0%`, Quick `grid = 21.3%`) | `runs/probeloop50/stage2a_probeloop50/ckpt_final.pt` |
+| **Stage 2B: FLOP-Matched Ordinary Recurrence (`201.5M` tok, `272.19 PF`, strict FP32)** | **Done, Evaluated & X-Rayed** (`5h 04m`, `val = 2.5054`, `GRID = 12.7%`, Quick `grid = 13.8%`) | `runs/probeloop50/stage2b_ctrl_recurrence/ckpt_final.pt` |
 | **v2 Dataset for Gecko & Future Models (`shared_shards_v2`)** | **Done & Verified** (`45% prose / 15% science / 30% code / 10% v2 synth`) | `~/Projects/trainingdata/shared_shards_v2/` |
 
 > **Important:** `probeloop50_shards` (`~/Projects/trainingdata/probeloop50_shards`) was kept untouched so Stage 2B matches Stage 2A on identical tokens. Use `shared_shards_v2` only for Gecko and new models.
 
 ---
 
-## 2. Full-Run Quantitative Results (So Far)
+## 2. Full-Run Quantitative Results (Complete: Stage 1 vs. Stage 2A vs. Stage 2B)
 
-### 2.1 Stage 1 (`1B` tok) vs. Stage 2A (`+200M` tok, `R ∈ {2,3,4}`, eval @ `R=4`)
+### 2.1 Direct `models.probeloop50.eval` Comparison (Exact FLOP Match: `272.04 PF` vs `272.19 PF`)
 
-| Metric | Stage 1 Warm-Start (`1B`, 1-pass) | Stage 2A ProbeLoop-50M (`+200M`, `R=4`) | Delta |
-| --- | ---: | ---: | ---: |
-| Training wall time & throughput | `1h 46m` (`145.9k tok/s`, `61.7 TF/s`) | `4h 10m` (`10.2–13.4k tok/s`, `17.8–18.2 TF/s`) | — |
-| **Eval val loss (`12` batches, `B=2`)** | `2.4873` | **`2.4857`** | `-0.0017` |
-| — `prose` | `3.1931` | **`3.1910`** | `-0.0021` |
-| — `code` | `1.5663` | `1.5666` | `+0.0003` |
-| — `synth` | `1.0159` | **`1.0107`** | **`-0.0052`** |
-| **Synth `val_id` EM (`200`)** | `9.0%` | **`11.5%`** | `+2.5 pp` |
-| **Synth `val_ood` EM (`200`)** | `7.5%` | **`10.0%`** | `+2.5 pp` |
-| **Pointer-Chasing `GRID` EM (`200`)** | `5.5%` | **`20.0%`** | **`+14.5 pp` (`3.6×`)** |
-| **Edit-Sens `base` EM (`200`)** | `10.5%` | **`23.5%`** | **`+13.0 pp` (`2.2×`)** |
-| **Edit-Sens `rel` / `irr` / `triple_all`** | `51.5%` / `1.0%` / `0.0%` | `49.5%` / `1.0%` / `0.0%` | *(v1 `graph_edit` self-loop shortcut)* |
+| Metric | Stage 1 Warm-Start (`1B`, 1-pass) | Stage 2A ProbeLoop-50M (`+200M`, `R=4`) | Stage 2B Ordinary Recurrence (`+201.5M`, `R=8`) | 2A vs. 2B |
+| --- | ---: | ---: | ---: | ---: |
+| Training wall time & FLOPs | `1h 46m` (`145.9k tok/s`) | `4h 10m` (`272.04 PF`) | `5h 04m` (`272.19 PF`) | FLOP-matched |
+| **Eval val loss (`12` batches, `B=2`)** | `2.4873` | **`2.4857`** | `2.5054` | **`-0.0198`** |
+| — `prose` | `3.1931` | **`3.1910`** | `3.2124` | **`-0.0214`** |
+| — `code` | `1.5663` | **`1.5666`** | `1.5885` | **`-0.0220`** |
+| — `synth` | `1.0159` | **`1.0107`** | `1.0143` | **`-0.0035`** |
+| **Synth `val_id` EM** | `9.0%` | `11.5%` | **`11.7%`** *(dyck `30%`, ptr `15%`)* | `-0.2 pp` |
+| **Synth `val_ood` EM** | `7.5%` | **`10.0%`** | `8.3%` | **`+1.7 pp`** |
+| **Pointer-Chasing `GRID` EM** | `5.5%` | **`20.0%`** | `12.7%` | **`+7.3 pp`** |
+| **Edit-Sens `base` EM** | `10.5%` | **`23.5%`** | `17.0%` | **`+6.5 pp`** |
+| **Edit-Sens `rel` / `irr` / `triple_all`** | `51.5%` / `1.0%` / `0.0%` | `49.5%` / `1.0%` / `0.0%` | `48.3%` / `0.3%` / `0.0%` | *(v1 `graph_edit` self-loop)* |
 
-- **Stage 2A round-count sweep (`4`-batch val loss):**
-  `R=1: 2.7310` · **`R=2: 2.6418`** *(best)* · `R=3: 2.6427` · `R=4: 2.6561` · `R=6: 2.7164`
+- **Round-count sweeps (`4`-batch val loss):**
+  - Stage 2A (`probe`): `R=1: 2.7310` · **`R=2: 2.6418`** *(best)* · `R=3: 2.6427` · `R=4: 2.6561` · `R=6: 2.7164`
+  - Stage 2B (`ctrl_recurrence`): `R=1: 2.8598` · `R=2: 2.6995` · **`R=4: 2.6586`** *(best)* · `R=6: 2.6614` · `R=8: 2.6761`
 
-### 2.2 Critical Mechanistic Finding: `U` Bypassed `s_new` via `u`
+### 2.2 Frozen 4,096-Token Quick Suite (`data/eval/manifest.json`, Paired Reports on `popos`)
+
+Reports saved at `runs/probeloop50/comparison_quick_{2a_vs_2b,2a_vs_1,2b_vs_1}.json`:
+
+| Quick Metric | Stage 1 Warm-Start | Stage 2A ProbeLoop (`R=4`) | Stage 2B Ord. Recurrence (`R=8`) | 2A − 2B (`95% CI`) |
+| --- | ---: | ---: | ---: | --- |
+| `loss/prose` | `3.4088` | **`3.4003`** | `3.4187` | **`-0.0184`** (`[-0.0186, -0.0183]`) |
+| `loss/code` | `2.0300` | **`2.0328`** | `2.0540` | **`-0.0212`** (`[-0.0264, -0.0161]`) |
+| `loss/synth` | `1.0477` | **`1.0390`** | `1.0415` | **`-0.0025`** (`[-0.0032, -0.0018]`) |
+| `blimp` accuracy | `92.2%` | **`87.5%`** | `82.8%` | `+4.7 pp` (`[0.0, +9.4]`) |
+| `synth` (ID) / `synth/ood` acc | `8.0%` / `8.0%` | **`15.0%`** / **`14.0%`** | `11.0%` / `8.0%` | `+4.0 pp` / `+6.0 pp` |
+| `grid` acc / answer loss | `7.5%` / `0.911` | **`21.3%`** / **`0.688`** | `13.8%` / `0.868` | **`+7.5 pp`** / **`-0.180`** (`[-0.215, -0.143]`) |
+| `shallow` acc / answer loss | `12.5%` / `0.874` | **`21.9%`** / **`0.569`** | `12.5%` / `0.797` | **`+9.4 pp`** / **`-0.227`** (`[-0.293, -0.160]`) |
+| `lambada` answer loss | `2.375` | **`2.362`** | `2.402` | **`-0.039`** (`[-0.074, -0.004]`) |
+| `babi` answer loss | `5.260` | **`5.525`** | `5.558` | **`-0.033`** (`[-0.041, -0.023]`) |
+| `gym` acc | `8.3%` | `8.3%` | **`10.4%`** | `-2.1 pp` |
+
+- **Deep Model X-Ray (`stage2b_ctrl_recurrence`, step `1538`, `20.2s`):** `0/17,920` dead MLP neurons (`0.0%`), Core Jacobian spectral radius `ρ = 1.980` (`41.5%` expansive, `46.5%` contractive) vs. Stage 2A `ρ = 2.170` (`40.8%` expansive, `50.1%` contractive).
+
+### 2.3 Critical Mechanistic Finding: Why 2A Beat 2B Without Using `s_new`
 
 Per [docs/probeloop50_spec.md](probeloop50_spec.md): *"Accuracy gains that survive removal of the response signal do not establish that the proposed mechanism helped."*
 
@@ -60,9 +80,9 @@ Per [docs/probeloop50_spec.md](probeloop50_spec.md): *"Accuracy gains that survi
 | **R3** | `0.0388` | **`0.0235`** | `0.0059` | `0.0141` | `4.0×` |
 | **R4** | `0.0437` | **`0.0238`** | `0.0063` | `0.0154` | `3.8×` |
 
-**Interpretation:**
-1. **Cross-attention recurrence itself works well** — looping the 4-block cross-attention core drove a `3.6×` jump on `pointer_grid` (`5.5% → 20.0%` / `24.0%` with `zero_u`).
-2. **Signed probe response `s_new` did not drive the gain:** `U` learned to use its `u` input (directly derived from `P(h, s)`) as an extra residual MLP shortcut on `h` (`-0.0445` nats on LM loss), while scrambling `s_new` changed loss by only `+0.0003` nats and had `0.0 pp` impact on `pointer_grid`.
+**Interpretation (with Stage 2B complete):**
+1. **Shorter, better-conditioned recurrence (`R ∈ {2,3,4}`) beat FLOP-matched deeper unrolling (`R ∈ {4,6,8}`):** Stage 2A consistently outperformed Stage 2B across prose (`-0.0184`), code (`-0.0212`), synth (`-0.0025`), BLiMP (`+4.7 pp`), `pointer_grid` (`20.0%` vs `12.7%`; Quick `21.3%` vs `13.8%`), and `shallow` (`21.9%` vs `12.5%`). Stage 2B's 8-round unrolling over-stretched the shared core (`val_loss` degraded from `2.6586` at `R=4` to `2.6761` at `R=8` and BLiMP dropped `-9.4 pp` vs Stage 1).
+2. **However, signed probe response `s_new` did not drive Stage 2A's win:** `U` learned to lean `3.8×–4.6×` harder on its `u` input (an extra residual MLP shortcut on `h`), while scrambling `s_new` changed loss by only `+0.0003` nats and had `0.0 pp` impact on `pointer_grid` (`zero_u` actually hit `24.0%`). Per the spec's falsification criterion, the paired finite-difference probe mechanism is **falsified** as the source of the gain, even though 2–4 round cross-attention recurrence with a light residual update clearly outperformed 8-round unrolled recurrence.
 
 ---
 

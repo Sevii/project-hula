@@ -259,8 +259,7 @@ def run_pack(
         str(max_tokens_per_file),
         "--eos-token",
         "<|eos|>",
-        "--inputs",
-        *[str(p) for p in inputs],
+        *[arg for p in inputs for arg in ("--inputs", str(p))],
     ]
     print(f"[hula-pack] {domain} -> {out_dir} (max_tokens={max_tokens or 'all'})")
     subprocess.run(cmd, check=True)

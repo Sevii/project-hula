@@ -65,20 +65,35 @@ def save_checkpoint(
     tokens_seen: int,
     cumulative_flops: float,
     arch: str | None = None,
+    posttrain_state: dict[str, Any] | None = None,
+    extra_payload: dict[str, Any] | None = None,
 ) -> None:
-    """Atomically save a checkpoint tagged with architecture name."""
+    """Atomically save a checkpoint tagged with architecture name and optional post-training state."""
     raw = model._orig_mod if hasattr(model, "_orig_mod") else model
-    resolved_arch = arch or getattr(raw, "ARCH", getattr(cfg.model, "arch", "loop30"))
-    payload = {
+    if isinstance(cfg, dict):
+        model_cfg = dict(cfg["model"])
+        train_cfg = dict(cfg["train"])
+        cfg_arch = model_cfg.get("arch", "loop30")
+    else:
+        model_cfg = cfg.model.to_dict()
+        train_cfg = cfg.to_dict()
+        cfg_arch = getattr(cfg.model, "arch", "loop30")
+    resolved_arch = arch or getattr(raw, "ARCH", cfg_arch)
+    payload: dict[str, Any] = {
         "arch": resolved_arch,
         "model_state_dict": raw.state_dict(),
         "optimizer_state_dict": optimizer.state_dict(),
-        "model_config": cfg.model.to_dict(),
-        "train_config": cfg.to_dict(),
+        "model_config": model_cfg,
+        "train_config": train_cfg,
         "step": step,
         "tokens_seen": tokens_seen,
         "cumulative_flops": cumulative_flops,
     }
+    if posttrain_state is not None:
+        payload["posttrain_state"] = posttrain_state
+    if extra_payload:
+        payload.update(extra_payload)
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".pt.tmp")
     torch.save(payload, tmp)
     tmp.replace(path)

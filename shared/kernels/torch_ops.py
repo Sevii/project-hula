@@ -52,8 +52,11 @@ def cross_entropy_torch(
         return F.cross_entropy(logits.float(), flat_t)
 
     total_loss = flat_h.new_zeros((), dtype=torch.float32)
+    valid_count = (flat_t != -100).sum().to(dtype=torch.float32)
     for start in range(0, n_toks, chunk_tokens):
         end = min(n_toks, start + chunk_tokens)
         logits_c = F.linear(flat_h[start:end], lm_head_weight)
-        total_loss = total_loss + F.cross_entropy(logits_c.float(), flat_t[start:end], reduction="sum")
-    return total_loss / float(n_toks)
+        total_loss = total_loss + F.cross_entropy(
+            logits_c.float(), flat_t[start:end], ignore_index=-100, reduction="sum"
+        )
+    return total_loss / valid_count

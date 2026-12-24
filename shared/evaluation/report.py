@@ -9,7 +9,7 @@ from statistics import mean
 
 import numpy as np
 
-from .manifest import MIX, digest, records
+from .manifest import MIX, context_length, digest, records
 
 METRICS = (
     "accuracy",
@@ -144,16 +144,43 @@ def interval(left, right, metric, rng):
     return np.quantile(estimates / size, [0.025, 0.975]).tolist()
 
 
-def compare(primary, baseline):
+def _repeat_equal(a, b):
+    """Compare generated answers, nested variants and scores, ignoring wall-clock noise."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        timing = {"elapsed_s", "prefill_s", "decode_s", "diagnostic_s"}
+        keys = a.keys() - timing
+        return keys == b.keys() - timing and all(_repeat_equal(a[k], b[k]) for k in keys)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_repeat_equal(x, y) for x, y in zip(a, b, strict=True))
+    if isinstance(a, float) and isinstance(b, float):
+        return math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-6)
+    return a == b
+
+
+def compare(primary, baseline, *, verify_repeat=False):
     a, left = load(primary)
     b, right = load(baseline)
     for field in ("version", "suite", "manifest_hash", "tokenizer"):
         if a[field] != b[field]:
             raise ValueError(f"Incompatible {field}")
+    if context_length(a) != context_length(b):
+        raise ValueError("Incompatible context length")
+    if a.get("inference", {}) != b.get("inference", {}):
+        raise ValueError("Incompatible inference settings")
     if [r["id"] for r in left] != [r["id"] for r in right]:
         raise ValueError("Mismatched item IDs")
+    if verify_repeat:
+        if Path(primary).resolve() == Path(baseline).resolve():
+            raise ValueError("Repeat verification requires two separate runs")
+        if a["checkpoint_hash"] != b["checkpoint_hash"]:
+            raise ValueError("Repeat verification requires the same checkpoint")
+        for x, y in zip(left, right, strict=True):
+            if not _repeat_equal(x, y):
+                raise ValueError(f"Repeat mismatch for {x['group']} item {x['id']}")
     rng = np.random.default_rng(1729)
-    output = {}
+    output = {"context_length": context_length(a), "inference": a.get("inference", {})}
+    if verify_repeat:
+        output["repeat_verified"] = len(left)
     controls = groups(right)
     for group, items in groups(left).items():
         pair = {}
@@ -191,8 +218,10 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("primary", type=Path)
     p.add_argument("baseline", type=Path)
+    p.add_argument("--verify-repeat", action="store_true", help="Require matching checkpoint and per-item results")
     args = p.parse_args()
-    print(json.dumps(compare(args.primary, args.baseline), indent=2, allow_nan=False))
+    report = compare(args.primary, args.baseline, verify_repeat=args.verify_repeat)
+    print(json.dumps(report, indent=2, allow_nan=False))
 
 
 if __name__ == "__main__":

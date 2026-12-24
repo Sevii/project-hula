@@ -1,6 +1,6 @@
 # Shrew16 readiness for v9 Lua and assistant training
 
-**Start with a supervised pilot.** The data fits and the model can backpropagate on it. The repository still needs a completion-only training path and a compatible evaluation suite. Defer RL until sampled answers show enough variation in reward.
+**Start with a supervised pilot.** The data fits and the model can backpropagate on it. The initial evaluation issues recorded below have since been addressed in [phases 1 and 2](../SHREW16_SFT_EVAL_PLAN.md#implementation-status). The frozen checkpoint baseline and completion-only trainer remain pending. Defer RL until sampled answers show enough variation in reward.
 
 The [documented base](model_concepts/shrew16_results.md) is `runs/shrew16/shrew16_1B/ckpt_final.pt`, with 16,617,216 parameters and six evaluation passes. The checkpoint was absent locally and SSH to `popos` returned “No route to host” on two attempts. Pretrained accuracy, GPU memory, rollout throughput and the training tokenizer checksum remain unverified. No weights were updated.
 

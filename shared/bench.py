@@ -8,6 +8,8 @@ from typing import Any
 
 import torch
 
+from shared.model_api import evaluation_kwargs, final_hidden
+
 
 @torch.inference_mode()
 def profile_model(model: Any, device: torch.device, suite: str = "mid") -> dict[str, Any]:
@@ -15,13 +17,14 @@ def profile_model(model: Any, device: torch.device, suite: str = "mid") -> dict[
     cfg = model.cfg
     cuda = device.type == "cuda"
     dtype = torch.bfloat16 if cuda else next(model.parameters()).dtype
+    kwargs = evaluation_kwargs(model)
 
     def sync() -> None:
         if cuda:
             torch.cuda.synchronize(device)
 
     def cache():
-        return model.make_cache(batch_size=1, max_seq_len=cfg.max_seq_len, dtype=dtype, device=device)
+        return model.make_cache(batch_size=1, max_seq_len=cfg.max_seq_len, dtype=dtype, device=device, **kwargs)
 
     result: dict[str, Any] = {
         "kv_mib": cache().persistent_bytes() / 2**20,
@@ -32,22 +35,23 @@ def profile_model(model: Any, device: torch.device, suite: str = "mid") -> dict[
     if cuda:
         torch.cuda.reset_peak_memory_stats(device)
     for key, lengths in (("prefill_ms", [512, 2048, 4096]), ("decode_ms", [1024, 256, 3840])):
+        decoding = key == "decode_ms"
+        steps = 65 if decoding else 6
         for length in lengths[:1] if suite == "quick" else lengths:
-            if length > cfg.max_seq_len:
+            if length + (steps if decoding else 0) > cfg.max_seq_len:
                 continue
             x = torch.randint(cfg.vocab_size, (1, length), device=device, generator=generator)
             timings: list[float] = []
-            decoding = key == "decode_ms"
             kv = cache()
             if decoding:
-                model.forward_hidden(x, cache=kv)
+                final_hidden(model, x, cache=kv, **kwargs)
                 x = x[:, :1]
-            for step in range(65 if decoding else 6):
+            for step in range(steps):
                 if not decoding:
                     kv.seq_len = 0
                 sync()
                 start = time.perf_counter()
-                hidden, _ = model.forward_hidden(x, cache=kv)
+                hidden, _ = final_hidden(model, x, cache=kv, **kwargs)
                 torch.nn.functional.linear(hidden[:, -1], model.tok_emb.weight).argmax(dim=-1)
                 sync()
                 if step:
