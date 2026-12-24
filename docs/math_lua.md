@@ -1,6 +1,8 @@
 # Math, logic and Lua evaluation
 
-See the [Shrew16 smoke and diagnostic results](math_lua_smoke.md) for verified repeats, failure counts and links to the first local runs.
+See the [Shrew16 prompt pilot](math_lua_pilot.md) for plain versus SFT chat results and the [smoke and diagnostic results](math_lua_smoke.md) for verified repeats.
+
+The [question audit](math_lua_quality.md) checks source keys, Lua test behavior and all six option orders. Use `.venv/bin/python scripts/review_math_lua_pilot.py "$PILOT"` to report the separate 468-item reviewed score from an existing pilot directory.
 
 Run `math_lua_v1` from the Hula root in a separate process after training. It accepts trusted native Loop30, ProbeLoop50, Shrew16 and Gecko50 checkpoints. [Quick and Mid](evaluation.md) remain the retention suites. This evaluator never reads the blind instruction panel.
 
@@ -49,7 +51,7 @@ run_shrew_math_lua "$CHILD" pilot
 "$PY" -m "$EVAL" compare "$CHILD_PILOT" "$BASE_PILOT"
 ```
 
-For Gecko50 supply its own tokenizer, then run the same command at `--passes 1` and `--passes 2`. Compare using `--mode depth`. The depth must change and weights must match. Use `--mode architecture` for different architectures or tokenizer families. Compare answer likelihood only within a tokenizer. Set `--chat` for a separate pilot with Hula’s supervised fine-tuning wrapper. Plain and chat results cannot be paired.
+For Gecko50 supply its own tokenizer, then run the same command at `--passes 1` and `--passes 2`. Compare using `--mode depth`. The depth must change and weights must match. Use `--mode architecture` for different architectures or tokenizer families. Compare answer likelihood only within a tokenizer. Set `--chat` for a separate pilot with Hula’s supervised fine-tuning wrapper. The `compare` command requires matching prompt formats.
 
 ```bash
 "$PY" -m "$EVAL" run --split pilot --ckpt runs/gecko50/gecko50_1B/ckpt_final.pt \
