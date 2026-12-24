@@ -66,3 +66,100 @@ The [cumulative run](../data/sft_reviewed_v2/sft_validation/all/report.md) also 
 The assistant changes cover 48 follow-up rubrics, two exact extractions and one parcel-count rubric. Each revised multi-turn grader rejects an unchanged first reply. The checks cover selected facts and format constraints. Use the written criteria to judge semantic correctness and alternative phrasings.
 
 Run `uv run python -m pytest tests/test_*sft*.py` for regression coverage, including alignment with the original queue when available, rejection of stale replies, and comparison of the corrected scheduling solution with exhaustive subset search.
+
+## Reviewed expansion v3
+
+The [second review report](../data/sft_reviewed_v3/review.md) links each decision to its check. The corrected [Lua](../data/sft_reviewed_v3/lua_sft/candidates_1000/candidates.jsonl) and [assistant](../data/sft_reviewed_v3/assistant_sft/candidates_1000/candidates.jsonl) exports each contain 1,000 conversations. Keep reports and private grading material outside training.
+
+From the project root, run these commands with the local Python environment, tokenizer, Node runtime and pinned Lua worker.
+
+```sh
+# Build v3 from the unchanged v2 bundles and the original sample ledger.
+.venv/bin/python scripts/apply_sft_review_v3.py
+
+# Rerun the current checks on v3 without rebuilding.
+.venv/bin/python scripts/validate_sft.py --scope all --data-root data/sft_reviewed_v3
+
+# Test the rules and replay the 50-row sample when the local exports are available.
+.venv/bin/python -m pytest tests/test_*sft*.py
+```
+
+The [replay script](../scripts/apply_sft_review_v3.py) verifies the [source hashes and patches](../data_build/sft_review/expansion_v3.json) and checks the original 50 rows before editing them. It requires a detection for every queued ID, keeps the other 35 as controls, and requires zero findings across all 50 after editing. A failed mandatory check anywhere in the 2,000 conversations stops the build. It also checks the earlier recorded signals and reads back every output bundle. It leaves the pilots and the v2 files alone. The historical v2 build and sampling scripts use the earlier rule set to reproduce their baseline.
+
+[Contract checks](../scripts/sft_contract_checks.py) run by default in the validator. They use task text, code, fixtures and Lua execution without matching sample IDs.
+
+- Lua checks compare field types and callback arguments, examine protected-call errors, and test sparse columns, keyed copies and interleaved totals. Faulty functions test whether assertions reject dropped trailing nils, strict boolean comparisons and reused input tables.
+- Assistant checks look for rounding in whole-item splits, unsupported promises, extra meeting details and inaccurate date differences. Budget checks compare stated limits, unit prices, quantities and changes in the consumption rate across turns.
+
+The [before](../data/sft_reviewed_v3/sample_before.jsonl) and [after](../data/sft_reviewed_v3/sample_after.jsonl) reports use different line numbering. Join on ID. These are regression checks built from reviewed examples. They cannot establish the error rate on unseen data. Text patterns recognize only some phrasings. For instance, a numeric row copy may be correct when callers always supply dense arrays.
+
+The [new findings](../data/sft_reviewed_v3/new_findings.jsonl) include 11 Lua rows and one assistant row outside the 50. Review them separately. The [full report](../data/sft_reviewed_v3/sft_validation/all/report.md) includes those 12 plus the earlier 68 expansion signals and 12 pilot grading notes.
+
+## Reviewed expansion v4 and third sample
+
+The [v4 correction report](../data/sft_reviewed_v4/review.md) covers the 12 additional v3 findings. The [Lua candidates](../data/sft_reviewed_v4/lua_sft/candidates_1000/candidates.jsonl) and [assistant candidates](../data/sft_reviewed_v4/assistant_sft/candidates_1000/candidates.jsonl) each contain 1,000 conversations. The [patch ledger](../data_build/sft_review/expansion_v4.json) pins the source manifests. Rebuild and review locally with the original sample ledgers, the v2 and v3 bundles, the tokenizer and the Lua worker available.
+
+```sh
+.venv/bin/python scripts/apply_sft_review_v4.py
+.venv/bin/python scripts/review_sft_sample_v3.py
+.venv/bin/python -m pytest tests/test_*sft*.py
+```
+
+The v4 build reproduces all 12 findings before applying corrections, verifies that every other row is unchanged and checks all 2,000 rows against the earlier baseline. Four protected-call examples have pinned traces for the local Lua worker. Their grading notes allow other source names and line offsets. The three row copies preserve sparse keys and named fields by shallow copying. The terrain lookup uses the largest populated column for the width of a sparse row. The new test assertions cover input mutation, result identity and Lua truthiness. The assistant announcement preserves the uncertainty about pickup without promising another update.
+
+The [third quality sample](../data/sft_sample_review_v3/sample.md) includes 25 fresh rows per dataset, covering all 17 categories. After excluding the pilots and 325 previously sampled, checked or edited expansion IDs, 1,475 rows were eligible. All 50 passed standard checks. Independent review recommends 33 unchanged, six prompt revisions, nine answer or test revisions and two grading-only changes. The [17 proposed changes](../data/sft_sample_review_v3/queue.jsonl) remain separate from the v4 exports. The reports include private grading material and should stay out of training.
+
+## Reviewed expansion v5
+
+The [v5 review](../data/sft_reviewed_v5/review.md) records all 17 corrections from the third sample. The [Lua](../data/sft_reviewed_v5/lua_sft/candidates_1000/candidates.jsonl) and [assistant](../data/sft_reviewed_v5/assistant_sft/candidates_1000/candidates.jsonl) exports each contain 1,000 conversations. Eight Lua conversations and seven assistant conversations changed. E199 and P102 changed only in private grading data. The original v4 exports and sample queue remain available for comparison.
+
+Rebuild offline with the v4 bundles, original sample queue, [v5 ledger](../data_build/sft_review/expansion_v5.json), tokenizer and Lua worker in place.
+
+```sh
+.venv/bin/python scripts/apply_sft_review_v5.py --workers 8
+.venv/bin/python -m pytest tests/test_*sft*.py
+```
+
+The build checks that the other 1,983 rows and graders match v4. It [rechecks all 50 sampled rows](../data/sft_reviewed_v5/sample_after.jsonl), including the histogram iteration order and the loan search that clears a matched code. A sentence-count rule checks the short reception notes and pawn explanation. This rule handles common titles and times but cannot judge meaning. The [full validation report](../data/sft_reviewed_v5/sft_validation/all/report.md) retains the 68 earlier expansion signals and 12 pilot grading notes. No required check failed.
+
+## Luna review of the remaining v5 examples
+
+The [review report](../data/sft_luna_v5/review.md) covers 684 Lua and 741 general assistant examples. The [review script](../scripts/review_sft_luna.py) excludes the 200 pilots and 375 expansion IDs from previous reviews, targeted checks and correction ledgers. Each of the three reviewers received 475 unique IDs. A second pass checked the findings and looked for recurring issues, including missing follow-up criteria.
+
+The [full ledger](../data/sft_luna_v5/review.jsonl) and [action queue](../data/sft_luna_v5/queue.jsonl) contain messages and private grading data. Line numbers refer to the v5 cumulative exports. The decisions are recommendations. The review does not edit or approve the training data.
+
+To rebuild the reports from the local reviewer decisions, run `.venv/bin/python scripts/review_sft_luna.py`. The script checks the numbered inputs against v5, requires exactly one decision per assigned ID, applies the second-pass notes from `rechecks.tsv` and replays the Lua checks. The `--prepare` option only writes the numbered inputs. Neither command calls a model.
+
+## Reviewed expansion v6
+
+The [v6 report](../data/sft_reviewed_v6/review.md) covers all 124 IDs in the Luna queue. The [Lua candidates](../data/sft_reviewed_v6/lua_sft/candidates_1000/candidates.jsonl) have 47 revised conversations. The [assistant candidates](../data/sft_reviewed_v6/assistant_sft/candidates_1000/candidates.jsonl) have 32 revised conversations and 45 private grading changes. Each cumulative export includes 1,000 rows. Its last 900 rows also appear in the corresponding expansion export. Use the candidate messages for training and keep private checks and reports separate.
+
+The [correction ledger](../data_build/sft_review/expansion_v6.json) pins the original queue and all four v5 manifests. Rebuild locally with the v5 bundles, queue, tokenizer and Lua worker available.
+
+```sh
+.venv/bin/python scripts/apply_sft_review_v6.py --workers 8
+.venv/bin/python -m pytest tests/test_*sft*.py -o addopts='' -q
+```
+
+The [replay script](../scripts/apply_sft_review_v6.py) verifies every targeted record against the original queue and checks that all other records stay unchanged. It replays 17 Lua counterexamples and four explanation traces. On all 39 multi-turn examples, the follow-up checks must reject the first answer even with the duplicate-reply guard disabled. The [full validation](../data/sft_reviewed_v6/sft_validation/all/report.md) retains 68 earlier expansion findings and 12 pilot notes. These are reviewed candidates, and passing automated checks does not guarantee semantic correctness.
+
+## Reviewed exports v7
+
+The [v7 review](../data/sft_reviewed_v7/review.md) addresses the 80 remaining Lua findings. The [Lua](../data/sft_reviewed_v7/lua_sft/candidates_1000/candidates.jsonl) and [general assistant](../data/sft_reviewed_v7/assistant_sft/candidates_1000/candidates.jsonl) training files and record metadata are byte-identical to v6. Private Lua checks changed for 12 pilot and 68 expansion examples. No assistant checks changed.
+
+The [ledger](../data_build/sft_review/expansion_v7.json) pins the source manifests, original queue and reviewed fixtures. The [rebuild](../scripts/apply_sft_review_v7.py) reproduces the original findings, validates all 2,000 rows, verifies the saved files and records [before and after results](../data/sft_reviewed_v7/reviewed.jsonl).
+
+- Seven primary tests exercise missed boundaries. Six sorting tests check that an element never sorts before itself.
+- Two empty-input tests use a Lua metatable to detect the first attempted element read. This distinguishes the requested early return from a loop over an empty list.
+- Four explanation prompts intentionally fail. The pinned Lua worker must produce the reviewed runtime error and run the corrected snippet successfully with the expected output.
+- In 61 cases, switching between a strict and inclusive comparison preserves the specified result. For example, when two keys must already differ, changing `<` to `<=` has no effect. The original variant still runs. A separate reversal at the same comparison must fail an assertion. Changes to reviewed messages or fixtures invalidate the review. Unreviewed survivors still enter the queue.
+
+Run locally with the original v6 bundles and validation queue, tokenizer and Lua worker. Use a separate output directory to compare a fresh strict run with the saved report.
+
+```sh
+.venv/bin/python scripts/apply_sft_review_v7.py --workers 8
+.venv/bin/python scripts/validate_sft.py --data-root data/sft_reviewed_v7 --scope all --strict --out data/sft_reviewed_v7/strict
+.venv/bin/python -m pytest tests/test_*sft*.py -o addopts='' -q
+```
+
+The [cumulative](../data/sft_reviewed_v7/sft_validation/all/report.md) and [expansion](../data/sft_reviewed_v7/sft_validation/expansion/report.md) queues have no open findings. The checks cover specific examples and failure modes. They cannot guarantee the correctness of every response.

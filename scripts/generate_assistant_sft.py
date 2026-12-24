@@ -103,10 +103,19 @@ def check(answer, rules):
         raise Retry("unwanted content")
     if rules.get("question") and (answer.count("?") != 1 or not answer.endswith("?")):
         raise Retry("one question expected")
+    if "sentences" in rules:
+        # Opt-in check for short English prose, including honorifics and times.
+        text = re.sub(r"(?i)\b(mr|mrs|ms|dr|prof)\.(?=\s+\w)", r"\1", answer.strip())
+        text = re.sub(r"\b([aApP])\.[mM]\.(?=\s+[a-z])", r"\1m", text)
+        sentences = re.split(r"(?<=[.?!])\s+", text)
+        if len(sentences) != rules["sentences"]:
+            raise Retry("sentence count")
     if "lines" in rules and len(answer.splitlines()) != rules["lines"]:
         raise Retry("line count")
     if "max_words" in rules and len(answer.split()) > rules["max_words"]:
         raise Retry("word limit")
+    if "exact_words" in rules and len(answer.split()) != rules["exact_words"]:
+        raise Retry("word count")
     if not answer.startswith(rules.get("start", "")):
         raise Retry("prefix")
     if "verbs" in rules:

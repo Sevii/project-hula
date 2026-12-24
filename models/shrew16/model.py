@@ -165,22 +165,39 @@ class MicroMoEFFN(nn.Module):
         sorted_exp = flat_idx[order]
         sorted_tok = flat_tok[order]
         sorted_w = flat_w[order]
-        sorted_z = z_flat.index_select(0, sorted_tok)
+        sorted_z = z_flat.index_select(0, sorted_tok).contiguous()
         counts = torch.bincount(sorted_exp, minlength=self.n_routed_experts)
 
-        out_chunks: list[torch.Tensor] = []
-        offset = 0
-        for e_id, cnt in enumerate(counts.tolist()):
-            if cnt == 0:
-                continue
-            z_c = sorted_z[offset : offset + cnt]
-            g_c = F.linear(z_c, self.w_gate[e_id].to(z_c.dtype))
-            u_c = F.linear(z_c, self.w_up[e_id].to(z_c.dtype))
-            act_c = swiglu_fn(g_c, u_c)
-            out_chunks.append(F.linear(act_c, self.w_down[e_id].to(act_c.dtype)))
-            offset += cnt
+        use_grouped = sorted_z.is_cuda and hasattr(F, "grouped_mm")
+        mm_dtype = (
+            torch.get_autocast_dtype("cuda")
+            if (use_grouped and torch.is_autocast_enabled("cuda"))
+            else sorted_z.dtype
+        )
+        if use_grouped and mm_dtype in (torch.bfloat16, torch.float16):
+            offs = torch.cumsum(counts, dim=0, dtype=torch.int32)
+            z_mm = sorted_z.to(mm_dtype).contiguous()
+            w_g_t = self.w_gate.to(mm_dtype).transpose(-2, -1)
+            w_u_t = self.w_up.to(mm_dtype).transpose(-2, -1)
+            w_d_t = self.w_down.to(mm_dtype).transpose(-2, -1)
+            g_all = F.grouped_mm(z_mm, w_g_t, offs=offs)
+            u_all = F.grouped_mm(z_mm, w_u_t, offs=offs)
+            act_all = swiglu_fn(g_all, u_all).to(mm_dtype).contiguous()
+            sorted_out = F.grouped_mm(act_all, w_d_t, offs=offs).to(z_flat.dtype)
+        else:
+            out_chunks: list[torch.Tensor] = []
+            offset = 0
+            for e_id, cnt in enumerate(counts.tolist()):
+                if cnt == 0:
+                    continue
+                z_c = sorted_z[offset : offset + cnt]
+                g_c = F.linear(z_c, self.w_gate[e_id].to(z_c.dtype))
+                u_c = F.linear(z_c, self.w_up[e_id].to(z_c.dtype))
+                act_c = swiglu_fn(g_c, u_c)
+                out_chunks.append(F.linear(act_c, self.w_down[e_id].to(act_c.dtype)))
+                offset += cnt
+            sorted_out = torch.cat(out_chunks, dim=0)
 
-        sorted_out = torch.cat(out_chunks, dim=0)
         y_rt = torch.zeros_like(z_flat)
         return y_rt.index_add(0, sorted_tok, sorted_out * sorted_w)
 

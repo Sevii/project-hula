@@ -62,7 +62,7 @@ Contains **Proof-Pile-2** (`EleutherAI/proof-pile-2`, ~55B tokens of mathematica
 
 ## General assistant instruction following
 
-The [SFT expansion report](docs/sft_expansion.md) links the 1,000 Lua and 1,000 assistant candidates and explains their verification status. Run [offline batch validation](docs/sft_validation.md) to group issues before reviewing individual examples. [Reviewed expansion v2](docs/sft_validation.md#reviewed-expansion-v2) contains the corrected exports and replay instructions for the 170 flagged rows.
+The [SFT expansion report](docs/sft_expansion.md) describes how the 1,000 Lua and 1,000 assistant candidates were generated. Run [offline batch validation](docs/sft_validation.md) to group issues before reviewing individual examples. [Reviewed exports v7](docs/sft_validation.md#reviewed-exports-v7) preserve the v6 training messages and address all 80 remaining Lua grading findings.
 
 The [assistant SFT plan](ASSISTANT_SFT_PLAN.md) covers the [100 reviewed conversations](data/assistant_sft/reviewed_v1/train.jsonl), local reproduction and expansion to 1,000 and 20,000 examples.
 

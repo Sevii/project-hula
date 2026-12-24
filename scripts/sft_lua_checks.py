@@ -1,13 +1,24 @@
 """Offline Lua checks. Use only the existing pinned, isolated Lua 5.4 worker."""
 
+import json
 import re
 
 from scripts import generate_lua_sft as lua
 from scripts import review_sft_sample as reviewed
 
 
-def mutation(source):
-    """Try one small boundary change. Avoid comments, quoted strings and long strings."""
+def review_digest(record, check):
+    """Bind a reviewed behavior to its exact conversation and private fixtures."""
+    fixtures = {k: v for k, v in check.items() if k != "review_sha256"}
+    return lua.digest(
+        json.dumps(
+            [record["id"], record["messages"], fixtures], sort_keys=True
+        ).encode()
+    )
+
+
+def mutation(source, *, reverse=False):
+    """Toggle equality, or reverse direction at the same comparison for a second test."""
     if "[[" in source or "[=" in source:
         return None
     inverse = {">=": ">", "<=": "<", "<": "<=", ">": ">="}
@@ -17,7 +28,11 @@ def mutation(source):
         match = re.search(r"(?<![<>])([<>]=?)(?![<>])", line)
         if match:
             before = match[1]
-            after = inverse[before]
+            after = (
+                before.translate(str.maketrans("<>", "><"))
+                if reverse
+                else inverse[before]
+            )
             lines = source.splitlines(keepends=True)
             lines[n - 1] = line[: match.start()] + after + line[match.end() :]
             return "".join(lines), f"line {n}, {before} changed to {after}"
@@ -79,7 +94,15 @@ def lua_text(key, user, answer, flag):
             )
         if (
             re.search(r"(?i)\b(?:first|last|preserv\w* (?:the )?\w* ?order)\b", request)
-            and re.search(r"\bpairs\(", answer)
+            # A keyed shallow copy preserves keys independently of traversal order.
+            and re.search(
+                r"\bpairs\(",
+                re.sub(
+                    r"for\s+(\w+)\s*,\s*(\w+)\s+in\s+pairs\(\w+\)\s+do\s+\w+\[\1\]\s*=\s*\2\s+end",
+                    "",
+                    answer,
+                ),
+            )
             and "table.sort" not in answer
         ):
             flag(
@@ -114,6 +137,15 @@ def validate_lua(record, check, wasm, flag, ran):
     user, answer = (m["content"] for m in record["messages"])
     row = {**check, "user": user, "assistant": answer}
     lua_text(key, user, answer, flag)
+    if {"expected_error", "equivalent_boundary", "review_sha256"} & check.keys():
+        ran.append("review_integrity")
+        if check.get("review_sha256") != review_digest(record, check):
+            flag(
+                "fail",
+                "stale_review",
+                "The reviewed conversation or private fixture changed.",
+            )
+            return
     if kind == "C":
         if answer.count("?") != 1 or not answer.endswith("?"):
             flag("fail", "clarification_format", "Expected a single question.")
@@ -122,6 +154,14 @@ def validate_lua(record, check, wasm, flag, ran):
         src = lua.fenced(user)
         ran.append("explanation_run")
         status, out = lua.run_lua(src, wasm)
+        if "expected_trace" in check:
+            ran.append("expected_trace")
+            if status != "ok" or out != check["expected_trace"]:
+                flag(
+                    "fail",
+                    "trace_changed",
+                    "Snippet output differs from the reviewed Lua trace.",
+                )
         if "corrected_example" in check:
             ran.append("corrected_example")
             fixed, printed = lua.run_lua(check["corrected_example"], wasm)
@@ -131,7 +171,19 @@ def validate_lua(record, check, wasm, flag, ran):
                     "correction_failed",
                     "Corrected snippet failed its output check.",
                 )
-        if status != "ok":
+        if "expected_error" in check:
+            ran.append("expected_error")
+            if (
+                status != "error"
+                or out != check["expected_error"]
+                or not check.get("corrected_example")
+            ):
+                flag(
+                    "fail",
+                    "unexpected_trace",
+                    "Expected the reviewed Lua error and a working correction.",
+                )
+        elif status != "ok":
             flag(
                 "review",
                 "snippet_error",
@@ -258,19 +310,49 @@ def validate_lua(record, check, wasm, flag, ran):
                     probe,
                 )
     variant = mutation(code)
+    reviewed_boundary = check.get("equivalent_boundary")
+    if reviewed_boundary and (not variant or variant[1] != reviewed_boundary["change"]):
+        flag("fail", "stale_boundary", "The reviewed comparison changed.")
+        return
     if variant:
         mutant, description = variant
         ran.append("boundary_mutation")
         try:
-            status, _ = lua.run_lua(mutant + "\n" + tests, wasm)
+            status, output = lua.run_lua(mutant + "\n" + tests, wasm)
         except lua.Retry as exc:
             # An injected loop-bound change can itself cause nontermination.
             # The unmodified answer already passed in a separate process.
-            if str(exc) != "Lua timeout":
+            if str(exc) != "Lua timeout" or "review_sha256" in check:
                 raise
             ran.append("mutant_timeout")
             return
-        if status == "ok":
+        if reviewed_boundary:
+            # Still run the inclusive/exclusive variant. Equality cannot change
+            # the specified result here. Require a separate, observable failure
+            # when the direction of this same comparison is reversed.
+            if status != "ok" or not reviewed_boundary["reason"].strip():
+                flag("fail", "boundary_drift", "Recheck the reviewed equality case.")
+                return
+            ran.extend(["equivalent_boundary", "direction_mutation"])
+            reversed_code, change = mutation(code, reverse=True)
+            state, detail = lua.run_lua(reversed_code + "\n" + tests, wasm)
+            if state != "error" or "assertion failed" not in detail:
+                flag(
+                    "fail",
+                    "direction_survived",
+                    f"Expected an assertion failure with {change}.",
+                )
+        elif "review_sha256" in check:
+            ran.append("reviewed_mutation")
+            if status != "error" or not (
+                "assertion failed" in output or "comparator must be strict" in output
+            ):
+                flag(
+                    "fail",
+                    "boundary_survived",
+                    f"Expected a test failure with {description}.",
+                )
+        elif status == "ok":
             label = "review" if kind == "T" else "grader"
             flag(
                 label,

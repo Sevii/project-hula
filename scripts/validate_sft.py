@@ -18,6 +18,7 @@ from scripts import generate_lua_sft as lua
 from scripts.expand_sft import WASM, tokenizer
 from scripts.review_sft_sample import SEED
 from scripts.sft_assistant_checks import validate_assistant
+from scripts.sft_contract_checks import assistant_contracts, lua_contracts
 from scripts.sft_lua_checks import validate_lua
 
 LEVELS = ["fail", "review", "grader", "unflagged"]
@@ -72,7 +73,7 @@ def select(rows, scope):
     return [row for row in rows if row[2]["id"] in keys]
 
 
-def validate(row, tok):
+def validate(row, tok, *, contracts=True):
     ds, n, r, c = row
     key = r["id"]
     ran = ["structure"]
@@ -136,8 +137,12 @@ def validate(row, tok):
                 )
             if ds == "lua":
                 validate_lua(r, c, WASM, flag, ran)
+                if contracts:
+                    lua_contracts(r, c, WASM, flag, ran)
             else:
                 validate_assistant(r, c, flag, ran)
+                if contracts:
+                    assistant_contracts(r, c, flag, ran)
         except gen.Retry as exc:
             flag("fail", "validation_failed", str(exc))
         except (KeyError, TypeError, ValueError, IndexError) as exc:
@@ -310,10 +315,10 @@ def report(rows, results, out, scope):
     print(out / "report.md")
 
 
-def run_checks(rows, tok, workers, prior):
+def run_checks(rows, tok, workers, prior, *, contracts=True):
     print(f"Checking {len(rows)} conversations offline", flush=True)
     with ThreadPoolExecutor(workers) as pool:
-        results = list(pool.map(lambda r: validate(r, tok), rows))
+        results = list(pool.map(lambda r: validate(r, tok, contracts=contracts), rows))
     # A busy machine can consume the worker wall-clock budget on process startup.
     # Replay timeouts once with no other validation workers running.
     for i, result in enumerate(results):
@@ -321,7 +326,7 @@ def run_checks(rows, tok, workers, prior):
             x["rule"] == "validation_failed" and x["detail"] == "Lua timeout"
             for x in result["issues"]
         ):
-            results[i] = validate(rows[i], tok)
+            results[i] = validate(rows[i], tok, contracts=contracts)
             results[i]["checks"].append("timeout_recheck")
     combine(rows, results, prior)
     return results

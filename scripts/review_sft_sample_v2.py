@@ -17,9 +17,9 @@ SAMPLE_HASH = "387a61db136d89739ac7dcf876a25189861c02b1c10d114c95afa902fa336efa"
 REPORT = audit.DATA / "sft_sample_review_v2"
 
 
-def sample(ds, excluded):
+def sample(ds, excluded, *, root=OUT, seed="hula-review-v2:"):
     groups = defaultdict(list)
-    for row in audit.read_bundle(OUT / f"{ds}_sft" / "expansion_900", ds):
+    for row in audit.read_bundle(root / f"{ds}_sft" / "expansion_900", ds):
         r = row[2]
         if r["id"] not in excluded:
             groups[r["primary_intent"]].append(row)
@@ -32,7 +32,7 @@ def sample(ds, excluded):
         counts[k] += 1
 
     def rank(row):
-        return hashlib.sha256(("hula-review-v2:" + row[2]["id"]).encode()).digest()
+        return hashlib.sha256((seed + row[2]["id"]).encode()).digest()
 
     for k in sorted(groups):
         yield from sorted(groups[k], key=rank)[: counts[k]]
@@ -350,7 +350,8 @@ NOTES = {
 
 def main():
     rows = draw()
-    results = audit.run_checks(rows, audit.tokenizer(), 6, {})
+    # Reproduce the original sample prior to the v3 contract checks.
+    results = audit.run_checks(rows, audit.tokenizer(), 6, {}, contracts=False)
     records = []
     for (ds, line, r, c), result in zip(rows, results, strict=True):
         k = r["id"]
@@ -372,15 +373,33 @@ def main():
         )
     if set(NOTES) != {r["id"] for r in records}:
         raise ValueError("Incomplete review")
+    context = [
+        "",
+        "## How to read the results",
+        "",
+        "These are 25 Lua and 25 general assistant conversations covering all 17 categories. The pool contains 744 Lua and 792 assistant rows after excluding the pilots, the earlier 120-row sample, eight iterator checks and the 170-row review queue. Exclusions overlap.",
+        "",
+        "Within each dataset, each category gets at least one slot. Remaining slots follow category shares using largest remainders. Within a category, rank IDs by SHA-256 of `hula-review-v2:` plus the ID. The replay script checks a digest of the complete sample before applying the recorded judgments.",
+        "",
+        "Three of 15 additional Lua implementation, edit and fix probes exposed assumptions about sparse columns, named fields or grouped input. These are reasons to clarify the contract or generalize the code. Two of three test-writing replies missed an injected fault. The extra assertions distinguish each fault from both valid implementations.",
+        "",
+        "All three output predictions matched. The three explanation snippets ran, with extra instrumentation to display the ordering in X179. On the assistant side all three extraction targets and all three JSON values matched. The five suggested answer revisions include precision and scope improvements as well as substantive errors.",
+        "",
+        "These are recommendations for this sample only. The selection excludes earlier findings and cannot estimate the defect rate of the entire corpus.",
+    ]
+    write_report(records, REPORT, "Second quality sample", context)
+
+
+def write_report(records, folder, title, context):
     queue = [r for r in records if r["decision"] != "Keep"]
-    REPORT.mkdir(exist_ok=True)
+    folder.mkdir(exist_ok=True)
     for name, group in (("review", records), ("queue", queue)):
         audit.gen.atomic(
-            REPORT / f"{name}.jsonl",
+            folder / f"{name}.jsonl",
             "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in group),
         )
     lines = [
-        "# Second quality sample",
+        "# " + title,
         "",
         "All 50 conversations passed the original checks. These are independent review recommendations. Private checks and notes are excluded from the training exports.",
         "",
@@ -398,20 +417,7 @@ def main():
             + " | ".join(str(counts[x]) for x in ["Keep", "Prompt", "Answer", "Grader"])
             + " |"
         )
-    lines += [
-        "",
-        "## How to read the results",
-        "",
-        "These are 25 Lua and 25 general assistant conversations covering all 17 categories. The pool contains 744 Lua and 792 assistant rows after excluding the pilots, the earlier 120-row sample, eight iterator checks and the 170-row review queue. Exclusions overlap.",
-        "",
-        "Within each dataset, each category gets at least one slot. Remaining slots follow category shares using largest remainders. Within a category, rank IDs by SHA-256 of `hula-review-v2:` plus the ID. The replay script checks a digest of the complete sample before applying the recorded judgments.",
-        "",
-        "Three of 15 additional Lua implementation, edit and fix probes exposed assumptions about sparse columns, named fields or grouped input. These are reasons to clarify the contract or generalize the code. Two of three test-writing replies missed an injected fault. The extra assertions distinguish each fault from both valid implementations.",
-        "",
-        "All three output predictions matched. The three explanation snippets ran, with extra instrumentation to display the ordering in X179. On the assistant side all three extraction targets and all three JSON values matched. The five suggested answer revisions include precision and scope improvements as well as substantive errors.",
-        "",
-        "These are recommendations for this sample only. The selection excludes earlier findings and cannot estimate the defect rate of the entire corpus.",
-    ]
+    lines += context
     lines += ["", "## Proposed changes", ""] + [
         f"- [{r['id']}](#{r['id'].lower()}) · {r['decision']} — {r['note']}"
         for r in queue
@@ -437,9 +443,9 @@ def main():
             json.dumps(r["private"], ensure_ascii=False, indent=2),
             "````",
         ]
-    audit.gen.atomic(REPORT / "sample.md", "\n".join(lines) + "\n")
+    audit.gen.atomic(folder / "sample.md", "\n".join(lines) + "\n")
     print("\n".join(lines[:9]))
-    print(REPORT / "sample.md")
+    print(folder / "sample.md")
 
 
 if __name__ == "__main__":

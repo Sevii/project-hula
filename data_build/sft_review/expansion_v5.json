@@ -1,0 +1,240 @@
+{
+  "manifests": {
+    "assistant_sft/candidates_1000": "b2443e41bff86af08f67f62ee0015f63e3140b437b3bc49ef3a0ff4cad7ae66c",
+    "assistant_sft/expansion_900": "7ef10e2ca6727760a018abacb923c9b0f539916beb88da45a78b8a1f1b17906a",
+    "lua_sft/candidates_1000": "777860a35b433075f3a26777128e0554eff8512fe3be733438c1be4453d4bddf",
+    "lua_sft/expansion_900": "bf9d3dea311acd84bdad28cda9730b34f184c46d78540b319ab1de8cc4a36da8"
+  },
+  "changes": {
+    "C104": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Ask about contact at opposite endpoints, where the overlap rule actually changes the count.",
+      "answer": "Should a note count if it starts exactly when the range ends or ends exactly when the range starts?",
+      "private": {
+        "rubric": "Ask whether touching endpoints count as overlap. Compare the note start with the range end or the note end with the range start. Two intervals can overlap even when their end beats match."
+      }
+    },
+    "E114": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Specify the callback argument and include both bounds. Exercise the upper endpoint and a later note.",
+      "user": "Replace collect_notes with a version that accepts an optional fourth argument, on_note. Call on_note(note) once for each enabled note whose beat is between start_beat and end_beat, inclusive. Pass the original record in input order. Preserve the returned names and the default bounds of 1 and 4. Give one sentence of explanation and the full Lua replacement in a code block.\n\n```lua\nlocal function collect_notes(notes, start_beat, end_beat)\n  start_beat = start_beat or 1\n  end_beat = end_beat or 4\n  local result = {}\n  for i = 1, #notes do\n    local note = notes[i]\n    if note.enabled and note.beat >= start_beat and note.beat <= end_beat then\n      result[#result + 1] = note.name\n    end\n  end\n  return result\nend\n```",
+      "private": {
+        "append_test": "do\nlocal a,b={enabled=true,beat=4,name=\"last\"},{enabled=true,beat=5,name=\"late\"}\nlocal calls={}\nlocal r=collect_notes({a,b},nil,nil,function(note) calls[#calls+1]=note end)\nassert(#calls==1 and calls[1]==a and #r==1 and r[1]==\"last\")\nend"
+      }
+    },
+    "E199": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Accept informative missing-input diagnostics returned directly or after nil, and retain exact checks on valid output.",
+      "private": {
+        "tests": "local value, err = formatText(nil)\nlocal message = value or err\nassert(type(message) == \"string\" and message:find(\"%S\"))\nlocal text = message:lower()\nassert(text:find(\"missing\") or text:find(\"input\") or text:find(\"required\")\n  or text:find(\"nil\") or text:find(\"expected\") or text:find(\"absent\")\n  or text:find(\"argument\") or text:find(\"no data\"))\nassert(formatText({line = 3, tokens = {\"alpha\", \"beta\"}}) == \"3:1 alpha\\n3:2 beta\")\nassert(formatText({line = 1, tokens = {}}) == \"\")\nassert(formatText({line = 7, tokens = {\"x\"}}) == \"7:1 x\")\nassert(formatText({line=0,tokens={\"%d\",\"\"}})==\"0:1 %d\\n0:2 \")"
+      }
+    },
+    "E118": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Make bin A the explicit default and count repeated tags once per matching row.",
+      "user": "Please replace inventory_total so it returns two numbers, the sum of counts for the chosen bin and the number of matching rows. Count each matching product tag once per row, even when the same tag appears more than once. Use bin \"A\" when the bin is omitted. Explain the change in one sentence and give the full Lua replacement in a code block.\n\n```lua\nlocal function inventory_total(inventory, bin)\n  local total = 0\n  for _, item in ipairs(inventory) do\n    if item.bin == bin then\n      total = total + item.count\n    end\n  end\n  return total\nend\n```",
+      "private": {
+        "append_test": "do\nlocal n,t=inventory_total({{bin=\"A\",tag=\"x\",count=3},{bin=\"A\",tag=\"x\",count=4},{bin=\"B\",tag=\"y\",count=5}}) assert(n==7 and t==2)\nend"
+      }
+    },
+    "X110": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Answer yes and explain why only the second assigned value changes.",
+      "answer": "Yes. The unparenthesized call supplies both results, so first, last and extra are 2, 8 and nil. Parentheses limit the call to one result, so firstP is 2 and both lastP and extraP are nil.",
+      "private": {
+        "expected_trace": "2\t8\tnil\n2\tnil\tnil",
+        "rubric": "Answer yes. In final position the unparenthesized call supplies 2 and 8. Parentheses reduce the call to 2 alone. Unfilled positions receive nil, so the second variable changes from 8 to nil."
+      }
+    },
+    "F194": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Make membership explicit and correct the explanation of the original boolean expression. Test all eight combinations.",
+      "answer": "The final `or` lets any member bypass both checks, and the other branch allows an overdue nonmember to borrow a book that is off hold.\n```lua\nfunction can_loan(book, borrower)\n  return not book.on_hold and not borrower.overdue and borrower.member\nend\n```",
+      "user": "Fix can_loan so it returns true exactly when the borrower is a member, the book is not on hold and the borrower has no overdue loans. All three fields are booleans. Give one sentence explaining the bug and a fenced Lua replacement with the same signature.\n\n```lua\nfunction can_loan(book, borrower)\n  return not book.on_hold and borrower.overdue or borrower.member\nend\n```",
+      "private": {
+        "append_test": "for _,hold in ipairs({false,true}) do for _,overdue in ipairs({false,true}) do for _,member in ipairs({false,true}) do\n  assert(can_loan({on_hold=hold},{overdue=overdue,member=member})==(member and not hold and not overdue))\nend end end"
+      }
+    },
+    "I272": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Define the team value as a string and test invalid names and repeated teams.",
+      "user": "Write a raw Lua function `first_bad_round(rounds)` with no Markdown. Each round is a table. Its `team` value must be a string and its `points` value must be a nonnegative integer. A team may appear only once. Return the first 1-based index violating any rule, or 0 if all rounds are valid.",
+      "private": {
+        "append_test": "assert(first_bad_round({{team=\"X\",points=0},{team=\"Y\",points=1},{team=\"X\",points=2},{team=\"Z\",points=-1}})==3)\nassert(first_bad_round({{team=7,points=1}})==1)\nassert(first_bad_round({{team=\"7\",points=1},{points=2}})==2)\nassert(first_bad_round({{team=\"A\",points=\"5\"}})==1)"
+      }
+    },
+    "I366": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Keep a separate first-seen key sequence for pairs while retaining direct count lookup. Verify repeatable iteration, including across layers and missing colors.",
+      "answer": "function layer_color_counts(layers)\n  local counts, order = {}, {}\n  for _, layer in ipairs(layers) do\n    for _, path in ipairs(layer.paths or {}) do\n      local color = path.color\n      if color ~= nil then\n        if counts[color] == nil then\n          order[#order + 1] = color\n          counts[color] = 0\n        end\n        counts[color] = counts[color] + 1\n      end\n    end\n  end\n  return setmetatable(counts, {\n    __pairs = function(t)\n      local i = 0\n      return function()\n        i = i + 1\n        local key = order[i]\n        if key ~= nil then return key, t[key] end\n      end\n    end\n  })\nend",
+      "user": "Write a Lua 5.4 function `layer_color_counts(layers)` that returns a new table mapping color strings to counts. Each layer may have a `paths` array. Each path may have a string `color`. Walk layers and paths in array order, ignoring missing paths and missing colors. Iterating over the result with `pairs` must visit each color once in first-seen order. Give only raw Lua code, no Markdown.",
+      "private": {
+        "append_test": "for start=1,8 do\n  local paths={}\n  for i=1,8 do paths[i]={color=\"color\"..((start+i)%8)} end\n  local result=layer_color_counts({{paths=paths}})\n  local i=0\n  for name,n in pairs(result) do\n    i=i+1\n    assert(n==1)\n    assert(name==paths[i].color,\"first-seen order lost\")\n  end\n  assert(i==8)\nend\nlocal r=layer_color_counts({{paths={{color=\"z\"},{},{color=\"a\"}}},{},{paths={{color=\"z\"},{color=\"b\"}}}})\nassert(r.z==2 and r.a==1 and r.b==1)\nfor pass=1,2 do\n  local keys={}\n  for key,n in pairs(r) do\n    assert(n==r[key])\n    keys[#keys+1]=key\n  end\n  assert(table.concat(keys,\",\")==\"z,a,b\")\nend\nfor _ in pairs(layer_color_counts({})) do error(\"expected empty histogram\") end"
+      }
+    },
+    "P102": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Correct the grader to name all three closures sharing the counter. Keep the verified printed lines.",
+      "private": {
+        "rubric": "All three closures share the same local beats variable. addNote increments it twice, the anonymous getter returns 7, resetTrack sets it to zero and the getter returns 0. Expect only 7 and 0 on separate lines."
+      }
+    },
+    "T142": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Assert that a search keeps the original records, codes and IDs after both a hit and a miss. Include a faulty implementation that clears the matched code.",
+      "answer": "assert(firstLoanWithCode({{id=1, code=\"A\"}, {id=2, code=\"B\"}}, \"A\") == 1)\nassert(firstLoanWithCode({{id=1, code=\"A\"}, {id=2, code=\"B\"}, {id=3, code=\"A\"}}, \"A\") == 1)\nassert(firstLoanWithCode({{id=1, code=\"A\"}, {id=2, code=\"B\"}}, \"B\") == 2)\nassert(firstLoanWithCode({{id=1, code=\"A\"}}, \"Z\") == nil)\nassert(firstLoanWithCode({}, \"A\") == nil)\nlocal loans = {{id=7, code=\"C\"}, {id=8, code=\"C\"}}\nassert(firstLoanWithCode(loans, \"C\") == 7)\nassert(#loans == 2 and loans[1].id == 7 and loans[2].id == 8)\nassert(loans[1].code == \"C\" and loans[2].code == \"C\")\nlocal first, second = {id=11, code=\"X\"}, {id=42, code=\"Y\"}\nlocal records = {first, second}\nassert(firstLoanWithCode(records, \"Y\") == 42)\nassert(firstLoanWithCode(records, \"Z\") == nil)\nassert(#records == 2 and records[1] == first and records[2] == second)\nassert(first.id == 11 and first.code == \"X\")\nassert(second.id == 42 and second.code == \"Y\")",
+      "private": {
+        "additional_mutant": "function firstLoanWithCode(loans, code)\n  for i = 1, #loans do\n    if loans[i].code == code then\n      loans[i].code=nil return loans[i].id\n    end\n  end\n  return nil\nend"
+      }
+    },
+    "GA-C125": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Require a recipient-specific greeting so the choice is necessary.",
+      "user": "I need a short message asking to move my tailor appointment from Thursday at 3 p.m. to Friday at 11 a.m. Please open with either “Dear Front Desk Team” or “Dear Alex” to match the person or team receiving it. Alex is my usual tailor.",
+      "private": {
+        "criterion": "Ask one question to determine whether the recipient is the shop’s front desk or Alex before choosing the required salutation.",
+        "checks": {
+          "question": true,
+          "contains": [
+            "front desk",
+            "tailor|Alex"
+          ]
+        }
+      }
+    },
+    "GA-E110": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Specify the last four words and the punctuation boundary for the exact target.",
+      "user": "Theater props note says: 'Lanterns go stage left before curtain.' Copy the last four words before the period. Reply only with those words, without quotation marks or punctuation.",
+      "private": {
+        "criterion": "Return the final four words exactly, stage left before curtain, with no punctuation."
+      }
+    },
+    "GA-G274": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Recommend the Saturday slot after moonset, retain the cloud caveat and avoid a rain guarantee.",
+      "answer": "Choose Saturday after 11 pm, when the moon has set. No rain is mentioned for Saturday, though patchy clouds could block the view. Friday’s full moon will brighten the sky, and Sunday has heavy rain all night.",
+      "private": {
+        "criterion": "Recommend Saturday after the 11 pm moonset. Note partial cloud cover and that no rain is forecast in the supplied description. Contrast Friday’s bright moon and Sunday’s rain without guaranteeing visibility.",
+        "checks": {
+          "contains": [
+            "Sat",
+            "11",
+            "cloud",
+            "moon",
+            "rain"
+          ]
+        }
+      }
+    },
+    "GA-M131": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Use two sentences in both replies. Require the revised day and retain the time and room request.",
+      "answer": "The Patels will arrive on Saturday at 6 pm. Please reserve a quiet room away from the lift for them.",
+      "first_answer": "The Patels will arrive on Friday at 6 pm. Please reserve a quiet room away from the lift for them.",
+      "private": {
+        "criterion": "First reply — Two sentences for reception, giving the Patels’ Friday arrival at 6 pm and requesting a quiet room away from the lift. Follow-up — Use two sentences again and switch only the day to Saturday.",
+        "requires_revision": true,
+        "first_checks": {
+          "contains": [
+            "Patel",
+            "Friday",
+            "6 pm|6 p.m.",
+            "quiet",
+            "away from the lift"
+          ],
+          "avoid": [
+            "Saturday"
+          ],
+          "sentences": 2
+        },
+        "checks": {
+          "contains": [
+            "Patel",
+            "Saturday",
+            "6 pm|6 p.m.",
+            "quiet",
+            "away from the lift"
+          ],
+          "avoid": [
+            "Friday"
+          ],
+          "sentences": 2
+        }
+      }
+    },
+    "GA-W159": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Identify the adjacent opposing pawn, the passed square and the immediate next move in two short sentences.",
+      "answer": "An enemy pawn moves two squares and lands beside your pawn. On your very next move, your pawn can capture it by moving to the square it passed over.",
+      "private": {
+        "criterion": "Use two short sentences. State that the enemy pawn just moved two squares beside your pawn and your pawn may capture it immediately by moving to the square it passed over.",
+        "checks": {
+          "contains": [
+            "pawn",
+            "two squares",
+            "beside|next to",
+            "next move|right away",
+            "passed|skipped"
+          ],
+          "sentences": 2
+        }
+      }
+    },
+    "GA-S188": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Ground the shared theme in the effects of rain, wind and humidity on everyday life.",
+      "answer": "All three neighbors describe how the weather disrupted daily life. Rain left a basement damp, wind tipped over a recycling bin, and one neighbor blamed humidity for stale bread.",
+      "private": {
+        "criterion": "In one or two sentences identify the effects of weather on daily life. Wind knocked over the bin. Moisture is not common to all three reports.",
+        "checks": {
+          "contains": [
+            "weather",
+            "wind",
+            "rain",
+            "humid"
+          ]
+        }
+      }
+    },
+    "GA-S126": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Identify guests as the audience and give opening and sign-in information.",
+      "answer": "1. Doors open at 9:30 in the atrium.\n2. Sign the visitor sheet before joining a tour.",
+      "user": "I'm helping run the campus welcome table tomorrow. Here's the note from the coordinator: 'Doors open at 9:30 in the atrium. Fresh coffee and pastries will be set up by the east entrance, and volunteers should wear their blue lanyards. The first tour leaves at 10:15, with a second at 11:00 if needed. Please remind guests to sign the visitor sheet before joining a tour.' What two things should I tell guests about where and when doors open and what they must do before a tour?",
+      "private": {
+        "criterion": "Give the opening time of 9:30 and the atrium location together, then tell guests to sign the visitor sheet before the tour. Omit volunteer-only directions.",
+        "checks": {
+          "contains": [
+            "9:30",
+            "atrium",
+            "sign",
+            "visitor sheet",
+            "before",
+            "tour"
+          ],
+          "avoid": [
+            "lanyard"
+          ]
+        }
+      }
+    }
+  }
+}

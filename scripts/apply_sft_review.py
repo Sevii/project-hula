@@ -21,7 +21,7 @@ TURNS = {"user": 0, "first_answer": 1, "answer": -1}
 BATCHES = {"review": 39, "grader": 131}
 
 
-def edit(row, patch, tok):
+def edit(row, patch, tok, *, version="expansion_v2"):
     ds, n, r, c = deepcopy(row)
     for field, index in TURNS.items():
         if field in patch:
@@ -40,13 +40,15 @@ def edit(row, patch, tok):
     r["tokens"] = gen.measure(r["messages"], tok)
     r["edits"].append(patch["reason"])
     r["review_status"] = "flag_reviewed"
-    r["provenance"]["review"] = "Codex expansion_v2"
+    r["provenance"]["review"] = f"Codex {version}"
     return ds, n, r, c
 
 
-def load_rows(ledger, tok):
+def load_rows(
+    ledger, tok, *, source=audit.DATA, version="expansion_v2", batches=BATCHES
+):
     patches = ledger["changes"]
-    if Counter(p["batch"] for p in patches.values()) != BATCHES:
+    if Counter(p["batch"] for p in patches.values()) != batches:
         raise ValueError("Incomplete review batches")
     rows = []
     seen = set()
@@ -54,7 +56,7 @@ def load_rows(ledger, tok):
 
         def read(scope, ds=ds):
             name = f"{ds}_sft/{scope}"
-            folder = audit.DATA / name
+            folder = source / name
             if (
                 lua.digest((folder / "manifest.json").read_bytes())
                 != ledger["manifests"][name]
@@ -75,7 +77,7 @@ def load_rows(ledger, tok):
             if key in patches:
                 if row[1] <= 100:
                     raise ValueError(f"Unexpected pilot edit at {key}")
-                row = edit(row, patches[key], tok)
+                row = edit(row, patches[key], tok, version=version)
                 seen.add(key)
             rows.append(row)
     if seen != patches.keys() or len({r[2]["id"] for r in rows}) != len(rows):
@@ -99,9 +101,16 @@ def reconcile(results, ledger):
         raise ValueError(f"Unexpected validation results at {sorted(different)}")
 
 
-def export(rows, ledger):
+def export(
+    rows,
+    ledger,
+    *,
+    destination=OUT,
+    ledger_path=LEDGER,
+    scope="Targeted review of flagged expansion rows only. Supervise the last answer and EOS.",
+):
     for ds in ("lua", "assistant"):
-        folder = OUT / f"{ds}_sft"
+        folder = destination / f"{ds}_sft"
         folder.mkdir(parents=True, exist_ok=True)
         full = [row for row in rows if row[0] == ds]
         quotas = Counter(r["primary_intent"] for _, _, r, _ in full[:100])
@@ -120,9 +129,9 @@ def export(rows, ledger):
             )
             meta = export_sft.load(dest / "manifest.json")
             meta.update(
-                scope="Targeted review of flagged expansion rows only. Supervise the last answer and EOS.",
+                scope=scope,
                 source_manifest_sha256=ledger["manifests"][f"{ds}_sft/{name}"],
-                review_sha256=lua.digest(LEDGER.read_bytes()),
+                review_sha256=lua.digest(ledger_path.read_bytes()),
             )
             gen.atomic(dest / "manifest.json", json.dumps(meta, indent=2) + "\n")
             if [row[2:] for row in audit.read_bundle(dest, ds)] != [
@@ -181,7 +190,8 @@ def main():
     ledger = json.loads(LEDGER.read_text(), object_pairs_hook=gen.unique_keys)
     tok = audit.tokenizer()
     rows = load_rows(ledger, tok)
-    results = audit.run_checks(rows, tok, args.workers, {})
+    # Reproduce the original v2 findings with the checks used when it was reviewed.
+    results = audit.run_checks(rows, tok, args.workers, {}, contracts=False)
     reconcile(results, ledger)
     export(rows, ledger)
     out = OUT / "sft_validation"

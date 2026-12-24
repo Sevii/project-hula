@@ -1,0 +1,129 @@
+{
+  "manifests": {
+    "assistant_sft/candidates_1000": "0757c2c13359d1b02211570180128f4de8e78bc5d49a231a7918bc6afbf8cf03",
+    "assistant_sft/expansion_900": "a3eff5cab7d7952df122c75fed436c4f766eb62d57b689412dd00a89b3d790ee",
+    "lua_sft/candidates_1000": "baa43bb17fd1f9876be62d872fb4601afdc9b1164dffa5c7785d038c3817b84c",
+    "lua_sft/expansion_900": "c0359acfd9fbd71541e6afa628782ded1469cdbea04ac751d7f11d6664dddfc4"
+  },
+  "changes": {
+    "X108": {
+      "batch": "review",
+      "rule": "error_location",
+      "reason": "The negative beat raises an error before insertion. The track stays empty. Account for the location prefix.",
+      "answer": "pcall returns false and a location-prefixed error string ending in \"negative beat\". With this snippet named candidate and the first line numbered 1, print shows `false` followed by a tab and `candidate:2: negative beat`. The error occurs before insertion, so the track stays empty.",
+      "private": {
+        "rubric": "The negative beat raises an error before insertion. The track stays empty. For the failure require false followed by an error string with a source location ending in \"negative beat\". Accept different chunk names and line offsets.",
+        "expected_trace": "false\tcandidate:2: negative beat"
+      }
+    },
+    "X128": {
+      "batch": "review",
+      "rule": "error_location",
+      "reason": "The first call succeeds with grass. Removing the field causes the second call to fail. Account for the location prefix.",
+      "answer": "The first call returns true and \"grass\". After the field is cleared, the second returns false and a string ending in \"missing terrain\". Lua prefixes that message with the source location.",
+      "private": {
+        "rubric": "The first call succeeds with grass. Removing the field causes the second call to fail. For the failure require false followed by an error string with a source location ending in \"missing terrain\". Accept different chunk names and line offsets.",
+        "expected_trace": "true\tgrass\nfalse\tcandidate:3: missing terrain"
+      }
+    },
+    "X138": {
+      "batch": "review",
+      "rule": "error_location",
+      "reason": "Accept zero, reject 1440 and give A@0 for the successful result. Account for the location prefix.",
+      "answer": "At minute 0, pcall returns true and \"A@0\". The upper bound excludes 1440, so the second call returns false and an error string containing the source location followed by \"minute out of range\".",
+      "private": {
+        "rubric": "Accept zero, reject 1440 and give A@0 for the successful result. For the failure require false followed by an error string with a source location ending in \"minute out of range\". Accept different chunk names and line offsets.",
+        "expected_trace": "true\tA@0\nfalse\tcandidate:3: minute out of range"
+      }
+    },
+    "X148": {
+      "batch": "review",
+      "rule": "error_location",
+      "reason": "Identify available for A1 and the unknown-code error for B2. Account for the location prefix.",
+      "answer": "For \"A1\", lookup succeeds, so pcall returns true and \"available\". For \"B2\", lookup calls error. The result is false and a string with the source location followed by \"unknown code: B2\".",
+      "private": {
+        "rubric": "Identify available for A1 and the unknown-code error for B2. For the failure require false followed by an error string with a source location ending in \"unknown code: B2\". Accept different chunk names and line offsets.",
+        "expected_trace": "true\tavailable\nfalse\tcandidate:3: unknown code: B2"
+      }
+    },
+    "I168": {
+      "batch": "review",
+      "rule": "row_fields",
+      "reason": "Keep named fields and sparse keys in each map row. Check independence even when two positions share the same input row.",
+      "answer": "function copy_map(rows)\n  local result = {}\n  for i, row in ipairs(rows) do\n    local copy = {}\n    for key, value in pairs(row) do\n      copy[key] = value\n    end\n    result[i] = copy\n  end\n  return result\nend",
+      "user": "Write a Lua function copy_map(rows) that returns a new array of rows with each row copied, so changing a copied row does not change the original; return an empty array for an empty map. Each row may contain named fields and sparse numeric keys. Shallow-copy all fields. Give only raw Lua code without Markdown.",
+      "private": {
+        "append_test": "do\n  local row = {[1]=\"A\", [7]=false, label=\"west\", meta={}}\n  local r = copy_map({row,row})\n  assert(r[1] ~= row and r[1] ~= r[2])\n  assert(r[1][1]==\"A\" and r[1][7]==false and r[1].meta==row.meta)\n  r[1].label = \"changed\"\n  assert(r[2].label==\"west\" and row.label==\"west\")\nend"
+      }
+    },
+    "I228": {
+      "batch": "review",
+      "rule": "row_fields",
+      "reason": "Keep named fields and sparse keys in each shelf row. Check independence even when two positions share the same input row.",
+      "answer": "function copy_shelf_rows(rows)\n  local out = {}\n  for i, row in ipairs(rows) do\n    local copy = {}\n    for key, value in pairs(row) do\n      copy[key] = value\n    end\n    out[i] = copy\n  end\n  return out\nend",
+      "user": "Write a raw Lua function `copy_shelf_rows(rows)` that returns a new array containing a copy of each row, so changing a copied row never changes the original. Shallow-copy every field, including named and sparse numeric keys. Handle an empty shelf and return only raw Lua code with no Markdown.",
+      "private": {
+        "append_test": "do\n  local row = {[1]=\"A\", [7]=false, label=\"west\", meta={}}\n  local r = copy_shelf_rows({row,row})\n  assert(r[1] ~= row and r[1] ~= r[2])\n  assert(r[1][1]==\"A\" and r[1][7]==false and r[1].meta==row.meta)\n  r[1].label = \"changed\"\n  assert(r[2].label==\"west\" and row.label==\"west\")\nend"
+      }
+    },
+    "F150": {
+      "batch": "review",
+      "rule": "row_fields",
+      "reason": "Keep named fields and sparse keys in each terrain map row. Check independence even when two positions share the same input row.",
+      "answer": "The original copies row references, so allocate a separate table for each row and copy every key and value.\n```lua\nlocal function copy_terrain_rows(rows)\n  local copied = {}\n  for i, row in ipairs(rows) do\n    local copy = {}\n    for key, value in pairs(row) do\n      copy[key] = value\n    end\n    copied[i] = copy\n  end\n  return copied\nend\n```",
+      "user": "The function below is meant to return a fresh copy of every terrain row, but editing one copied row also changes the original map. Rows may include named fields and sparse numeric keys. A shallow copy of each row is enough. Please give me a drop-in replacement with the same signature.\n```lua\nlocal function copy_terrain_rows(rows)\n  local copied = {}\n  for i = 1, #rows do\n    copied[i] = rows[i]\n  end\n  return copied\nend\n```",
+      "private": {
+        "append_test": "do\n  local row = {[1]=\"A\", [7]=false, label=\"west\", meta={}}\n  local r = copy_terrain_rows({row,row})\n  assert(r[1] ~= row and r[1] ~= r[2])\n  assert(r[1][1]==\"A\" and r[1][7]==false and r[1].meta==row.meta)\n  r[1].label = \"changed\"\n  assert(r[2].label==\"west\" and row.label==\"west\")\nend"
+      }
+    },
+    "E139": {
+      "batch": "review",
+      "rule": "sparse_length",
+      "reason": "Define the width of a sparse row by its highest occupied column. Distinguish gaps from invalid coordinates.",
+      "answer": "local function terrain_at(rows, row, col, default)\n  if type(rows) ~= \"table\" then\n    return nil, \"rows must be a table\"\n  end\n  if type(row) ~= \"number\" or row % 1 ~= 0 then\n    return nil, \"row must be an integer\"\n  end\n  if type(col) ~= \"number\" or col % 1 ~= 0 then\n    return nil, \"col must be an integer\"\n  end\n  local map_row = rows[row]\n  if type(map_row) ~= \"table\" then\n    return nil, \"row out of range\"\n  end\n  if col < 1 then return nil, \"col out of range\" end\n  if map_row[col] ~= nil then return map_row[col] end\n  for index in pairs(map_row) do\n    if type(index) == \"number\" and index > col then\n      return default\n    end\n  end\n  return nil, \"col out of range\"\nend",
+      "user": "In my tile map editor, rows is a dense array of tables. Terrain codes use positive integer column keys. A row can have gaps and ends at its largest occupied column. An empty row has width zero. Replace terrain_at with the same signature. Return the stored code or the default for a gap within a row. For out-of-range rows or columns return nil and \"row out of range\" or \"col out of range\", respectively. Reject a non-table map or non-integer coordinates with nil and a diagnostic. Return raw Lua only.\n```lua\nlocal function terrain_at(rows, row, col, default)\n  return rows[row][col] or default\nend\n```",
+      "private": {
+        "append_test": "do\n  local t = {11}\n  t[5] = 22\n  assert(terrain_at({t},1,5,8)==22)\n  assert(terrain_at({t},1,4,8)==8)\n  for _,col in ipairs({0,6}) do\n    local v,msg = terrain_at({t},1,col,8)\n    assert(v==nil and msg==\"col out of range\")\n  end\n  local v,msg = terrain_at({{}},1,1,8)\n  assert(v==nil and msg==\"col out of range\")\nend"
+      }
+    },
+    "T167": {
+      "batch": "review",
+      "rule": "aliased_result",
+      "reason": "Check that the result is distinct, the input is intact and an empty input produces a fresh table. Correct the extra closing brace in the prompt.",
+      "answer": "local input = {}\nlocal empty = sum_token_keys(input)\nassert(empty ~= input)\nassert(next(empty) == nil)\nlocal tokens = {\n  {key = \"a\", width = 2},\n  {key = \"b\", width = 3},\n  {key = \"a\", width = 4}\n}\nlocal totals = sum_token_keys(tokens)\nassert(totals ~= tokens and totals[1] == nil)\nassert(#tokens == 3 and tokens.a == nil and tokens.b == nil)\nassert(tokens[1].key == \"a\" and tokens[2].key == \"b\" and tokens[3].key == \"a\")\nassert(tokens[2].width == 3)\nassert(totals.a == 6)\nassert(totals.b == 3)\nassert(tokens[1].width == 2 and tokens[3].width == 4)\nlocal boundary = sum_token_keys({\n  {key = \"x\", width = 0},\n  {key = \"x\", width = 0},\n  {key = \"y\", width = 7}\n})\nassert(boundary.x == 0)\nassert(boundary.y == 7)",
+      "user": "Write executable plain Lua 5.4 assertions only, no code fences, for a function named sum_token_keys. It takes a list of token records, each with a string key and an integer width, and returns a new table mapping each key to the sum of its widths. Duplicate keys are summed; an empty list returns an empty table. Do not modify the input. Example: {{key=\"a\",width=2},{key=\"b\",width=3},{key=\"a\",width=4}} becomes {a=6,b=3}. Call sum_token_keys in the assertions; do not define it."
+    },
+    "T170": {
+      "batch": "review",
+      "rule": "truthy_predicate",
+      "reason": "Exercise zero and the empty string as truthy results and nil as falsy.",
+      "answer": "local seen = {}\nlocal tokens = {\"alpha\", \"beta\", \"gamma\"}\nlocal n = count_matching(tokens, function(token)\n  seen[#seen + 1] = token\n  return token == \"beta\"\nend)\nassert(n == 1)\nassert(#seen == 3 and seen[1] == \"alpha\" and seen[2] == \"beta\" and seen[3] == \"gamma\")\nassert(tokens[1] == \"alpha\" and tokens[2] == \"beta\" and tokens[3] == \"gamma\")\nassert(count_matching({}, function() return true end) == 0)\nassert(count_matching({\"a\", \"b\"}, function() return false end) == 0)\nassert(count_matching({\"a\", \"b\"}, function() return true end) == 2)\nassert(count_matching({\"x\", \"y\", \"z\"}, function(token) return token ~= \"y\" end) == 2)\nassert(count_matching({\"x\"}, function() return 0 end) == 1)\nassert(count_matching({\"x\"}, function() return \"\" end) == 1)\nassert(count_matching({\"x\"}, function() return nil end) == 0)"
+    },
+    "T187": {
+      "batch": "review",
+      "rule": "aliased_result",
+      "reason": "Require a separate totals table, intact input records and no extra keys on the input.",
+      "answer": "local entries = {\n  {layer = \"ink\", weight = 2},\n  {layer = \"paper\", weight = 5},\n  {layer = \"ink\", weight = 3},\n  {layer = \"mask\", weight = -4},\n  {layer = \"paper\", weight = -5}\n}\nlocal got = sum_layer_weights(entries)\nassert(got ~= entries and got[1] == nil)\nassert(entries.ink == nil and entries.paper == nil and entries.mask == nil)\nassert(#entries == 5)\nlocal layers = {\"ink\",\"paper\",\"ink\",\"mask\",\"paper\"}\nlocal weights = {2,5,3,-4,-5}\nfor i = 1, 5 do\n  assert(entries[i].layer == layers[i] and entries[i].weight == weights[i])\nend\nassert(got.ink == 5)\nassert(got.paper == 0)\nassert(got.mask == -4)\nlocal empty = {}\nlocal result = sum_layer_weights(empty)\nassert(result ~= empty and next(result) == nil)"
+    },
+    "GA-W160": {
+      "batch": "review",
+      "rule": "new_commitment",
+      "reason": "Remove the unsupported commitment to provide another update. Keep the collection estimate and pickup uncertainty.",
+      "answer": "The east lot was cleared on Sunday, and approximately 14 bags of litter were collected. It remains uncertain whether the city will pick up the bags this week.",
+      "private": {
+        "criterion": "Report the east lot clearance on Sunday and about 14 bags in a formal update under 70 words. Keep city pickup this week uncertain. Do not promise further communication.",
+        "checks": {
+          "max_words": 69,
+          "contains": [
+            "east lot",
+            "Sunday",
+            "14|fourteen",
+            "bag",
+            "this week",
+            "not confirmed|uncertain|unconfirmed|unknown"
+          ]
+        }
+      }
+    }
+  }
+}

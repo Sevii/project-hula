@@ -129,7 +129,9 @@ def run_training(cfg: Shrew16TrainConfig) -> Path:
     }
 
     if cfg.compile_model and device.type == "cuda":
-        console.print("[yellow]Compiling Shrew-16M with torch.compile...[/yellow]")
+        # Cache all stochastic (n_passes, aux_mid_pass) static graphs (17 combinations) without fallback
+        torch._dynamo.config.cache_size_limit = 32
+        console.print("[yellow]Compiling Shrew-16M with torch.compile (cache_size_limit=32)...[/yellow]")
         compiled_model: Any = torch.compile(raw_model)
     else:
         compiled_model = raw_model
