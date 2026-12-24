@@ -18,6 +18,7 @@ import torch.nn.functional as F
 from torch import nn
 from torch.utils.checkpoint import checkpoint as grad_checkpoint
 
+import models.shrew16.kernels  # noqa: F401
 from models.shrew16.config import Shrew16KVPolicy, Shrew16ModelConfig
 from shared.blocks import RMSNorm, TransformerBlock, build_rope_cache, tensor_rms
 from shared.kernels.registry import KernelConfig, get_op
@@ -206,6 +207,7 @@ class MicroMoEFFN(nn.Module):
         z_m: torch.Tensor,
         h_minus_e: torch.Tensor,
         swiglu_backend: str = "torch",
+        decode_backend: str = "torch",
         frozen_idx: torch.Tensor | None = None,
         track_load: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -231,13 +233,29 @@ class MicroMoEFFN(nn.Module):
                 self._load_counts.add_(c)
                 self._load_total.add_(float(flat_e.numel()))
 
+        n_tok = b * t
+        if n_tok <= 8 and decode_backend != "torch" and self.n_shared_experts == 1:
+            decode_fn = get_op("micro_moe_decode", decode_backend)  # type: ignore[arg-type]
+            y = decode_fn(
+                z_m.reshape(n_tok, d),
+                idx.reshape(n_tok, self.top_k),
+                weights.reshape(n_tok, self.top_k),
+                self.shared_w_gate.weight,
+                self.shared_w_up.weight,
+                self.shared_w_down.weight,
+                self.w_gate,
+                self.w_up,
+                self.w_down,
+            ).view(b, t, d)
+            return y, idx, weights
+
         swiglu_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
         y_shared = self.shared_w_down(swiglu_fn(self.shared_w_gate(z_m), self.shared_w_up(z_m)))
 
         y_routed = self._dispatch_routed(
-            z_m.reshape(b * t, d),
-            idx.reshape(b * t, self.top_k),
-            weights.reshape(b * t, self.top_k),
+            z_m.reshape(n_tok, d),
+            idx.reshape(n_tok, self.top_k),
+            weights.reshape(n_tok, self.top_k),
             swiglu_backend=swiglu_backend,
         ).view(b, t, d)
 
@@ -568,10 +586,12 @@ class Shrew16Transformer(nn.Module):
         z_m = blk.mlp_norm(x, backend=norm_b)
         idx_out: torch.Tensor | None = None
         if blk.uses_moe:
+            decode_b = self.kernels.backend_for("micro_moe_decode")
             ffn_out, idx_out, _ = blk.moe(
                 z_m,
                 h_minus_e=(x - e),
                 swiglu_backend=swiglu_b,
+                decode_backend=decode_b,
                 frozen_idx=frozen_idx,
                 track_load=track_load,
             )

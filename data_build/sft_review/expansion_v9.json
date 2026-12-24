@@ -1,0 +1,1617 @@
+{
+  "manifests": {
+    "lua_sft/candidates_1000": "dc5ff166688c9620468f0070c8f03d97d9bfe66e30758468f5f0318d27adb4a3",
+    "lua_sft/expansion_900": "2c9c086cb8789152b85362d88e57a8c4cefaf75420ffdab2d1fd89bae24f53e4",
+    "assistant_sft/candidates_1000": "c742d624d8c7756715be74e102ef9f4adf3ccd64f4bda1bb64c490f06ea81f5f",
+    "assistant_sft/expansion_900": "4cd90ec1a60928da1bc1c619413512989cf71c6ce290830528167e65d7131caa"
+  },
+  "pairs_sha256": "cd0bdfb92b22d1ad34fec2e0f9cbb82a9c4b45faf92238096e298e404a201cda",
+  "codex_authored": [
+    "F128",
+    "I354",
+    "I367",
+    "GA-E155",
+    "GA-E159",
+    "GA-E168",
+    "GA-E172",
+    "GA-E114",
+    "GA-Q193",
+    "F188",
+    "I246",
+    "I309",
+    "E207",
+    "GA-K145",
+    "GA-K125",
+    "GA-K104"
+  ],
+  "groups": {
+    "L1": {
+      "ids": [
+        "T104",
+        "T124",
+        "T134",
+        "T144",
+        "T154",
+        "T164",
+        "T174",
+        "T184"
+      ],
+      "batch": "tests",
+      "reason": "Keep T124 for its additional fault check, T144 for literal pattern characters and T164 for replacement text that must not be rescanned. The other five repeat the literal replacement contract and are replaced with tests of palindromes, boolean counts, bounded search, distinct names and weighted sums."
+    },
+    "L2": {
+      "ids": [
+        "I135",
+        "I165",
+        "I195",
+        "I225",
+        "I345"
+      ],
+      "batch": "code",
+      "reason": "Retain I135 (merge sorted scalar sequences) and I195 (merge records by room/minute): one teaches scalar merge, the other record comparison. Replace I165, I225, and I345; their terrain, book-code, and layer-path changes only rename the merge pattern already covered."
+    },
+    "L3": {
+      "ids": [
+        "E183",
+        "F156",
+        "F196",
+        "F204"
+      ],
+      "batch": "code",
+      "reason": "E183 adds a default secondary key. F156 repairs an inverted key priority. F196 repeats the two-key repair and F204 closely follows the standings exercise, so those two slots get new bugs."
+    },
+    "L4": {
+      "ids": [
+        "F245",
+        "I247",
+        "I337",
+        "I367"
+      ],
+      "batch": "tests",
+      "reason": "F245 repairs skipped neighbors after deletion. I247 filters scalar elements and I337 filters records by a field. I367 repeats the same record filter using a different field name."
+    },
+    "L5": {
+      "ids": [
+        "T116",
+        "T126",
+        "T166",
+        "T190"
+      ],
+      "batch": "tests",
+      "reason": "Keep T166 as the broad last-index lookup test and T190 because counting all duplicate labels is a different behavior. Replace T116 and T126, both last-occurrence lookup variants, with first-match and nested-shape validation tests."
+    },
+    "L6": {
+      "ids": [
+        "E125",
+        "F01",
+        "F217"
+      ],
+      "batch": "code",
+      "reason": "Retain E125, F01, and F217. The inventory lookup adds an optional false-capable fallback, F01 mishandles a stored false value, and F217 has an off-by-one known score; these are distinct contracts and bugs."
+    },
+    "L7": {
+      "ids": [
+        "F116",
+        "F144",
+        "F184"
+      ],
+      "batch": "code",
+      "reason": "F116 repairs a wrong sort field, F144 isolates the instability of table.sort with a valid strict comparator, and F184 repairs a non-strict descending comparator. The final algorithms look similar but the causes differ."
+    },
+    "L8": {
+      "ids": [
+        "F155",
+        "F195",
+        "F255"
+      ],
+      "batch": "code",
+      "reason": "Retain F155 (zero-based coordinate conversion) and F195 (floor division/remainder). Replace F255 because it teaches the same floor-division correction as F195 with only a sensor setting change."
+    },
+    "L9": {
+      "ids": [
+        "I131",
+        "I221",
+        "I341"
+      ],
+      "batch": "tests",
+      "reason": "Keep I221 for its original-index callback contract and I341 for one-call-per-item and Lua truthiness behavior. Replace I131 because it is a simpler stable partition with the same two-array behavior and no index-sensitive callback."
+    },
+    "L10": {
+      "ids": [
+        "I169",
+        "I289",
+        "I319"
+      ],
+      "batch": "tests",
+      "reason": "I319 handles multi-character delimiters and rejects empty ones. Replace the simpler I169 and I289 variants with integer parsing and set symmetric difference."
+    },
+    "L11": {
+      "ids": [
+        "T115",
+        "T165",
+        "T185"
+      ],
+      "batch": "tests",
+      "reason": "Keep T115 as the clearest non-mutating reverse test with identity checks and empty/singleton cases. Replace T165 and T185: both repeat the same reverse-new-array contract with only names changed; the replacements test adjacent-run compression and alternating queue merge."
+    },
+    "L12": {
+      "ids": [
+        "E151",
+        "E211"
+      ],
+      "batch": "code",
+      "reason": "Retain E211, whose optional predicate is applied after a required device filter. Replace E151, which repeats optional-predicate filtering for a calendar domain."
+    },
+    "L13": {
+      "ids": [
+        "E162",
+        "E207"
+      ],
+      "batch": "code",
+      "reason": "Retain E162 for optional string separator behavior. Replace E207; it is the same optional separator addition with a different delimiter and domain."
+    },
+    "L14": {
+      "ids": [
+        "F08",
+        "F213"
+      ],
+      "batch": "code",
+      "reason": "Retain F08 (grouped numeric aggregation with initialization) and F213 (returning a computed result instead of printing). The accumulator initialization and output-side-effect bugs are distinct."
+    },
+    "L15": {
+      "ids": [
+        "F104",
+        "F264"
+      ],
+      "batch": "code",
+      "reason": "Retain F104, which supplies an explicit stable sort using original positions. Replace F264; it is the same stability fix applied to drawing layers."
+    },
+    "L16": {
+      "ids": [
+        "F128",
+        "F148"
+      ],
+      "batch": "code",
+      "reason": "F148 clearly asks for a reversed mapping. F128 repeats the inversion but describes the desired mapping in both directions. Replace F128 with a repair involving Lua multiple returns."
+    },
+    "L17": {
+      "ids": [
+        "F136",
+        "I200"
+      ],
+      "batch": "code",
+      "reason": "Retain F136 (repair a comparator that omits its primary key) and I200 (implement a boolean record ordering predicate). The repair and implementation contracts differ."
+    },
+    "L18": {
+      "ids": [
+        "F140",
+        "F200"
+      ],
+      "batch": "code",
+      "reason": "Retain F140, which counts unique tags across a flat list. Replace F200, which repeats distinct-item counting for book codes."
+    },
+    "L19": {
+      "ids": [
+        "F150",
+        "I138"
+      ],
+      "batch": "code",
+      "reason": "Retain F150 and I138: F150 fixes a row-copy bug, while I138 implements a row copy from scratch. This repair-vs-implementation contrast is a distinct learning objective and both define shallow-copying sparse and named fields."
+    },
+    "L20": {
+      "ids": [
+        "F168",
+        "F188"
+      ],
+      "batch": "code",
+      "reason": "F168 and F188 both repair an assignment that reversed the keys and values. Keep F168 and use F188 for a different failure involving the length of a byte string."
+    },
+    "L21": {
+      "ids": [
+        "F182",
+        "F222"
+      ],
+      "batch": "code",
+      "reason": "Retain F182 and F222: one asks to replace false while preserving true/nil behavior, the other uses a default only for nil and explicitly preserves false, zero, and empty string. The falsey-value policies differ."
+    },
+    "L22": {
+      "ids": [
+        "I126",
+        "I246"
+      ],
+      "batch": "code",
+      "reason": "Retain I126, a histogram keyed by each note record's beat. Replace I246 because it repeats associative histogram counting with a renamed record field."
+    },
+    "L23": {
+      "ids": [
+        "I140",
+        "I290"
+      ],
+      "batch": "code",
+      "reason": "Retain I140 (three-field comparator returning -1/0/1) and I290 (lexicographic comparison of token/line/column). They teach the same broad technique but differ in API contract and sort keys; both are concise and useful."
+    },
+    "L24": {
+      "ids": [
+        "I148",
+        "I238"
+      ],
+      "batch": "code",
+      "reason": "Retain I148 (stable insertion of a record by count) and I238 (insert a scalar code into a sorted list). The record-vs-scalar contract and tie behavior are distinct."
+    },
+    "L25": {
+      "ids": [
+        "I149",
+        "I209"
+      ],
+      "batch": "code",
+      "reason": "Retain I149, first repeated value in encounter order. Replace I209, which repeats first-duplicate detection with room booking records."
+    },
+    "L26": {
+      "ids": [
+        "I153",
+        "I333"
+      ],
+      "batch": "code",
+      "reason": "Retain I333, whose window sum task has explicit nonpositive-width handling. Replace I153, the same sliding-window algorithm in inventory vocabulary."
+    },
+    "L27": {
+      "ids": [
+        "I181",
+        "I211"
+      ],
+      "batch": "code",
+      "reason": "Retain I181, distinct terrain count per row, and I211, distinct room count per named group. Per-row sequence output and keyed group output are different data-shape contracts."
+    },
+    "L28": {
+      "ids": [
+        "I185",
+        "I245"
+      ],
+      "batch": "code",
+      "reason": "I185 and I245 both zip inputs up to the shorter length. Keep I185 and give I245 a different requirement, alternating the two sequences and preserving the longer tail."
+    },
+    "L29": {
+      "ids": [
+        "I222",
+        "I282"
+      ],
+      "batch": "code",
+      "reason": "Retain I222 and I282: both run-length encode, but one returns named `{code,count}` records and the other returns two-element arrays. This is a useful Lua table-shape contrast."
+    },
+    "L30": {
+      "ids": [
+        "I249",
+        "I279"
+      ],
+      "batch": "code",
+      "reason": "Retain I249 and I279. I249 normalizes the full ASCII whitespace set including line breaks; I279 only collapses spaces and tabs, making the character-class contract distinct."
+    },
+    "L31": {
+      "ids": [
+        "I257",
+        "I287"
+      ],
+      "batch": "code",
+      "reason": "Retain I257 and I287. One iterator stops at a round-number threshold; the other stops before a sentinel token. Their termination contracts differ."
+    },
+    "L32": {
+      "ids": [
+        "I294",
+        "I354"
+      ],
+      "batch": "code",
+      "reason": "I294 explicitly tests stored false values in a defaulting lookup. I354 changes the fallback to a string while using the same metatable technique. Replace it with a different metatable behavior."
+    },
+    "L33": {
+      "ids": [
+        "I309",
+        "I339"
+      ],
+      "batch": "code",
+      "reason": "I339 has a dedicated check for preserving embedded newlines. I309 repeats its spacing contract and is replaced by a task about literal string construction."
+    },
+    "L34": {
+      "ids": [
+        "T103",
+        "T153"
+      ],
+      "batch": "tests",
+      "reason": "Keep T103 for the straightforward signed sum contract with empty and negative cases. Replace T153, whose league-themed array sum duplicates it, with a scalar score-difference contract."
+    },
+    "L35": {
+      "ids": [
+        "T106",
+        "T156"
+      ],
+      "batch": "tests",
+      "reason": "T106 already covers missing and repeated values in last-index lookup. Replace T156 with a reservation rule where equality must fail."
+    },
+    "L36": {
+      "ids": [
+        "T129",
+        "T169"
+      ],
+      "batch": "tests",
+      "reason": "Keep T129 as the tile-row chunking contract with exact, partial, singleton, and nonmutation checks. Replace T169, which repeats fixed-size chunking, with left rotation and modulo behavior."
+    },
+    "L37": {
+      "ids": [
+        "T136",
+        "T143"
+      ],
+      "batch": "tests",
+      "reason": "Keep both T136 and T143: they test different behaviors (last repeated value in an event stream versus summing signed record fields), despite their similar record-shaped inputs."
+    },
+    "A1": {
+      "ids": [
+        "GA-K105",
+        "GA-K110",
+        "GA-K115",
+        "GA-K120",
+        "GA-K125",
+        "GA-K135",
+        "GA-K140",
+        "GA-K145"
+      ],
+      "batch": "assistant",
+      "reason": "GA-K120 combines a gate correction and boarding time with a politeness constraint. GA-K135 combines two retrospective details without a length limit. The other six reuse the same required and forbidden word template. Their replacements vary formatting, ordering, sentence count and conditional information."
+    },
+    "A2": {
+      "ids": [
+        "GA-E105",
+        "GA-E115",
+        "GA-E125",
+        "GA-E135",
+        "GA-E155",
+        "GA-E165",
+        "GA-E175"
+      ],
+      "batch": "assistant",
+      "reason": "Keep GA-E105 for an exact date and time and GA-E125 for resolving a conflict between a guess and the written deadline. The five other examples repeat the deadline template or simply echo a column heading."
+    },
+    "A3": {
+      "ids": [
+        "GA-K104",
+        "GA-K114",
+        "GA-K119",
+        "GA-K124",
+        "GA-K129",
+        "GA-K139",
+        "GA-K144"
+      ],
+      "batch": "assistant",
+      "reason": "GA-K119 packs equipment and pickup time into a short subject line. GA-K139 must preserve a course title and start details. The other five variants repeat those constraints. GA-K114 also introduced an unsupported date in its original answer."
+    },
+    "A4": {
+      "ids": [
+        "GA-E138",
+        "GA-E148",
+        "GA-E158",
+        "GA-E168"
+      ],
+      "batch": "assistant",
+      "reason": "Retain GA-E138; replace GA-E148, GA-E158, GA-E168. Retain one missing-field sentinel case. Replace three identical MISSING answers with extraction cases that distinguish present values from absent ones."
+    },
+    "A5": {
+      "ids": [
+        "GA-E102",
+        "GA-E132",
+        "GA-E152"
+      ],
+      "batch": "assistant",
+      "reason": "Retain GA-E102; replace GA-E132, GA-E152. Keep the film screening timeline. Replace the two same-shape sequential-time variants with a different kind of chronology and a distinct fact lookup."
+    },
+    "A6": {
+      "ids": [
+        "GA-E112",
+        "GA-E162",
+        "GA-E172"
+      ],
+      "batch": "assistant",
+      "reason": "Keep GA-E112 for the sequence of confirmed schedule changes. Replace GA-E162 and GA-E172 with a status lookup and a source filename selection."
+    },
+    "A7": {
+      "ids": [
+        "GA-E119",
+        "GA-E149",
+        "GA-E159"
+      ],
+      "batch": "assistant",
+      "reason": "GA-E119 keeps the original list-difference task. GA-E149 and GA-E159 repeat it with other nouns. Their replacements select a delivery window and a corrected crate code."
+    },
+    "A8": {
+      "ids": [
+        "GA-E130",
+        "GA-E140",
+        "GA-E170"
+      ],
+      "batch": "assistant",
+      "reason": "Retain GA-E140; replace GA-E130, GA-E170. Keep the ferry note because it requires selecting a location quote from a two-sentence notice. The other exact-quote prompts are simple imperative/phrase retrieval with no meaningful added distinction."
+    },
+    "A9": {
+      "ids": [
+        "GA-J110",
+        "GA-J130",
+        "GA-J160"
+      ],
+      "batch": "assistant",
+      "reason": "Retain GA-J110; replace GA-J130, GA-J160. Keep one leading-zero identifier task. Replace the room-code and kennel-code examples because both repeat the same code-as-string skill, despite differing field names."
+    },
+    "A10": {
+      "ids": [
+        "GA-K102",
+        "GA-K122",
+        "GA-K142"
+      ],
+      "batch": "assistant",
+      "reason": "Retain GA-K102, GA-K142; replace GA-K122. Keep the two-line narrative and the two-line explanation because their purposes differ. Replace the generic flower card with a compact structured pair of actionable lines."
+    },
+    "A11": {
+      "ids": [
+        "GA-Q161",
+        "GA-Q176",
+        "GA-Q191"
+      ],
+      "batch": "assistant",
+      "reason": "Retain GA-Q161, GA-Q176; replace GA-Q191. Retain the beginner explanations of an inventory procedure and an event role. Replace the printer definition because it is another basic “what does this term mean” definition and overlaps the inventory jargon pattern."
+    },
+    "A12": {
+      "ids": [
+        "GA-E104",
+        "GA-E114"
+      ],
+      "batch": "assistant",
+      "reason": "GA-E104 covers a direct row lookup. Replace GA-E114 with a query that requires comparing clock times to identify the matching record."
+    },
+    "A13": {
+      "ids": [
+        "GA-E129",
+        "GA-E189"
+      ],
+      "batch": "assistant",
+      "reason": "Retain GA-E129; replace GA-E189. Keep the shorter student-council list comparison. Replace the longer recycling list comparison with a single-field instruction lookup."
+    },
+    "A14": {
+      "ids": [
+        "GA-G176",
+        "GA-G236"
+      ],
+      "batch": "assistant",
+      "reason": "Retain GA-G176; replace GA-G236. Keep the detailed timed agenda with ordered topics and a buffer. Replace the second agenda request with a procurement note task, removing redundant meeting planning while retaining practical instruction following."
+    },
+    "A15": {
+      "ids": [
+        "GA-J114",
+        "GA-J190"
+      ],
+      "batch": "assistant",
+      "reason": "GA-J114 requires a nested sale record. GA-J190 preserves a leading-zero specimen code alongside a decimal measurement. Shared JSON instructions are appropriate."
+    },
+    "A16": {
+      "ids": [
+        "GA-J119",
+        "GA-J189"
+      ],
+      "batch": "assistant",
+      "reason": "Retain GA-J189; replace GA-J119. Keep the weather update because its type-preservation challenge spans strings and numbers. Replace the lamp edit, which is another one-field substitution in a flat object."
+    },
+    "A17": {
+      "ids": [
+        "GA-J129",
+        "GA-J169"
+      ],
+      "batch": "assistant",
+      "reason": "Retain GA-J169; replace GA-J129. Keep the print queue status update because it has an operational state transition. Replace the newsletter scalar edit with conversion from prose into a typed JSON object."
+    },
+    "A18": {
+      "ids": [
+        "GA-J180",
+        "GA-J186"
+      ],
+      "batch": "assistant",
+      "reason": "Retain GA-J180; replace GA-J186. Keep the playlist because it combines ordered nested records with string identifiers and numeric duration. Replace the recycling array, which repeats ordered-list serialization with less varied fields."
+    },
+    "A19": {
+      "ids": [
+        "GA-J181",
+        "GA-J185"
+      ],
+      "batch": "assistant",
+      "reason": "GA-J181 requires integer fields and exact key spelling. GA-J185 requires two distinct boolean values and free text. The typing constraints differ."
+    },
+    "A20": {
+      "ids": [
+        "GA-M108",
+        "GA-M128"
+      ],
+      "batch": "assistant",
+      "reason": "GA-M128 retains a venue revision. GA-M108 had another invitation and venue change. The replacement revises a print quantity while preserving size, finish and pickup day."
+    },
+    "A21": {
+      "ids": [
+        "GA-M148",
+        "GA-M188"
+      ],
+      "batch": "assistant",
+      "reason": "Keep GA-M148 for its early-arrival request. Replace the second venue change in GA-M188 with an accessibility update that preserves the original exhibit details."
+    },
+    "A22": {
+      "ids": [
+        "GA-Q140",
+        "GA-Q185"
+      ],
+      "batch": "assistant",
+      "reason": "GA-Q140 examines whether a vocabulary count measures language quality. GA-Q185 asks what could confound a year-to-year turnout comparison. The two explanations require different reasoning."
+    },
+    "A23": {
+      "ids": [
+        "GA-Q163",
+        "GA-Q193"
+      ],
+      "batch": "assistant",
+      "reason": "GA-Q163 already explains an exception to a practical rule. Replace GA-Q193 with a concrete mathematical claim that a single example can disprove."
+    }
+  },
+  "changes": {
+    "T104": {
+      "topic": "Mirror word check",
+      "difficulty": "easy",
+      "user": "A label printer marks palindromic single-word labels. Write executable Lua 5.4 assertions only, without code fences, for is_palindrome(text). Compare exact bytes and do not ignore case. Include empty text, a one-character label, a palindrome, a non-palindrome, and mixed case. Do not define the function.",
+      "answer": "assert(is_palindrome(\"\") == true)\nassert(is_palindrome(\"x\") == true)\nassert(is_palindrome(\"level\") == true)\nassert(is_palindrome(\"label\") == false)\nassert(is_palindrome(\"Level\") == false)",
+      "reason": "Checks exact byte symmetry and case sensitivity.",
+      "private": {
+        "focus": "Checks exact byte symmetry and case sensitivity.",
+        "reference": "function is_palindrome(text) for i=1,math.floor(#text/2) do if text:sub(i,i)~=text:sub(#text-i+1,#text-i+1) then return false end end return true end",
+        "alternate": "function is_palindrome(text) local reversed=text:reverse() return text==reversed end",
+        "mutant": "function is_palindrome(text) local lower=text:lower() return lower==lower:reverse() end"
+      }
+    },
+    "T134": {
+      "topic": "Count occupied seats",
+      "difficulty": "easy",
+      "user": "I have a Lua function count_occupied(seats) that counts true entries in a dense array of booleans. Show only Lua assertions for an empty array, no occupied seats, all occupied seats and a mix.",
+      "answer": "assert(count_occupied({}) == 0)\nassert(count_occupied({false, false}) == 0)\nassert(count_occupied({true, true, true}) == 3)\nassert(count_occupied({true, false, true, false}) == 2)",
+      "reason": "Checks boolean counting, a distinct task from string replacement.",
+      "private": {
+        "focus": "Checks boolean counting, a distinct task from string replacement.",
+        "reference": "function count_occupied(seats) local n=0 for i=1,#seats do if seats[i] then n=n+1 end end return n end",
+        "alternate": "function count_occupied(seats) local n=0 for _, occupied in ipairs(seats) do n=n+(occupied and 1 or 0) end return n end",
+        "mutant": "function count_occupied(seats) local n=0 for i=1,#seats do if seats[i] == false then n=n+1 end end return n end"
+      }
+    },
+    "T154": {
+      "topic": "Earliest available appointment",
+      "difficulty": "easy",
+      "user": "Write executable Lua assertions only, no code fences, for next_open_slot(slots, start_index). slots is a dense sequence of booleans where true means open. Return the first open 1-based index at or after start_index, or nil. Include a starting slot, later slot, no match, and empty case. Do not implement it.",
+      "answer": "assert(next_open_slot({true, false}, 1) == 1)\nassert(next_open_slot({true, false, true}, 2) == 3)\nassert(next_open_slot({false, false}, 1) == nil)\nassert(next_open_slot({}, 1) == nil)",
+      "reason": "Covers bounded forward scanning with a start parameter.",
+      "private": {
+        "focus": "Covers bounded forward scanning with a start parameter.",
+        "reference": "function next_open_slot(slots, start_index) for i=start_index,#slots do if slots[i] then return i end end return nil end",
+        "alternate": "function next_open_slot(slots, start_index) local i=start_index while i<=#slots do if slots[i] then return i end i=i+1 end return nil end",
+        "mutant": "function next_open_slot(slots, start_index) for i=1,#slots do if slots[i] then return i end end return nil end"
+      }
+    },
+    "T174": {
+      "topic": "Distinct workshop attendee count",
+      "difficulty": "easy",
+      "user": "Attendee names are case-sensitive. The supplied Lua function unique_attendee_count(names) counts distinct strings in an array. Can you check empty input, exact repeats and different capitalization? Return executable assertions only.",
+      "answer": "assert(unique_attendee_count({}) == 0)\nassert(unique_attendee_count({\"Mira\"}) == 1)\nassert(unique_attendee_count({\"Mira\", \"Noah\", \"Mira\"}) == 2)\nassert(unique_attendee_count({\"Mira\", \"mira\"}) == 2)",
+      "reason": "Tests set membership and exact string equality.",
+      "private": {
+        "focus": "Tests set membership and exact string equality.",
+        "reference": "function unique_attendee_count(names) local seen,n={},0 for i=1,#names do local s=names[i] if not seen[s] then seen[s]=true n=n+1 end end return n end",
+        "alternate": "function unique_attendee_count(names) local seen={} for _,s in ipairs(names) do seen[s]=true end local n=0 for _ in pairs(seen) do n=n+1 end return n end",
+        "mutant": "function unique_attendee_count(names) local seen,n={},0 for _,s in ipairs(names) do if not seen[string.lower(s)] then seen[string.lower(s)]=true n=n+1 end end return n end"
+      }
+    },
+    "T184": {
+      "topic": "Weighted baggage total",
+      "difficulty": "easy",
+      "user": "Write executable plain Lua assertions only, no code fences, for total_baggage(bags). Each entry is {weight=number, pieces=integer}; return the sum of weight times pieces. Empty input returns 0. Include a zero count and a fractional weight. Do not define the function.",
+      "answer": "assert(total_baggage({}) == 0)\nassert(total_baggage({{weight=2.5, pieces=2}}) == 5)\nassert(total_baggage({{weight=3, pieces=0}, {weight=1.5, pieces=4}}) == 6)",
+      "reason": "Tests record aggregation with multiplication rather than string replacement.",
+      "private": {
+        "focus": "Tests record aggregation with multiplication rather than string replacement.",
+        "reference": "function total_baggage(bags) local total=0 for i=1,#bags do total=total+bags[i].weight*bags[i].pieces end return total end",
+        "alternate": "function total_baggage(bags) local total=0 for _,bag in ipairs(bags) do total=total+bag.weight*bag.pieces end return total end",
+        "mutant": "function total_baggage(bags) local total=0 for i=1,#bags do if bags[i].pieces>0 then total=total+bags[i].weight end end return total end"
+      }
+    },
+    "T116": {
+      "topic": "First price above budget",
+      "difficulty": "easy",
+      "user": "Write executable Lua 5.4 assertions only, no code fences, for first_over_budget(prices, budget). Return the first 1-based index whose numeric price is strictly greater than budget, or nil. Include empty, exact threshold, and multiple qualifying prices. Do not define the function.",
+      "answer": "assert(first_over_budget({}, 10) == nil)\nassert(first_over_budget({10, 8}, 10) == nil)\nassert(first_over_budget({4, 12, 15}, 10) == 2)\nassert(first_over_budget({11}, 10) == 1)",
+      "reason": "Uses a first qualifying index rather than another last-occurrence lookup.",
+      "private": {
+        "focus": "Uses a first qualifying index rather than another last-occurrence lookup.",
+        "reference": "function first_over_budget(prices,budget) for i=1,#prices do if prices[i]>budget then return i end end return nil end",
+        "alternate": "function first_over_budget(prices,budget) local found=nil for i,p in ipairs(prices) do if p>budget then found=i break end end return found end",
+        "mutant": "function first_over_budget(prices,budget) for i=#prices,1,-1 do if prices[i]>budget then return i end end return nil end"
+      }
+    },
+    "T126": {
+      "topic": "Validate a rectangular seating chart",
+      "difficulty": "easy",
+      "user": "Write executable Lua assertions only, no fences, for is_rectangular(rows). rows is an array of row arrays. Return true when every row has the same length; an empty outer array is rectangular. Include empty, equal-width, and uneven rows. Do not define the function.",
+      "answer": "assert(is_rectangular({}) == true)\nassert(is_rectangular({{1,2}, {3,4}}) == true)\nassert(is_rectangular({{}, {}}) == true)\nassert(is_rectangular({{1,2}, {3}}) == false)",
+      "reason": "Checks a shape invariant with nested arrays.",
+      "private": {
+        "focus": "Checks a shape invariant with nested arrays.",
+        "reference": "function is_rectangular(rows) if #rows==0 then return true end local width=#rows[1] for i=2,#rows do if #rows[i]~=width then return false end end return true end",
+        "alternate": "function is_rectangular(rows) local width=nil for _,row in ipairs(rows) do if width==nil then width=#row elseif #row~=width then return false end end return true end",
+        "mutant": "function is_rectangular(rows) if #rows<2 then return true end for i=2,#rows do if #rows[i]==#rows[1] then return false end end return true end"
+      }
+    },
+    "T153": {
+      "topic": "Signed goal difference",
+      "difficulty": "easy",
+      "user": "A scoreboard helper match_score(goals, conceded) returns goals minus conceded. Give me plain Lua assertions for a goalless draw, a win and a loss. No fences or implementation.",
+      "answer": "assert(match_score(0, 0) == 0)\nassert(match_score(3, 1) == 2)\nassert(match_score(1, 4) == -3)",
+      "reason": "Moves from array aggregation to a small signed arithmetic contract.",
+      "private": {
+        "focus": "Moves from array aggregation to a small signed arithmetic contract.",
+        "reference": "function match_score(goals,conceded) return goals-conceded end",
+        "alternate": "function match_score(goals,conceded) local delta=goals+(-conceded) return delta end",
+        "mutant": "function match_score(goals,conceded) return math.abs(goals-conceded) end"
+      }
+    },
+    "T156": {
+      "topic": "Strict capacity check",
+      "difficulty": "easy",
+      "user": "A ticketing system accepts a reservation only when its requested seat count is strictly below the remaining capacity. Write executable Lua assertions only, no code fences, for can_reserve(requested, remaining). Return a boolean. Include less than, exact equality, greater than, and zero requested. Do not implement it.",
+      "answer": "assert(can_reserve(2, 5) == true)\nassert(can_reserve(5, 5) == false)\nassert(can_reserve(6, 5) == false)\nassert(can_reserve(0, 5) == true)",
+      "reason": "The strict boundary is the core learning goal; equality distinguishes < from <=.",
+      "private": {
+        "focus": "The strict boundary is the core learning goal; equality distinguishes < from <=.",
+        "reference": "function can_reserve(requested,remaining) return requested<remaining end",
+        "alternate": "function can_reserve(requested,remaining) if requested>=remaining then return false end return true end",
+        "mutant": "function can_reserve(requested,remaining) return requested<=remaining end"
+      }
+    },
+    "T169": {
+      "topic": "Rotate a queue left",
+      "difficulty": "easy",
+      "user": "Write executable Lua 5.4 assertions only, no fences, for rotate_left(items, steps). It returns a new array rotated left by steps positions; steps is a nonnegative integer and may exceed the length. Empty input returns an empty array. Do not modify items.",
+      "answer": "local items = {\"a\", \"b\", \"c\", \"d\"}\nlocal once = rotate_left(items, 1)\nassert(once ~= items and table.concat(once) == \"bcda\")\nassert(table.concat(rotate_left(items, 6)) == \"cdab\")\nlocal unchanged = rotate_left(items, 0)\nassert(unchanged ~= items and table.concat(unchanged) == \"abcd\")\nassert(table.concat(items) == \"abcd\")\nassert(#rotate_left({}, 3) == 0)",
+      "reason": "Distinct sequence transformation replaces another chunking variant.",
+      "private": {
+        "focus": "Distinct sequence transformation replaces another chunking variant.",
+        "reference": "function rotate_left(items,steps) local out={} local n=#items if n==0 then return out end local shift=steps%n for i=1,n do out[i]=items[(i+shift-1)%n+1] end return out end",
+        "alternate": "function rotate_left(items,steps) local out={} local n=#items if n==0 then return out end for i=1,n do local src=(i+steps-1)%n+1 out[#out+1]=items[src] end return out end",
+        "mutant": "function rotate_left(items,steps) local out={} local n=#items for i=1,n do out[i]=items[(i-1)%n+1] end return out end"
+      }
+    },
+    "I131": {
+      "topic": "Format a duration as clock text",
+      "difficulty": "medium",
+      "user": "You need a compact clock label for an audio editor. Return raw Lua 5.4 code only, no Markdown. Define format_duration(seconds), accepting a nonnegative integer and returning minutes and seconds as MM:SS with each field at least two digits. Minutes may exceed 59.",
+      "answer": "function format_duration(seconds)\n  local minutes = seconds // 60\n  local remainder = seconds % 60\n  return string.format(\"%02d:%02d\", minutes, remainder)\nend",
+      "reason": "Replaces a duplicate stable split with integer decomposition and formatted output.",
+      "private": {
+        "focus": "Check zero padding, a minute boundary, and minutes over an hour.",
+        "tests": "assert(format_duration(0) == \"00:00\")\nassert(format_duration(9) == \"00:09\")\nassert(format_duration(60) == \"01:00\")\nassert(format_duration(3671) == \"61:11\")"
+      }
+    },
+    "I169": {
+      "topic": "Parse a strict integer token",
+      "difficulty": "medium",
+      "user": "Implement parse_integer(text) in Lua 5.4. Accept a string of one or more ASCII decimal digits with an optional leading minus. Leading zeros are fine. Return nil for other inputs, including whitespace, plus signs, nonstrings and numbers outside the Lua integer range. Return only the function.",
+      "answer": "function parse_integer(text)\n  if type(text) ~= \"string\" or not text:match(\"^%-?[0-9]+$\") then\n    return nil\n  end\n  local value = tonumber(text)\n  if math.type(value) == \"integer\" then return value end\n  return nil\nend",
+      "reason": "Replaces a duplicate delimiter parser with validation plus conversion.",
+      "private": {
+        "focus": "Check positive, negative, zero, and malformed boundary strings.",
+        "tests": "assert(parse_integer(\"42\") == 42)\nassert(parse_integer(\"-7\") == -7)\nassert(parse_integer(\"0\") == 0)\nassert(parse_integer(\"\") == nil)\nassert(parse_integer(\" 2\") == nil)\nassert(parse_integer(\"+2\") == nil)\nassert(parse_integer(\"2x\") == nil)\nassert(parse_integer(\"999999999999999999999999\")==nil and parse_integer(\"-003\")==-3 and parse_integer(3)==nil)"
+      }
+    },
+    "I289": {
+      "topic": "Symmetric difference of integer sets",
+      "difficulty": "medium",
+      "user": "A tool compares two sets of integer IDs. Return raw Lua 5.4 code only, no Markdown. Define symmetric_difference(a, b), where each input is a table used as a set with integer keys mapped to true. Return a new set containing keys present in exactly one input. Do not mutate either input.",
+      "answer": "function symmetric_difference(a, b)\n  local result = {}\n  for value in pairs(a) do\n    if not b[value] then result[value] = true end\n  end\n  for value in pairs(b) do\n    if not a[value] then result[value] = true end\n  end\n  return result\nend",
+      "reason": "Replaces another delimiter parser with two-pass set membership.",
+      "private": {
+        "focus": "Check shared keys, disjoint keys, empty input, and nonmutation.",
+        "tests": "local a, b = {[1]=true,[2]=true}, {[2]=true,[3]=true}\nlocal r = symmetric_difference(a,b)\nassert(r[1] == true and r[2] == nil and r[3] == true)\nlocal d = symmetric_difference({[4]=true}, {[5]=true})\nassert(d[4] == true and d[5] == true)\nassert(next(symmetric_difference({}, {})) == nil)\nassert(a[1] and a[2] and b[2] and b[3])"
+      }
+    },
+    "T165": {
+      "topic": "Remove adjacent duplicate labels",
+      "difficulty": "easy",
+      "user": "For a Lua 5.4 label stream, write executable assertions only, no fences, for compact_runs(labels). Return a new array that keeps the first label in each consecutive run and removes later adjacent copies. Non-adjacent repeats remain. Include empty, adjacent, and separated repeats. Do not define the function.",
+      "answer": "local labels = {\"a\", \"a\", \"b\", \"b\", \"a\"}\nlocal result = compact_runs(labels)\nassert(result ~= labels and table.concat(result) == \"aba\")\nassert(table.concat(labels) == \"aabba\")\nassert(#compact_runs({}) == 0)\nassert(table.concat(compact_runs({\"x\"})) == \"x\")",
+      "reason": "Tests adjacent-run compression and preserves non-adjacent duplicates.",
+      "private": {
+        "focus": "Tests adjacent-run compression and preserves non-adjacent duplicates.",
+        "reference": "function compact_runs(labels) local out={} for i=1,#labels do if i==1 or labels[i]~=labels[i-1] then out[#out+1]=labels[i] end end return out end",
+        "alternate": "function compact_runs(labels) local out,last={},nil for _,v in ipairs(labels) do if #out==0 or v~=last then out[#out+1]=v last=v end end return out end",
+        "mutant": "function compact_runs(labels) local out,seen={},{} for _,v in ipairs(labels) do if not seen[v] then out[#out+1]=v seen[v]=true end end return out end"
+      }
+    },
+    "T185": {
+      "topic": "Interleave two queues",
+      "difficulty": "easy",
+      "user": "A Lua 5.4 scheduler merges two queues. Write executable assertions only, no code fences, for interleave(a, b), which returns a new array alternating one item from a then one from b, appending the remainder when one queue ends. Do not change either input. Include unequal and empty inputs. Do not implement the function.",
+      "answer": "local a, b = {\"a1\", \"a2\", \"a3\"}, {\"b1\", \"b2\"}\nlocal merged = interleave(a, b)\nassert(merged ~= a and merged ~= b)\nassert(table.concat(merged, \",\") == \"a1,b1,a2,b2,a3\")\nassert(table.concat(a, \",\") == \"a1,a2,a3\" and table.concat(b, \",\") == \"b1,b2\")\nassert(table.concat(interleave({\"a\"}, {\"b\", \"c\"})) == \"abc\")\nlocal tail = interleave({}, b)\nassert(tail ~= b and table.concat(tail) == \"b1b2\")\nassert(#interleave({}, {}) == 0)",
+      "reason": "Tests alternating merge with unequal lengths.",
+      "private": {
+        "focus": "Tests alternating merge with unequal lengths.",
+        "reference": "function interleave(a,b) local out={} local n=math.max(#a,#b) for i=1,n do if i<=#a then out[#out+1]=a[i] end if i<=#b then out[#out+1]=b[i] end end return out end",
+        "alternate": "function interleave(a,b) local out,i={},1 while i<=#a or i<=#b do if a[i]~=nil then out[#out+1]=a[i] end if b[i]~=nil then out[#out+1]=b[i] end i=i+1 end return out end",
+        "mutant": "function interleave(a,b) local out={} for i=1,#a do out[#out+1]=a[i] end for i=1,#b do out[#out+1]=b[i] end return out end"
+      }
+    },
+    "I165": {
+      "topic": "Clamp values to an interval",
+      "difficulty": "easy",
+      "user": "Write a Lua 5.4 function `clamp_readings(values, low, high)` that returns a new dense array with each integer reading below `low` replaced by `low`, each above `high` replaced by `high`, and all other readings unchanged. Do not modify the input. If `low > high`, return an empty table. Return raw Lua code only.",
+      "answer": "function clamp_readings(values, low, high)\n  local out = {}\n  if low > high then\n    return out\n  end\n  for i, value in ipairs(values) do\n    if value < low then\n      out[i] = low\n    elseif value > high then\n      out[i] = high\n    else\n      out[i] = value\n    end\n  end\n  return out\nend",
+      "reason": "Practice a single-pass numeric transform with boundary conditions and input preservation.",
+      "private": {
+        "focus": "inclusive bounds, unchanged in-range values, empty and invalid interval",
+        "tests": "local out=clamp_readings({-2,0,5,9},0,5); assert(#out==4 and out[1]==0 and out[2]==0 and out[3]==5 and out[4]==5); assert(clamp_readings({1},4,2)[1]==nil)\nlocal a={-1,1,3} local r=clamp_readings(a,1,1) assert(#r==3 and r[1]==1 and r[2]==1 and r[3]==1 and a[1]==-1 and a[3]==3 and a~=r)"
+      }
+    },
+    "I225": {
+      "topic": "Sum only positive even values",
+      "difficulty": "easy",
+      "user": "I have an array of integer adjustments. In Lua, write positive_evens(values) returning two numbers, the sum of strictly positive even entries and how many such entries there were. An empty input gives 0, 0. Output only Lua code.",
+      "answer": "function positive_evens(values)\n  local sum, count = 0, 0\n  for _, value in ipairs(values) do\n    if value > 0 and value % 2 == 0 then\n      sum = sum + value\n      count = count + 1\n    end\n  end\n  return sum, count\nend",
+      "reason": "Practice composing numeric predicates in a single pass.",
+      "private": {
+        "focus": "Count zero correctly by checking both returned values.",
+        "tests": "local sum,n=positive_evens({-2,0,1,2,4,7})\nassert(sum==6 and n==2)\nsum,n=positive_evens({})\nassert(sum==0 and n==0)\nsum,n=positive_evens({0,8,8})\nassert(sum==16 and n==2)"
+      }
+    },
+    "I345": {
+      "topic": "Rotate a dense sequence",
+      "difficulty": "easy",
+      "user": "Write a Lua function `rotate_left(items, amount)` that returns a new dense array rotated left by `amount` positions. Normalize negative and oversized amounts modulo the array length. Return an empty table for empty input, and do not modify `items`. Return only raw Lua code, no Markdown.",
+      "answer": "function rotate_left(items, amount)\n  local out = {}\n  local n = #items\n  if n == 0 then\n    return out\n  end\n  local shift = amount % n\n  for i = 1, n do\n    local source = ((i + shift - 1) % n) + 1\n    out[i] = items[source]\n  end\n  return out\nend",
+      "reason": "Practice modulo-based indexing and non-mutating sequence construction.",
+      "private": {
+        "focus": "Lua modulo semantics for negative shifts and correct one-based wraparound",
+        "tests": "local src={1,2,3}; local out=rotate_left(src,-1); assert(out[1]==3 and out[2]==1 and out[3]==2 and src[1]==1); assert(#rotate_left({},3)==0)\nlocal x={1,2,3} local r=rotate_left(x,4) assert(r~=x and r[1]==2 and r[2]==3 and r[3]==1 and x[1]==1) assert(rotate_left(x,0)~=x)"
+      }
+    },
+    "F255": {
+      "topic": "Round to nearest multiple",
+      "difficulty": "easy",
+      "user": "This Lua 5.4 helper should round an integer quantity to the nearest multiple of `step`, with exact halfway cases rounded upward. The current code always rounds down. Give a drop-in replacement, raw Lua code only. Both inputs fit in signed 32-bit integers and step is positive.\n```lua\nfunction round_to_step(value, step)\n  return (value // step) * step\nend\n```",
+      "answer": "function round_to_step(value, step)\n  return ((value + step // 2) // step) * step\nend",
+      "reason": "Teach integer rounding with floor division and a specified half-up tie rule.",
+      "private": {
+        "focus": "correct nearest multiple for positive values and exact midpoint",
+        "tests": "assert(round_to_step(12,5)==10); assert(round_to_step(13,5)==15); assert(round_to_step(15,5)==15)\nassert(round_to_step(10,4)==12 and round_to_step(-10,4)==-8 and round_to_step(0,1)==0)"
+      }
+    },
+    "E151": {
+      "topic": "Add a stable unique filter",
+      "difficulty": "medium",
+      "user": "Extend this function with an optional third argument `unique_by`. When supplied, it is a function unique_by(event) that returns a non-nil key (possibly false) for a matching event; keep only the first record for each key after the existing room filter. When omitted, preserve current behavior and duplicates. Return the full replacement as raw Lua code.\n```lua\nlocal function events_for_room(events, room)\n  local out = {}\n  for _, event in ipairs(events) do\n    if event.room == room then\n      out[#out + 1] = event\n    end\n  end\n  return out\nend\n```",
+      "answer": "local function events_for_room(events, room, unique_by)\n  local out, seen = {}, {}\n  for _, event in ipairs(events) do\n    if event.room == room then\n      if unique_by == nil then\n        out[#out + 1] = event\n      else\n        local key = unique_by(event)\n        if not seen[key] then\n          out[#out + 1] = event\n          seen[key] = true\n        end\n      end\n    end\n  end\n  return out\nend",
+      "reason": "Practice composing a filter with optional stable deduplication while preserving first occurrence.",
+      "private": {
+        "focus": "room condition first; nil key can be tracked safely via table key limitation check; unique_by must return non-nil keys per contract",
+        "tests": "local a={room=\"A\",id=1}; local b={room=\"A\",id=1}; local c={room=\"B\",id=1}; local out=events_for_room({a,b,c},\"A\",function(e) return e.id end); assert(#out==1 and out[1]==a); assert(#events_for_room({a,b},\"A\")==2)\nlocal t={{room=\"B\"},{room=\"A\"},{room=\"A\"}}\nlocal v=events_for_room(t,\"A\",function(e) assert(e.room==\"A\") return false end)\nassert(#v==1 and v[1]==t[2])\nassert(#events_for_room(t,\"A\")==2 and #events_for_room({},\"A\")==0)"
+      }
+    },
+    "E207": {
+      "topic": "Optional precision for coordinates",
+      "difficulty": "medium",
+      "user": "I use this to generate coordinate labels. Add an optional third argument called digits. When it is provided, format both numbers in fixed point with that many digits after the decimal, even when digits is zero. It is an integer from 0 through 6. Without it keep the original output. Give me only the full replacement code.\n```lua\nfunction format_point(x, y)\n  return x .. \",\" .. y\nend\n```",
+      "answer": "function format_point(x, y, digits)\n  if digits == nil then\n    return x .. \",\" .. y\n  end\n  local fmt = \"%.\" .. digits .. \"f\"\n  return string.format(fmt .. \",\" .. fmt, x, y)\nend",
+      "reason": "Preserves default behavior while distinguishing zero precision from an omitted argument.",
+      "private": {
+        "focus": "Preserves default behavior while distinguishing zero precision from an omitted argument.",
+        "tests": "assert(format_point(-2,0)==\"-2,0\")\nassert(format_point(1,2.5,2)==\"1.00,2.50\")\nassert(format_point(-3.2,9.8,0)==\"-3,10\")\nassert(format_point(0.25,0.5,6)==\"0.250000,0.500000\")"
+      }
+    },
+    "F264": {
+      "topic": "Avoid mutation while filtering",
+      "difficulty": "easy",
+      "user": "This function should return the even values in their original order without changing the input array. It currently removes values from the array while iterating. Give a drop-in replacement with one explanatory sentence followed by a fenced Lua block.\n```lua\nlocal function evens(values)\n  for i = #values, 1, -1 do\n    if values[i] % 2 ~= 0 then\n      table.remove(values, i)\n    end\n  end\n  return values\nend\n```",
+      "answer": "Build a new result array so filtering leaves the input untouched.\n```lua\nlocal function evens(values)\n  local out = {}\n  for _, value in ipairs(values) do\n    if value % 2 == 0 then\n      out[#out + 1] = value\n    end\n  end\n  return out\nend\n```",
+      "reason": "Teach a non-mutating stable filter over a dense sequence.",
+      "private": {
+        "focus": "preserve order and input identity/content while returning a fresh table",
+        "tests": "local src={1,2,3,4}; local out=evens(src); assert(#out==2 and out[1]==2 and out[2]==4 and #src==4)\nlocal a={0,-2,4} local v=evens(a) assert(v~=a and #v==3 and v[2]==-2 and #evens({})==0)"
+      }
+    },
+    "F200": {
+      "topic": "Count transitions in a sequence",
+      "difficulty": "easy",
+      "user": "This helper should return the number of adjacent pairs with different values, but it returns the number of entries instead. Give a drop-in replacement with the same signature and one explanatory sentence followed by a fenced Lua block. Empty and one-item lists should return zero.\n```lua\nlocal function count_changes(values)\n  return #values\nend\n```",
+      "answer": "Compare each value with its immediate predecessor and count only transitions.\n```lua\nlocal function count_changes(values)\n  local changes = 0\n  for i = 2, #values do\n    if values[i] ~= values[i - 1] then\n      changes = changes + 1\n    end\n  end\n  return changes\nend\n```",
+      "reason": "Practice adjacent-element traversal with short-sequence boundaries.",
+      "private": {
+        "focus": "compare adjacent values exactly once per pair",
+        "tests": "assert(count_changes({})==0 and count_changes({4})==0); assert(count_changes({1,1,2,2,1})==2)"
+      }
+    },
+    "I209": {
+      "topic": "Find longest consecutive run",
+      "difficulty": "medium",
+      "user": "Write a Lua function `longest_run(values)` that returns the value and length of the longest run of equal adjacent entries in a dense array. If runs tie, return the earliest run. Return nil, 0 for empty input. Return only raw Lua code.",
+      "answer": "function longest_run(values)\n  if #values == 0 then\n    return nil, 0\n  end\n  local best_value = values[1]\n  local best_length = 1\n  local current_value = values[1]\n  local current_length = 1\n  for i = 2, #values do\n    if values[i] == current_value then\n      current_length = current_length + 1\n    else\n      if current_length > best_length then\n        best_value = current_value\n        best_length = current_length\n      end\n      current_value = values[i]\n      current_length = 1\n    end\n  end\n  if current_length > best_length then\n    best_value = current_value\n    best_length = current_length\n  end\n  return best_value, best_length\nend",
+      "reason": "Teach run tracking, final-run handling, and earliest tie preservation.",
+      "private": {
+        "focus": "update best only on strictly longer runs and inspect final run",
+        "tests": "local v,n=longest_run({\"a\",\"b\",\"b\",\"a\",\"a\"}); assert(v==\"b\" and n==2); assert(select(2,longest_run({}))==0)\nlocal x,n=longest_run({false,false,\"b\",\"b\",\"c\"}) assert(x==false and n==2)\nlocal y,m=longest_run({1,2,2,2}) assert(y==2 and m==3)"
+      }
+    },
+    "I153": {
+      "topic": "Prefix sums for range totals",
+      "difficulty": "medium",
+      "user": "Write a Lua function `range_totals(values, ranges)` where `ranges` is a dense array of records such as {first=1, last=3} using one-based inclusive indices. Return a new table indexed by range position containing the sum for each range. If a range has `first < 1`, `last > #values`, or `first > last`, put nil at that result position. Build prefix sums so each valid range sum is computed in constant time after preprocessing. Return raw Lua code only.",
+      "answer": "function range_totals(values, ranges)\n  local prefix = {0}\n  for i, value in ipairs(values) do\n    prefix[i + 1] = prefix[i] + value\n  end\n  local out = {}\n  for i, range in ipairs(ranges) do\n    local first, last = range.first, range.last\n    if first >= 1 and first <= last and last <= #values then\n      out[i] = prefix[last + 1] - prefix[first]\n    end\n  end\n  return out\nend",
+      "reason": "Introduce prefix sums and one-based inclusive interval conversion.",
+      "private": {
+        "focus": "prefix index offset and invalid range leaves a hole at the corresponding output index",
+        "tests": "local out=range_totals({3,5,2},{{first=1,last=2},{first=2,last=3},{first=0,last=1}}); assert(out[1]==8 and out[2]==7 and out[3]==nil)\nlocal r=range_totals({-5,1},{{first=2,last=1},{first=1,last=3},{first=2,last=2}}) assert(r[1]==nil and r[2]==nil and r[3]==1)"
+      }
+    },
+    "I245": {
+      "topic": "Interleave two sequences",
+      "difficulty": "easy",
+      "user": "Write a Lua function `interleave(a, b)` that returns a new array alternating values from `a` and `b` while both have entries, then appends the remaining tail from the longer array. Do not modify either input. Return raw Lua code only.",
+      "answer": "function interleave(a, b)\n  local out = {}\n  local shared = math.min(#a, #b)\n  for i = 1, shared do\n    out[#out + 1] = a[i]\n    out[#out + 1] = b[i]\n  end\n  for i = shared + 1, #a do\n    out[#out + 1] = a[i]\n  end\n  for i = shared + 1, #b do\n    out[#out + 1] = b[i]\n  end\n  return out\nend",
+      "reason": "Practice alternating traversal and appending the unpaired tail.",
+      "private": {
+        "focus": "correct order when lengths differ and preserve inputs",
+        "tests": "local out=interleave({1,3,5},{2,4}); assert(#out==5 and out[1]==1 and out[2]==2 and out[5]==5)\nlocal a={false} local b={1,2,3} local t=interleave(a,b) assert(#t==4 and t[1]==false and t[2]==1 and t[3]==2 and t[4]==3 and #a==1 and #b==3) assert(#interleave({},{})==0)"
+      }
+    },
+    "I309": {
+      "topic": "Lua long brackets",
+      "difficulty": "medium",
+      "user": "I need to wrap one line of text as a Lua long-bracket string literal. Write long_literal(s) returning the complete literal as text. Choose the smallest number of equals signs that works, starting at zero. The input contains no line breaks but can itself contain closing delimiters or end with a partial delimiter. Code only.",
+      "answer": "function long_literal(s)\n  local equals = \"\"\n  while true do\n    local close = \"]\" .. equals .. \"]\"\n    local first_close = (s .. close):find(close, 1, true)\n    if first_close == #s + 1 then\n      return \"[\" .. equals .. \"[\" .. s .. close\n    end\n    equals = equals .. \"=\"\n  end\nend",
+      "reason": "Handles delimiter collisions, including a closing marker spanning the content boundary.",
+      "private": {
+        "focus": "Handles delimiter collisions, including a closing marker spanning the content boundary.",
+        "tests": "assert(long_literal(\"\")==\"[[]]\")\nassert(long_literal(\"abc\")==\"[[abc]]\")\nassert(long_literal(\"a]]b\")==\"[=[a]]b]=]\")\nassert(long_literal(\"]\")==\"[=[]]=]\")\nassert(long_literal(\"x]]y]=]z\")==\"[==[x]]y]=]z]==]\")"
+      }
+    },
+    "F196": {
+      "topic": "Deduplicate while preserving order",
+      "difficulty": "easy",
+      "user": "This function should return a new array containing each string only at its first occurrence, preserving encounter order. It currently returns every value. Give a drop-in replacement with the same signature and one explanatory sentence followed by a fenced Lua block.\n```lua\nlocal function unique_names(names)\n  local out = {}\n  for _, name in ipairs(names) do\n    out[#out + 1] = name\n  end\n  return out\nend\n```",
+      "answer": "Track values already emitted and append only their first occurrence.\n```lua\nlocal function unique_names(names)\n  local out = {}\n  local seen = {}\n  for _, name in ipairs(names) do\n    if not seen[name] then\n      seen[name] = true\n      out[#out + 1] = name\n    end\n  end\n  return out\nend\n```",
+      "reason": "Practice stable deduplication while building a fresh sequence.",
+      "private": {
+        "focus": "first occurrence order and no input mutation",
+        "tests": "local out=unique_names({\"a\",\"b\",\"a\"}); assert(#out==2 and out[1]==\"a\" and out[2]==\"b\")\nlocal a={\"A\",\"a\",\"A\",\"B\"} local r=unique_names(a) assert(r~=a and table.concat(r)==\"AaB\" and #a==4 and #unique_names({})==0)"
+      }
+    },
+    "F204": {
+      "topic": "Safely remove matching entries",
+      "difficulty": "medium",
+      "user": "This function should remove all records whose `expired` field is true, but deleting during a forward `ipairs` loop skips some adjacent matches. Give a drop-in replacement with the same signature and one explanatory sentence followed by a fenced Lua block.\n```lua\nlocal function purge_expired(records)\n  for i, record in ipairs(records) do\n    if record.expired then\n      table.remove(records, i)\n    end\n  end\n  return records\nend\n```",
+      "answer": "Iterate backward so removing an entry does not shift any unvisited index.\n```lua\nlocal function purge_expired(records)\n  for i = #records, 1, -1 do\n    if records[i].expired then\n      table.remove(records, i)\n    end\n  end\n  return records\nend\n```",
+      "reason": "Teach safe in-place deletion from a dense array while scanning.",
+      "private": {
+        "focus": "backward indices and adjacent deletions",
+        "tests": "local rows={{expired=true},{expired=true},{expired=false}}; local out=purge_expired(rows); assert(#out==1 and out[1].expired==false)\nlocal a,b={},{} local rows={a,{expired=true},b} assert(purge_expired(rows)==rows and #rows==2 and rows[1]==a and rows[2]==b)"
+      }
+    },
+    "GA-K105": {
+      "topic": "theater props",
+      "difficulty": "medium",
+      "user": "For a school play, give me exactly two lines of stage directions. Put [LIGHTS DIM] alone on the first line. Have Mara lift a lantern on the second line. Use fewer than ten words per line.",
+      "answer": "[LIGHTS DIM]\nMara lifts a lantern into the dark.",
+      "reason": "Combines exact line structure, a literal cue, and a separate content requirement.",
+      "private": {
+        "criterion": "Two lines, the exact cue alone first, then Mara lifting a lantern. Each line has fewer than ten words.",
+        "checks": {
+          "start": "[LIGHTS DIM]\n",
+          "lines": 2,
+          "contains": [
+            "Mara",
+            "lantern",
+            "lift|raise"
+          ],
+          "max_words": 11
+        }
+      }
+    },
+    "GA-K110": {
+      "topic": "meal planning",
+      "difficulty": "easy",
+      "user": "I need three groceries for a weeknight dinner. Use one noun phrase per line, include pasta and tomatoes, and leave out mushrooms. No introduction or bullets.",
+      "answer": "Pasta\nTomatoes\nBasil",
+      "reason": "Practices a short structured list with inclusion and exclusion.",
+      "private": {
+        "criterion": "Three concise grocery items, including pasta and tomatoes and no mushrooms.",
+        "checks": {
+          "contains": [
+            "Pasta",
+            "Tomatoes"
+          ],
+          "avoid": [
+            "mushrooms"
+          ],
+          "lines": 3
+        }
+      }
+    },
+    "GA-K115": {
+      "topic": "campus welcome",
+      "difficulty": "easy",
+      "user": "Our campus help desk is just inside the east entrance. Write a warm two-sentence welcome for incoming students that mentions both the entrance and the desk.",
+      "answer": "Welcome to campus—we’re glad you’re here. You can find the help desk just inside the east entrance.",
+      "reason": "Shifts from constrained generic welcome wording to communicating two practical location details.",
+      "private": {
+        "criterion": "Two warm sentences welcoming students and accurately locating the help desk inside the east entrance.",
+        "checks": {
+          "contains": [
+            "east entrance",
+            "help desk"
+          ],
+          "sentences": 2
+        }
+      }
+    },
+    "GA-K140": {
+      "topic": "website copy",
+      "difficulty": "easy",
+      "user": "Write a short website blurb for Pedal & Patch that tells customers what to bring for a flat-tire repair: the bike and, if available, the damaged tube. Keep it to two sentences.",
+      "answer": "Bring your bike to Pedal & Patch for a flat-tire repair. If you still have it, bring the damaged tube too.",
+      "reason": "Tests actionable customer guidance with a conditional detail and named business.",
+      "private": {
+        "criterion": "Two sentences; says to bring the bike and, if available, the damaged tube for a flat repair.",
+        "checks": {
+          "contains": [
+            "Pedal & Patch",
+            "bike",
+            "damaged tube"
+          ],
+          "sentences": 2
+        }
+      }
+    },
+    "GA-E115": {
+      "topic": "family visit",
+      "difficulty": "easy",
+      "user": "The visiting relatives can arrive any time Saturday, but they asked us to keep the guest room available through Sunday morning. Until when should we hold it? Reply with only the deadline.",
+      "answer": "Sunday morning",
+      "reason": "Moves the extraction from a repeatedly copied Friday-at-five fact to a different deadline and context.",
+      "private": {
+        "criterion": "Return exactly 'Sunday morning' as the requested extracted value.",
+        "checks": {
+          "exact": "Sunday morning"
+        }
+      }
+    },
+    "GA-E135": {
+      "topic": "campsite booking",
+      "difficulty": "medium",
+      "user": "Campsite note: check-in starts at 3 p.m.; quiet hours begin at 10 p.m.; checkout is 11 a.m. What time does checkout begin? Answer with only the time.",
+      "answer": "11 a.m.",
+      "reason": "Extracts one field from a compact multi-fact note.",
+      "private": {
+        "criterion": "Return exactly '11 a.m.' as the requested extracted value.",
+        "checks": {
+          "exact": "11 a.m."
+        }
+      }
+    },
+    "GA-E165": {
+      "topic": "meeting room",
+      "difficulty": "easy",
+      "user": "A meeting-room card lists: room Cedar, capacity 18, projector available. What is the room capacity? Give only the number.",
+      "answer": "18",
+      "reason": "Adds a numeric field lookup distinct from deadline extraction.",
+      "private": {
+        "criterion": "Return exactly '18' as the requested extracted value.",
+        "checks": {
+          "exact": "18"
+        }
+      }
+    },
+    "GA-E175": {
+      "topic": "spreadsheet headings",
+      "difficulty": "easy",
+      "user": "The spreadsheet row reads: project=Orchard, owner=Leah, status=Waiting. What is the status? Return only the value.",
+      "answer": "Waiting",
+      "reason": "Replaces heading-name recall with value extraction from a compact record.",
+      "private": {
+        "criterion": "Return exactly 'Waiting' as the requested extracted value.",
+        "checks": {
+          "exact": "Waiting"
+        }
+      }
+    },
+    "GA-K114": {
+      "topic": "student council",
+      "difficulty": "easy",
+      "user": "Write a one-line reminder for the student council that the agenda is due before the meeting. Ask members to send it to Jo by noon Tuesday.",
+      "answer": "Please send your agenda to Jo by noon Tuesday so it’s ready for our meeting.",
+      "reason": "Adds a clear action, recipient, and deadline instead of another event subject line.",
+      "private": {
+        "criterion": "One-line reminder instructing members to send the agenda to Jo by noon Tuesday.",
+        "checks": {
+          "contains": [
+            "agenda",
+            "Jo",
+            "noon Tuesday"
+          ],
+          "lines": 1
+        }
+      }
+    },
+    "GA-K124": {
+      "topic": "furniture delivery",
+      "difficulty": "medium",
+      "user": "Write a customer text in at most 20 words saying the sofa delivery is delayed by 30 minutes and the driver will call on arrival.",
+      "answer": "Your sofa delivery is running 30 minutes late. The driver will call on arrival.",
+      "reason": "Conveys both a revised arrival estimate and a promised contact time under a word limit.",
+      "private": {
+        "criterion": "Mention the 30-minute sofa delivery delay and the call on arrival in at most 20 words.",
+        "checks": {
+          "max_words": 20,
+          "contains": [
+            "sofa",
+            "30 minutes",
+            "call",
+            "arriv|gets there|reaches"
+          ]
+        }
+      }
+    },
+    "GA-K129": {
+      "topic": "food drive",
+      "difficulty": "medium",
+      "user": "Write a two-sentence volunteer note for Sunday’s community-center food collection. Ask volunteers to bring reusable crates and check in with Noor.",
+      "answer": "Please bring reusable crates to Sunday’s food collection at the community center. Check in with Noor when you arrive.",
+      "reason": "Tests a short operational note containing two distinct volunteer instructions.",
+      "private": {
+        "criterion": "Two sentences; includes Sunday collection context, reusable crates, and check-in with Noor.",
+        "checks": {
+          "contains": [
+            "reusable crates",
+            "community center",
+            "Noor"
+          ],
+          "sentences": 2
+        }
+      }
+    },
+    "GA-K144": {
+      "topic": "recycling project",
+      "difficulty": "easy",
+      "user": "Write a short meeting reminder for the neighborhood recycling team. Ask members to bring one question about glass sorting; no time or subject line is needed.",
+      "answer": "Please bring one question about glass sorting to our neighborhood recycling meeting.",
+      "reason": "Moves from subject-line timing to a specific meeting preparation request.",
+      "private": {
+        "criterion": "A concise reminder asking members to bring one glass-sorting question.",
+        "checks": {
+          "contains": [
+            "glass sorting",
+            "one question"
+          ]
+        }
+      }
+    },
+    "GA-E148": {
+      "topic": "parcel pickup",
+      "difficulty": "easy",
+      "user": "Parcel slip: Mina, parcel 4471, shelf B, pickup code 83Q. What is the pickup code? Return only the code.",
+      "answer": "83Q",
+      "reason": "Checks exact extraction of a present alphanumeric field.",
+      "private": {
+        "criterion": "Return exactly '83Q' as the requested extracted value.",
+        "checks": {
+          "exact": "83Q"
+        }
+      }
+    },
+    "GA-E158": {
+      "topic": "community hall",
+      "difficulty": "medium",
+      "user": "Booking note: room Cedar, date Saturday, contact listed as “not provided.” What is the contact value? Reply with only the value shown.",
+      "answer": "not provided",
+      "reason": "Tests faithful extraction of an explicit placeholder rather than interpreting it as an empty field.",
+      "private": {
+        "criterion": "Return exactly 'not provided' as the requested extracted value.",
+        "checks": {
+          "exact": "not provided"
+        }
+      }
+    },
+    "GA-E168": {
+      "topic": "Survey responses",
+      "difficulty": "medium",
+      "user": "In the export below, which department is listed for the respondent whose comment is \"Clear\"? Answer with the department name only.\nR1 | Sales | Helpful\nR2 | Payroll | Clear\nR3 | Sales | Fast",
+      "answer": "Payroll",
+      "reason": "Looks up a field by a different column across multiple records.",
+      "private": {
+        "criterion": "Extract only the requested text exactly as shown. Expected 'Payroll'.",
+        "checks": {
+          "exact": "Payroll"
+        }
+      }
+    },
+    "GA-E132": {
+      "topic": "historic tour",
+      "difficulty": "hard",
+      "user": "The tour plan says the archive opens at 9:00, the walking tour departs at 10:20, and the museum visit follows at 12:15. What time does the walking tour depart? Return only the time.",
+      "answer": "10:20",
+      "reason": "Replaces another “last agreed time” chain with locating a middle event in an itinerary.",
+      "private": {
+        "criterion": "Return exactly '10:20' as the requested extracted value.",
+        "checks": {
+          "exact": "10:20"
+        }
+      }
+    },
+    "GA-E152": {
+      "topic": "festival volunteers",
+      "difficulty": "easy",
+      "user": "The festival rota assigns setup to Imani, gate welcome to Luis, and cleanup to Ren. Who is assigned to gate welcome? Give only the name.",
+      "answer": "Luis",
+      "reason": "Introduces role-to-person extraction rather than another time sequence.",
+      "private": {
+        "criterion": "Return exactly 'Luis' as the requested extracted value.",
+        "checks": {
+          "exact": "Luis"
+        }
+      }
+    },
+    "GA-E162": {
+      "topic": "print queue",
+      "difficulty": "medium",
+      "user": "Print queue: job A is waiting, job B is printing, and job C is paused. Which job is printing? Answer with only its label.",
+      "answer": "job B",
+      "reason": "Extracts a status from a compact queue record.",
+      "private": {
+        "criterion": "Return exactly 'job B' as the requested extracted value.",
+        "checks": {
+          "exact": "job B"
+        }
+      }
+    },
+    "GA-E172": {
+      "topic": "Photo filenames",
+      "difficulty": "medium",
+      "user": "I accidentally mixed up the exports. The web preview is harbor_02-sm.jpg, the untouched original is IMG_0843.CR3 and the print edit is harbor_final.tif. Copy the original filename exactly, including its extension.",
+      "answer": "IMG_0843.CR3",
+      "reason": "Preserves case, punctuation and an extension while ignoring edited derivatives.",
+      "private": {
+        "criterion": "Extract only the requested text exactly as shown. Expected 'IMG_0843.CR3'.",
+        "checks": {
+          "exact": "IMG_0843.CR3"
+        }
+      }
+    },
+    "GA-E149": {
+      "topic": "furniture delivery",
+      "difficulty": "medium",
+      "user": "My delivery note says “sofa: Thursday between 10 a.m. and noon / table: Friday after 2 p.m.” Copy the full sofa delivery window exactly, including the day. Omit the label.",
+      "answer": "Thursday between 10 a.m. and noon",
+      "reason": "Replaces list comparison with extraction of a time window from a two-item delivery note.",
+      "private": {
+        "criterion": "Return exactly 'Thursday between 10 a.m. and noon' as the requested extracted value.",
+        "checks": {
+          "exact": "Thursday between 10 a.m. and noon"
+        }
+      }
+    },
+    "GA-E159": {
+      "topic": "Food drive handoff",
+      "difficulty": "medium",
+      "user": "Sorters left this note: “Rice — shelf 6. Pasta — shelf 2. Correction: pasta moved to overflow, crate C-9. Empty crate C-4 stays put.” Which crate now holds pasta? Reply with its code alone.",
+      "answer": "C-9",
+      "reason": "Selects a corrected location in the presence of an unrelated crate code.",
+      "private": {
+        "criterion": "Extract only the requested text exactly as shown. Expected 'C-9'.",
+        "checks": {
+          "exact": "C-9"
+        }
+      }
+    },
+    "GA-E130": {
+      "topic": "campus welcome",
+      "difficulty": "easy",
+      "user": "Campus note: “Welcome, new students! Please check in at the front desk.” Which desk should new students use to check in? Return only the location.",
+      "answer": "front desk",
+      "reason": "Preserves the note-reading context while asking for a concise semantic field rather than a verbatim sentence.",
+      "private": {
+        "criterion": "Return exactly 'front desk' as the requested extracted value.",
+        "checks": {
+          "exact": "front desk"
+        }
+      }
+    },
+    "GA-E170": {
+      "topic": "team retrospective",
+      "difficulty": "easy",
+      "user": "Retrospective note: “The beta shipped on time, but testing slipped.” Which part of the work was delayed? Answer with one word.",
+      "answer": "testing",
+      "reason": "Tests short inference from a contrastive sentence rather than exact quote copying.",
+      "private": {
+        "criterion": "Return exactly 'testing' as the requested extracted value.",
+        "checks": {
+          "exact": "testing"
+        }
+      }
+    },
+    "GA-J130": {
+      "topic": "debate team",
+      "difficulty": "medium",
+      "user": "Convert these debate-team notes to JSON only: room code is 24B, meeting day is Thursday, and confirmed is false. Use keys room_code, day, confirmed with string, string, and boolean values respectively.",
+      "answer": "{\"room_code\":\"24B\",\"day\":\"Thursday\",\"confirmed\":false}",
+      "reason": "Replaces another zero-preservation case with mixed type serialization from prose.",
+      "private": {
+        "criterion": "JSON object has exact keys with two strings and confirmed boolean false.",
+        "checks": {
+          "json_value": {
+            "room_code": "24B",
+            "day": "Thursday",
+            "confirmed": false
+          }
+        }
+      }
+    },
+    "GA-J160": {
+      "topic": "animal shelter",
+      "difficulty": "easy",
+      "user": "Return JSON only: set \"kennel\" to the string \"B-12\" and \"occupied\" to true.",
+      "answer": "{\"kennel\":\"B-12\",\"occupied\":true}",
+      "reason": "Adds a boolean alongside an alphanumeric identifier, avoiding another leading-zero-only task.",
+      "private": {
+        "criterion": "Valid JSON object with kennel string B-12 and occupied boolean true.",
+        "checks": {
+          "json_value": {
+            "kennel": "B-12",
+            "occupied": true
+          }
+        }
+      }
+    },
+    "GA-K122": {
+      "topic": "flower shop",
+      "difficulty": "easy",
+      "user": "Write exactly two lines for a flower shop sign: line 1 gives the opening time (9 a.m.); line 2 tells customers to ask staff about seasonal flowers.",
+      "answer": "Open from 9 a.m.\nAsk our team about seasonal flowers.",
+      "reason": "Adds distinct factual and customer-action functions across the two lines.",
+      "private": {
+        "criterion": "Exactly two lines; first states opening time 9 a.m.; second directs customers to ask staff about seasonal flowers.",
+        "checks": {
+          "contains": [
+            "9 a.m.",
+            "seasonal flowers"
+          ],
+          "lines": 2
+        }
+      }
+    },
+    "GA-Q191": {
+      "topic": "print queue",
+      "difficulty": "medium",
+      "user": "A colleague says a print job is “stuck in the queue.” Explain in plain terms what they probably mean and give one simple first step to try.",
+      "answer": "The print job is waiting in line and hasn’t started printing. First, check whether the printer is online.",
+      "reason": "Changes the bare glossary definition into a practical interpretation plus a safe first troubleshooting step.",
+      "private": {
+        "criterion": "Plainly explains that a queued job is waiting and gives one sensible first check such as printer power/connection or paper.",
+        "checks": {
+          "contains": [
+            "waiting|queued|pending",
+            "printer|print job"
+          ]
+        }
+      }
+    },
+    "GA-E114": {
+      "topic": "Pet care rota",
+      "difficulty": "medium",
+      "user": "Monday: cat — 08:00. Tuesday: dog — 07:30. Wednesday: rabbit — 06:50. Sam can cover the earliest visit by time of day. Which animal will Sam see? One word.",
+      "answer": "rabbit",
+      "reason": "Finds the earliest clock time across rows before extracting the matching animal.",
+      "private": {
+        "checks": {
+          "exact": "rabbit"
+        },
+        "criterion": "Return only rabbit, since 06:50 is the earliest clock time."
+      }
+    },
+    "GA-E189": {
+      "topic": "recycling project",
+      "difficulty": "easy",
+      "user": "Recycling project notice: volunteers should label each collection crate with the route code R-6 before loading. What route code should be written on each crate? Return only the code.",
+      "answer": "R-6",
+      "reason": "Retains recycling context but tests extraction of a single operational detail rather than another list comparison.",
+      "private": {
+        "criterion": "Return exactly 'R-6' as the requested extracted value.",
+        "checks": {
+          "exact": "R-6"
+        }
+      }
+    },
+    "GA-G236": {
+      "topic": "office supplies",
+      "difficulty": "medium",
+      "user": "Draft a concise procurement request for the office manager with three bullets: order printer toner, price a storage cupboard, and add a recycling bin. Ask for approval before any purchase.",
+      "answer": "- Order printer toner.\n- Get a quote for a storage cupboard.\n- Add a recycling bin.\n\nPlease approve these requests before we make any purchases.",
+      "reason": "Retains office-supplies instruction writing but changes the output and decision constraint from agenda timing to a purchase approval request.",
+      "private": {
+        "criterion": "Three bullet points cover the specified supplies, followed by a clear approval-before-purchase request.",
+        "checks": {
+          "contains": [
+            "printer toner",
+            "storage cupboard",
+            "recycling bin",
+            "approv",
+            "purchas|buy"
+          ]
+        }
+      }
+    },
+    "GA-J119": {
+      "topic": "home office",
+      "difficulty": "easy",
+      "user": "Here is my home-office inventory: {\"desk\":\"oak\",\"chair\":\"mesh\",\"lamp\":\"warm\"}. Add the field \"monitor\" with the value \"27-inch\" and keep all existing entries. Give me only the updated JSON.",
+      "answer": "{\"desk\":\"oak\",\"chair\":\"mesh\",\"lamp\":\"warm\",\"monitor\":\"27-inch\"}",
+      "reason": "Tests additive editing while preserving existing fields, rather than a second single-value replacement.",
+      "private": {
+        "criterion": "Valid object preserves all original fields and adds monitor with the exact string value.",
+        "checks": {
+          "json_value": {
+            "desk": "oak",
+            "chair": "mesh",
+            "lamp": "warm",
+            "monitor": "27-inch"
+          }
+        }
+      }
+    },
+    "GA-J129": {
+      "topic": "school newsletter",
+      "difficulty": "easy",
+      "user": "Turn these newsletter notes into JSON only with keys title (string), issue (number), and published (boolean): title Spring Notes, issue 4, published true.",
+      "answer": "{\"title\":\"Spring Notes\",\"issue\":4,\"published\":true}",
+      "reason": "Replaces another one-field edit with typed record construction from prose.",
+      "private": {
+        "criterion": "Exact newsletter object with string title, numeric issue, and boolean published.",
+        "checks": {
+          "json_value": {
+            "title": "Spring Notes",
+            "issue": 4,
+            "published": true
+          }
+        }
+      }
+    },
+    "GA-J186": {
+      "topic": "recycling project",
+      "difficulty": "hard",
+      "user": "Return raw JSON only as an object with \"totals\" containing \"cardboard_kg\": 12.5 and \"glass_kg\": 8, plus \"checked\": true.",
+      "answer": "{\"totals\":{\"cardboard_kg\":12.5,\"glass_kg\":8},\"checked\":true}",
+      "reason": "Adds nested numeric summary and a boolean, offering distinct shape and type constraints.",
+      "private": {
+        "criterion": "Exact nested totals object with numeric values and a boolean checked field.",
+        "checks": {
+          "json_value": {
+            "totals": {
+              "cardboard_kg": 12.5,
+              "glass_kg": 8
+            },
+            "checked": true
+          }
+        }
+      }
+    },
+    "GA-M108": {
+      "topic": "poster printing",
+      "difficulty": "hard",
+      "user": "Write a short confirmation message to the print shop for 40 A3 matte posters, ready Friday.",
+      "first_answer": "Please prepare 40 A3 matte posters for pickup on Friday. Thank you.",
+      "followup": "The order is now 55 copies. Update the confirmation and keep the size, finish, and pickup day unchanged.",
+      "answer": "Please prepare 55 A3 matte posters for pickup on Friday. Thank you.",
+      "reason": "Tests a precise quantity revision while preserving three stable order details in a practical vendor message.",
+      "private": {
+        "criterion": "First response confirms 40 A3 matte posters ready Friday. Follow-up revises quantity to 55 and preserves A3, matte, and Friday.",
+        "first_checks": {
+          "contains": [
+            "40",
+            "A3",
+            "matte",
+            "Friday"
+          ]
+        },
+        "checks": {
+          "contains": [
+            "55",
+            "A3",
+            "matte",
+            "Friday"
+          ],
+          "avoid": [
+            "40"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M188": {
+      "topic": "museum exhibit",
+      "difficulty": "medium",
+      "user": "Write a one-sentence visitor invitation to the opening of “Rocks of the Valley” at Riverside Gallery on Friday at 6 p.m.",
+      "first_answer": "Join us for the opening of “Rocks of the Valley” at Riverside Gallery on Friday at 6 p.m.",
+      "followup": "Revise it to mention that step-free entry is available through the side entrance. Keep the exhibit, venue, and time.",
+      "answer": "Join us for the opening of “Rocks of the Valley” at Riverside Gallery on Friday at 6 p.m., with step-free access through the side entrance.",
+      "reason": "Adds access information while requiring all key event details from the first draft to remain intact.",
+      "private": {
+        "criterion": "First response is one sentence inviting visitors to the named exhibit at Riverside Gallery Friday at 6 p.m. Revised version retains those details and adds step-free access through the side entrance.",
+        "first_checks": {
+          "contains": [
+            "Riverside Gallery",
+            "Rocks of the Valley",
+            "Friday",
+            "6 p.m."
+          ]
+        },
+        "checks": {
+          "contains": [
+            "Riverside Gallery",
+            "Rocks of the Valley",
+            "Friday",
+            "6 p.m.",
+            "step-free",
+            "side entrance"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-Q193": {
+      "topic": "Counterexamples in geometry",
+      "difficulty": "easy",
+      "user": "I understand examples, but what is a counterexample? Explain it in plain English using the claim “Every rectangle has four equal sides.”",
+      "answer": "A counterexample is one case that proves a general claim false. A rectangle that is 3 units wide and 5 units tall has two sides of each length, so its four sides are not all equal.",
+      "reason": "Demonstrates how a single concrete case disproves a universal statement.",
+      "private": {
+        "criterion": "Define a counterexample and use a nonsquare rectangle with unequal adjacent side lengths to refute the claim.",
+        "checks": {
+          "contains": [
+            "rectangle",
+            "false|disprov|refut|wrong|does not hold|not true"
+          ]
+        }
+      }
+    },
+    "F128": {
+      "topic": "Returning only the cleaned string",
+      "difficulty": "medium",
+      "user": "The labels function should always return an array of exactly two strings with runs of spaces collapsed. I sometimes see a number at index 3. Explain why in one sentence, then give the corrected function in a Lua code block.\n```lua\nlocal function labels(left, right)\n  return {left:gsub(\" +\", \" \"), right:gsub(\" +\", \" \")}\nend\n```",
+      "answer": "The last call in a table constructor contributes all its results, so wrap it in parentheses to discard the substitution count.\n```lua\nlocal function labels(left, right)\n  return {left:gsub(\" +\", \" \"), (right:gsub(\" +\", \" \"))}\nend\n```",
+      "reason": "Shows how to discard an unwanted second return value without changing the text transformation.",
+      "private": {
+        "focus": "Shows how to discard an unwanted second return value without changing the text transformation.",
+        "tests": "local a=labels(\"a  b\",\"c  d  e\")\nassert(#a==2 and a[1]==\"a b\" and a[2]==\"c d e\" and a[3]==nil)\nlocal b=labels(\"\", \"  \")\nassert(#b==2 and b[1]==\"\" and b[2]==\" \")\nassert(#labels(\"one\",\"two\")==2)"
+      }
+    },
+    "I354": {
+      "topic": "Avoiding recursion in __newindex",
+      "difficulty": "medium",
+      "user": "I want a fresh empty table from new_aliases(). In Lua 5.4, use __newindex to store every string key in lowercase on assignment. For example, assigning t.Jane = \"J\" should create only the key jane. Reading uppercase keys need not work. Assume all keys are ASCII strings. No explanation, just the function.",
+      "answer": "function new_aliases()\n  return setmetatable({}, {\n    __newindex = function(t, key, value)\n      rawset(t, key:lower(), value)\n    end\n  })\nend",
+      "reason": "Uses rawset to store a normalized key without recursively invoking the assignment hook.",
+      "private": {
+        "focus": "Uses rawset to store a normalized key without recursively invoking the assignment hook.",
+        "tests": "local t = new_aliases()\nassert(next(t) == nil and type(getmetatable(t).__newindex) == \"function\")\nt.Jane = \"J\"\nassert(rawget(t,\"jane\") == \"J\" and rawget(t,\"Jane\") == nil)\nt.JANE = false\nassert(t.jane == false)\nt[\"A-2\"] = 42\nassert(t[\"a-2\"] == 42 and next(new_aliases()) == nil)\nt.Jane = nil\nassert(t.jane == nil)"
+      }
+    },
+    "I367": {
+      "topic": "Compacting sparse numbered slots",
+      "difficulty": "medium",
+      "user": "A saved toolbar has holes in its slot numbers. Write compact_slots(slots) for Lua 5.4. Keys are positive integers, sometimes far apart. Return two dense arrays, the values in ascending slot order and the original slot numbers in that same order. Preserve false entries, leave slots untouched, and avoid scanning all numbers up to the largest key. Code only.",
+      "answer": "function compact_slots(slots)\n  local keys = {}\n  for slot in pairs(slots) do\n    keys[#keys + 1] = slot\n  end\n  table.sort(keys)\n  local values = {}\n  for i, slot in ipairs(keys) do\n    values[i] = slots[slot]\n  end\n  return values, keys\nend",
+      "reason": "Orders sparse numeric keys while preserving the correspondence between positions and values.",
+      "private": {
+        "focus": "Orders sparse numeric keys while preserving the correspondence between positions and values.",
+        "tests": "local x = {}\nlocal t = {[900000]=\"end\", [4]=false, [12]=x}\nlocal v,k = compact_slots(t)\nassert(#v==3 and #k==3 and k[1]==4 and k[2]==12 and k[3]==900000)\nassert(v[1]==false and v[2]==x and v[3]==\"end\")\nassert(t[4]==false and t[12]==x and t[900000]==\"end\" and t[1]==nil)\nlocal a,b=compact_slots({})\nassert(#a==0 and #b==0)"
+      }
+    },
+    "GA-E155": {
+      "topic": "Nursery inventory",
+      "difficulty": "medium",
+      "user": "A nursery label reads \"Acer rubrum | lot 07-014 | aisle C\". The handwritten 3 on the back is a shelf number. Copy just the lot identifier, including its punctuation.",
+      "answer": "07-014",
+      "reason": "Disambiguates an identifier from a nearby shelf number and preserves leading zeros.",
+      "private": {
+        "criterion": "Extract only the requested text exactly as shown. Expected '07-014'.",
+        "checks": {
+          "exact": "07-014"
+        }
+      }
+    },
+    "F188": {
+      "topic": "Counting Unicode characters",
+      "difficulty": "medium",
+      "user": "Our editor shows the wrong character count for text like \"café\". Assume valid UTF-8. I need the number of Unicode code points, including combining marks as separate code points. Keep the signature, explain the problem in one sentence, then provide a fenced Lua 5.4 replacement.\n```lua\nlocal function text_length(s)\n  return #s\nend\n```",
+      "answer": "The length operator counts bytes in a Lua string, whereas utf8.len counts code points.\n```lua\nlocal function text_length(s)\n  return utf8.len(s)\nend\n```",
+      "reason": "Distinguishes byte length from code point count for valid UTF-8.",
+      "private": {
+        "focus": "Distinguishes byte length from code point count for valid UTF-8.",
+        "tests": "assert(text_length(\"café\")==4 and text_length(\"日本\")==2)\nassert(text_length(\"\")==0 and text_length(\"abc\")==3)\nassert(text_length(\"e\"..utf8.char(0x301))==2)"
+      }
+    },
+    "I246": {
+      "topic": "Compress consecutive page numbers",
+      "difficulty": "medium",
+      "user": "Please write page_ranges(pages) in Lua. My input is a strictly increasing array of page numbers from 1 to 9999. Format consecutive runs as start-end, including runs of two, and leave single pages alone. Join with commas and no spaces. For example, {2,3,5,8,9,10} gives \"2-3,5,8-10\". Empty input gives \"\". Return just the function.",
+      "answer": "function page_ranges(pages)\n  local parts = {}\n  local i = 1\n  while i <= #pages do\n    local first = pages[i]\n    while pages[i + 1] == pages[i] + 1 do\n      i = i + 1\n    end\n    local last = pages[i]\n    if first == last then\n      parts[#parts + 1] = tostring(first)\n    else\n      parts[#parts + 1] = first .. \"-\" .. last\n    end\n    i = i + 1\n  end\n  return table.concat(parts, \",\")\nend",
+      "reason": "Builds a compact string from consecutive runs and includes a final singleton.",
+      "private": {
+        "focus": "Builds a compact string from consecutive runs and includes a final singleton.",
+        "tests": "assert(page_ranges({})==\"\")\nassert(page_ranges({7})==\"7\")\nassert(page_ranges({1,2,5})==\"1-2,5\")\nassert(page_ranges({2,3,5,8,9,10})==\"2-3,5,8-10\")\nassert(page_ranges({1,5,10,11})==\"1,5,10-11\")"
+      }
+    },
+    "GA-K145": {
+      "topic": "Ordered trail markers",
+      "difficulty": "medium",
+      "user": "Turn my trail notes into exactly three lines for a route card. Use the labels Start, Pass and Finish in that order, each followed by a dash and the place. The walk leaves the south gate, goes past the duck pond and ends at the picnic tables. No bullets or extra text.",
+      "answer": "Start - south gate\nPass - duck pond\nFinish - picnic tables",
+      "reason": "Converts prose into an ordered route with specific labels and punctuation.",
+      "private": {
+        "criterion": "Three lines in route order with one destination per label, a dash separator and no bullets.",
+        "checks": {
+          "lines": 3,
+          "start": "Start",
+          "contains": [
+            "south gate",
+            "duck pond",
+            "picnic tables",
+            "Pass",
+            "Finish"
+          ]
+        }
+      }
+    },
+    "GA-K125": {
+      "topic": "Gift wrap price sign",
+      "difficulty": "medium",
+      "user": "We offer basic wrapping for $2 and premium wrapping for $5. I need a tiny counter sign. Put the premium option first. Use exactly two lines of three words each, counting a price as one word. No punctuation except the dollar signs.",
+      "answer": "Premium wrapping $5\nBasic wrapping $2",
+      "reason": "Combines ordering and per-line limits while preserving the association between options and prices.",
+      "private": {
+        "criterion": "Premium appears before basic, with each price attached to its option. Each line has three words and no extra punctuation.",
+        "checks": {
+          "start": "Premium",
+          "lines": 2,
+          "exact_words": 6,
+          "contains": [
+            "$5",
+            "$2",
+            "Basic"
+          ]
+        }
+      }
+    },
+    "GA-K104": {
+      "topic": "Rehearsal notice",
+      "difficulty": "medium",
+      "user": "The rehearsal room changed from Elm Hall to Maple Hall. Keep the old room out of the notice. Start with “Room change” and mention tomorrow’s 7:30 PM rehearsal in no more than 12 words.",
+      "answer": "Room change for tomorrow’s rehearsal at 7:30 PM in Maple Hall",
+      "reason": "Applies a correction and omits superseded information in a short notice.",
+      "private": {
+        "criterion": "Use the requested opening, the new room, rehearsal, tomorrow and time. Exclude the old venue and stay within 12 words.",
+        "checks": {
+          "max_words": 12,
+          "start": "Room change",
+          "contains": [
+            "Maple Hall",
+            "tomorrow",
+            "7:30 PM",
+            "rehearsal"
+          ],
+          "avoid": [
+            "Elm Hall"
+          ]
+        }
+      }
+    }
+  }
+}

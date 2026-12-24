@@ -79,7 +79,7 @@ The [Lua SFT plan](LUA_SFT_PLAN.md) covers 100, 1,000 and 20,000 training conver
 - **Loop30 (29.4M):** [README](models/loop30/README.md) · [Plan](LOOP30_TRAINING_PLAN.md) · [Results](docs/model_concepts/loop30_results.md)
 - **ProbeLoop-50M (50.1M):** [README](models/probeloop50/README.md) · [Plan](PROBELOOP50_TRAINING_PLAN.md) · [Results](docs/probeloop50_results.md)
 - **Gecko-50M (`gecko50`, Loop-50 49.2M, Lua + PrOntoQA mix):** [README](models/gecko50/README.md) · [Plan](LOOP50_TRAINING_PLAN.md) · [Spec](docs/model_concepts/loop50_concept.md)
-- **Shrew-16M (`shrew16`, RouteLoop-16M 16.6M tiny heavily-looped micro-MoE):** [README](models/shrew16/README.md) · [Spec](docs/model_concepts/routeloop16_concept.md) · `models/shrew16/`
+- **Shrew-16M (`shrew16`, RouteLoop-16M 16.6M tiny heavily-looped micro-MoE):** [README](models/shrew16/README.md) · [Spec](docs/model_concepts/routeloop16_concept.md) · [Results](docs/model_concepts/shrew16_results.md)
 
 ## Post-training (CPT, SFT, RFT, RLOO, DPO)
 

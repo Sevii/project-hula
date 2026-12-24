@@ -191,3 +191,46 @@ Thresholds are review heuristics. A matched pair can teach two different bugs, a
 - Seven adjacent-difference implementations including I115 and I145 share one normalized solution. These are strong candidates for diversification. The nine literal replacement test prompts in lua-T-4 also match in all 36 pairings. Compare the edge cases before consolidating them.
 - F01 and F217 share a solution but diagnose different failures. One loses a stored false value and the other adjusts a score incorrectly. E07 and E153 start with similar sorting code but request different edits. Preserve useful contrasts like these.
 - GA-E135 and GA-E165 both ask for a Friday deadline at 5 PM with nearly identical instructions. GA-E125 adds a conflicting earlier time. Prefer variants with a meaningful distractor when reducing repetition.
+
+## Lua diversity review v8
+
+Three Luna reviewers each inspected 16 of the 48 repeated solution groups in v7. The [decision ledger](../data_build/sft_review/expansion_v8.json) covers all 130 affected IDs. It records the reasons for retaining or replacing examples, the new prompts and answers, and their private checks. Codex reviewed the combined batches and supplied additional replacement tasks where drafts still overlapped. The [review report](../data/sft_reviewed_v8/review.md) lists decisions by group.
+
+| Batch | Groups | Replaced |
+|---|---:|---:|
+| A | 16 | 25 |
+| B | 16 | 24 |
+| C | 16 | 24 |
+
+The [replay script](../scripts/apply_sft_review_v8.py) checks v7 source hashes, recomputes the original groups, and rejects edits outside the review or any replacement that still shares a normalized Lua solution shape. It retains IDs, positions, intents and response formats. For each new task it rebuilds metadata and checks, links the old conversation by digest and assigns a new family. Related operations such as encoding and decoding the same framing format share a family. Seven reused IDs require a new independent Lua probe tied to the replacement by digest. Earlier versions continue to run the original probes.
+
+Run from the project root with the v7 bundles, tokenizer and pinned Lua worker available locally.
+
+```sh
+.venv/bin/python scripts/apply_sft_review_v8.py --workers 6
+.venv/bin/python -m pytest tests/test_*sft*.py -o addopts='' -q
+```
+
+The script validates each batch separately and checks all 2,000 conversations before exporting. It reads both export scopes back, verifies that assistant files are byte-identical to v7 and runs a fresh [diversity audit](../data/sft_reviewed_v8/diversity/report.md). Use the [Lua](../data/sft_reviewed_v8/lua_sft/candidates_1000/candidates.jsonl) and [assistant](../data/sft_reviewed_v8/assistant_sft/candidates_1000/candidates.jsonl) message files for training. Keep records, private checks and review decisions separate. The new rows replace old IDs, so combining v7 and v8 as additional data would double-count most of the corpus.
+
+## Lua and assistant diversity review v9
+
+The [v9 replay](../scripts/apply_sft_review_v9.py) selects the 90 Lua pairs marked `similar_solution` and the 77 assistant pairs marked `shared_theme` in the [v8 audit](../data/sft_reviewed_v8/diversity/pairs.csv). It groups pairs that share an ID so each conversation receives a single decision. Three Luna reviewers examined the original requests, responses and grading material. Codex checked the combined drafts against the source contracts and other examples, revised the drafts and supplied additional tasks where needed.
+
+| V8 selection | Pairs | Groups | Unique rows | Replaced | Retained |
+|---|---:|---:|---:|---:|---:|
+| Lua solutions | 90 | 37 | 95 | 34 | 61 |
+| Assistant themes | 77 | 23 | 71 | 40 | 31 |
+
+The [ledger](../data_build/sft_review/expansion_v9.json) binds the decisions to the v8 audit and source manifests. It includes private grading material. The [review report](../data/sft_reviewed_v9/review.md) summarizes each group and [decisions.csv](../data/sft_reviewed_v9/decisions.csv) maps all 167 pairs to review decisions. Related implementation and test-writing examples for rotation and interleaving share family IDs.
+
+Run the following with the local v8 bundles, audit, tokenizer and pinned Lua worker.
+
+```sh
+.venv/bin/python scripts/apply_sft_review_v9.py --workers 6
+.venv/bin/python -m pytest tests/test_*sft*.py -o addopts='' -q
+```
+
+The three batches contain 16 Lua examples from the test-focused groups, 18 other Lua examples and 40 assistant examples. Each batch runs separately before [full validation](../data/sft_reviewed_v9/sft_validation/all/report.md) and a new [diversity audit](../data/sft_reviewed_v9/diversity/report.md). Topic scores use the entire corpus and may change for untouched pairs. Retained pairs can teach different requirements, including handling a false value versus a missing value, or diagnosing a bug versus implementing the requested behavior from scratch.
+
+Use the [Lua](../data/sft_reviewed_v9/lua_sft/candidates_1000/candidates.jsonl) and [assistant](../data/sft_reviewed_v9/assistant_sft/candidates_1000/candidates.jsonl) message files together as the v9 pool. They supersede v8 under the same IDs. Exclude checks, ledgers and reports from training.
