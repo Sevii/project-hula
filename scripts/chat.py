@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 import torch
@@ -73,8 +74,9 @@ def generate_reply(
         prompt_ids = prompt_ids[-max_prompt:]
 
     eval_kw = evaluation_kwargs(model)
-    use_bf16 = device.type == "cuda"
-    cache_dtype = torch.bfloat16 if use_bf16 else torch.float32
+    param_dtype = next(model.parameters()).dtype
+    use_cuda_bf16 = device.type == "cuda" and param_dtype == torch.float32
+    cache_dtype = torch.bfloat16 if use_cuda_bf16 else param_dtype
     cache = model.make_cache(
         batch_size=1,
         max_seq_len=len(prompt_ids) + max_new_tokens,
@@ -87,9 +89,16 @@ def generate_reply(
     emitted: list[int] = []
     printed = ""
     stop_reason = "limit"
+    decode_t0: float | None = None
 
-    for _ in range(max_new_tokens):
-        with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
+    for step_idx in range(max_new_tokens):
+        if step_idx == 1:
+            if device.type == "mps":
+                torch.mps.synchronize()
+            elif device.type == "cuda":
+                torch.cuda.synchronize()
+            decode_t0 = time.perf_counter()
+        with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_cuda_bf16):
             hidden, _ = final_hidden(model, x, cache=cache, **eval_kw)
             logits = F.linear(hidden[:, -1], model.tok_emb.weight)
         next_tok = _sample_next(
@@ -115,8 +124,54 @@ def generate_reply(
     if stream:
         if len(text) > len(printed):
             print(text[len(printed) :], end="", flush=True)
-        print(f"\n[{len(emitted)} tok, stop={stop_reason}]", flush=True)
+        speed_str = ""
+        if decode_t0 is not None and len(emitted) > 1:
+            if device.type == "mps":
+                torch.mps.synchronize()
+            elif device.type == "cuda":
+                torch.cuda.synchronize()
+            elapsed = max(time.perf_counter() - decode_t0, 1e-6)
+            speed_str = f", {(len(emitted) - 1) / elapsed:.1f} tok/s"
+        print(f"\n[{len(emitted)} tok{speed_str}, stop={stop_reason}]", flush=True)
     return text, stop_reason
+
+
+def _default_device() -> str:
+    if torch.cuda.is_available():
+        return "cuda"
+    if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
+
+
+def _resolve_model_dtype(dtype_arg: str, device: torch.device) -> torch.dtype:
+    if dtype_arg == "fp16":
+        return torch.float16
+    if dtype_arg == "bf16":
+        return torch.bfloat16
+    if dtype_arg == "fp32":
+        return torch.float32
+    # auto: FP32 on MPS & CPU (avoids PyTorch MPS fp16<->fp32 router/norm casts; CUDA uses bf16 autocast)
+    return torch.float32
+
+
+@torch.no_grad()
+def _warmup_decode(model: torch.nn.Module, device: torch.device, model_dtype: torch.dtype) -> None:
+    """Trigger one-time kernel compilation / shader JIT before interactive timing begins."""
+    eval_kw = evaluation_kwargs(model)
+    cache_dtype = torch.bfloat16 if (device.type == "cuda" and model_dtype == torch.float32) else model_dtype
+    wcache = model.make_cache(batch_size=1, max_seq_len=4, dtype=cache_dtype, device=device, **eval_kw)
+    tok = torch.zeros((1, 1), dtype=torch.long, device=device)
+    with torch.amp.autocast(
+        device_type=device.type,
+        dtype=torch.bfloat16,
+        enabled=(device.type == "cuda" and model_dtype == torch.float32),
+    ):
+        final_hidden(model, tok, cache=wcache, **eval_kw)
+    if device.type == "mps":
+        torch.mps.synchronize()
+    elif device.type == "cuda":
+        torch.cuda.synchronize()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -124,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--ckpt",
         type=Path,
-        default=Path("runs/shrew16/shrew16_sft_v9_ep1/ckpt_final.pt"),
+        default=Path("runs/shrew16/shrew16_sft_v9_ep3_lr5e5/ckpt_final.pt"),
         help="Checkpoint path",
     )
     parser.add_argument(
@@ -133,7 +188,15 @@ def main(argv: list[str] | None = None) -> int:
         default=Path("data/lua_sft/tokenizer.json"),
         help="Tokenizer JSON path",
     )
-    parser.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
+    parser.add_argument("--device", type=str, default=_default_device())
+    parser.add_argument("--dtype", type=str, default="auto", choices=["auto", "fp16", "bf16", "fp32"])
+    parser.add_argument(
+        "--kernel-backend",
+        type=str,
+        default="custom",
+        choices=["custom", "torch"],
+        help="Kernel backend for Shrew-16M micro-MoE decode (default: custom)",
+    )
     parser.add_argument("--max-new-tokens", type=int, default=256)
     parser.add_argument("--temperature", type=float, default=0.0, help="0.0 for greedy decoding")
     parser.add_argument("--top-p", type=float, default=0.9)
@@ -143,9 +206,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     device = torch.device(args.device)
+    model_dtype = _resolve_model_dtype(args.dtype, device)
     tokenizer = Tokenizer.from_file(str(args.tokenizer))
-    model, ckpt = load_model_from_ckpt(args.ckpt, device=device)
+    model, ckpt = load_model_from_ckpt(args.ckpt, device=device, kernel_backend=args.kernel_backend)
+    if model_dtype != torch.float32:
+        model = model.to(dtype=model_dtype)
     model.eval()
+    _warmup_decode(model, device, model_dtype)
     eval_kw = evaluation_kwargs(model)
 
     if args.prompt is not None:
@@ -163,7 +230,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     print(
-        f"Loaded {ckpt.get('arch', 'model')} from {args.ckpt} on {device} "
+        f"Loaded {ckpt.get('arch', 'model')} from {args.ckpt} on {device} ({model_dtype}, backend={args.kernel_backend}) "
         f"(step={ckpt.get('step')}, {eval_kw}, temp={args.temperature})"
     )
     print("Commands: /reset (clear history), /history, /quit\n")

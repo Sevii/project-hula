@@ -1,5 +1,7 @@
 # Running Quick and Mid
 
+For GSM8K, BBH, executable Lua and the 96 easier diagnostics, use the separate [math and Lua evaluation](math_lua.md).
+
 Use a completed native Hula checkpoint in its own evaluation process. Evaluation never starts automatically from training. A CUDA run occupies the GPU, so wait for the training run to finish or use a separate machine.
 
 The two suites share a frozen manifest. **Quick** uses 438 base items and **Mid** uses 4,464, including the Quick subset. Two-pass models add 80 and 3,000 pointer replays respectively. Each bAbI item includes a question without its story, and each edited graph includes three generations. See the [sampling plan](../EVALUATION_PLAN.md) for the breakdown.

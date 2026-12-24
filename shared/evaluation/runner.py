@@ -23,20 +23,27 @@ def check_checkpoint(cfg, state, manifest, tokenizer):
     required = context_length(manifest)
     if cfg.max_seq_len < required:
         raise ValueError(f"Manifest needs {required} positions, checkpoint supports {cfg.max_seq_len}")
+    check_tokenizer(cfg, state, manifest["tokenizer"], tokenizer)
+
+
+def check_tokenizer(cfg, state, expected_hash, tokenizer):
+    """Validate every available checkpoint source of tokenizer identity."""
     if cfg.vocab_size != tokenizer.get_vocab_size():
         raise ValueError("Checkpoint vocabulary incompatible with manifest")
     training = state.get("train_config", {})
     for source in (state, training):
         checksum = source.get("tokenizer_sha256")
-        if checksum is not None and checksum != manifest["tokenizer"]:
+        if checksum is not None and checksum != expected_hash:
             raise ValueError("Checkpoint tokenizer checksum mismatch")
     trained_tokenizer = training.get("tokenizer_path")
     if (
         trained_tokenizer
         and Path(trained_tokenizer).is_file()
-        and digest(Path(trained_tokenizer)) != manifest["tokenizer"]
+        and digest(Path(trained_tokenizer)) != expected_hash
     ):
         raise ValueError("Checkpoint training tokenizer differs from evaluation tokenizer")
+    return bool(state.get("tokenizer_sha256") or training.get("tokenizer_sha256")
+                or (trained_tokenizer and Path(trained_tokenizer).is_file()))
 
 
 @torch.inference_mode()

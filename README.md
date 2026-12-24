@@ -70,6 +70,8 @@ The [assistant SFT plan](ASSISTANT_SFT_PLAN.md) covers the [100 reviewed convers
 
 ## Lua instruction following
 
+The [Ling-Coder Lua improvement plan](LING_CODER_LUA_PLAN.md) starts with 100 source rows for independent agent review. It covers compact SFT answers, verifiable RL tasks, temporary file access and a budget of up to 20 human spot checks.
+
 The [Lua SFT plan](LUA_SFT_PLAN.md) covers 100, 1,000 and 20,000 training conversations. [Generate or verify the pilot](docs/lua_sft_generation.md) using the [100 authoring briefs](docs/lua_sft_pilot.md).
 
 ## Checkpoint evaluation

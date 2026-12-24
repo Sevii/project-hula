@@ -14,8 +14,14 @@ from .manifest import CAP, continuation_ids, prompt_ids
 from .sandbox import grade
 
 
-def stop_at(kind, text):
+def stop_at(kind, text, stops=None):
     """Return the usable completion and stop reason when a delimiter has arrived."""
+    if stops is not None:
+        hits = [(text.index(s), s) for s in stops if s in text]
+        if hits:
+            pos, stop = min(hits)
+            return text[:pos], stop
+        return None
     if kind == "lambada":
         match = re.match(r"\s*(\S+)\s", text)
         if match:
@@ -29,32 +35,31 @@ def stop_at(kind, text):
     return None
 
 
-def _call_forward_hidden(model, x, cache=None, override=None):
+def _call_forward_hidden(model, x, cache=None, override=None, inference=None):
     """Dispatch architecture-specific override cleanly to `model.forward_hidden`."""
-    kwargs = evaluation_kwargs(model)
+    kwargs = evaluation_kwargs(model) if inference is None else dict(inference)
     if override is not None:
         arch = getattr(model, "ARCH", "loop30")
         kwargs["eval_override" if arch == "probeloop50" else "gate_override"] = override
     return final_hidden(model, x, cache=cache, **kwargs)
 
 
-def decode(model, tok, ids, kind, device, override=None):
+def decode(model, tok, ids, kind, device, override=None, *, cap=None, stops=None, inference=None):
     """The only inputs are the prefix, the task stop policy and model settings."""
-    cap = CAP[kind]
-    if not ids or len(ids) + cap > model.cfg.max_seq_len:
+    cap = CAP[kind] if cap is None else cap
+    if not ids or cap < 1 or len(ids) + cap > model.cfg.max_seq_len:
         raise ValueError("Prompt and generation budget do not fit")
     eos = tok.token_to_id("<|eos|>")
     dtype = torch.bfloat16 if device.type == "cuda" else torch.float32
-    cache = model.make_cache(
-        batch_size=1, max_seq_len=len(ids) + cap, dtype=dtype, device=device, **evaluation_kwargs(model)
-    )
+    settings = evaluation_kwargs(model) if inference is None else inference
+    cache = model.make_cache(batch_size=1, max_seq_len=len(ids) + cap, dtype=dtype, device=device, **settings)
     x = torch.tensor([ids], device=device)
     emitted = []
     raw = ""
     reason = "limit"
     start = time.perf_counter()
     for step in range(cap):
-        hidden, _ = _call_forward_hidden(model, x, cache=cache, override=override)
+        hidden, _ = _call_forward_hidden(model, x, cache=cache, override=override, inference=settings)
         scores = F.linear(hidden[:, -1], model.tok_emb.weight)
         index = int(scores.argmax().item())
         if step == 0:
@@ -64,13 +69,13 @@ def decode(model, tok, ids, kind, device, override=None):
             reason = "eos"
             break
         raw = tok.decode(emitted, skip_special_tokens=False)
-        stop = stop_at(kind, raw)
+        stop = stop_at(kind, raw, stops)
         if stop:
             reason = stop[1]
             break
         x = torch.tensor([[index]], device=device)
     end = time.perf_counter()
-    completion = (stop_at(kind, raw) or (raw, reason))[0]
+    completion = (stop_at(kind, raw, stops) or (raw, reason))[0]
     return {
         "raw": raw,
         "completion": completion,
@@ -82,14 +87,14 @@ def decode(model, tok, ids, kind, device, override=None):
     }
 
 
-def nll(model, ids, target, device, override=None):
+def nll(model, ids, target, device, override=None, *, inference=None):
     """Sum causal NLL on the continuation only. No accuracy uses these logits."""
     if not ids or not target:
         raise ValueError("Empty context or continuation")
     if len(ids) + len(target) - 1 > model.cfg.max_seq_len:
         raise ValueError("Prompt and continuation do not fit")
     x = torch.tensor([ids + target[:-1]], device=device)
-    hidden, _ = _call_forward_hidden(model, x, override=override)
+    hidden, _ = _call_forward_hidden(model, x, override=override, inference=inference)
     logits = F.linear(hidden[0, len(ids) - 1 :], model.tok_emb.weight)
     return F.cross_entropy(logits.float(), torch.tensor(target, device=device), reduction="sum").item()
 

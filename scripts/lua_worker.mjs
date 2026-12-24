@@ -37,7 +37,11 @@ lua.__wasm_call_ctors();
 const state = lua.luaL_newstate();
 lua.luaL_openlibs(state);
 const source = readFileSync(0,"utf8");
-const wrapper = `
+// The benchmark harness loads the submission and the tests in separate Lua environments.
+// Only this fixed, trusted file may replace the wrapper. Stdin stays data.
+const wrapper = process.argv[3] === "--math-lua"
+  ? readFileSync(new URL("../shared/evaluation/math_lua/worker.lua", import.meta.url), "utf8")
+  : `
 assert(_VERSION == "Lua 5.4")
 local lines = {}
 local function emit(...)

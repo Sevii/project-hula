@@ -27,7 +27,7 @@ def load_model_from_ckpt(
     device: torch.device | str,
     kernel_backend: str = "torch",
 ) -> tuple[Any, dict[str, Any]]:
-    """Load any Project Hula checkpoint (Loop30, ProbeLoop-50M, or future models)."""
+    """Load any Project Hula checkpoint (Loop30, ProbeLoop-50M, Gecko-50M, or Shrew-16M)."""
     ckpt = torch.load(Path(ckpt_path), map_location="cpu", weights_only=False)
     arch = detect_arch(ckpt)
     kernels = KernelConfig(default=kernel_backend)  # type: ignore[arg-type]
@@ -69,6 +69,8 @@ def load_model_from_ckpt(
         from models.shrew16.config import Shrew16ModelConfig
         from models.shrew16.model import Shrew16Transformer
 
+        if kernel_backend == "custom":
+            kernels = KernelConfig(default="torch", overrides={"micro_moe_decode": "custom"})
         mcfg_dict = {k: v for k, v in ckpt["model_config"].items() if k != "arch"}
         mcfg = Shrew16ModelConfig(**mcfg_dict)
         model = Shrew16Transformer(mcfg, kernels).to(device)
