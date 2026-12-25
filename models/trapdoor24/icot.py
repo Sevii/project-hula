@@ -1,0 +1,926 @@
+"""Stage 2 Internalized CoT (iCoT / Progressive Step-Dropping) + Burrow-to-Strike Distillation
+trainer for Trapdoor Spider (`trapdoor24`).
+
+3-Phase Curriculum (starting from pretrained `trapdoor24_1B/ckpt_final.pt`):
+  - Phase 2A (0% -> phase2a_frac): Explicit compact hop traces (`d=0`) breaking the 50/50 binary
+    PrOntoQA saddle point; saves frozen `ckpt_teacher_cot.pt` upon crossing Phase 2A gate.
+  - Phase 2B (phase2a_frac -> phase2b_frac): Smooth stochastic hop deletion (`d: 0 -> len(trace)`)
+    with Twin A/B lockstep drop depth so Burrow loops (`R_burrow in {8, 12, 16}`) absorb each hop.
+  - Phase 2C (phase2b_frac -> 100%): 100% zero-CoT direct strike (`Answer: True` / `Answer: n500`)
+    with optional frozen Phase-2A teacher KL logit distillation on the final answer tokens.
+  - Continuous Replay (25% of every optimizer step): `lua_exec_pairs`, `lua_exec`, `prose`, `code`
+    from `trapdoor24_shards/` to preserve the 60.4% zero-CoT Lua VM and language/code retention.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import math
+import random
+import re
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+from rich.console import Console
+from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeRemainingColumn
+from tokenizers import Tokenizer
+
+from models import load_model_from_ckpt
+from models.trapdoor24.eval import eval_lua_exec
+from models.trapdoor24.model import Trapdoor24Transformer
+from scripts.prepare_icot_data import render_icot_target
+from shared.data import (
+    DEFAULT_UNIFORM_WEIGHTS,
+    ROLE_ANSWER,
+    ROLE_EOS,
+    ROLE_PAD,
+    ROLE_PROMPT,
+    DomainShardStream,
+    PairedDomainShardStream,
+    RoleWeights,
+    _compute_row_weights,
+    _open_stream,
+)
+from shared.muon import MuonAdamW
+from shared.optim import (
+    ModelEMA,
+    cosine_lr_at_step,
+    save_checkpoint,
+    weighted_cross_entropy_sum_and_z_loss,
+)
+from shared.telemetry import GpuMonitor, TelemetryLogger
+
+
+@dataclass
+class Trapdoor24ICoTConfig:
+    init_from: str
+    tokenizer_path: str
+    icot_data_dir: str
+    replay_shards_dir: str | None = None
+    lua_exec_val_jsonl: str | None = None
+    run_name: str = "trapdoor24_1B_stage2_icot"
+    runs_dir: str = "runs/trapdoor24"
+
+    # Schedule (steps & phase boundaries)
+    total_steps: int = 3_200
+    warmup_steps: int = 120
+    phase2a_frac: float = 0.25  # 0..25%: full compact trace (d=0) -> save teacher
+    phase2b_frac: float = 0.75  # 25..75%: progressive step-dropping (d: 0 -> L)
+    # 75..100%: 100% zero-CoT + optional teacher KL distillation
+    phase2a_only: bool = False  # Stop after Phase 2A as a fast go/no-go gate!
+
+    # Microbatch sizes & static padding lengths (3 fixed shapes -> zero torch.compile thrashing!)
+    pq_pairs_per_mb: int = 8  # 8 counterfactual pairs = 16 seqs per PrOntoQA microbatch
+    pq_mbs_per_step: int = 2  # 16 pairs/step (32 seqs)
+    pq_max_len: int = 288
+    ptr_batch_size: int = 12
+    ptr_max_len: int = 384
+    replay_batch_size: int = 2
+    replay_seq_len: int = 2048
+    paraphrase_train: bool = False  # 5-template syntactic paraphrasing on train ONLY (dev/test stay sealed!)
+    phase2c_anchor_prob: float = 0.0  # Optional fraction of 1-step anchor (d=L-1) in Phase 2C
+
+    # Loss & distillation weights
+    w_trace: float = 1.0
+    w_answer: float = 4.0
+    w_eos: float = 1.0
+    z_loss_coeff: float = 1e-4
+    kl_coeff: float = 0.5  # Frozen Phase-2A teacher KL distillation in Phase 2C (0.0 = off)
+    kl_temp: float = 1.5
+    teacher_r_burrow: int = 8
+
+    # Optimizer (MuonAdamW with gentle post-training LR!)
+    optimizer: str = "muon"  # "muon" or "adamw"
+    muon_lr: float = 6e-4
+    adam_lr: float = 1e-4
+    core_lr_mult: float = 0.7
+    min_lr_ratio: float = 0.05
+    weight_decay: float = 0.05
+    muon_weight_decay: float = 0.05
+    grad_clip: float = 1.0
+    load_balance_eta: float = 5e-4
+    use_ema: bool = True
+    ema_decay: float = 0.995
+
+    # Eval, logging & runtime
+    seed: int = 20261225
+    device: str = "cuda"
+    compile_model: bool = True
+    log_every: int = 20
+    eval_every: int = 200
+    eval_pq_pairs: int = 100
+    eval_ptr_items: int = 60
+    eval_lua_items: int = 60
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def _encode_icot_example(
+    tok: Tokenizer,
+    prompt: str,
+    trace: list[str],
+    answer: str,
+    drop_steps: int,
+    eos_id: int,
+    max_len: int,
+    *,
+    w_trace: float,
+    w_answer: float,
+    w_eos: float,
+) -> tuple[list[int], list[int], list[float], list[bool], int, int] | None:
+    """Encode one iCoT example into `(x, y, weights, valid_mask, ans_trigger_idx, n_ans_toks)`.
+
+    Returns None if total length exceeds `max_len + 1`.
+    """
+    trace_part, ans_part = render_icot_target(trace, answer, drop_steps)
+    p_ids = tok.encode(prompt, add_special_tokens=False).ids
+    t_ids = tok.encode(trace_part, add_special_tokens=False).ids if trace_part else []
+    a_ids = tok.encode(ans_part, add_special_tokens=False).ids
+    full = p_ids + t_ids + a_ids + [eos_id]
+    if len(full) > max_len + 1 or len(a_ids) == 0 or len(p_ids) == 0:
+        return None
+
+    x = full[:-1]
+    y = full[1:]
+    n = len(x)
+    w = [0.0] * n
+    valid = [False] * n
+
+    # Position `pos` in y predicts `full[pos + 1]`
+    t_start = len(p_ids) - 1
+    a_start = len(p_ids) + len(t_ids) - 1
+    eos_pos = len(full) - 2
+
+    for pos in range(t_start, a_start):
+        w[pos] = w_trace
+        valid[pos] = True
+    for pos in range(a_start, eos_pos):
+        w[pos] = w_answer
+        valid[pos] = True
+    w[eos_pos] = w_eos
+    valid[eos_pos] = True
+    return x, y, w, valid, a_start, len(a_ids)
+
+
+def collate_icot_batch(
+    tok: Tokenizer,
+    items: list[tuple[str, list[str], str, int]],
+    *,
+    max_len: int,
+    eos_id: int,
+    pad_id: int,
+    w_trace: float,
+    w_answer: float,
+    w_eos: float,
+    device: torch.device,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, list[int], list[int]]:
+    """Right-pad a batch of `(prompt, trace, answer, drop_steps)` to static `max_len`."""
+    b = len(items)
+    xs = torch.full((b, max_len), pad_id, dtype=torch.long)
+    ys = torch.full((b, max_len), pad_id, dtype=torch.long)
+    ws = torch.zeros((b, max_len), dtype=torch.float32)
+    vm = torch.zeros((b, max_len), dtype=torch.bool)
+    ans_starts: list[int] = []
+    ans_lens: list[int] = []
+
+    for i, (prompt, trace, answer, drop_steps) in enumerate(items):
+        enc = _encode_icot_example(
+            tok, prompt, trace, answer, drop_steps, eos_id, max_len,
+            w_trace=w_trace, w_answer=w_answer, w_eos=w_eos,
+        )
+        if enc is None:
+            ans_starts.append(0)
+            ans_lens.append(0)
+            continue
+        x, y, w, v, a_start, a_len = enc
+        L = len(x)
+        xs[i, :L] = torch.tensor(x, dtype=torch.long)
+        ys[i, :L] = torch.tensor(y, dtype=torch.long)
+        ws[i, :L] = torch.tensor(w, dtype=torch.float32)
+        vm[i, :L] = torch.tensor(v, dtype=torch.bool)
+        ans_starts.append(a_start)
+        ans_lens.append(a_len)
+
+    return xs.to(device), ys.to(device), ws.to(device), vm.to(device), ans_starts, ans_lens
+
+
+_EVERY_RULE_RE = re.compile(r"\bEvery ([a-z]+) is ([^.]+)\.")
+
+
+def _indef_article(noun: str) -> str:
+    return f"an {noun}" if noun and noun[0] in "aeiou" else f"a {noun}"
+
+
+def paraphrase_prontoqa_prompt(prompt: str, template_idx: int) -> str:
+    """Paraphrase `Every X is P.` rules into 5 diverse syntactic forms (strictly disjoint from
+    sealed `dev` `Each ...` and sealed `test_in_range`/`test_depth` `If someone ..., then they are ...`)."""
+    t = int(template_idx) % 5
+    if t == 0:
+        return prompt
+
+    def _repl(m: re.Match[str]) -> str:
+        x = m.group(1)
+        pred = m.group(2)
+        ax = _indef_article(x)
+        if t == 1:
+            return f"Whoever is {ax} is also {pred}."
+        if t == 2:
+            return f"When an individual is {ax}, it is {pred}."
+        if t == 3:
+            return f"Anything that is {ax} must be {pred}."
+        return f"Being {ax} means being {pred}."
+
+    return _EVERY_RULE_RE.sub(_repl, prompt)
+
+
+def sample_drop_steps(
+    trace_len: int,
+    step: int,
+    p2a_end: int,
+    p2b_end: int,
+    rng: random.Random,
+    *,
+    phase2c_anchor_prob: float = 0.0,
+) -> int:
+    """Smooth 3-phase iCoT step-dropping schedule (shared identically by Twin A and Twin B)."""
+    if trace_len <= 0:
+        return 0
+    if step < p2a_end:
+        return 0
+    if step >= p2b_end:
+        if phase2c_anchor_prob > 0.0 and trace_len >= 2 and rng.random() < phase2c_anchor_prob:
+            return trace_len - 1
+        return trace_len
+    u = (step - p2a_end) / float(max(1, p2b_end - p2a_end))
+    mu = u * trace_len
+    base = int(round(mu))
+    jitter = rng.choice((-1, 0, 0, 1))
+    return max(0, min(trace_len, base + jitter))
+
+
+def _sample_r_burrow(step: int, p2a_end: int, p2b_end: int, rng: random.Random) -> int:
+    if step < p2a_end:
+        return rng.choice((8, 12))
+    r = rng.random()
+    if step < p2b_end:
+        if r < 0.20:
+            return 8
+        if r < 0.70:
+            return 12
+        return 16
+    if r < 0.15:
+        return 8
+    if r < 0.65:
+        return 12
+    return 16
+
+
+class ReplayMixer:
+    """Alternates replay microbatches from `trapdoor24_shards` (`lua_exec_pairs`, `lua_exec`, `prose`, `code`)."""
+
+    def __init__(self, shards_dir: Path, seq_len: int, batch_size: int, seed: int) -> None:
+        self.seq_len = seq_len
+        self.batch_size = batch_size
+        self.streams: list[tuple[str, DomainShardStream | PairedDomainShardStream, RoleWeights, bool]] = []
+        # 40% lua_exec replay + 20% synth replay + 40% prose/code LM replay
+        candidates: list[tuple[str, RoleWeights, bool]] = [
+            ("lua_exec_pairs", RoleWeights(0.25, 6.0, 1.0), True),
+            ("lua_exec", RoleWeights(0.25, 6.0, 1.0), True),
+            ("synth", RoleWeights(0.25, 6.0, 1.0), True),
+            ("prose", DEFAULT_UNIFORM_WEIGHTS, False),
+            ("code", DEFAULT_UNIFORM_WEIGHTS, False),
+        ]
+        for idx, (dom, rw, use_intra) in enumerate(candidates):
+            dom_dir = shards_dir / dom
+            if not dom_dir.exists():
+                continue
+            try:
+                st = _open_stream(
+                    dom_dir,
+                    split="train",
+                    seq_len=seq_len,
+                    start_token_offset=0,
+                    shuffle_seed=seed + 31 * idx,
+                )
+                self.streams.append((dom, st, rw, use_intra))
+            except FileNotFoundError:
+                continue
+        self.cursor = 0
+
+    def available(self) -> bool:
+        return len(self.streams) > 0
+
+    def next_microbatch(
+        self, device: torch.device
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, bool, str]:
+        dom, st, rw, use_intra = self.streams[self.cursor % len(self.streams)]
+        self.cursor += 1
+        xs, ys, ws, vms = [], [], [], []
+        if isinstance(st, PairedDomainShardStream):
+            n_pairs = max(1, self.batch_size // 2)
+            for _ in range(n_pairs):
+                (xa, ya, ra), (xb, yb, rb) = st.next_pair_with_roles()
+                for x, y, r in ((xa, ya, ra), (xb, yb, rb)):
+                    w, _, v = _compute_row_weights(x, y, r, rw, st.eos_id, st.pad_id, mask_eos_transitions=True)
+                    xs.append(x); ys.append(y); ws.append(w); vms.append(v)
+        else:
+            for _ in range(self.batch_size):
+                x, y, r = st.next_sequence_with_roles()
+                w, _, v = _compute_row_weights(x, y, r, rw, st.eos_id, st.pad_id, mask_eos_transitions=True)
+                xs.append(x); ys.append(y); ws.append(w); vms.append(v)
+
+        return (
+            torch.from_numpy(np.stack(xs[: self.batch_size])).to(device),
+            torch.from_numpy(np.stack(ys[: self.batch_size])).to(device),
+            torch.from_numpy(np.stack(ws[: self.batch_size])).to(device),
+            torch.from_numpy(np.stack(vms[: self.batch_size])).to(device),
+            use_intra,
+            dom,
+        )
+
+
+def _parse_final_answer_token(text: str) -> str:
+    """Parse final answer after `|` if a trace was emitted, else first whitespace token."""
+    s = text.strip()
+    if "|" in s:
+        s = s.rsplit("|", 1)[-1].strip()
+    parts = s.split()
+    return parts[0] if parts else ""
+
+
+@torch.no_grad()
+def eval_prontoqa_icot(
+    model: Trapdoor24Transformer,
+    tok: Tokenizer,
+    pairs: list[dict[str, Any]],
+    *,
+    r_burrow: int,
+    max_pairs: int,
+    device: torch.device,
+    allow_trace: bool,
+) -> dict[str, Any]:
+    """Score PrOntoQA complete-pair accuracy: either allowing trace (`allow_trace=True`) or STRICT zero-CoT."""
+    eos_id = tok.token_to_id("<|eos|>")
+    sub = pairs[:max_pairs]
+    both_ok = 0
+    single_ok = 0
+    by_hop: dict[int, list[int]] = {}
+    max_toks = 32 if allow_trace else 4
+
+    for row in sub:
+        hop = int(row["hops"])
+        pair_hits = 0
+        for side in ("a", "b"):
+            ids = tok.encode(row[side]["prompt"], add_special_tokens=False).ids
+            inp = torch.tensor([ids], dtype=torch.long, device=device)
+            gen = model.generate_asymmetric(inp, max_new_tokens=max_toks, r_burrow_answer=r_burrow, eos_id=eos_id)
+            raw = tok.decode(gen[0].tolist(), skip_special_tokens=True)
+            if allow_trace:
+                got = _parse_final_answer_token(raw)
+            else:
+                # Strict zero-CoT: the VERY FIRST token/word must be the answer (no `->` or `|`!)
+                s = raw.strip()
+                got = "" if ("->" in s or "|" in s) else (s.split()[0] if s.split() else "")
+            expected = row[side]["answer"].strip()
+            if got == expected:
+                single_ok += 1
+                pair_hits += 1
+        ok_p = int(pair_hits == 2)
+        both_ok += ok_p
+        by_hop.setdefault(hop, []).append(ok_p)
+
+    return {
+        "n_pairs": len(sub),
+        "paired_acc": both_ok / max(1, len(sub)),
+        "single_acc": single_ok / max(1, 2 * len(sub)),
+        "paired_by_hop": {str(h): sum(v) / max(1, len(v)) for h, v in sorted(by_hop.items())},
+    }
+
+
+@torch.no_grad()
+def eval_pointer_icot(
+    model: Trapdoor24Transformer,
+    tok: Tokenizer,
+    rows: list[dict[str, Any]],
+    *,
+    r_burrow: int,
+    max_items: int,
+    device: torch.device,
+    allow_trace: bool,
+) -> float:
+    eos_id = tok.token_to_id("<|eos|>")
+    sub = rows[:max_items]
+    hits = 0
+    max_toks = 40 if allow_trace else 8
+    for row in sub:
+        ids = tok.encode(row["prompt"], add_special_tokens=False).ids
+        inp = torch.tensor([ids], dtype=torch.long, device=device)
+        gen = model.generate_asymmetric(inp, max_new_tokens=max_toks, r_burrow_answer=r_burrow, eos_id=eos_id)
+        raw = tok.decode(gen[0].tolist(), skip_special_tokens=True)
+        if allow_trace:
+            got = _parse_final_answer_token(raw)
+        else:
+            s = raw.strip()
+            got = "" if ("->" in s or "|" in s) else (s.split()[0] if s.split() else "")
+        if got == row["answer"].strip():
+            hits += 1
+    return hits / max(1, len(sub))
+
+
+def _compute_teacher_kl(
+    student_logits: torch.Tensor,
+    student_starts: list[int],
+    student_lens: list[int],
+    teacher_model: Trapdoor24Transformer,
+    t_xs: torch.Tensor,
+    teacher_starts: list[int],
+    teacher_lens: list[int],
+    *,
+    teacher_r_burrow: int,
+    kl_temp: float,
+    use_bf16: bool,
+    device_type: str,
+) -> torch.Tensor:
+    """Compute temperature-scaled KL(teacher_with_cot || student_zero_cot) on exact answer tokens."""
+    with torch.no_grad(), torch.amp.autocast(device_type=device_type, dtype=torch.bfloat16, enabled=use_bf16):
+        t_logits, _, _ = teacher_model(
+            t_xs, targets=None, r_burrow=teacher_r_burrow, intra_doc_mask=False, use_flex_mask=False
+        )
+
+    s_slices: list[torch.Tensor] = []
+    t_slices: list[torch.Tensor] = []
+    for i, (ss, sl, ts, tl) in enumerate(zip(student_starts, student_lens, teacher_starts, teacher_lens)):
+        n = min(sl, tl)
+        if n <= 0:
+            continue
+        s_slices.append(student_logits[i, ss : ss + n])
+        t_slices.append(t_logits[i, ts : ts + n])
+    if not s_slices:
+        return student_logits.new_zeros(())
+
+    s_cat = torch.cat(s_slices, dim=0).float() / kl_temp
+    t_cat = torch.cat(t_slices, dim=0).float() / kl_temp
+    log_p_s = F.log_softmax(s_cat, dim=-1)
+    p_t = F.softmax(t_cat, dim=-1)
+    return F.kl_div(log_p_s, p_t, reduction="batchmean") * (kl_temp * kl_temp)
+
+
+def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
+    console = Console()
+    torch.manual_seed(cfg.seed)
+    rng = random.Random(cfg.seed + 77)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(cfg.seed)
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.set_float32_matmul_precision("high")
+
+    device = torch.device(cfg.device if (cfg.device != "cuda" or torch.cuda.is_available()) else "cpu")
+    use_bf16 = device.type == "cuda"
+    run_dir = Path(cfg.runs_dir) / cfg.run_name
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    tok = Tokenizer.from_file(cfg.tokenizer_path)
+    eos_id = tok.token_to_id("<|eos|>")
+    pad_id = tok.token_to_id("<|pad|>")
+    assert eos_id is not None and pad_id is not None, "Tokenizer must define <|eos|> and <|pad|>"
+
+    raw_model, init_ckpt = load_model_from_ckpt(Path(cfg.init_from), device)
+    assert isinstance(raw_model, Trapdoor24Transformer)
+    raw_model.train()
+
+    # Load iCoT datasets
+    icot_dir = Path(cfg.icot_data_dir)
+    pq_train = [json.loads(l) for l in (icot_dir / "prontoqa_train_pairs.jsonl").open("r", encoding="utf-8") if l.strip()]
+    pq_dev = [json.loads(l) for l in (icot_dir / "prontoqa_dev_pairs.jsonl").open("r", encoding="utf-8") if l.strip()]
+    ptr_train = [json.loads(l) for l in (icot_dir / "pointer_train.jsonl").open("r", encoding="utf-8") if l.strip()]
+    ptr_val = [json.loads(l) for l in (icot_dir / "pointer_val.jsonl").open("r", encoding="utf-8") if l.strip()]
+    rng.shuffle(pq_train)
+    rng.shuffle(ptr_train)
+
+    replay = (
+        ReplayMixer(Path(cfg.replay_shards_dir), cfg.replay_seq_len, cfg.replay_batch_size, cfg.seed + 13)
+        if cfg.replay_shards_dir and Path(cfg.replay_shards_dir).exists()
+        else None
+    )
+    if replay is not None and not replay.available():
+        replay = None
+
+    if cfg.optimizer == "muon":
+        optimizer: Any = MuonAdamW(
+            raw_model.param_groups(
+                cfg.weight_decay,
+                use_muon=True,
+                muon_weight_decay=cfg.muon_weight_decay,
+                core_lr_mult=cfg.core_lr_mult,
+            ),
+            muon_lr=cfg.muon_lr,
+            adam_lr=cfg.adam_lr,
+            muon_weight_decay=cfg.muon_weight_decay,
+            adam_weight_decay=cfg.weight_decay,
+        )
+    else:
+        optimizer = torch.optim.AdamW(
+            raw_model.param_groups(cfg.weight_decay, use_muon=False),
+            lr=cfg.adam_lr,
+            betas=(0.9, 0.95),
+            fused=(device.type == "cuda"),
+        )
+
+    if cfg.compile_model and device.type == "cuda":
+        torch._dynamo.config.cache_size_limit = 32
+        compiled_model: Any = torch.compile(raw_model)
+    else:
+        compiled_model = raw_model
+
+    p2a_end = max(1, int(round(cfg.total_steps * cfg.phase2a_frac)))
+    p2b_end = max(p2a_end + 1, int(round(cfg.total_steps * cfg.phase2b_frac)))
+    run_steps = p2a_end if cfg.phase2a_only else cfg.total_steps
+    ckpt_cfg = {"model": raw_model.cfg.to_dict(), "train": cfg.to_dict()}
+
+    gpu_mon = GpuMonitor()
+    logger = TelemetryLogger(
+        run_dir,
+        config_dict={
+            **cfg.to_dict(),
+            "arch": "trapdoor24",
+            "stage": "stage2_icot",
+            "param_count": raw_model.count_parameters(),
+            "p2a_end": p2a_end,
+            "p2b_end": p2b_end,
+            "run_steps": run_steps,
+            "n_pq_train_pairs": len(pq_train),
+            "n_ptr_train": len(ptr_train),
+            "replay_active": replay is not None,
+        },
+    )
+
+    console.print(
+        f"[cyan]Trapdoor Stage 2 iCoT `{cfg.run_name}` | init={cfg.init_from} | "
+        f"steps={run_steps} (2A:{p2a_end}, 2B:{p2b_end}, 2C:{cfg.total_steps}) | "
+        f"kl={cfg.kl_coeff} | replay={replay is not None}[/cyan]"
+    )
+
+    teacher_model: Trapdoor24Transformer | None = None
+    ema: ModelEMA | None = None
+    pq_cursor = 0
+    ptr_cursor = 0
+    tokens_seen = 0
+    cumulative_flops = 0.0
+    train_loss_ema: float | None = None
+    t_start = time.perf_counter()
+
+    def _next_pq_pairs(n: int) -> list[dict[str, Any]]:
+        nonlocal pq_cursor
+        out: list[dict[str, Any]] = []
+        for _ in range(n):
+            if pq_cursor >= len(pq_train):
+                rng.shuffle(pq_train)
+                pq_cursor = 0
+            out.append(pq_train[pq_cursor])
+            pq_cursor += 1
+        return out
+
+    def _next_ptr_rows(n: int) -> list[dict[str, Any]]:
+        nonlocal ptr_cursor
+        out: list[dict[str, Any]] = []
+        for _ in range(n):
+            if ptr_cursor >= len(ptr_train):
+                rng.shuffle(ptr_train)
+                ptr_cursor = 0
+            out.append(ptr_train[ptr_cursor])
+            ptr_cursor += 1
+        return out
+
+    def _run_eval(cur_step: int, tag: str = "") -> dict[str, Any]:
+        raw_model.eval()
+        ev: dict[str, Any] = {"step": cur_step, "tokens_seen": tokens_seen, "tag": tag}
+        if cur_step <= p2b_end:
+            tr_res = eval_prontoqa_icot(
+                raw_model, tok, pq_dev, r_burrow=12, max_pairs=cfg.eval_pq_pairs, device=device, allow_trace=True
+            )
+            ev["pq_dev_trace_paired_rb12"] = tr_res["paired_acc"]
+            ev["pq_dev_trace_by_hop"] = tr_res["paired_by_hop"]
+        for rb in (0, 4, 12, 16):
+            zc_res = eval_prontoqa_icot(
+                raw_model, tok, pq_dev, r_burrow=rb, max_pairs=cfg.eval_pq_pairs, device=device, allow_trace=False
+            )
+            ev[f"pq_dev_zerocot_paired_rb{rb}"] = zc_res["paired_acc"]
+            if rb == 12:
+                ev["pq_dev_zerocot_single_rb12"] = zc_res["single_acc"]
+                ev["pq_dev_zerocot_by_hop_rb12"] = zc_res["paired_by_hop"]
+        ev["ptr_val_trace_em_rb12"] = eval_pointer_icot(
+            raw_model, tok, ptr_val, r_burrow=12, max_items=cfg.eval_ptr_items, device=device, allow_trace=True
+        )
+        ev["ptr_val_zerocot_em_rb12"] = eval_pointer_icot(
+            raw_model, tok, ptr_val, r_burrow=12, max_items=cfg.eval_ptr_items, device=device, allow_trace=False
+        )
+        if cfg.lua_exec_val_jsonl and Path(cfg.lua_exec_val_jsonl).exists():
+            lua_res = eval_lua_exec(
+                raw_model, tok, Path(cfg.lua_exec_val_jsonl), r_burrow=12, max_items=cfg.eval_lua_items, device=device
+            )
+            ev["lua_exec_id_em_rb12"] = lua_res["exact_match"]
+        raw_model.train()
+        logger.log_eval(ev)
+        console.print(
+            f"[green]EVAL step={cur_step} {tag} | "
+            f"pq_trace={ev.get('pq_dev_trace_paired_rb12', -1)*100:.1f}% | "
+            f"pq_0cot(rb0/4/12/16)={ev['pq_dev_zerocot_paired_rb0']*100:.1f}/"
+            f"{ev['pq_dev_zerocot_paired_rb4']*100:.1f}/"
+            f"{ev['pq_dev_zerocot_paired_rb12']*100:.1f}/"
+            f"{ev['pq_dev_zerocot_paired_rb16']*100:.1f}% | "
+            f"ptr_0cot={ev['ptr_val_zerocot_em_rb12']*100:.1f}% | "
+            f"lua={ev.get('lua_exec_id_em_rb12', -1)*100:.1f}%[/green]"
+        )
+        return ev
+
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[bold blue]{task.description}"),
+        BarColumn(),
+        TextColumn("{task.percentage:>5.1f}%"),
+        TimeRemainingColumn(),
+        console=console,
+    ) as progress:
+        ptask = progress.add_task(cfg.run_name, total=run_steps)
+
+        for step in range(run_steps):
+            # Phase transition: save frozen Phase-2A teacher before hop dropping begins
+            if step == p2a_end and teacher_model is None:
+                save_checkpoint(
+                    run_dir / "ckpt_teacher_cot.pt",
+                    raw_model,
+                    optimizer,
+                    ckpt_cfg,
+                    step,
+                    tokens_seen,
+                    cumulative_flops,
+                    arch="trapdoor24",
+                )
+                _run_eval(step, tag="phase2a_end")
+                if cfg.kl_coeff > 0.0:
+                    teacher_model = copy.deepcopy(raw_model).to(device).eval()
+                    for p in teacher_model.parameters():
+                        p.requires_grad_(False)
+                    console.print(f"[magenta][step={step}] Froze Phase-2A CoT teacher for Phase 2C KL distillation[/magenta]")
+
+            if step == p2b_end:
+                save_checkpoint(
+                    run_dir / "ckpt_phase2b_end.pt",
+                    raw_model,
+                    optimizer,
+                    ckpt_cfg,
+                    step,
+                    tokens_seen,
+                    cumulative_flops,
+                    arch="trapdoor24",
+                )
+                if cfg.use_ema and ema is None:
+                    ema = ModelEMA(raw_model, decay=cfg.ema_decay)
+                _run_eval(step, tag="phase2b_end")
+                console.print(f"[magenta][step={step}] Entered Phase 2C: 100% zero-CoT Burrow strike + EMA[/magenta]")
+
+            # LR schedule (cosine over run_steps)
+            adam_lr = cosine_lr_at_step(step, cfg.warmup_steps, run_steps, cfg.adam_lr, cfg.min_lr_ratio)
+            muon_lr = cosine_lr_at_step(step, cfg.warmup_steps, run_steps, cfg.muon_lr, cfg.min_lr_ratio)
+            if isinstance(optimizer, MuonAdamW):
+                optimizer.set_lrs(adam_lr=adam_lr, muon_lr=muon_lr)
+            else:
+                for pg in optimizer.param_groups:
+                    pg["lr"] = adam_lr
+
+            r_burrow = _sample_r_burrow(step, p2a_end, p2b_end, rng)
+            use_kl_now = (step >= p2b_end) and (cfg.kl_coeff > 0.0) and (teacher_model is not None)
+
+            # Build all microbatches for this step so global-step weight denominator is exact!
+            # Structure: (xs, ys, ws, vm, use_intra, s_starts, s_lens, teacher_pack_or_None)
+            mbs: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, bool, list[int], list[int], Any]] = []
+            drop_fracs: list[float] = []
+
+            for _ in range(cfg.pq_mbs_per_step):
+                pairs = _next_pq_pairs(cfg.pq_pairs_per_mb)
+                stu_items: list[tuple[str, list[str], str, int]] = []
+                tch_items: list[tuple[str, list[str], str, int]] = []
+                for pr in pairs:
+                    d = sample_drop_steps(
+                        len(pr["a"]["trace"]), step, p2a_end, p2b_end, rng,
+                        phase2c_anchor_prob=cfg.phase2c_anchor_prob,
+                    )
+                    drop_fracs.append(d / max(1, len(pr["a"]["trace"])))
+                    t_idx = rng.randrange(5) if cfg.paraphrase_train else 0
+                    for side in ("a", "b"):
+                        p_txt = paraphrase_prontoqa_prompt(pr[side]["prompt"], t_idx) if cfg.paraphrase_train else pr[side]["prompt"]
+                        stu_items.append((p_txt, pr[side]["trace"], pr[side]["answer"], d))
+                        if use_kl_now:
+                            tch_items.append((p_txt, pr[side]["trace"], pr[side]["answer"], 0))
+                xs, ys, ws, vm, ss, sl = collate_icot_batch(
+                    tok, stu_items, max_len=cfg.pq_max_len, eos_id=eos_id, pad_id=pad_id,
+                    w_trace=cfg.w_trace, w_answer=cfg.w_answer, w_eos=cfg.w_eos, device=device,
+                )
+                t_pack = None
+                if use_kl_now:
+                    txs, _, _, _, ts, tl = collate_icot_batch(
+                        tok, tch_items, max_len=cfg.pq_max_len, eos_id=eos_id, pad_id=pad_id,
+                        w_trace=cfg.w_trace, w_answer=cfg.w_answer, w_eos=cfg.w_eos, device=device,
+                    )
+                    t_pack = (txs, ts, tl)
+                mbs.append((xs, ys, ws, vm, False, ss, sl, t_pack))
+
+            ptr_rows = _next_ptr_rows(cfg.ptr_batch_size)
+            ptr_items: list[tuple[str, list[str], str, int]] = []
+            for row in ptr_rows:
+                d = sample_drop_steps(
+                    len(row["trace"]), step, p2a_end, p2b_end, rng,
+                    phase2c_anchor_prob=cfg.phase2c_anchor_prob,
+                )
+                ptr_items.append((row["prompt"], row["trace"], row["answer"], d))
+            pxs, pys, pws, pvm, pss, psl = collate_icot_batch(
+                tok, ptr_items, max_len=cfg.ptr_max_len, eos_id=eos_id, pad_id=pad_id,
+                w_trace=cfg.w_trace, w_answer=cfg.w_answer, w_eos=cfg.w_eos, device=device,
+            )
+            mbs.append((pxs, pys, pws, pvm, False, pss, psl, None))
+
+            if replay is not None:
+                rxs, rys, rws, rvm, r_intra, _ = replay.next_microbatch(device)
+                mbs.append((rxs, rys, rws, rvm, r_intra, [], [], None))
+
+            # Equalize step contribution across microbatches cleanly:
+            # Each microbatch normalizes its own weighted CE by its own active weight sum,
+            # averaged across the `len(mbs)` microbatches (so 2048-tok replay doesn't drown short 10-tok answers!).
+            n_mbs = len(mbs)
+            t0 = time.perf_counter()
+            optimizer.zero_grad(set_to_none=True)
+            raw_model.reset_load_stats()
+
+            step_ce = 0.0
+            step_kl = 0.0
+            step_toks = 0
+            step_flops = 0.0
+            for xs, ys, ws, vm, use_intra, ss, sl, t_pack in mbs:
+                w_sum = max(float(ws.sum().item()), 1e-6)
+                v_cnt = max(int(vm.sum().item()), 1)
+                with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
+                    logits, _, _ = compiled_model(
+                        xs,
+                        targets=None,
+                        r_burrow=r_burrow,
+                        intra_doc_mask=use_intra,
+                        use_flex_mask=use_intra,
+                        track_load=True,
+                    )
+                ce_sum, unwt_sum, _, z_sum = weighted_cross_entropy_sum_and_z_loss(
+                    logits, ys, ws, valid_mask=vm, z_loss_coeff=cfg.z_loss_coeff
+                )
+                mb_loss = (ce_sum / w_sum + z_sum / v_cnt) / float(n_mbs)
+                if t_pack is not None and teacher_model is not None:
+                    txs, ts, tl = t_pack
+                    kl_val = _compute_teacher_kl(
+                        logits, ss, sl, teacher_model, txs, ts, tl,
+                        teacher_r_burrow=cfg.teacher_r_burrow,
+                        kl_temp=cfg.kl_temp,
+                        use_bf16=use_bf16,
+                        device_type=device.type,
+                    )
+                    mb_loss = mb_loss + (cfg.kl_coeff / float(cfg.pq_mbs_per_step)) * kl_val
+                    step_kl += float(kl_val.detach().item()) / float(cfg.pq_mbs_per_step)
+                mb_loss.backward()
+                step_ce += float((unwt_sum.detach() / v_cnt).item()) / float(n_mbs)
+                btoks = int(xs.numel())
+                step_toks += btoks
+                step_flops += raw_model.cfg.training_flops_per_token(xs.shape[1], r_burrow=r_burrow) * btoks
+
+            grad_norm = float(torch.nn.utils.clip_grad_norm_(raw_model.parameters(), cfg.grad_clip).item())
+            if not math.isfinite(grad_norm):
+                raise RuntimeError(f"Nonfinite grad_norm={grad_norm} at step {step}")
+            optimizer.step()
+            lb_stats = raw_model.update_load_balance_biases(cfg.load_balance_eta)
+            if ema is not None:
+                ema.update(raw_model)
+
+            tokens_seen += step_toks
+            cumulative_flops += step_flops
+            dt = time.perf_counter() - t0
+            train_loss_ema = step_ce if train_loss_ema is None else (0.95 * train_loss_ema + 0.05 * step_ce)
+            progress.update(ptask, advance=1)
+
+            if (step + 1) % cfg.log_every == 0 or (step + 1) == run_steps:
+                wall_sec = time.perf_counter() - t_start
+                eta_sec = max(0.0, wall_sec / max(1, step + 1) * (run_steps - step - 1))
+                phase = "2A" if step < p2a_end else ("2B" if step < p2b_end else "2C")
+                logger.log_step({
+                    "step": step + 1,
+                    "tokens_seen": tokens_seen,
+                    "cumulative_flops": cumulative_flops,
+                    "wall_sec": wall_sec,
+                    "eta_sec": eta_sec,
+                    "phase": phase,
+                    "drop_frac_mean": sum(drop_fracs) / max(1, len(drop_fracs)),
+                    "train_loss": step_ce,
+                    "train_loss_ema": train_loss_ema,
+                    "kl_loss": step_kl,
+                    "lr": adam_lr,
+                    "muon_lr": muon_lr if cfg.optimizer == "muon" else 0.0,
+                    "r_burrow": r_burrow,
+                    "grad_norm": grad_norm,
+                    "tok_per_sec": step_toks / max(dt, 1e-6),
+                    "tflops": step_flops / max(dt, 1e-6) / 1e12,
+                    **lb_stats,
+                    **gpu_mon.sample(),
+                })
+
+            if (step + 1) % cfg.eval_every == 0 and (step + 1) < run_steps:
+                _run_eval(step + 1)
+
+    # Final checkpoint & eval
+    final_path = run_dir / ("ckpt_teacher_cot.pt" if cfg.phase2a_only else "ckpt_final.pt")
+    save_checkpoint(
+        final_path, raw_model, optimizer, ckpt_cfg, run_steps, tokens_seen, cumulative_flops, arch="trapdoor24"
+    )
+    _run_eval(run_steps, tag="final")
+    if ema is not None:
+        with ema.apply_to(raw_model):
+            _run_eval(run_steps, tag="final_ema")
+            save_checkpoint(
+                run_dir / "ckpt_final_ema.pt",
+                raw_model,
+                optimizer,
+                ckpt_cfg,
+                run_steps,
+                tokens_seen,
+                cumulative_flops,
+                arch="trapdoor24",
+                extra_payload={"is_ema": True},
+            )
+
+    logger.close()
+    wall_min = (time.perf_counter() - t_start) / 60.0
+    console.print(f"[bold cyan]Done Stage 2 iCoT `{cfg.run_name}` in {wall_min:.1f} min -> {final_path}[/bold cyan]")
+    return final_path
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--init-from", type=str, required=True)
+    parser.add_argument("--tokenizer", type=str, required=True)
+    parser.add_argument("--icot-data-dir", type=str, required=True)
+    parser.add_argument("--replay-shards-dir", type=str, default=None)
+    parser.add_argument("--lua-exec-val-jsonl", type=str, default=None)
+    parser.add_argument("--run-name", type=str, default="trapdoor24_1B_stage2_icot")
+    parser.add_argument("--runs-dir", type=str, default="runs/trapdoor24")
+    parser.add_argument("--total-steps", type=int, default=3_200)
+    parser.add_argument("--warmup-steps", type=int, default=120)
+    parser.add_argument("--phase2a-frac", type=float, default=0.25)
+    parser.add_argument("--phase2b-frac", type=float, default=0.75)
+    parser.add_argument("--phase2a-only", action="store_true")
+    parser.add_argument("--optimizer", choices=["muon", "adamw"], default="muon")
+    parser.add_argument("--muon-lr", type=float, default=6e-4)
+    parser.add_argument("--adam-lr", type=float, default=1e-4)
+    parser.add_argument("--core-lr-mult", type=float, default=0.7)
+    parser.add_argument("--kl-coeff", type=float, default=0.5)
+    parser.add_argument("--kl-temp", type=float, default=1.5)
+    parser.add_argument("--paraphrase-train", action="store_true")
+    parser.add_argument("--pq-max-len", type=int, default=288)
+    parser.add_argument("--phase2c-anchor-prob", type=float, default=0.0)
+    parser.add_argument("--eval-every", type=int, default=200)
+    parser.add_argument("--no-compile", action="store_true")
+    parser.add_argument("--seed", type=int, default=20261225)
+    args = parser.parse_args()
+
+    cfg = Trapdoor24ICoTConfig(
+        init_from=args.init_from,
+        tokenizer_path=args.tokenizer,
+        icot_data_dir=args.icot_data_dir,
+        replay_shards_dir=args.replay_shards_dir,
+        lua_exec_val_jsonl=args.lua_exec_val_jsonl,
+        run_name=args.run_name,
+        runs_dir=args.runs_dir,
+        total_steps=args.total_steps,
+        warmup_steps=args.warmup_steps,
+        phase2a_frac=args.phase2a_frac,
+        phase2b_frac=args.phase2b_frac,
+        phase2a_only=args.phase2a_only,
+        optimizer=args.optimizer,
+        muon_lr=args.muon_lr,
+        adam_lr=args.adam_lr,
+        core_lr_mult=args.core_lr_mult,
+        kl_coeff=args.kl_coeff,
+        kl_temp=args.kl_temp,
+        paraphrase_train=args.paraphrase_train,
+        pq_max_len=args.pq_max_len,
+        phase2c_anchor_prob=args.phase2c_anchor_prob,
+        eval_every=args.eval_every,
+        compile_model=not args.no_compile,
+        seed=args.seed,
+    )
+    run_icot(cfg)
+
+
+if __name__ == "__main__":
+    main()
