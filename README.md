@@ -42,9 +42,11 @@ By fast I mean takes 1-2 hours on my desktop.
 - **RAM**: 64 GB nominal (`60 GiB` / `63,333,816 kB` usable; ~52–55 GiB typically available) + 16 GB zram swap
 - **Storage**: Dual 2 TB NVMe SSDs (Samsung 990 PRO 2TB + Crucial P510 2TB); `/` is 1.8 TB (~488 GB available)
 
-## Training Data (`popos:~/Projects/trainingdata`)
+## Training Data (`popos:~/Projects/trainingdata` & `data/`)
 
-Location on `popos`: `/home/nsledgianowski/Projects/trainingdata` (~48 GB total on disk).
+Full inventory, token counts, shard manifests, tokenizers, and format guide: **[docs/trainingdata.md](docs/trainingdata.md)**.
+
+Location on `popos`: `/home/nsledgianowski/Projects/trainingdata` (~66 GB total on disk, ~55–60B unique raw tokens plus packed shard sets for `loop30`, `probeloop50`, `shared_shards_v2`, `gecko50`, and `trapdoor24`, plus `OpenFrontier-10K`).
 
 Contains **Proof-Pile-2** (`EleutherAI/proof-pile-2`, ~55B tokens of mathematical and scientific text and code) in `proof-pile-2/`:
 
@@ -59,6 +61,24 @@ Contains **Proof-Pile-2** (`EleutherAI/proof-pile-2`, ~55B tokens of mathematica
   - `tokenizer.model` — SentencePiece Llama tokenizer (`492 KB`).
   - `proof-pile-2.py` — Hugging Face `datasets` loading script.
   - `test_dataloader.py` — Example script for loading and tokenizing the dataset.
+
+### Planned Storage Direction (Post-Trapdoor Cleanup)
+Going forward, keep **raw source datasets** and **compiled `.bin` shard caches** completely separate, using **one unified mega shard pool per tokenizer** rather than per-model `*_shards/` directories inside `trainingdata/`:
+
+```text
+~/Projects/
+├── trainingdata/              # Raw/source datasets ONLY (no .bin shards or staging scratch)
+│   ├── proof-pile-2/
+│   ├── english_prose/
+│   ├── OpenFrontier-10K/
+│   ├── lua_corpus/
+│   └── hula_custom/
+└── hula_shards/               # Disposable compiled .bin caches — ONE shared pool per tokenizer
+    ├── shards_8k/             # prose/, code/, science/, lua_oss/ (stream) + *_2048/ (binpack+roles)
+    └── shards_32k/            # Future 32k-vocab pool for 300M–1B models
+```
+
+> **Note:** Wait until the active `trapdoor24_1B` training run on `popos` finishes before cleaning up, since `trapdoor24_shards/` currently symlinks into `loop30_shards/` and `shared_shards_v2/`. Once Trapdoor finishes, migrate the `8k` shards into `~/Projects/hula_shards/shards_8k/` and remove legacy `*_shards/` and `*_staging/` directories from `~/Projects/trainingdata/`.
 
 ## General assistant instruction following
 

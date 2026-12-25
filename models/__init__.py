@@ -78,4 +78,15 @@ def load_model_from_ckpt(
         model.eval()
         return model, ckpt
 
+    if arch == "trapdoor24":
+        from models.trapdoor24.config import Trapdoor24ModelConfig
+        from models.trapdoor24.model import Trapdoor24Transformer
+
+        mcfg_dict = {k: v for k, v in ckpt["model_config"].items() if k != "arch"}
+        mcfg = Trapdoor24ModelConfig(**mcfg_dict)
+        model = Trapdoor24Transformer(mcfg, kernels).to(device)
+        model.load_state_dict(ckpt["model_state_dict"], strict=True)
+        model.eval()
+        return model, ckpt
+
     raise ValueError(f"Unknown model architecture in checkpoint {ckpt_path}: {arch}")

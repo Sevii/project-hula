@@ -176,10 +176,11 @@ def main() -> None:
             "--paired-mode",
         ])
         single_files = sorted(src_dir.glob("single_*.jsonl.zst"))
+        input_flags = [arg for p in single_files for arg in ("--inputs", str(p))]
         _run([
             str(args.hula_pack_bin),
             "--tokenizer", str(args.tokenizer),
-            "--inputs", *[str(p) for p in single_files],
+            *input_flags,
             "--out-dir", str(out / "lua_exec" / split),
             "--domain", f"lua_exec_{split}",
             "--pack-mode", "binpack",

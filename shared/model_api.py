@@ -6,10 +6,15 @@ import torch
 
 
 def evaluation_kwargs(model: Any) -> dict[str, Any]:
-    """Use the same Shrew16 depth and KV layout for the entire frozen suite."""
-    if getattr(model, "ARCH", None) == "shrew16":
+    """Use the canonical depth and KV layout for each native Hula model in the frozen suite."""
+    arch = getattr(model, "ARCH", None)
+    if arch == "shrew16":
         passes = 1 if model.cfg.mode == "ctrl_dense_1pass" else 6
         return {"n_passes": passes, "kv_policy": "per_loop"}
+    if arch == "trapdoor24":
+        if model.cfg.mode == "ctrl_dense_1pass":
+            return {"r_burrow": 0, "intra_doc_mask": False}
+        return {"r_burrow": model.cfg.default_eval_burrow, "intra_doc_mask": False}
     return {}
 
 
