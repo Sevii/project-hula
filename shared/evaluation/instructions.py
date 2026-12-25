@@ -1026,6 +1026,7 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--out", type=Path, required=True)
     p_run.add_argument("--wasm", type=Path, default=DEFAULT_LUA_WASM)
     p_run.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
+    p_run.add_argument("--kernels", choices=["torch", "custom"], default="torch")
     p_run.add_argument("--rubric-decisions", type=Path, default=None)
 
     p_cmp = sub.add_parser("compare", help="Compare two evaluated instruction runs paired by ID")
@@ -1037,7 +1038,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.cmd == "run":
         device = torch.device(args.device)
-        model, ckpt = load_model_from_ckpt(args.ckpt, device=device)
+        model, ckpt = load_model_from_ckpt(args.ckpt, device=device, kernel_backend=args.kernels)
         tokenizer = Tokenizer.from_file(str(args.tokenizer))
         ckpt_meta = {
             "ckpt_path": str(args.ckpt),

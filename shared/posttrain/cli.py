@@ -41,6 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sft.add_argument("--expert-probe-every", type=int, default=25)
     p_sft.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
     p_sft.add_argument("--no-bf16", action="store_true", help="Disable BF16 autocast even on CUDA")
+    p_sft.add_argument("--kernels", choices=["torch", "custom"], default="torch")
     p_sft.add_argument("--dry-run", action="store_true", help="Audit data and print planned run summary only")
     p_sft.add_argument("--diagnostic-16", action="store_true", help="Run fixed 16-row overfit diagnostic and discard weights")
     p_sft.add_argument("--diagnostic-steps", type=int, default=100)
@@ -79,6 +80,7 @@ def main(argv: list[str] | None = None) -> int:
             expert_probe_every=args.expert_probe_every,
             device=args.device,
             use_bf16=False if args.no_bf16 else None,
+            kernel_backend=args.kernels,
             dry_run=args.dry_run,
             diagnostic_16=args.diagnostic_16,
             diagnostic_steps=args.diagnostic_steps,

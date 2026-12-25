@@ -56,6 +56,7 @@ class SFTConfig:
     expert_probe_every: int = 25
     device: str = "cuda" if torch.cuda.is_available() else "cpu"
     use_bf16: bool | None = None
+    kernel_backend: str = "torch"
     dry_run: bool = False
     diagnostic_16: bool = False
     diagnostic_steps: int = 100
@@ -107,8 +108,9 @@ def _assert_load_balance_unchanged(
 
 
 def _train_forward_kwargs(model: torch.nn.Module) -> dict[str, Any]:
-    """Six passes, final exit only, no cache, load tracking disabled during padded updates."""
-    if getattr(model, "ARCH", None) == "shrew16":
+    """Canonical depth, final exit only, no cache, load tracking disabled during padded updates."""
+    arch = getattr(model, "ARCH", None)
+    if arch == "shrew16":
         passes = 1 if model.cfg.mode == "ctrl_dense_1pass" else 6
         return {
             "n_passes": passes,
@@ -116,6 +118,15 @@ def _train_forward_kwargs(model: torch.nn.Module) -> dict[str, Any]:
             "cache": None,
             "aux_mid_pass": None,
             "track_load_balance": False,
+        }
+    if arch == "trapdoor24":
+        rb = 0 if model.cfg.mode == "ctrl_dense_1pass" else model.cfg.default_eval_burrow
+        return {
+            "r_burrow": rb,
+            "cache": None,
+            "track_load": False,
+            "intra_doc_mask": False,
+            "use_flex_mask": False,
         }
     return {}
 
@@ -187,8 +198,60 @@ def measure_expert_usage_unpadded(
     device: torch.device,
     use_bf16: bool,
 ) -> dict[str, float]:
-    """Measure Shrew16 routing entropy/load on fixed unpadded prompts (batch_size=1, no padding)."""
-    if getattr(model, "ARCH", None) != "shrew16" or not getattr(model.cfg, "uses_moe", False):
+    """Measure MoE routing entropy/load on fixed unpadded prompts (batch_size=1, no padding)."""
+    arch = getattr(model, "ARCH", None)
+    if arch == "trapdoor24":
+        if getattr(model, "burrow_core", None) is None:
+            return {}
+        was_training = model.training
+        model.eval()
+        eval_kw = evaluation_kwargs(model)
+        model.reset_load_stats()
+        switches: list[float] = []
+        rel_deltas: list[float] = []
+        lane_cos: list[float] = []
+        lane_rms_max: list[float] = []
+        for ex in probe_examples:
+            x = torch.tensor([ex.prompt_ids], dtype=torch.long, device=device)
+            with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
+                _, diag = final_hidden(
+                    model,
+                    x,
+                    track_load=True,
+                    return_diagnostics=True,
+                    use_flex_mask=False,
+                    **eval_kw,
+                )
+            if diag:
+                if "burrow_mean_switch_rate" in diag:
+                    switches.append(float(diag["burrow_mean_switch_rate"]))
+                if "burrow_last_rel_delta" in diag:
+                    rel_deltas.append(float(diag["burrow_last_rel_delta"]))
+                if "lane_mean_offdiag_cos" in diag:
+                    lane_cos.append(float(diag["lane_mean_offdiag_cos"]))
+                if "lane_rms_max" in diag:
+                    lane_rms_max.append(float(diag["lane_rms_max"]))
+        lb_stats = model.update_load_balance_biases(eta=0.0)
+        if was_training:
+            model.train()
+        out: dict[str, float] = {}
+        if "load_entropy" in lb_stats:
+            out["probe_expert_entropy_norm"] = float(lb_stats["load_entropy"])
+        if "load_min" in lb_stats:
+            out["probe_expert_load_min"] = float(lb_stats["load_min"])
+        if "load_max" in lb_stats:
+            out["probe_expert_load_max"] = float(lb_stats["load_max"])
+        if switches:
+            out["probe_expert_switch_rate"] = sum(switches) / len(switches)
+        if rel_deltas:
+            out["probe_burrow_last_rel_delta"] = sum(rel_deltas) / len(rel_deltas)
+        if lane_cos:
+            out["probe_lane_mean_offdiag_cos"] = sum(lane_cos) / len(lane_cos)
+        if lane_rms_max:
+            out["probe_lane_rms_max"] = max(lane_rms_max)
+        return out
+
+    if arch != "shrew16" or not getattr(model.cfg, "uses_moe", False):
         return {}
     was_training = model.training
     model.eval()
@@ -377,7 +440,9 @@ def run_sft(cfg: SFTConfig) -> dict[str, Any]:
 
     # Validate tokenizer vocab matches parent model
     tokenizer = Tokenizer.from_file(str(cfg.tokenizer_path))
-    model, parent_ckpt = load_model_from_ckpt(cfg.parent_ckpt, device=device)
+    model, parent_ckpt = load_model_from_ckpt(
+        cfg.parent_ckpt, device=device, kernel_backend=cfg.kernel_backend
+    )
     if model.cfg.vocab_size != tokenizer.get_vocab_size():
         raise ValueError(
             f"Vocab mismatch: model={model.cfg.vocab_size} vs tokenizer={tokenizer.get_vocab_size()}"

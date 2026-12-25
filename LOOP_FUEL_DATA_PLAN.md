@@ -1,6 +1,6 @@
 # Project Hula — Loop-Fuel Dataset Plan (`hula_loop_fuel_v1`)
 
-> **Status:** Draft v0.2 (25 Dec 2026 — updated with `trapdoor24_1B_stage2_icot_v2` breakthroughs)  
+> **Status:** v0.3 (25 Dec 2026) — Phase 1 and five-family pilot
 > **Target Models:** `trapdoor24` (`TrapdoorSpider-24M`) and future deep-burrow looped models  
 > **Related Docs:** [trapdoor24_concept.md](docs/model_concepts/trapdoor24_concept.md) · [TRAINING_FIXES_PLAN.md](TRAINING_FIXES_PLAN.md) · [POST_TRAINING_PLAN.md](POST_TRAINING_PLAN.md) · [EVALUATION_PLAN.md](EVALUATION_PLAN.md)
 
@@ -51,14 +51,14 @@ Every example across all 10 task families uses one canonical JSONL schema (singl
 ```
 
 ### Mandatory Format Contracts
-1. **Compact 2–6 token trace steps:** Each element of `trace` must represent **one atomic loop state transition** (e.g., `x=11`, `jompus`, `key@Bob`, `A<B<C`, `12*3=36`), never verbose prose paragraphs. Dropping 1 trace step maps cleanly onto ~1–2 Burrow iterations.
+1. **Compact 2–6 token trace steps:** Measure each step in isolation with the frozen 8k tokenizer. Each element of `trace` must represent **one atomic loop state transition** (e.g., `x=11`, `jompus`, `key@Bob`, `A<B<C`, `*3=36`), never verbose prose paragraphs. Dropping 1 trace step maps cleanly onto ~1–2 Burrow iterations.
 2. **Exact zero-CoT parity at `d = len(trace)`:** Using `render_icot_target(trace, answer, drop_steps)` from [scripts/prepare_icot_data.py](scripts/prepare_icot_data.py):
    - `d = 0`: `" s_1 -> s_2 -> ... -> s_L |" + answer`
    - `0 < d < L`: `" s_{d+1} -> ... -> s_L |" + answer`
    - `d >= L`: `answer` (**byte-for-byte identical to zero-CoT inference**, with exact `Answer:` or `=` or Lua function-body trigger!).
 3. **Counterfactual twin-pair invariance (`pair_id != null`):**
    - Paired families emit lockstep `{"pair_id", "depth", "family", "a": {...}, "b": {...}}` records.
-   - Twin A and Twin B **must share the exact same `template_id`, word count (±1 token), and `drop_steps` `d`**, while differing by **1 minimal causal edit** (1 rule swap, 1 operator flip, 1 branch mutation, 1 swap change, 1 edge redirect) that flips `answer`.
+   - Twin A and Twin B **must share the exact same `template_id`, depth, trace length and `drop_steps` `d`**. Prompt lengths may differ by at most one whitespace-delimited word and two tokenizer tokens. Both sides must fit the same bucket and differ by **1 minimal causal edit** (1 rule swap, 1 operator flip, 1 branch mutation, 1 swap change, 1 edge redirect) that flips `answer`.
    - Twin A and Twin B are always placed in **adjacent rows of the exact same microbatch** (never in the same sequence context).
 4. **Length ceiling:** All Stage 2 records fit cleanly within `<= 512` tokens (`prompt + full_trace + answer + <|eos|>`), except optional long-context `pointer_chasing` (`512..1024` tokens) bucketed separately so right-padded microbatches maintain `>85%` compute density with static `torch.compile` shapes.
 
@@ -66,7 +66,23 @@ Every example across all 10 task families uses one canonical JSONL schema (singl
 
 ## 3. The 4 Loop Primitives & 10 Task Families
 
-Target corpus size: **`~1.2M` verified examples (`~160M` tokens at `d=0`, `~110M` tokens at `d=L`)**, balanced across 4 distinct algorithmic primitives so the 32 Burrow experts and 4 `mHC` lanes specialize across general reasoning skills rather than a single synthetic task.
+**Release budget** is 1,200,000 individual training rows. Family percentages are authoritative before replay. A twin group consumes two rows and one JSONL line. Pair rates are fractions of rows with a twin. Validation, test and unused capacity are outside the budget. Measure tokens after rendering and report full-trace and zero-trace totals separately. The original 160M / 110M estimates are planning figures.
+
+| Family | Share | Rows | Rows in pairs | Pairs |
+|---|---:|---:|---:|---:|
+| `lua_exec_trace` | 15% | 180,000 | 40% | 36,000 |
+| `word_math_steps` | 10% | 120,000 | 40% | 24,000 |
+| `state_automata` | 5% | 60,000 | 0% | 0 |
+| `syllogism_multi_template` | 14% | 168,000 | 100% | 84,000 |
+| `entity_tracking_swaps` | 8% | 96,000 | 50% | 24,000 |
+| `pointer_chasing_trace` | 8% | 96,000 | 50% | 24,000 |
+| `bool_expr_tree` | 10% | 120,000 | 50% | 30,000 |
+| `order_constraints` | 10% | 120,000 | 50% | 30,000 |
+| `lua_plan_to_code` | 12% | 144,000 | 0% | 0 |
+| `code_trace_to_output` | 8% | 96,000 | 0% | 0 |
+| **Total** | **100%** | **1,200,000** | **42%** | **252,000** |
+
+The pilot uses a separate balanced budget (see §6). Prove capacity before scaling. The existing 50,000 PrOntoQA pairs leave a gap of 34,000 distinct pairs if we require one puzzle per family. Expand the verified training pool before release and preserve the existing family partition.
 
 | Primitive | Share | Task Families | Primary Loop Mechanism Exercised | Target Benchmarks Lifted |
 |---|---:|---|---|---|
@@ -79,22 +95,22 @@ Target corpus size: **`~1.2M` verified examples (`~160M` tokens at `d=0`, `~110M
 
 ### Primitive A — Iterative State Machines (30%)
 
-#### 1. `lua_exec_trace` (`15%`, ~180k examples, 40% counterfactual pairs)
+#### 1. `lua_exec_trace` (`15%`, 180k rows, 40% counterfactual pairs)
 - **What changes vs. current `lua_exec`:** Extend [crates/hula-synth/src/lua_exec.rs](crates/hula-synth/src/lua_exec.rs) with `--emit-trace` to emit the compact intermediate state after each top-level statement / loop iteration across all 6 families (`local_state`, `lua_truthiness`, `numeric_for`, `table_pointer`, `lua_builtins`, `local_functions`):
   - Example (`local_state`): `trace: ["a=4", "b=9", "a=13", "b=22"]`, `answer: " 22"`
   - Example (`table_pointer`): `trace: ["t[1]=3", "u=t", "u[1]=8", "t[1]+2=10"]`, `answer: " 10"`
-- **Depth buckets:** Train `D1–D6` (`1–12` executed steps); holdout `D7–D8` (`13–18` steps) for OOD depth testing.
+- **Depth buckets** follow the [existing generator](crates/hula-synth/src/lua_exec.rs#L674). Train only on D1–D3 (1–2, 3–5, 6–8 operations, or 1, 2, 3 helper calls). Reserve D4 (9–14 operations or 4–5 calls). Count executed updates, loop iterations or calls separately from setup and trace length. The legacy builtins bucket is nominal, so also check actual update counts and exclude all sealed Lua programs across prompt wrappers. Report builtins separately when interpreting depth extrapolation.
 - **Verification:** `100%` of answers AND final-state traces cross-checked against pinned `data/lua_sft/lua.wasm` (`scripts/verify_lua_exec_wasm.py`).
 - **Expected impact:** Lifts `local_state` (`22.5% → 70%+`), `local_functions` (`37.5% → 70%+`), and `lua_exec_ood` `D4` (`18.3% → 45%+`).
 
-#### 2. `word_math_steps` (`10%`, ~120k examples, 40% counterfactual pairs)
+#### 2. `word_math_steps` (`10%`, 120k rows, 40% counterfactual pairs)
 - **Format:** Procedurally generated 2–5 step natural-language arithmetic word problems (shopping, rates, schedules, inventories, totals, differences, ratios, remainders) across **15 diverse story templates** and **3 answer trigger formats** (`Answer:`, `Final answer:`, `####`), keeping numbers realistic (`1..500`) and strictly integer/clean decimal.
-- **Compact trace:** `["12+5=17", "17*3=51", "51-9=42"]`, `answer: " 42"`.
+- **Compact trace:** `["+5=17", "*3=51", "-9=42"]`, `answer: " 42"`.
 - **Counterfactual twins:** Perturb 1 quantity or operator (`bought 3 more` vs `gave away 3`) so the model must read every clause carefully.
 - **Verification:** Exact Python `fractions.Fraction` solver; assert zero division by zero and clean decimal rendering.
 - **Expected impact:** Directly bridges silent state computation to `math_lua_v1` `sum2`/`sum5` and GSM8K strict format compliance.
 
-#### 3. `state_automata` (`5%`, ~60k examples)
+#### 3. `state_automata` (`5%`, 60k rows)
 - **Families:** `dyck_counter` (stack depth trace), `perm_s5` (intermediate permutation after each generator `12345 -> 21345 -> ...`), and `var_tracking` (per-assignment variable state) matching [crates/hula-synth/src/main.rs](crates/hula-synth/src/main.rs) syntax.
 - **Depth buckets:** Train `2–6` steps; holdout `7–10` steps OOD.
 
@@ -102,7 +118,7 @@ Target corpus size: **`~1.2M` verified examples (`~160M` tokens at `d=0`, `~110M
 
 ### Primitive B — Content-Addressable Multi-Hop Memory Lookup (30%)
 
-#### 4. `syllogism_multi_template` (`14%`, ~150k counterfactual pairs = 300k rows)
+#### 4. `syllogism_multi_template` (`14%`, 84k pairs = 168k rows)
 - **Critical lesson from Stage 2 v1:** `train.jsonl` only had `Every X is a Y.`, failing to generalize to two-clause `"If someone is a X, then they are a Y."` in `test_in_range`/`test_depth`.
 - **Template diversity (12 training templates, strictly excluding sealed eval templates!):**
   - *Single-clause (4):* `Every X is P.`, `Any X is P.`, `A X is always P.`, `No X fails to be P.` (optional/careful polarity) → keep unambiguous: `Every X is P.`, `Any X is P.`, `All members of kind X are P.`, `Anything in class X is P.`
@@ -110,17 +126,16 @@ Target corpus size: **`~1.2M` verified examples (`~160M` tokens at `d=0`, `~110M
   - *Gerund / nominal / reversed-order (3):* `Being a X means being P.`, `To be a X is to be P.`, `A creature is P whenever it is a X.` (reversed antecedent/consequent order — forces true semantic parsing!)
   - **Strictly forbidden in training (sealed for eval):** `"Each "` (`dev`) and `"If someone "` / `", then they are "` (`test_in_range`, `test_depth`).
   - Also include **mixed-template puzzles** (20% of training pairs vary the template *across rules within the same puzzle*, using the exact same template assignment across Twin A and Twin B).
-- **Depth spectrum:** **`1–5` hops** (wait: verify zero overlap with `test_depth`! Use the exact `partition(family_id, hops)` family exclusion from [shared/posttrain/verifiers/prontoqa.py](shared/posttrain/verifiers/prontoqa.py) + cross-check zero prompt/family overlap against `data/prontoqa/100k_v1/full/{dev,test_in_range,test_depth}`! Keep `1–3` hops for pure depth-OOD ablations in a separate `syllogism_1_3hop` config flag so we can still measure true OOD `4–5` hop generalization cleanly!).
-  - **Important scientific choice:** Keep a `--max-syllogism-hops 3` flag default whenever evaluating `test_depth` (4–5 hop OOD) so `test_depth` remains a **100% genuine OOD depth test**! Use `4–6` hop depth scaling on `pointer_chasing_trace` and `entity_tracking_swaps` to teach depth-invariant looping *without* leaking 4–5 hop PrOntoQA!
+- **Train on 1–3 hops only.** The existing [family partition](shared/posttrain/verifiers/prontoqa.py#L34) assigns all 4–5 hop puzzles to `test_depth`. Validate every rendered rule by parsing the template back to the canonical rule, then replay the complete graph and verify the single swap. Preserve the strict original verifier for frozen data. Reject unknown templates, mismatched per-rule choices, sealed phrasing, and held-out families. Use other tasks for depth scaling.
 
-#### 5. `entity_tracking_swaps` (`8%`, ~80k examples, 50% counterfactual pairs)
+#### 5. `entity_tracking_swaps` (`8%`, 96k rows, 50% counterfactual pairs)
 - **Format:** Two sub-families across 10 natural-language narrative templates:
   1. **Object-swap tracking** (3–5 people, `1–6` pairwise swaps + distractors): *"Alice starts with the red book. Bob starts with the blue pen. ... First, Alice and Bob swap items. ... What does Alice have?"* → `trace: ["Alice:book", "Alice:pen", "Alice:watch"]`, `answer: " watch"`.
   2. **Location/room tracking** (bAbI-style): *"Mary picked up the apple. Mary went to the garden. John moved to the hallway. Mary walked to the kitchen. Where is the apple?"* → `trace: ["apple@Mary", "Mary@garden", "Mary@kitchen"]`, `answer: " kitchen"`.
 - **Counterfactual twins:** Swap the order of 2 adjacent swap sentences (non-commutative!) or change 1 destination room so the final answer flips.
 - **Expected impact:** Directly transfers to `Quick` `bAbI` (`qa1/qa2/qa3/qa6`) and `math_lua_v1` `BBH tracking_shuffled_objects` + `swap1`/`swap3`!
 
-#### 6. `pointer_chasing_trace` (`8%`, ~80k examples, 50% counterfactual pairs)
+#### 6. `pointer_chasing_trace` (`8%`, 96k rows, 50% counterfactual pairs)
 - **Format:** Exact `PTR: n012>n045; ... | START=n012 HOPS=k =` syntax from [crates/hula-synth/src/main.rs](crates/hula-synth/src/main.rs), expanded to:
   - **Hops:** `2, 3, 4, 5, 6` train (`7, 8, 9, 10` OOD holdout)
   - **Context lengths:** `128, 256, 512, 1024` tokens (matching `Quick` `pointer_grid`!)
@@ -131,13 +146,13 @@ Target corpus size: **`~1.2M` verified examples (`~160M` tokens at `d=0`, `~110M
 
 ### Primitive C — Tree & Constraint Reduction (20%)
 
-#### 7. `bool_expr_tree` (`10%`, ~100k examples, 50% counterfactual pairs)
+#### 7. `bool_expr_tree` (`10%`, 120k rows, 50% counterfactual pairs)
 - **Format:** Nested Boolean & comparison expressions (`not (True and (False or (not True)))`, plus mixed numeric comparisons `(7 > 3) and not (4 == 5)`), depths `2–6` (train) / `7–8` (OOD).
-- **Compact inside-out reduction trace:** `["not True=False", "False or False=False", "True and False=False", "not False=True"]`, `answer: " True"`.
+- **Compact inside-out reduction trace:** `["!T=F", "F|F=F", "T&F=F", "!F=T"]`, `answer: " True"`.
 - **Counterfactual twins:** Flip one leaf literal or toggle one `not` so the root truth value flips.
 - **Expected impact:** Directly targets `BBH boolean_expressions` (strict + ranked) and `lua_truthiness`.
 
-#### 8. `order_constraints` (`10%`, ~100k examples, 50% counterfactual pairs)
+#### 8. `order_constraints` (`10%`, 120k rows, 50% counterfactual pairs)
 - **Format:** 3–5 entity total-order deduction puzzles across 8 natural-language relation domains (left-to-right shelf, race finish order, oldest-to-youngest, tallest-to-shortest, cheapest-to-most-expensive) with shuffled pairwise constraints + multiple-choice `(A)/(B)/(C)` or direct-entity answer formats.
 - **Compact trace:** `["A<B", "B<C", "order:A,B,C"]`, `answer: " (B)"` (or `" B"`).
 - **Counterfactual twins:** Swap one pairwise constraint (or query "second from left" vs "rightmost") to flip the answer.
@@ -147,7 +162,7 @@ Target corpus size: **`~1.2M` verified examples (`~160M` tokens at `d=0`, `~110M
 
 ### Primitive D — Silent Code Planning → Direct Code Emission (20%)
 
-#### 9. `lua_plan_to_code` (`12%`, ~60k examples)
+#### 9. `lua_plan_to_code` (`12%`, 144k rows)
 - **Format:** Verified Lua 5.4 function synthesis tasks (re-purposing verified `data/lua_sft/` training functions + new procedural Lua 5.4 function families: array reductions, filters, string transforms, table lookups, math formulas, recursion/loops), using the **exact open-signature prompt format** (`-- description\nlocal function foo(a, b)\n` or `function foo(a, b)\n`).
 - **Compact plan trace (2–4 steps, dropped progressively to `d=L` so final checkpoint emits direct runnable Lua code!):**
   - `trace: ["init s=0", "for i=1,#a", "if a[i]%2==0 s=s+a[i]", "return s"]`
@@ -156,7 +171,7 @@ Target corpus size: **`~1.2M` verified examples (`~160M` tokens at `d=0`, `~110M
 - **Contamination gate:** Strict zero overlap (normalized function body, prompt hash, 12-word span) against `MBPP-Lua` (`397` items) and `HumanEval-Lua` (`161` items) in `data/eval/math_lua_v1/`!
 - **Expected impact:** Turns `trapdoor24_1B`'s `33–43%` valid runnable Lua into non-zero strict `pass@1` on `MBPP-Lua` and `HumanEval-Lua`!
 
-#### 10. `code_trace_to_output` (`8%`, ~60k examples)
+#### 10. `code_trace_to_output` (`8%`, 96k rows)
 - **Format:** Short 1-line Lua & Python expression completion and literal evaluation tasks (strictly disjoint from `math_lua_v1` `lua_literal`/`lua_expression` and `Quick` `python`/`expression`/`body`), with compact intermediate evaluation traces (`["3*4=12", "12+5=17"]` → `" 17"`).
 - **Expected impact:** Lifts `math_lua_v1` `lua_literal` / `lua_expression` diagnostics and `Quick` Python `expression` `pass@1`.
 
@@ -171,7 +186,7 @@ Target corpus size: **`~1.2M` verified examples (`~160M` tokens at `d=0`, `~110M
   - **Phase 2A (`0–25%`):** `d = 0` (full compact traces across all 10 families), `R_burrow ∈ {8, 12}` → verifies explicit-trace mastery (`>90%` across primitives) before dropping steps.
   - **Phase 2B (`25–75%`):** Smooth stochastic hop deletion `d: 0 → L` (lockstep across Twin A/B pairs), ramping `R_burrow ∈ {8, 12, 16}` (and optional `20` for 5–6 step examples to strengthen OOD depth scaling).
   - **Phase 2C (`75–100%`):** `90%` pure zero-CoT (`d = L`) + `10%` 1-step anchor (`d = L - 1`), **`kl_coeff = 0.0`** (validated in v2!), `ModelEMA(decay=0.995)`, `R_burrow ∈ {8, 12, 16}`.
-- **Bucketed static shapes** (4 fixed lengths: `288`, `384`, `512`, `2048` replay) → zero `torch.compile` recompilation overhead.
+- **Bucketed static shapes** for short examples, up to 512 tokens, plus optional 1024 pointers and 2048 replay. Measure padding and compilation counts. Reject oversized groups before collation so one twin cannot silently become an empty row.
 
 ### Workflow 2: Stage 1.5 Mid-Training + WSD Cooldown (For Future 1B+ Runs or Branching from `ckpt_stable.pt` @ `800M`!)
 - Because `trapdoor24_1B` already saved **`runs/trapdoor24/trapdoor24_1B/ckpt_stable.pt`** right at `800M` tokens (before the 20% WSD decay!), we can branch a **200M-token WSD cooldown** mixing `40%` `hula_loop_fuel_v1` (with progressive `d: 0 → L` synced to the `800M → 1.0B` decay!) + `60%` general pretraining (`prose`, `code`, `science`, `lua_oss`, `synth`) — baking silent looping into the base model itself in just **`~50 minutes`** on `popos`!
@@ -180,11 +195,11 @@ Target corpus size: **`~1.2M` verified examples (`~160M` tokens at `d=0`, `~110M
 
 ## 5. Verification, Capacity, and Contamination Gates
 
-Before any model trains on `hula_loop_fuel_v1`, an automated gate script (`scripts/audit_loop_fuel.py`) must pass **100%**:
+Before training, run [the audit](scripts/audit_loop_fuel.py) with all required inputs. Missing, altered or empty inputs fail the gate. An explicitly partial pilot report is useful for development only. It cannot clear training.
 
-1. **Combinatorial capacity assertion:** Assert exact unreserved family/template capacity exceeds target counts before generation (no silent duplicate cycling).
+1. **Combinatorial capacity assertion:** Demonstrate more unique, eligible candidates than requested for each allocation before materializing the dataset. For the pilot, count a finite pool with spare candidates. For release, budget the full per-template pools after exclusions. Never cycle duplicates.
 2. **100% deterministic verifier pass:**
-   - Every Lua example (`lua_exec_trace`, `lua_plan_to_code`, `code_trace_to_output`) verified against pinned `data/lua_sft/lua.wasm` (`10,000`-sample full parity + 100% unit-test pass on synthesized functions).
+   - Every Lua example (`lua_exec_trace`, `lua_plan_to_code`, `code_trace_to_output`) verified against pinned `data/lua_sft/lua.wasm` (all pilot Lua rows, plus a separate 10,000-case Rust parity run before release and 100% unit-test pass on synthesized functions).
    - Every non-Lua example verified by its deterministic Python solver (`prontoqa.solve`, `Fraction` math solver, graph walker, Boolean AST evaluator, constraint solver).
 3. **Counterfactual pair integrity:** Assert every paired record has `a.answer != b.answer`, identical `template_id`, identical `depth`, and token-length difference `<= 2` tokens.
 4. **Zero-leakage contamination audit (strict fail-closed):**
@@ -193,6 +208,8 @@ Before any model trains on `hula_loop_fuel_v1`, an automated gate script (`scrip
      - `data/eval/math_lua_v1/{prompts,keys}.jsonl`
      - `data/prontoqa/100k_v1/full/{dev,test_in_range,test_depth}/`
      - `data/eval/instructions_v1/`
+     - Lua execution `val_id`, `test_ood`, and both sides of `val_pairs` from the original seed and quotas
+   - Use the frozen Quick/Mid manifest on `popos`, including token-only inputs and edited prompt variants. Keep it private. The local math/Lua bundle has prompts and tests only for MBPP and HumanEval. Before admitting `lua_plan_to_code`, obtain a complete, versioned reference-body index keyed by the 558 task IDs. Verify normalized body hashes in addition to the prompt checks. An absent index blocks this family and the full release.
    - Explicit regex ban asserting **0 occurrences** of sealed PrOntoQA templates (`"Each "`, `"If someone "`, `", then they are "`) in `syllogism_multi_template` train records.
 
 ---
@@ -205,7 +222,8 @@ Before any model trains on `hula_loop_fuel_v1`, an automated gate script (`scrip
 | **Phase 2** | Primitive B + C builders (`syllogism_multi_template`, `entity_tracking_swaps`, `pointer_chasing_trace`, `bool_expr_tree`, `order_constraints`) | Multi-template rules (12 templates, `--max-syllogism-hops 3` OOD-safe default), 1-edit counterfactual twins, 100% solver verified | Medium |
 | **Phase 3** | Primitive A builders (`lua_exec_trace` in Rust `hula-synth`, `word_math_steps`, `state_automata`) | Add `--emit-trace` to `crates/hula-synth/src/lua_exec.rs` + `10k/10k` `lua.wasm` parity + 15-template word math solver | Medium |
 | **Phase 4** | Primitive D builders (`lua_plan_to_code`, `code_trace_to_output`) | Plan-annotated Lua functions verified in `lua.wasm` + strict zero-overlap check vs MBPP-Lua & HumanEval-Lua | Medium |
-| **Phase 5** | Unified Stage 2 / Stage 1.5 run on `trapdoor24_1B` (`ckpt_stable.pt` cooldown + Stage 2 iCoT) | Compare against `trapdoor24_1B` Base and `stage2_icot_v1/v2` across `Quick`, `math_lua_v1 pilot`, `lua_exec` ID/OOD, and sealed PrOntoQA `dev`/`test_in_range`/`test_depth` | ~1 hr GPU on `popos` |
+| **Phase 5** | Generalize the Stage 2 sampler and evaluation | Pair-safe batches, v2 settings, replay, per-family trace metrics and a short Phase 2A check | Medium |
+| **Phase 6** | Controlled experiments | Run Stage 2 from `ckpt_final.pt` first against base and v2. Then branch a separate 200M-token cooldown from `ckpt_stable.pt` and measure its incremental effect on the same suites. | Measure on `popos` |
 
 ---
 

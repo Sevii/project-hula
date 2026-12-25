@@ -82,6 +82,16 @@ def load_model_from_ckpt(
         from models.trapdoor24.config import Trapdoor24ModelConfig
         from models.trapdoor24.model import Trapdoor24Transformer
 
+        if kernel_backend == "custom":
+            kernels = KernelConfig(
+                default="torch",
+                overrides={
+                    "trapdoor_sinkhorn": "custom",
+                    "trapdoor_mhc_scatter_combine": "custom",
+                    "trapdoor_mhc_mix_writeback": "custom",
+                    "trapdoor_moe_decode": "custom",
+                },
+            )
         mcfg_dict = {k: v for k, v in ckpt["model_config"].items() if k != "arch"}
         mcfg = Trapdoor24ModelConfig(**mcfg_dict)
         model = Trapdoor24Transformer(mcfg, kernels).to(device)

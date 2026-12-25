@@ -286,3 +286,117 @@ def test_sft_five_steps_vs_two_plus_resume_three_exact_parity(tmp_path: Path) ->
     assert diag_sum["drop_fraction"] >= 0.20
     assert diag_sum["load_balance_unchanged"] is True
     assert not (diag_dir / "ckpt_final.pt").exists()
+
+
+def _make_tiny_trapdoor24_ckpt(ckpt_path: Path, vocab_size: int) -> None:
+    from models.trapdoor24.config import Trapdoor24ModelConfig
+    from models.trapdoor24.model import Trapdoor24Transformer
+
+    torch.manual_seed(17)
+    cfg = Trapdoor24ModelConfig(
+        vocab_size=vocab_size,
+        max_seq_len=256,
+        d_model=64,
+        n_q_heads=4,
+        n_kv_heads=2,
+        head_dim=16,
+        d_ff_prelude=96,
+        d_ff_sync=96,
+        d_ff_coda=96,
+        anchor_bottleneck=16,
+        n_routed_experts=4,
+        n_shared_experts=1,
+        d_expert=32,
+        top_k=2,
+        k_lanes=4,
+        mhc_sig_dim=8,
+        mhc_delta_dim=16,
+        mhc_hidden_dim=16,
+        r_sync=1,
+        default_eval_burrow=2,
+        max_train_burrow=4,
+        intra_doc_mask=True,
+    )
+    model = Trapdoor24Transformer(cfg, KernelConfig(default="torch"))
+    with torch.no_grad():
+        for name, buf in model.named_buffers():
+            if "load_balance_bias" in name:
+                buf.copy_(torch.tensor([0.1, -0.2, 0.3, -0.1], dtype=buf.dtype))
+    opt = torch.optim.AdamW(model.param_groups(0.01), lr=1e-4)
+    save_checkpoint(
+        ckpt_path,
+        model,
+        opt,
+        {"model": cfg.to_dict(), "train": {"stage": "pretrain"}},
+        step=500,
+        tokens_seen=999999,
+        cumulative_flops=1.23e13,
+        arch="trapdoor24",
+    )
+
+
+def test_sft_trapdoor24_train_probe_and_resume(tmp_path: Path) -> None:
+    tok_path = tmp_path / "tokenizer.json"
+    tok = _make_tokenizer_file(tok_path)
+    parent_dir = tmp_path / "parent_t24"
+    parent_dir.mkdir()
+    parent_ckpt = parent_dir / "ckpt_final.pt"
+    _make_tiny_trapdoor24_ckpt(parent_ckpt, tok.get_vocab_size())
+
+    data_root = tmp_path / "sft_data"
+    _write_fixture_v9_root(data_root, tok_path, n_per_ds=6)  # 12 rows -> 3 steps at batch_size=4
+
+    run_full = tmp_path / "t24_full"
+    sum_full = run_sft(
+        SFTConfig(
+            parent_ckpt=parent_ckpt,
+            tokenizer_path=tok_path,
+            data_root=data_root,
+            run_dir=run_full,
+            seed=1729,
+            batch_size=4,
+            microbatch_size=2,
+            max_tokens=256,
+            peak_lr=3e-4,
+            warmup_steps=1,
+            save_every=1,
+            expert_probe_every=1,
+            device="cpu",
+            use_bf16=False,
+        )
+    )
+    assert sum_full["stage_step"] == 3
+    assert sum_full["load_balance_unchanged"] is True
+
+    eval_rows = [json.loads(line) for line in (run_full / "evals.jsonl").read_text(encoding="utf-8").splitlines() if line]
+    assert len(eval_rows) >= 2
+    assert "probe_expert_entropy_norm" in eval_rows[0]
+    assert "probe_lane_mean_offdiag_cos" in eval_rows[0]
+
+    # Resume from step 1 and confirm exact parity
+    run_res = tmp_path / "t24_resumed"
+    run_sft(
+        SFTConfig(
+            parent_ckpt=parent_ckpt,
+            tokenizer_path=tok_path,
+            data_root=data_root,
+            run_dir=run_res,
+            seed=1729,
+            batch_size=4,
+            microbatch_size=2,
+            max_tokens=256,
+            peak_lr=3e-4,
+            warmup_steps=1,
+            save_every=1,
+            expert_probe_every=1,
+            device="cpu",
+            use_bf16=False,
+            resume=run_full / "ckpt_step_0001.pt",
+        )
+    )
+    m_full, ck_full = load_model_from_ckpt(run_full / "ckpt_final.pt", device="cpu")
+    m_res, ck_res = load_model_from_ckpt(run_res / "ckpt_final.pt", device="cpu")
+    assert ck_full["arch"] == ck_res["arch"] == "trapdoor24"
+    for (k1, v1), (k2, v2) in zip(m_full.state_dict().items(), m_res.state_dict().items(), strict=True):
+        assert k1 == k2
+        torch.testing.assert_close(v1, v2, rtol=1e-6, atol=1e-6)
