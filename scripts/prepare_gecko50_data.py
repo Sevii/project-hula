@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prepare Gecko-50M's 16,384-vocab tokenizer and 5-domain uint16 pretraining shards on popos.
 
-Domains produced under `--out-shards` (default ~/Projects/trainingdata/gecko50_shards):
+Domains produced under `--out-shards` (default ~/Projects/hula_shards/shards_16k):
   1. prose       : FineWeb-Edu (train + val)
   2. code        : Proof-Pile-2 algebraic-stack + hula_custom Track B (Track A strictly excluded!)
   3. lua         : lua_corpus (lua_oss + lua_docs + capped luatos_iot), deterministic 95/5 whole-doc split
@@ -268,11 +268,12 @@ def run_pack(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build Gecko-50M 16K tokenizer and 5-domain uint16 shards")
     td = Path.home() / "Projects" / "trainingdata"
+    hs = Path.home() / "Projects" / "hula_shards"
     parser.add_argument("--trainingdata-dir", type=Path, default=td)
     parser.add_argument("--prontoqa-dir", type=Path, required=True, help="Path to prontoqa_100k_v1/full (or expansion)")
     parser.add_argument("--out-tokenizer", type=Path, default=td / "gecko50_tokenizer")
-    parser.add_argument("--out-shards", type=Path, default=td / "gecko50_shards")
-    parser.add_argument("--staging-dir", type=Path, default=td / "gecko50_staging")
+    parser.add_argument("--out-shards", type=Path, default=hs / "shards_16k")
+    parser.add_argument("--staging-dir", type=Path, default=Path("/tmp/gecko50_staging"))
     parser.add_argument("--hula-pack", type=Path, default=Path("target/release/hula-pack"))
     parser.add_argument("--skip-tokenizer", action="store_true")
     parser.add_argument("--skip-pack", action="store_true")

@@ -1,22 +1,19 @@
 #!/usr/bin/env python3
-"""Prepare Trapdoor Spider's 6-domain bin-packed, role-masked, twin-paired training shards.
+"""Prepare Trapdoor Spider's bin-packed, role-masked, twin-paired training shards into a unified shard pool.
 
-Domains produced under `--out-shards` (default ~/Projects/trainingdata/trapdoor24_shards):
-  1. prose       : Symlinked from shared_shards_v2/prose (stream mode, unweighted)
-  2. code        : Symlinked from shared_shards_v2/code (stream mode, unweighted; Track A excluded)
-  3. science     : Symlinked from shared_shards_v2/science (stream mode, unweighted)
-  4. lua         : 95/5 whole-doc OSS lua_corpus (stream) + binpack/role-masked procedural `lua_exec`
-                   (separate `lua_oss` and `lua_exec` sub-domains for clean ratio & role-weight control)
-  5. prontoqa    : 400k disjoint direct-only counterfactual pairs (lockstep paired binpack + 4-role sidecars,
-                   train_easy + train + sealed dev val)
-  6. synth       : Structured hula-synth v2 (binpack + 4-role sidecars)
+Domains produced under `--out-shards` (default ~/Projects/hula_shards/shards_8k):
+  1. lua_oss                 : 95/5 whole-doc OSS lua_corpus (stream mode)
+  2. lua_exec_<B>            : Procedural lua_exec (binpack + 4-role sidecars)
+  3. lua_exec_pairs_<B>      : Counterfactual lua_exec pairs (lockstep paired binpack + 4-role sidecars)
+  4. prontoqa_<B>            : 400k disjoint direct-only counterfactual pairs (lockstep paired binpack + roles)
+  5. synth_<B>               : Structured hula-synth v2 (binpack + 4-role sidecars)
+  (Stream domains `prose`, `code`, `science` already live directly in `shards_8k/`.)
 
 Usage (on popos):
   uv run python scripts/prepare_trapdoor_data.py \
-    --shared-v2 ~/Projects/trainingdata/shared_shards_v2 \
     --lua-corpus ~/Projects/trainingdata/lua_corpus \
     --tokenizer ~/Projects/trainingdata/loop30_tokenizer/tokenizer.json \
-    --out-shards ~/Projects/trainingdata/trapdoor24_shards
+    --out-shards ~/Projects/hula_shards/shards_8k
 """
 
 from __future__ import annotations
@@ -112,10 +109,10 @@ def _symlink_dir(src: Path, dst: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--shared-v2", type=Path, required=True)
+    parser.add_argument("--shared-v2", type=Path, default=None, help="Optional legacy source dir for prose/code/science symlinks")
     parser.add_argument("--lua-corpus", type=Path, required=True)
     parser.add_argument("--tokenizer", type=Path, required=True)
-    parser.add_argument("--out-shards", type=Path, required=True)
+    parser.add_argument("--out-shards", type=Path, default=Path.home() / "Projects" / "hula_shards" / "shards_8k")
     parser.add_argument("--staging-dir", type=Path, default=None)
     parser.add_argument("--block-size", type=int, default=2048)
     parser.add_argument("--hula-pack-bin", type=Path, default=ROOT / "target/release/hula-pack")
@@ -124,15 +121,17 @@ def main() -> None:
     args = parser.parse_args()
 
     out = args.out_shards.resolve()
-    staging = (args.staging_dir or out.parent / f"{out.name}_staging").resolve()
+    staging = (args.staging_dir or Path("/tmp") / f"{out.name}_trapdoor_staging").resolve()
+    bs = int(args.block_size)
     out.mkdir(parents=True, exist_ok=True)
     staging.mkdir(parents=True, exist_ok=True)
 
-    # 1. Symlink unchanged general domains from shared_shards_v2
-    for dom in ("prose", "code", "science"):
-        src = args.shared_v2 / dom
-        if src.exists():
-            _symlink_dir(src, out / dom)
+    # 1. Optionally symlink general stream domains if not already present in the pool
+    if args.shared_v2 is not None:
+        for dom in ("prose", "code", "science"):
+            src = args.shared_v2 / dom
+            if src.exists() and not (out / dom).exists():
+                _symlink_dir(src, out / dom)
 
     # 2. Pack 95/5 whole-doc lua_oss (stream mode)
     lua_tr, lua_va = prepare_lua_oss_splits(args.lua_corpus, staging / "lua_oss")
@@ -168,10 +167,10 @@ def main() -> None:
             str(args.hula_pack_bin),
             "--tokenizer", str(args.tokenizer),
             "--inputs", str(src_dir / "pairs.jsonl.zst"),
-            "--out-dir", str(out / "lua_exec_pairs" / split),
+            "--out-dir", str(out / f"lua_exec_pairs_{bs}" / split),
             "--domain", f"lua_exec_pairs_{split}",
             "--pack-mode", "binpack",
-            "--block-size", str(args.block_size),
+            "--block-size", str(bs),
             "--emit-roles",
             "--paired-mode",
         ])
@@ -181,20 +180,20 @@ def main() -> None:
             str(args.hula_pack_bin),
             "--tokenizer", str(args.tokenizer),
             *input_flags,
-            "--out-dir", str(out / "lua_exec" / split),
+            "--out-dir", str(out / f"lua_exec_{bs}" / split),
             "--domain", f"lua_exec_{split}",
             "--pack-mode", "binpack",
-            "--block-size", str(args.block_size),
+            "--block-size", str(bs),
             "--emit-roles",
         ])
     _run([
         str(args.hula_pack_bin),
         "--tokenizer", str(args.tokenizer),
         "--inputs", str(lua_exec_raw / "eval/val_id.jsonl"),
-        "--out-dir", str(out / "lua_exec/val"),
+        "--out-dir", str(out / f"lua_exec_{bs}" / "val"),
         "--domain", "lua_exec_val",
         "--pack-mode", "binpack",
-        "--block-size", str(args.block_size),
+        "--block-size", str(bs),
         "--emit-roles",
     ])
 
@@ -217,10 +216,10 @@ def main() -> None:
                 str(args.hula_pack_bin),
                 "--tokenizer", str(args.tokenizer),
                 "--inputs", str(inp),
-                "--out-dir", str(out / "prontoqa" / split),
+                "--out-dir", str(out / f"prontoqa_{bs}" / split),
                 "--domain", f"prontoqa_{split}",
                 "--pack-mode", "binpack",
-                "--block-size", str(args.block_size),
+                "--block-size", str(bs),
                 "--emit-roles",
                 "--paired-mode",
             ])
@@ -238,20 +237,20 @@ def main() -> None:
         str(args.hula_pack_bin),
         "--tokenizer", str(args.tokenizer),
         "--inputs", str(synth_raw / "train"),
-        "--out-dir", str(out / "synth/train"),
+        "--out-dir", str(out / f"synth_{bs}" / "train"),
         "--domain", "synth_train",
         "--pack-mode", "binpack",
-        "--block-size", str(args.block_size),
+        "--block-size", str(bs),
         "--emit-roles",
     ])
     _run([
         str(args.hula_pack_bin),
         "--tokenizer", str(args.tokenizer),
         "--inputs", str(synth_raw / "eval/val_id.jsonl"),
-        "--out-dir", str(out / "synth/val"),
+        "--out-dir", str(out / f"synth_{bs}" / "val"),
         "--domain", "synth_val",
         "--pack-mode", "binpack",
-        "--block-size", str(args.block_size),
+        "--block-size", str(bs),
         "--emit-roles",
     ])
 

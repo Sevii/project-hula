@@ -27,6 +27,7 @@ from shared.data import (
     TRAPDOOR_REASONING_WEIGHTS,
     MultiDomainDataLoader,
     RoleWeights,
+    resolve_domain_dir,
 )
 from shared.optim import (
     capture_rng_state,
@@ -325,3 +326,40 @@ def test_deterministic_mid_run_resume_across_dynamic_transitions(tmp_path: Path)
         for mb, rx, rw in zip(sb.microbatches, ref_xs, ref_ws, strict=True):
             assert torch.equal(mb.input_ids, rx), f"Step {step_idx} input_ids mismatch after resume"
             assert torch.equal(mb.token_weights, rw), f"Step {step_idx} token_weights mismatch after resume"
+
+
+def test_unified_shard_pool_domain_resolution(tmp_path: Path) -> None:
+    """Unified shard pools hold stream `<domain>/` alongside binpack `<domain>_<seq_len>/`."""
+    seq_len = 16
+    _write_stream_domain(tmp_path / "prose" / "train", "prose", n_tokens=2048, seed=1)
+    _write_stream_domain(tmp_path / "synth" / "train", "synth_stream", n_tokens=2048, seed=2)
+    _write_binpack_domain(tmp_path / "synth_16" / "train", "synth_bp", n_blocks=16, seq_len=seq_len)
+    _write_paired_domain(tmp_path / "prontoqa_16" / "train", "prontoqa", n_blocks=16, seq_len=seq_len)
+    _write_paired_domain(tmp_path / "prontoqa_16" / "train_easy", "prontoqa_easy", n_blocks=16, seq_len=seq_len)
+
+    assert resolve_domain_dir(tmp_path, "synth", seq_len, prefer_binpack=False) == tmp_path / "synth"
+    assert resolve_domain_dir(tmp_path, "synth", seq_len, prefer_binpack=True) == tmp_path / "synth_16"
+    assert resolve_domain_dir(tmp_path, "prose", seq_len, prefer_binpack=True) == tmp_path / "prose"
+    assert resolve_domain_dir(tmp_path, "prontoqa", seq_len, prefer_binpack=False) == tmp_path / "prontoqa_16"
+
+    # Stream loader gets stream synth even when synth_16 exists
+    stream_loader = MultiDomainDataLoader(
+        tmp_path, seq_len=seq_len, micro_batch_size=2, global_batch_seqs=4,
+        weights={"prose": 0.5, "synth": 0.5}, prefer_binpack=False,
+    )
+    assert stream_loader.streams["synth"].pack_mode == "stream"
+
+    # Binpack-preferring loader gets synth_16 and prontoqa_16, and supports switch_domain_split
+    bp_loader = MultiDomainDataLoader(
+        tmp_path, seq_len=seq_len, micro_batch_size=2, global_batch_seqs=4,
+        weights={"prose": 0.25, "synth": 0.25, "prontoqa": 0.5},
+        split="train_easy",
+        prefer_binpack=True,
+    )
+    assert bp_loader.streams["prose"].pack_mode == "stream"
+    assert bp_loader.streams["synth"].pack_mode == "binpack"
+    assert bp_loader.streams["prontoqa"].pack_mode == "binpack"
+    bp_loader.switch_domain_split("prontoqa", "train")
+    assert bp_loader.active_splits["prontoqa"] == "train"
+    sb = bp_loader.next_step_batch(device="cpu")
+    assert len(sb.microbatches) == 2

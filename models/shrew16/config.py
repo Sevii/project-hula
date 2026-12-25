@@ -224,8 +224,8 @@ class Shrew16TrainConfig:
     arch: str = "shrew16"
     run_name: str = "shrew16_1B"
     runs_dir: str = "runs/shrew16"
-    # Reuses existing 8,192-vocab Loop30 shards on popos with zero extra data prep
-    data_dir: str = "/home/nsledgianowski/Projects/trainingdata/loop30_shards"
+    # Reuses unified 8,192-vocab shard pool on popos with zero extra data prep
+    data_dir: str = "/home/nsledgianowski/Projects/hula_shards/shards_8k"
     tokenizer_path: str = "/home/nsledgianowski/Projects/trainingdata/loop30_tokenizer/tokenizer.json"
 
     stage: Literal["shrew16", "ctrl_dense_loop", "ctrl_dense_1pass", "custom"] = "shrew16"

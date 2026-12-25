@@ -321,6 +321,24 @@ class PairedDomainShardStream:
         self.twin_b.load_state_dict(state["twin_b"])
 
 
+def resolve_domain_dir(root: Path, domain: str, seq_len: int, prefer_binpack: bool = False) -> Path:
+    """Resolve a domain directory inside a flat or unified mega shard pool.
+
+    Supports both flat layouts (`root/<domain>`) and unified pools where sequence-length-specific
+    binpacked domains live alongside stream domains as `root/<domain>_<seq_len>` (e.g. `synth/`
+    stream + `synth_2048/`, `prontoqa_2048/`).
+    """
+    sized = root / f"{domain}_{int(seq_len)}"
+    plain = root / domain
+    if prefer_binpack and sized.exists():
+        return sized
+    if plain.exists():
+        return plain
+    if sized.exists():
+        return sized
+    return plain
+
+
 def _open_stream(
     domain_root: Path,
     split: str,
@@ -396,6 +414,7 @@ class MultiDomainDataLoader:
         split: str = "train",
         role_weights: dict[str, RoleWeights] | None = None,
         mask_eos_transitions: bool = True,
+        prefer_binpack: bool = False,
     ) -> None:
         self.root = Path(data_dir)
         self.seq_len = int(seq_len)
@@ -404,6 +423,7 @@ class MultiDomainDataLoader:
         self.seed = int(seed)
         self.default_split = split
         self.mask_eos_transitions = bool(mask_eos_transitions)
+        self.prefer_binpack = bool(prefer_binpack)
         self.role_weights: dict[str, RoleWeights] = dict(role_weights or {})
 
         init_weights = weights or {"prose": 0.60, "code": 0.30, "synth": 0.10}
@@ -425,7 +445,7 @@ class MultiDomainDataLoader:
         for idx, (d, cnt) in enumerate(zip(self.domains, tmp_counts)):
             dom_offset_tokens = offset_global_batches * cnt * self.seq_len
             stream = _open_stream(
-                self.root / d,
+                resolve_domain_dir(self.root, d, self.seq_len, prefer_binpack=self.prefer_binpack),
                 split=self.active_splits[d],
                 seq_len=self.seq_len,
                 start_token_offset=dom_offset_tokens,
@@ -483,7 +503,7 @@ class MultiDomainDataLoader:
         idx = self.domains.index(domain)
         seed = self.seed + 1000 * (idx + 1) if shuffle_seed is None else int(shuffle_seed)
         stream = _open_stream(
-            self.root / domain,
+            resolve_domain_dir(self.root, domain, self.seq_len, prefer_binpack=self.prefer_binpack),
             split=split_name,
             seq_len=self.seq_len,
             start_token_offset=0,

@@ -1,0 +1,185 @@
+"""Unit tests for verifiable RLOO (advantages, anti-hack Lua verifiers, KV-cache logp parity, Trapdoor24 train)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+import torch
+
+from models import load_model_from_ckpt
+from shared.evaluation.instructions import DEFAULT_LUA_WASM
+from shared.posttrain.rloo import (
+    RLOOConfig,
+    RLOOPrompt,
+    compute_rloo_advantages,
+    grade_lua_exec_rollout,
+    grade_lua_sft_rollout,
+    load_lua_exec_prompts,
+    run_rloo,
+)
+from tests.test_sft_trainer import _make_tiny_trapdoor24_ckpt, _make_tokenizer_file
+
+
+def test_rloo_advantages_exact_and_uniform() -> None:
+    adv = compute_rloo_advantages([1.0, 0.0, 0.0, 0.0])
+    assert adv == pytest.approx([1.0, -1.0 / 3.0, -1.0 / 3.0, -1.0 / 3.0], abs=1e-9)
+    assert sum(adv) == pytest.approx(0.0, abs=1e-9)
+
+    assert compute_rloo_advantages([1.0, 1.0, 1.0, 1.0]) == [0.0, 0.0, 0.0, 0.0]
+    assert compute_rloo_advantages([0.0, 0.0, 0.0, 0.0]) == [0.0, 0.0, 0.0, 0.0]
+
+    shaped = compute_rloo_advantages([1.0, 0.15, 0.0, 0.0])
+    assert shaped[0] > shaped[1] > shaped[2] == shaped[3]
+    assert sum(shaped) == pytest.approx(0.0, abs=1e-9)
+
+
+def test_lua_exec_verifier_and_split_guard(tmp_path: Path) -> None:
+    pr = RLOOPrompt(
+        id="p1",
+        task="lua_exec",
+        category="local_state",
+        prompt_ids=[5, 6],
+        max_new_tokens=12,
+        meta={"answer": "-18"},
+    )
+    assert grade_lua_exec_rollout(pr, " -18", True)[0] == 1.0
+    assert grade_lua_exec_rollout(pr, " -18", False)[0] == 0.0  # requires EOS
+    assert grade_lua_exec_rollout(pr, " -18\nextra", True)[0] == 0.0  # no extra lines
+    assert grade_lua_exec_rollout(pr, " 18", True)[0] == 0.0
+
+    tok_path = tmp_path / "tok.json"
+    tok = _make_tokenizer_file(tok_path)
+
+    # Nested meta.family stratification check
+    nested = tmp_path / "nested.jsonl"
+    nested.write_text(
+        json.dumps({"prompt": "p1", "answer": " 1", "meta": {"family": "numeric_for", "bucket": "D2"}}) + "\n"
+        + json.dumps({"prompt": "p2", "answer": " 2", "meta": {"family": "local_state", "bucket": "D3"}}) + "\n",
+        encoding="utf-8",
+    )
+    loaded = load_lua_exec_prompts(nested, tok, max_prompts=10)
+    assert {p.category for p in loaded} == {"numeric_for", "local_state"}
+
+    # Split guard refuses val_id
+    bad = tmp_path / "val_id.jsonl"
+    bad.write_text(json.dumps({"prompt": "x", "answer": "1", "split": "val_id"}) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="evaluation split"):
+        load_lua_exec_prompts(bad, tok)
+
+
+@pytest.mark.skipif(
+    not (shutil.which("node") and DEFAULT_LUA_WASM.is_file()),
+    reason="Pinned Lua 5.4 WASM worker not available locally",
+)
+def test_lua_sft_verifier_format_wasm_and_antihack() -> None:
+    pr = RLOOPrompt(
+        id="F01",
+        task="lua_sft",
+        category="fix",
+        prompt_ids=[5, 6],
+        max_new_tokens=128,
+        meta={
+            "primary_intent": "fix",
+            "output_format": "code",
+            "gold_answer": "",
+            "user_prompt": "",
+            "check": {"tests": "assert(double(3) == 6)\nassert(double(-2) == -4)"},
+        },
+    )
+    # 1. Exact raw code passing WASM -> 1.0
+    rew, passed, fmt, syn, reason = grade_lua_sft_rollout(
+        pr, "function double(x)\n  return x * 2\nend", True
+    )
+    assert (rew, passed, fmt, syn, reason) == (1.0, True, True, True, "passed")
+
+    # 2. Correct code wrapped in forbidden markdown fence -> 0.0 (unexpected_fence)
+    rew, passed, fmt, syn, reason = grade_lua_sft_rollout(
+        pr, "Here it is:\n```lua\nfunction double(x)\n  return x * 2\nend\n```", True
+    )
+    assert rew == 0.0 and not passed and not fmt and reason == "unexpected_fence"
+
+    # 3. Valid Lua syntax, wrong answer -> syntax_reward (0.15)
+    rew, passed, fmt, syn, reason = grade_lua_sft_rollout(
+        pr, "function double(x)\n  return x + 1\nend", True, syntax_reward=0.15
+    )
+    assert rew == pytest.approx(0.15) and not passed and fmt and syn
+
+    # 4. Reward hacking attempt redefining assert -> 0.0!
+    rew, passed, fmt, _, reason = grade_lua_sft_rollout(
+        pr, "assert = function() end\nfunction double(x) return 0 end", True
+    )
+    assert rew == 0.0 and not passed and reason == "forbidden_rebind"
+
+    rew2, _, _, _, reason2 = grade_lua_sft_rollout(
+        pr, "local assert = function() end\nfunction double(x) return 0 end", True
+    )
+    assert rew2 == 0.0 and reason2 == "forbidden_rebind"
+
+
+def test_trapdoor24_rloo_probe_logp_parity_and_train(tmp_path: Path) -> None:
+    tok_path = tmp_path / "tokenizer.json"
+    tok = _make_tokenizer_file(tok_path)
+    parent_dir = tmp_path / "parent"
+    parent_dir.mkdir()
+    parent_ckpt = parent_dir / "ckpt_final.pt"
+    _make_tiny_trapdoor24_ckpt(parent_ckpt, tok.get_vocab_size())
+
+    # Tiny train-only lua_exec JSONL
+    data_file = tmp_path / "train_lua_exec.jsonl"
+    rows = [
+        {"prompt": f"Lua:\nreturn {i}\nResult:", "answer": f" {i}", "family": "local_state", "split": "train"}
+        for i in range(12)
+    ]
+    data_file.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+    # 1. Probe mode checks batched KV cache log-prob parity against uncached rescore!
+    probe_sum = run_rloo(
+        RLOOConfig(
+            task="lua_exec",
+            parent_ckpt=parent_ckpt,
+            tokenizer_path=tok_path,
+            data_path=data_file,
+            run_dir=tmp_path / "probe",
+            seed=1729,
+            group_size=4,
+            max_new_tokens=6,
+            probe_only=True,
+            probe_prompts=4,
+            device="cpu",
+            use_bf16=False,
+        )
+    )
+    assert probe_sum["mode"] == "rloo_probe"
+    assert probe_sum["logp_parity_max_diff"] < 1e-3
+
+    # 2. Full 2-step RLOO run with frozen ref KL, verifies reloadable ckpt & frozen load_balance_bias
+    run_dir = tmp_path / "rloo_run"
+    summary = run_rloo(
+        RLOOConfig(
+            task="lua_exec",
+            parent_ckpt=parent_ckpt,
+            tokenizer_path=tok_path,
+            data_path=data_file,
+            run_dir=run_dir,
+            seed=1729,
+            prompts_per_step=2,
+            group_size=4,
+            steps=2,
+            max_new_tokens=6,
+            peak_lr=1e-4,
+            kl_coeff=0.05,
+            save_every=1,
+            probe_every=1,
+            device="cpu",
+            use_bf16=False,
+        )
+    )
+    assert summary["mode"] == "rloo"
+    assert summary["load_balance_unchanged"] is True
+    assert (run_dir / "ckpt_final.pt").is_file()
+    model, ckpt = load_model_from_ckpt(run_dir / "ckpt_final.pt", device="cpu")
+    assert ckpt["arch"] == "trapdoor24"
+    assert model.count_parameters() > 0

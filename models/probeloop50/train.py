@@ -285,7 +285,7 @@ def parse_args() -> ProbeLoop50TrainConfig:
     )
     p.add_argument("--run-name", default=None)
     p.add_argument("--runs-dir", default="runs/probeloop50")
-    p.add_argument("--data-dir", default="/home/nsledgianowski/Projects/trainingdata/probeloop50_shards")
+    p.add_argument("--data-dir", default="/home/nsledgianowski/Projects/hula_shards/shards_8k")
     p.add_argument("--init-from", default=None)
     p.add_argument("--pilot-scale", type=float, default=1.0, help="0.1 runs a 100M/20M pilot")
     p.add_argument("--total-tokens", type=int, default=None)

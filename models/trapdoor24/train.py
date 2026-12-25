@@ -37,6 +37,7 @@ from shared.data import (
     ROLE_PROMPT,
     MultiDomainDataLoader,
     RoleWeights,
+    resolve_domain_dir,
 )
 from shared.muon import MuonAdamW
 from shared.optim import (
@@ -64,16 +65,24 @@ def _build_role_weights(cfg: Trapdoor24TrainConfig) -> dict[str, RoleWeights]:
     return out
 
 
-def _resolve_val_weights(data_root: Path, weights: dict[str, float]) -> dict[str, float]:
+def _resolve_val_weights(
+    data_root: Path,
+    weights: dict[str, float],
+    seq_len: int = 2048,
+    prefer_binpack: bool = True,
+) -> dict[str, float]:
     """Filter val weights to domains with a `val/` split, folding `*_pairs` into its base domain."""
     val_w: dict[str, float] = {}
     for d, w in weights.items():
-        if (data_root / d / "val").exists():
+        dom_dir = resolve_domain_dir(data_root, d, seq_len, prefer_binpack=prefer_binpack)
+        if (dom_dir / "val").exists():
             val_w[d] = val_w.get(d, 0.0) + float(w)
-        elif d.endswith("_pairs") and (data_root / d[:-6] / "val").exists():
+        elif d.endswith("_pairs"):
             base = d[:-6]
-            val_w[base] = val_w.get(base, 0.0) + float(w)
-        elif (data_root / d).exists() and not (data_root / d / "train").exists():
+            base_dir = resolve_domain_dir(data_root, base, seq_len, prefer_binpack=prefer_binpack)
+            if (base_dir / "val").exists():
+                val_w[base] = val_w.get(base, 0.0) + float(w)
+        elif dom_dir.exists() and not (dom_dir / "train").exists():
             val_w[d] = val_w.get(d, 0.0) + float(w)
     return val_w
 
@@ -178,8 +187,9 @@ def run_training(cfg: Trapdoor24TrainConfig) -> Path:
         split=init_split,
         role_weights=role_weights,
         mask_eos_transitions=cfg.mask_eos_transitions,
+        prefer_binpack=True,
     )
-    val_weights = _resolve_val_weights(data_root, cfg.domain_weights)
+    val_weights = _resolve_val_weights(data_root, cfg.domain_weights, seq_len=cfg.seq_len, prefer_binpack=True)
     val_loader = MultiDomainDataLoader(
         data_root,
         seq_len=cfg.seq_len,
@@ -189,6 +199,7 @@ def run_training(cfg: Trapdoor24TrainConfig) -> Path:
         seed=cfg.seed + 99,
         split="val",
         mask_eos_transitions=cfg.mask_eos_transitions,
+        prefer_binpack=True,
     )
     val_batches = {
         d: val_loader.domain_val_batches_masked(

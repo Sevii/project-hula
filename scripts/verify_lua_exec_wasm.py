@@ -92,6 +92,7 @@ if (lua.lua_pcallk(state, 0, 1, 0, 0, 0)) throw Error(result(-1));
 const items = JSON.parse(readFileSync(0, "utf8"));
 let passed = 0;
 const failures = [];
+const captured = [];
 for (let i = 0; i < items.length; i++) {
   const { code, expected, family } = items[i];
   lua.lua_pushvalue(state, -1);
@@ -104,13 +105,18 @@ for (let i = 0; i < items.length; i++) {
   const status = result(-2);
   const got = result(-1);
   lua.lua_settop(state, 2);
-  if (status === "ok" && got === expected) {
+  if (status === "ok" && items[i].capture === true) {
+    captured.push(got);
+    passed++;
+  } else if (status === "ok" && got === expected) {
     passed++;
   } else if (failures.length < 20) {
     failures.push({ i, family, expected, status, got, code });
   }
 }
-console.log(JSON.stringify({ total: items.length, passed, failed: items.length - passed, failures }));
+const report = { total: items.length, passed, failed: items.length - passed, failures };
+if (captured.length) report.captured = captured;
+console.log(JSON.stringify(report));
 """
 
 

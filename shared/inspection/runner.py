@@ -4,7 +4,7 @@ Examples:
   uv run python -m shared.inspection.runner \
     --ckpt runs/probeloop50/stage2a_probeloop50/ckpt_final.pt \
     --base-ckpt runs/probeloop50/stage1_warmstart/ckpt_final.pt \
-    --data-dir ~/Projects/trainingdata/probeloop50_shards \
+    --data-dir ~/Projects/hula_shards/shards_8k \
     --tokenizer ~/Projects/trainingdata/loop30_tokenizer/tokenizer.json \
     --tier quick --export-html
 """

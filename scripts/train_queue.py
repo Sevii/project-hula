@@ -31,6 +31,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_TD = Path.home() / "Projects" / "trainingdata"
+DEFAULT_SHARDS = Path.home() / "Projects" / "hula_shards"
 
 
 @dataclass
@@ -57,6 +58,7 @@ def build_jobs(
     preset: str,
     *,
     td: Path,
+    shards_dir: Path = DEFAULT_SHARDS,
     gecko_micro_batch: int,
     gecko_grad_checkpoint: bool,
     include_gecko_ctrl: bool,
@@ -68,6 +70,7 @@ def build_jobs(
     probe_warmstart = "runs/probeloop50/stage1_warmstart/ckpt_final.pt"
     probe_2b_ckpt = "runs/probeloop50/stage2b_ctrl_recurrence/ckpt_final.pt"
     probe_2b_eval_done = "runs/probeloop50/stage2b_ctrl_recurrence/evals.jsonl"
+    shards_8k = str(shards_dir / "shards_8k")
 
     probe_jobs = [
         QueueJob(
@@ -81,11 +84,11 @@ def build_jobs(
                 "--init-from",
                 probe_warmstart,
                 "--data-dir",
-                str(td / "probeloop50_shards"),
+                shards_8k,
             ],
             artifact=probe_2b_ckpt,
             est_min=255.0,
-            requires_paths=[probe_warmstart, str(td / "probeloop50_shards")],
+            requires_paths=[probe_warmstart, shards_8k],
             description="ProbeLoop-50M Stage 2B: FLOP-matched ordinary recurrence (+201.5M tok, R in {4,6,8})",
         ),
         QueueJob(
@@ -97,7 +100,7 @@ def build_jobs(
                 "--ckpt",
                 probe_2b_ckpt,
                 "--data-dir",
-                str(td / "probeloop50_shards"),
+                shards_8k,
                 "--synth-eval-dir",
                 str(td / "probeloop50_synth" / "eval"),
                 "--tokenizer",
@@ -109,7 +112,7 @@ def build_jobs(
             est_min=5.0,
             depends_on=["probe50_stage2b"],
             requires_paths=[
-                str(td / "probeloop50_shards"),
+                shards_8k,
                 str(td / "probeloop50_synth" / "eval"),
                 str(td / "loop30_tokenizer" / "tokenizer.json"),
             ],
@@ -119,8 +122,8 @@ def build_jobs(
 
     # --- Gecko-50M data prep (idempotent: skips if prontoqa val shard + tokenizer already exist) ---
     gecko_tok = str(td / "gecko50_tokenizer" / "tokenizer.json")
-    gecko_shards = str(td / "gecko50_shards")
-    gecko_ready_marker = str(td / "gecko50_shards" / "prontoqa" / "val" / "manifest.json")
+    gecko_shards = str(shards_dir / "shards_16k")
+    gecko_ready_marker = str(shards_dir / "shards_16k" / "prontoqa" / "val" / "manifest.json")
 
     gecko_prep = QueueJob(
         name="gecko50_prepare_data",
@@ -258,6 +261,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Job ordering preset",
     )
     parser.add_argument("--trainingdata-dir", type=Path, default=DEFAULT_TD)
+    parser.add_argument("--shards-dir", type=Path, default=DEFAULT_SHARDS)
     parser.add_argument("--gecko-micro-batch", type=int, default=8)
     parser.add_argument("--gecko-grad-checkpoint", action="store_true")
     parser.add_argument("--no-gecko-ctrl", action="store_true", help="Omit FLOP-matched Gecko ctrl_nonlooped run")
@@ -271,6 +275,7 @@ def main(argv: list[str] | None = None) -> int:
     jobs = build_jobs(
         args.preset,
         td=args.trainingdata_dir,
+        shards_dir=args.shards_dir,
         gecko_micro_batch=args.gecko_micro_batch,
         gecko_grad_checkpoint=args.gecko_grad_checkpoint,
         include_gecko_ctrl=not args.no_gecko_ctrl,

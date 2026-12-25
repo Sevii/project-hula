@@ -244,7 +244,7 @@ def parse_args() -> TrainConfig:
     p.add_argument("--stage", default="stage1", choices=["stage1", "stage2a", "stage2b", "stage2c"])
     p.add_argument("--run-name", default=None)
     p.add_argument("--runs-dir", default="runs/loop30")
-    p.add_argument("--data-dir", default="/home/nsledgianowski/Projects/trainingdata/loop30_shards")
+    p.add_argument("--data-dir", default="/home/nsledgianowski/Projects/hula_shards/shards_8k")
     p.add_argument("--init-from", default=None)
     p.add_argument("--pilot-scale", type=float, default=1.0, help="0.1 runs a 100M/20M pilot")
     p.add_argument("--total-tokens", type=int, default=None)

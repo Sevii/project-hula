@@ -153,10 +153,10 @@ def main() -> None:
 
         tcfg = ckpt.get("train_config", {})
         weights = tcfg.get("domain_weights", {"prose": 0.5, "prontoqa": 0.5})
-        present = _resolve_val_weights(args.data_dir, weights)
+        present = _resolve_val_weights(args.data_dir, weights, seq_len=model.cfg.max_seq_len, prefer_binpack=True)
         val_loader = MultiDomainDataLoader(
             args.data_dir, seq_len=model.cfg.max_seq_len, micro_batch_size=2, global_batch_seqs=4,
-            weights=present, split="val",
+            weights=present, split="val", prefer_binpack=True,
         )
         val_batches = {
             d: val_loader.domain_val_batches_masked(d, num_batches=args.val_batches, batch_size=2, device=device)

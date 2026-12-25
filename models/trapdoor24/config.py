@@ -235,7 +235,7 @@ class Trapdoor24TrainConfig:
     stage: str = "trapdoor24"
     run_name: str = "trapdoor24_1B"
     runs_dir: str = "runs/trapdoor24"
-    data_dir: str = "/home/nsledgianowski/Projects/trainingdata/trapdoor24_shards"
+    data_dir: str = "/home/nsledgianowski/Projects/hula_shards/shards_8k"
     init_from: str | None = None
     resume_from: str | None = None
 

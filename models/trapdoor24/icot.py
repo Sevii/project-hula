@@ -9,7 +9,7 @@ trainer for Trapdoor Spider (`trapdoor24`).
   - Phase 2C (phase2b_frac -> 100%): 100% zero-CoT direct strike (`Answer: True` / `Answer: n500`)
     with optional frozen Phase-2A teacher KL logit distillation on the final answer tokens.
   - Continuous Replay (25% of every optimizer step): `lua_exec_pairs`, `lua_exec`, `prose`, `code`
-    from `trapdoor24_shards/` to preserve the 60.4% zero-CoT Lua VM and language/code retention.
+    from `hula_shards/shards_8k/` to preserve the 60.4% zero-CoT Lua VM and language/code retention.
 """
 
 from __future__ import annotations
@@ -29,7 +29,13 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from rich.console import Console
-from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeRemainingColumn
+from rich.progress import (
+    BarColumn,
+    Progress,
+    SpinnerColumn,
+    TextColumn,
+    TimeRemainingColumn,
+)
 from tokenizers import Tokenizer
 
 from models import load_model_from_ckpt
@@ -38,15 +44,12 @@ from models.trapdoor24.model import Trapdoor24Transformer
 from scripts.prepare_icot_data import render_icot_target
 from shared.data import (
     DEFAULT_UNIFORM_WEIGHTS,
-    ROLE_ANSWER,
-    ROLE_EOS,
-    ROLE_PAD,
-    ROLE_PROMPT,
     DomainShardStream,
     PairedDomainShardStream,
     RoleWeights,
     _compute_row_weights,
     _open_stream,
+    resolve_domain_dir,
 )
 from shared.muon import MuonAdamW
 from shared.optim import (
@@ -62,7 +65,10 @@ from shared.telemetry import GpuMonitor, TelemetryLogger
 class Trapdoor24ICoTConfig:
     init_from: str
     tokenizer_path: str
-    icot_data_dir: str
+    icot_data_dir: str | None = None
+    loop_fuel_jsonl: str | None = None
+    loop_fuel_val_jsonl: str | None = None
+    loop_fuel_val_per_family: int = 40  # Holdout groups/family when loop_fuel_val_jsonl is omitted
     replay_shards_dir: str | None = None
     lua_exec_val_jsonl: str | None = None
     run_name: str = "trapdoor24_1B_stage2_icot"
@@ -76,12 +82,17 @@ class Trapdoor24ICoTConfig:
     # 75..100%: 100% zero-CoT + optional teacher KL distillation
     phase2a_only: bool = False  # Stop after Phase 2A as a fast go/no-go gate!
 
-    # Microbatch sizes & static padding lengths (3 fixed shapes -> zero torch.compile thrashing!)
+    # Microbatch sizes & static padding lengths (fixed shapes -> zero torch.compile thrashing!)
     pq_pairs_per_mb: int = 8  # 8 counterfactual pairs = 16 seqs per PrOntoQA microbatch
     pq_mbs_per_step: int = 2  # 16 pairs/step (32 seqs)
     pq_max_len: int = 288
     ptr_batch_size: int = 12
     ptr_max_len: int = 384
+    # Loop-Fuel mode: 3 microbatches x 16 seqs = 48 seqs/step + 1 replay mb (25% replay)
+    lf_batch_size: int = 16
+    lf_mbs_per_step: int = 3
+    lf_max_len: int = 512
+    lf_eval_per_family: int = 40
     replay_batch_size: int = 2
     replay_seq_len: int = 2048
     paraphrase_train: bool = False  # 5-template syntactic paraphrasing on train ONLY (dev/test stay sealed!)
@@ -262,7 +273,7 @@ def sample_drop_steps(
         return trace_len
     u = (step - p2a_end) / float(max(1, p2b_end - p2a_end))
     mu = u * trace_len
-    base = int(round(mu))
+    base = round(mu)
     jitter = rng.choice((-1, 0, 0, 1))
     return max(0, min(trace_len, base + jitter))
 
@@ -285,7 +296,7 @@ def _sample_r_burrow(step: int, p2a_end: int, p2b_end: int, rng: random.Random) 
 
 
 class ReplayMixer:
-    """Alternates replay microbatches from `trapdoor24_shards` (`lua_exec_pairs`, `lua_exec`, `prose`, `code`)."""
+    """Alternates replay microbatches from `shards_8k` (`lua_exec_pairs`, `lua_exec`, `synth`, `prose`, `code`)."""
 
     def __init__(self, shards_dir: Path, seq_len: int, batch_size: int, seed: int) -> None:
         self.seq_len = seq_len
@@ -300,7 +311,7 @@ class ReplayMixer:
             ("code", DEFAULT_UNIFORM_WEIGHTS, False),
         ]
         for idx, (dom, rw, use_intra) in enumerate(candidates):
-            dom_dir = shards_dir / dom
+            dom_dir = resolve_domain_dir(shards_dir, dom, seq_len, prefer_binpack=True)
             if not dom_dir.exists():
                 continue
             try:
@@ -346,6 +357,293 @@ class ReplayMixer:
             use_intra,
             dom,
         )
+
+
+# 4 compact static bucket lengths for Loop-Fuel microbatches (high token density, minimal compile shapes)
+LOOP_FUEL_BUCKETS: tuple[int, ...] = (128, 192, 288, 512)
+
+# Measured per-family full-trace generation caps (from audit.json max_target_with_eos + safety margin)
+LOOP_FUEL_TRACE_MAX_TOKS: dict[str, int] = {
+    "bool_expr_tree": 176,
+    "lua_exec_trace": 64,
+    "word_math_steps": 48,
+    "pointer_chasing_trace": 40,
+    "syllogism_multi_template": 32,
+}
+
+
+def _loop_fuel_sides(record: dict[str, Any]) -> list[dict[str, Any]]:
+    if "a" in record and "b" in record:
+        return [record["a"], record["b"]]
+    return [record]
+
+
+def _loop_fuel_group_max_len(tok: Tokenizer, record: dict[str, Any], drop_steps: int) -> int:
+    """Return max full sequence token length (including EOS, so x length is `len - 1`) across sides."""
+    longest = 0
+    for side in _loop_fuel_sides(record):
+        trace_part, ans_part = render_icot_target(side["trace"], side["answer"], drop_steps)
+        n_tok = (
+            len(tok.encode(side["prompt"], add_special_tokens=False).ids)
+            + (len(tok.encode(trace_part, add_special_tokens=False).ids) if trace_part else 0)
+            + len(tok.encode(ans_part, add_special_tokens=False).ids)
+            + 1
+        )
+        longest = max(longest, n_tok)
+    return longest
+
+
+def _bucket_for_len(seq_len_with_eos: int, buckets: tuple[int, ...] = LOOP_FUEL_BUCKETS) -> int:
+    """Return smallest static bucket `b` such that `x` length (`seq_len_with_eos - 1`) fits in `b`."""
+    need_x = max(1, seq_len_with_eos - 1)
+    for b in buckets:
+        if b >= need_x:
+            return b
+    return buckets[-1]
+
+
+class LoopFuelBatchSampler:
+    """Pair-safe, static-bucketed sampler over single + paired Loop-Fuel records across families.
+
+    Guarantees:
+      1. Oversized or malformed groups are rejected up front at load time (never silently zeroed).
+      2. Paired records always share the exact same `drop_steps` `d` and land in adjacent rows
+         `(2j, 2j+1)` of the same microbatch, routed to the bucket fitting the longer twin.
+      3. Uniform family balance across all present families (tracks per-family row & token shares).
+    """
+
+    def __init__(
+        self,
+        records: list[dict[str, Any]],
+        tok: Tokenizer,
+        *,
+        max_len: int = 512,
+        buckets: tuple[int, ...] = LOOP_FUEL_BUCKETS,
+        seed: int = 20261225,
+    ) -> None:
+        self.tok = tok
+        self.max_len = max_len
+        self.buckets = tuple(b for b in buckets if b <= max_len) or (max_len,)
+        self.rng = random.Random(seed)
+        self.rejected_count = 0
+
+        # Group validated records by (family, static_full_bucket) while keeping pairs & singles separated
+        self.by_family: dict[str, list[tuple[dict[str, Any], int]]] = {}
+        for rec in records:
+            sides = _loop_fuel_sides(rec)
+            # Validate both d=0 (full trace) and d=L (direct) before admitting group
+            valid_group = True
+            full_len = 0
+            for s in sides:
+                p_ids = tok.encode(s["prompt"], add_special_tokens=False).ids
+                a_ids = tok.encode(s["answer"], add_special_tokens=False).ids
+                if not p_ids or not a_ids:
+                    valid_group = False
+                    break
+                trace_part, ans_part = render_icot_target(s["trace"], s["answer"], 0)
+                t_ids = tok.encode(trace_part, add_special_tokens=False).ids if trace_part else []
+                a0_ids = tok.encode(ans_part, add_special_tokens=False).ids
+                n_full = len(p_ids) + len(t_ids) + len(a0_ids) + 1
+                n_dir = len(p_ids) + len(a_ids) + 1
+                if n_full > max_len + 1 or n_dir > max_len + 1 or not a0_ids:
+                    valid_group = False
+                    break
+                full_len = max(full_len, n_full)
+            if not valid_group:
+                self.rejected_count += 1
+                continue
+            fam = str(rec["family"])
+            self.by_family.setdefault(fam, []).append((rec, full_len))
+
+        self.families = sorted(self.by_family.keys())
+        if not self.families:
+            raise ValueError("LoopFuelBatchSampler received zero valid records")
+
+        # Pre-partition each family into (bucket -> list[record]) for high packing density
+        self.fam_buckets: dict[str, dict[int, list[dict[str, Any]]]] = {}
+        self.fam_singles: dict[str, dict[int, list[dict[str, Any]]]] = {}
+        self.cursors: dict[tuple[str, int], int] = {}
+        self.single_cursors: dict[tuple[str, int], int] = {}
+        for fam in self.families:
+            bmap: dict[int, list[dict[str, Any]]] = {}
+            smap: dict[int, list[dict[str, Any]]] = {}
+            for rec, flen in self.by_family[fam]:
+                b = _bucket_for_len(flen, self.buckets)
+                bmap.setdefault(b, []).append(rec)
+                if len(_loop_fuel_sides(rec)) == 1:
+                    smap.setdefault(b, []).append(rec)
+            for b, lst in bmap.items():
+                self.rng.shuffle(lst)
+                self.cursors[(fam, b)] = 0
+            for b, lst in smap.items():
+                self.rng.shuffle(lst)
+                self.single_cursors[(fam, b)] = 0
+            self.fam_buckets[fam] = bmap
+            self.fam_singles[fam] = smap
+
+        self.fam_cursor = 0
+        self.row_counts: dict[str, int] = {f: 0 for f in self.families}
+        self.token_counts: dict[str, int] = {f: 0 for f in self.families}
+
+    def _next_from_bucket(self, fam: str, bucket: int) -> dict[str, Any]:
+        lst = self.fam_buckets[fam][bucket]
+        cur = self.cursors[(fam, bucket)]
+        if cur >= len(lst):
+            self.rng.shuffle(lst)
+            cur = 0
+        rec = lst[cur]
+        self.cursors[(fam, bucket)] = cur + 1
+        return rec
+
+    def _next_single_for_bucket(self, fam: str, bucket: int) -> dict[str, Any] | None:
+        smap = self.fam_singles[fam]
+        lst = smap.get(bucket)
+        if not lst:
+            # Fallback to any smaller bucket's single in the same family
+            for b in sorted(smap.keys()):
+                if b <= bucket and smap[b]:
+                    lst = smap[b]
+                    bucket = b
+                    break
+        if not lst:
+            return None
+        cur = self.single_cursors[(fam, bucket)]
+        if cur >= len(lst):
+            self.rng.shuffle(lst)
+            cur = 0
+        rec = lst[cur]
+        self.single_cursors[(fam, bucket)] = cur + 1
+        return rec
+
+    def sample_microbatch(
+        self,
+        batch_size: int,
+        step: int,
+        p2a_end: int,
+        p2b_end: int,
+        *,
+        phase2c_anchor_prob: float = 0.0,
+    ) -> tuple[list[tuple[str, list[str], str, int]], int, str, list[float]]:
+        """Sample a pair-safe microbatch of `<= batch_size` rows from one family & static bucket.
+
+        Returns `(items, static_pad_len, family, drop_fracs)`.
+        """
+        fam = self.families[self.fam_cursor % len(self.families)]
+        self.fam_cursor += 1
+
+        # Pick bucket weighted by group count inside this family
+        bmap = self.fam_buckets[fam]
+        b_keys = sorted(bmap.keys())
+        weights = [len(bmap[b]) for b in b_keys]
+        bucket = self.rng.choices(b_keys, weights=weights, k=1)[0]
+
+        items: list[tuple[str, list[str], str, int]] = []
+        drop_fracs: list[float] = []
+        max_actual_len = 0
+
+        while len(items) < batch_size:
+            remaining = batch_size - len(items)
+            if remaining == 1:
+                single = self._next_single_for_bucket(fam, bucket)
+                if single is None:
+                    break  # Pure-pair family (e.g. syllogism) with odd batch_size: never split a pair!
+                rec = single
+            else:
+                rec = self._next_from_bucket(fam, bucket)
+
+            sides = _loop_fuel_sides(rec)
+            if len(sides) > remaining:
+                continue
+            tlen = len(sides[0]["trace"])
+            d = sample_drop_steps(
+                tlen,
+                step,
+                p2a_end,
+                p2b_end,
+                self.rng,
+                phase2c_anchor_prob=phase2c_anchor_prob,
+            )
+            drop_fracs.append(d / max(1, tlen))
+            max_actual_len = max(max_actual_len, _loop_fuel_group_max_len(self.tok, rec, d))
+            for s in sides:
+                items.append((s["prompt"], s["trace"], s["answer"], d))
+
+        pad_len = _bucket_for_len(max_actual_len, self.buckets)
+        self.row_counts[fam] += len(items)
+        self.token_counts[fam] += len(items) * pad_len
+        return items, pad_len, fam, drop_fracs
+
+
+def split_loop_fuel_train_val(
+    records: list[dict[str, Any]],
+    val_per_family: int,
+    seed: int,
+) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]]]:
+    """Deterministically split out `val_per_family` groups per family with zero ID overlap."""
+    rng = random.Random(seed)
+    by_fam: dict[str, list[dict[str, Any]]] = {}
+    for rec in records:
+        by_fam.setdefault(str(rec["family"]), []).append(rec)
+
+    train_out: list[dict[str, Any]] = []
+    val_by_fam: dict[str, list[dict[str, Any]]] = {}
+    for fam in sorted(by_fam.keys()):
+        grp = list(by_fam[fam])
+        rng.shuffle(grp)
+        n_val = min(val_per_family, max(0, len(grp) // 5))
+        val_by_fam[fam] = grp[:n_val]
+        train_out.extend(grp[n_val:])
+    return train_out, val_by_fam
+
+
+@torch.no_grad()
+def eval_loop_fuel_families(
+    model: Trapdoor24Transformer,
+    tok: Tokenizer,
+    val_by_fam: dict[str, list[dict[str, Any]]],
+    *,
+    r_burrow: int,
+    max_per_family: int,
+    device: torch.device,
+    allow_trace: bool,
+) -> dict[str, dict[str, float]]:
+    """Evaluate per-family accuracy (row accuracy + paired accuracy for paired groups)."""
+    eos_id = tok.token_to_id("<|eos|>")
+    out: dict[str, dict[str, float]] = {}
+    for fam in sorted(val_by_fam.keys()):
+        groups = val_by_fam[fam][:max_per_family]
+        max_toks = LOOP_FUEL_TRACE_MAX_TOKS.get(fam, 64) if allow_trace else 8
+        row_ok = 0
+        row_tot = 0
+        pair_ok = 0
+        pair_tot = 0
+        for rec in groups:
+            sides = _loop_fuel_sides(rec)
+            hits = 0
+            for s in sides:
+                ids = tok.encode(s["prompt"], add_special_tokens=False).ids
+                inp = torch.tensor([ids], dtype=torch.long, device=device)
+                gen = model.generate_asymmetric(inp, max_new_tokens=max_toks, r_burrow_answer=r_burrow, eos_id=eos_id)
+                raw = tok.decode(gen[0].tolist(), skip_special_tokens=True)
+                if allow_trace:
+                    got = _parse_final_answer_token(raw)
+                else:
+                    stripped = raw.strip()
+                    got = "" if ("->" in stripped or "|" in stripped) else (stripped.split()[0] if stripped.split() else "")
+                if got == s["answer"].strip():
+                    row_ok += 1
+                    hits += 1
+                row_tot += 1
+            if len(sides) == 2:
+                pair_tot += 1
+                if hits == 2:
+                    pair_ok += 1
+        res: dict[str, float] = {"row_acc": row_ok / max(1, row_tot), "n_rows": float(row_tot)}
+        if pair_tot > 0:
+            res["paired_acc"] = pair_ok / max(1, pair_tot)
+            res["n_pairs"] = float(pair_tot)
+        out[fam] = res
+    return out
 
 
 def _parse_final_answer_token(text: str) -> str:
@@ -493,7 +791,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
     pad_id = tok.token_to_id("<|pad|>")
     assert eos_id is not None and pad_id is not None, "Tokenizer must define <|eos|> and <|pad|>"
 
-    raw_model, init_ckpt = load_model_from_ckpt(Path(cfg.init_from), device)
+    raw_model, _init_ckpt = load_model_from_ckpt(Path(cfg.init_from), device)
     assert isinstance(raw_model, Trapdoor24Transformer)
     if cfg.kernels == "custom":
         raw_model.kernels.overrides.update({
@@ -504,14 +802,53 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
         })
     raw_model.train()
 
-    # Load iCoT datasets
-    icot_dir = Path(cfg.icot_data_dir)
-    pq_train = [json.loads(l) for l in (icot_dir / "prontoqa_train_pairs.jsonl").open("r", encoding="utf-8") if l.strip()]
-    pq_dev = [json.loads(l) for l in (icot_dir / "prontoqa_dev_pairs.jsonl").open("r", encoding="utf-8") if l.strip()]
-    ptr_train = [json.loads(l) for l in (icot_dir / "pointer_train.jsonl").open("r", encoding="utf-8") if l.strip()]
-    ptr_val = [json.loads(l) for l in (icot_dir / "pointer_val.jsonl").open("r", encoding="utf-8") if l.strip()]
-    rng.shuffle(pq_train)
-    rng.shuffle(ptr_train)
+    # Load iCoT datasets (either Loop-Fuel multi-family JSONL or legacy PrOntoQA + pointer dir)
+    use_loop_fuel = bool(cfg.loop_fuel_jsonl)
+    lf_sampler: LoopFuelBatchSampler | None = None
+    lf_val_by_fam: dict[str, list[dict[str, Any]]] = {}
+    pq_train: list[dict[str, Any]] = []
+    pq_dev: list[dict[str, Any]] = []
+    ptr_train: list[dict[str, Any]] = []
+    ptr_val: list[dict[str, Any]] = []
+
+    if cfg.icot_data_dir and Path(cfg.icot_data_dir).exists():
+        icot_dir = Path(cfg.icot_data_dir)
+        if (icot_dir / "prontoqa_dev_pairs.jsonl").exists():
+            pq_dev = [json.loads(l) for l in (icot_dir / "prontoqa_dev_pairs.jsonl").open("r", encoding="utf-8") if l.strip()]
+        if (icot_dir / "pointer_val.jsonl").exists():
+            ptr_val = [json.loads(l) for l in (icot_dir / "pointer_val.jsonl").open("r", encoding="utf-8") if l.strip()]
+        if not use_loop_fuel:
+            pq_train = [json.loads(l) for l in (icot_dir / "prontoqa_train_pairs.jsonl").open("r", encoding="utf-8") if l.strip()]
+            ptr_train = [json.loads(l) for l in (icot_dir / "pointer_train.jsonl").open("r", encoding="utf-8") if l.strip()]
+            rng.shuffle(pq_train)
+            rng.shuffle(ptr_train)
+
+    if use_loop_fuel:
+        assert cfg.loop_fuel_jsonl is not None
+        with Path(cfg.loop_fuel_jsonl).open("r", encoding="utf-8") as fh:
+            lf_all = [json.loads(line) for line in fh if line.strip()]
+        if cfg.loop_fuel_val_jsonl and Path(cfg.loop_fuel_val_jsonl).exists():
+            lf_train_recs = lf_all
+            with Path(cfg.loop_fuel_val_jsonl).open("r", encoding="utf-8") as fh:
+                for line in fh:
+                    if line.strip():
+                        rec = json.loads(line)
+                        lf_val_by_fam.setdefault(str(rec["family"]), []).append(rec)
+        else:
+            lf_train_recs, lf_val_by_fam = split_loop_fuel_train_val(
+                lf_all, val_per_family=cfg.loop_fuel_val_per_family, seed=cfg.seed + 99
+            )
+        lf_sampler = LoopFuelBatchSampler(
+            lf_train_recs,
+            tok,
+            max_len=cfg.lf_max_len,
+            buckets=LOOP_FUEL_BUCKETS,
+            seed=cfg.seed + 101,
+        )
+        if lf_sampler.rejected_count > 0:
+            console.print(f"[yellow]LoopFuelBatchSampler rejected {lf_sampler.rejected_count} oversized/invalid groups[/yellow]")
+    elif not pq_train:
+        raise ValueError("Provide either --loop-fuel-jsonl or --icot-data-dir with prontoqa_train_pairs.jsonl")
 
     replay = (
         ReplayMixer(Path(cfg.replay_shards_dir), cfg.replay_seq_len, cfg.replay_batch_size, cfg.seed + 13)
@@ -548,8 +885,8 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
     else:
         compiled_model = raw_model
 
-    p2a_end = max(1, int(round(cfg.total_steps * cfg.phase2a_frac)))
-    p2b_end = max(p2a_end + 1, int(round(cfg.total_steps * cfg.phase2b_frac)))
+    p2a_end = max(1, round(cfg.total_steps * cfg.phase2a_frac))
+    p2b_end = max(p2a_end + 1, round(cfg.total_steps * cfg.phase2b_frac))
     run_steps = p2a_end if cfg.phase2a_only else cfg.total_steps
     ckpt_cfg = {"model": raw_model.cfg.to_dict(), "train": cfg.to_dict()}
 
@@ -566,6 +903,8 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             "run_steps": run_steps,
             "n_pq_train_pairs": len(pq_train),
             "n_ptr_train": len(ptr_train),
+            "loop_fuel_mode": use_loop_fuel,
+            "loop_fuel_families": lf_sampler.families if lf_sampler is not None else [],
             "replay_active": replay is not None,
         },
     )
@@ -610,26 +949,36 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
     def _run_eval(cur_step: int, tag: str = "") -> dict[str, Any]:
         raw_model.eval()
         ev: dict[str, Any] = {"step": cur_step, "tokens_seen": tokens_seen, "tag": tag}
-        if cur_step <= p2b_end:
-            tr_res = eval_prontoqa_icot(
-                raw_model, tok, pq_dev, r_burrow=12, max_pairs=cfg.eval_pq_pairs, device=device, allow_trace=True
+        if pq_dev:
+            if cur_step <= p2b_end:
+                tr_res = eval_prontoqa_icot(
+                    raw_model, tok, pq_dev, r_burrow=12, max_pairs=cfg.eval_pq_pairs, device=device, allow_trace=True
+                )
+                ev["pq_dev_trace_paired_rb12"] = tr_res["paired_acc"]
+                ev["pq_dev_trace_by_hop"] = tr_res["paired_by_hop"]
+            for rb in (0, 4, 12, 16):
+                zc_res = eval_prontoqa_icot(
+                    raw_model, tok, pq_dev, r_burrow=rb, max_pairs=cfg.eval_pq_pairs, device=device, allow_trace=False
+                )
+                ev[f"pq_dev_zerocot_paired_rb{rb}"] = zc_res["paired_acc"]
+                if rb == 12:
+                    ev["pq_dev_zerocot_single_rb12"] = zc_res["single_acc"]
+                    ev["pq_dev_zerocot_by_hop_rb12"] = zc_res["paired_by_hop"]
+        if ptr_val:
+            ev["ptr_val_trace_em_rb12"] = eval_pointer_icot(
+                raw_model, tok, ptr_val, r_burrow=12, max_items=cfg.eval_ptr_items, device=device, allow_trace=True
             )
-            ev["pq_dev_trace_paired_rb12"] = tr_res["paired_acc"]
-            ev["pq_dev_trace_by_hop"] = tr_res["paired_by_hop"]
-        for rb in (0, 4, 12, 16):
-            zc_res = eval_prontoqa_icot(
-                raw_model, tok, pq_dev, r_burrow=rb, max_pairs=cfg.eval_pq_pairs, device=device, allow_trace=False
+            ev["ptr_val_zerocot_em_rb12"] = eval_pointer_icot(
+                raw_model, tok, ptr_val, r_burrow=12, max_items=cfg.eval_ptr_items, device=device, allow_trace=False
             )
-            ev[f"pq_dev_zerocot_paired_rb{rb}"] = zc_res["paired_acc"]
-            if rb == 12:
-                ev["pq_dev_zerocot_single_rb12"] = zc_res["single_acc"]
-                ev["pq_dev_zerocot_by_hop_rb12"] = zc_res["paired_by_hop"]
-        ev["ptr_val_trace_em_rb12"] = eval_pointer_icot(
-            raw_model, tok, ptr_val, r_burrow=12, max_items=cfg.eval_ptr_items, device=device, allow_trace=True
-        )
-        ev["ptr_val_zerocot_em_rb12"] = eval_pointer_icot(
-            raw_model, tok, ptr_val, r_burrow=12, max_items=cfg.eval_ptr_items, device=device, allow_trace=False
-        )
+        if lf_val_by_fam:
+            if cur_step <= p2b_end:
+                ev["lf_val_trace_rb12"] = eval_loop_fuel_families(
+                    raw_model, tok, lf_val_by_fam, r_burrow=12, max_per_family=cfg.lf_eval_per_family, device=device, allow_trace=True
+                )
+            ev["lf_val_zerocot_rb12"] = eval_loop_fuel_families(
+                raw_model, tok, lf_val_by_fam, r_burrow=12, max_per_family=cfg.lf_eval_per_family, device=device, allow_trace=False
+            )
         if cfg.lua_exec_val_jsonl and Path(cfg.lua_exec_val_jsonl).exists():
             lua_res = eval_lua_exec(
                 raw_model, tok, Path(cfg.lua_exec_val_jsonl), r_burrow=12, max_items=cfg.eval_lua_items, device=device
@@ -637,14 +986,24 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             ev["lua_exec_id_em_rb12"] = lua_res["exact_match"]
         raw_model.train()
         logger.log_eval(ev)
+        pq_str = ""
+        if pq_dev:
+            pq_str = (
+                f"pq_trace={ev.get('pq_dev_trace_paired_rb12', -1)*100:.1f}% | "
+                f"pq_0cot(rb0/4/12/16)={ev['pq_dev_zerocot_paired_rb0']*100:.1f}/"
+                f"{ev['pq_dev_zerocot_paired_rb4']*100:.1f}/"
+                f"{ev['pq_dev_zerocot_paired_rb12']*100:.1f}/"
+                f"{ev['pq_dev_zerocot_paired_rb16']*100:.1f}% | "
+            )
+        lf_str = ""
+        if "lf_val_zerocot_rb12" in ev:
+            mode_k = "lf_val_trace_rb12" if (cur_step <= p2a_end and "lf_val_trace_rb12" in ev) else "lf_val_zerocot_rb12"
+            lbl = "lf_tr" if mode_k == "lf_val_trace_rb12" else "lf_0c"
+            lf_parts = [f"{k[:4]}={v['row_acc']*100:.0f}%" for k, v in ev[mode_k].items()]
+            lf_str = f"{lbl}({','.join(lf_parts)}) | "
         console.print(
-            f"[green]EVAL step={cur_step} {tag} | "
-            f"pq_trace={ev.get('pq_dev_trace_paired_rb12', -1)*100:.1f}% | "
-            f"pq_0cot(rb0/4/12/16)={ev['pq_dev_zerocot_paired_rb0']*100:.1f}/"
-            f"{ev['pq_dev_zerocot_paired_rb4']*100:.1f}/"
-            f"{ev['pq_dev_zerocot_paired_rb12']*100:.1f}/"
-            f"{ev['pq_dev_zerocot_paired_rb16']*100:.1f}% | "
-            f"ptr_0cot={ev['ptr_val_zerocot_em_rb12']*100:.1f}% | "
+            f"[green]EVAL step={cur_step} {tag} | {pq_str}{lf_str}"
+            f"ptr_0cot={ev.get('ptr_val_zerocot_em_rb12', -1)*100:.1f}% | "
             f"lua={ev.get('lua_exec_id_em_rb12', -1)*100:.1f}%[/green]"
         )
         return ev
@@ -711,49 +1070,87 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             # Structure: (xs, ys, ws, vm, use_intra, s_starts, s_lens, teacher_pack_or_None)
             mbs: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, bool, list[int], list[int], Any]] = []
             drop_fracs: list[float] = []
+            lf_nonpad_toks = 0
+            lf_total_toks = 0
 
-            for _ in range(cfg.pq_mbs_per_step):
-                pairs = _next_pq_pairs(cfg.pq_pairs_per_mb)
-                stu_items: list[tuple[str, list[str], str, int]] = []
-                tch_items: list[tuple[str, list[str], str, int]] = []
-                for pr in pairs:
-                    d = sample_drop_steps(
-                        len(pr["a"]["trace"]), step, p2a_end, p2b_end, rng,
+            if lf_sampler is not None:
+                for _ in range(cfg.lf_mbs_per_step):
+                    lf_items, pad_len, _fam, df_list = lf_sampler.sample_microbatch(
+                        cfg.lf_batch_size,
+                        step,
+                        p2a_end,
+                        p2b_end,
                         phase2c_anchor_prob=cfg.phase2c_anchor_prob,
                     )
-                    drop_fracs.append(d / max(1, len(pr["a"]["trace"])))
-                    t_idx = rng.randrange(5) if cfg.paraphrase_train else 0
-                    for side in ("a", "b"):
-                        p_txt = paraphrase_prontoqa_prompt(pr[side]["prompt"], t_idx) if cfg.paraphrase_train else pr[side]["prompt"]
-                        stu_items.append((p_txt, pr[side]["trace"], pr[side]["answer"], d))
-                        if use_kl_now:
-                            tch_items.append((p_txt, pr[side]["trace"], pr[side]["answer"], 0))
-                xs, ys, ws, vm, ss, sl = collate_icot_batch(
-                    tok, stu_items, max_len=cfg.pq_max_len, eos_id=eos_id, pad_id=pad_id,
-                    w_trace=cfg.w_trace, w_answer=cfg.w_answer, w_eos=cfg.w_eos, device=device,
-                )
-                t_pack = None
-                if use_kl_now:
-                    txs, _, _, _, ts, tl = collate_icot_batch(
-                        tok, tch_items, max_len=cfg.pq_max_len, eos_id=eos_id, pad_id=pad_id,
+                    drop_fracs.extend(df_list)
+                    xs, ys, ws, vm, ss, sl = collate_icot_batch(
+                        tok, lf_items, max_len=pad_len, eos_id=eos_id, pad_id=pad_id,
                         w_trace=cfg.w_trace, w_answer=cfg.w_answer, w_eos=cfg.w_eos, device=device,
                     )
-                    t_pack = (txs, ts, tl)
-                mbs.append((xs, ys, ws, vm, False, ss, sl, t_pack))
+                    lf_nonpad_toks += int((xs != pad_id).sum().item())
+                    lf_total_toks += int(xs.numel())
+                    t_pack = None
+                    if use_kl_now:
+                        tch_items = [(p, tr, ans, 0) for (p, tr, ans, _d) in lf_items]
+                        t_pad = _bucket_for_len(
+                            max(
+                                len(tok.encode(p, add_special_tokens=False).ids)
+                                + len(tok.encode(" ".join(tr) + " |", add_special_tokens=False).ids)
+                                + len(tok.encode(ans, add_special_tokens=False).ids)
+                                + 8
+                                for (p, tr, ans, _) in tch_items
+                            ),
+                            lf_sampler.buckets,
+                        )
+                        txs, _, _, _, ts, tl = collate_icot_batch(
+                            tok, tch_items, max_len=t_pad, eos_id=eos_id, pad_id=pad_id,
+                            w_trace=cfg.w_trace, w_answer=cfg.w_answer, w_eos=cfg.w_eos, device=device,
+                        )
+                        t_pack = (txs, ts, tl)
+                    mbs.append((xs, ys, ws, vm, False, ss, sl, t_pack))
+            else:
+                for _ in range(cfg.pq_mbs_per_step):
+                    pairs = _next_pq_pairs(cfg.pq_pairs_per_mb)
+                    stu_items: list[tuple[str, list[str], str, int]] = []
+                    tch_items = []
+                    for pr in pairs:
+                        d = sample_drop_steps(
+                            len(pr["a"]["trace"]), step, p2a_end, p2b_end, rng,
+                            phase2c_anchor_prob=cfg.phase2c_anchor_prob,
+                        )
+                        drop_fracs.append(d / max(1, len(pr["a"]["trace"])))
+                        t_idx = rng.randrange(5) if cfg.paraphrase_train else 0
+                        for side in ("a", "b"):
+                            p_txt = paraphrase_prontoqa_prompt(pr[side]["prompt"], t_idx) if cfg.paraphrase_train else pr[side]["prompt"]
+                            stu_items.append((p_txt, pr[side]["trace"], pr[side]["answer"], d))
+                            if use_kl_now:
+                                tch_items.append((p_txt, pr[side]["trace"], pr[side]["answer"], 0))
+                    xs, ys, ws, vm, ss, sl = collate_icot_batch(
+                        tok, stu_items, max_len=cfg.pq_max_len, eos_id=eos_id, pad_id=pad_id,
+                        w_trace=cfg.w_trace, w_answer=cfg.w_answer, w_eos=cfg.w_eos, device=device,
+                    )
+                    t_pack = None
+                    if use_kl_now:
+                        txs, _, _, _, ts, tl = collate_icot_batch(
+                            tok, tch_items, max_len=cfg.pq_max_len, eos_id=eos_id, pad_id=pad_id,
+                            w_trace=cfg.w_trace, w_answer=cfg.w_answer, w_eos=cfg.w_eos, device=device,
+                        )
+                        t_pack = (txs, ts, tl)
+                    mbs.append((xs, ys, ws, vm, False, ss, sl, t_pack))
 
-            ptr_rows = _next_ptr_rows(cfg.ptr_batch_size)
-            ptr_items: list[tuple[str, list[str], str, int]] = []
-            for row in ptr_rows:
-                d = sample_drop_steps(
-                    len(row["trace"]), step, p2a_end, p2b_end, rng,
-                    phase2c_anchor_prob=cfg.phase2c_anchor_prob,
+                ptr_rows = _next_ptr_rows(cfg.ptr_batch_size)
+                ptr_items: list[tuple[str, list[str], str, int]] = []
+                for row in ptr_rows:
+                    d = sample_drop_steps(
+                        len(row["trace"]), step, p2a_end, p2b_end, rng,
+                        phase2c_anchor_prob=cfg.phase2c_anchor_prob,
+                    )
+                    ptr_items.append((row["prompt"], row["trace"], row["answer"], d))
+                pxs, pys, pws, pvm, pss, psl = collate_icot_batch(
+                    tok, ptr_items, max_len=cfg.ptr_max_len, eos_id=eos_id, pad_id=pad_id,
+                    w_trace=cfg.w_trace, w_answer=cfg.w_answer, w_eos=cfg.w_eos, device=device,
                 )
-                ptr_items.append((row["prompt"], row["trace"], row["answer"], d))
-            pxs, pys, pws, pvm, pss, psl = collate_icot_batch(
-                tok, ptr_items, max_len=cfg.ptr_max_len, eos_id=eos_id, pad_id=pad_id,
-                w_trace=cfg.w_trace, w_answer=cfg.w_answer, w_eos=cfg.w_eos, device=device,
-            )
-            mbs.append((pxs, pys, pws, pvm, False, pss, psl, None))
+                mbs.append((pxs, pys, pws, pvm, False, pss, psl, None))
 
             if replay is not None:
                 rxs, rys, rws, rvm, r_intra, _ = replay.next_microbatch(device)
@@ -839,11 +1236,12 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                     "grad_norm": grad_norm,
                     "tok_per_sec": step_toks / max(dt, 1e-6),
                     "tflops": step_flops / max(dt, 1e-6) / 1e12,
+                    "lf_pad_density": lf_nonpad_toks / max(1, lf_total_toks) if lf_total_toks > 0 else 1.0,
                     **lb_stats,
                     **gpu_mon.sample(),
                 })
 
-            if (step + 1) % cfg.eval_every == 0 and (step + 1) < run_steps:
+            if (step + 1) % cfg.eval_every == 0 and (step + 1) < run_steps and (step + 1) not in (p2a_end, p2b_end):
                 _run_eval(step + 1)
 
     # Final checkpoint & eval
@@ -877,7 +1275,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--init-from", type=str, required=True)
     parser.add_argument("--tokenizer", type=str, required=True)
-    parser.add_argument("--icot-data-dir", type=str, required=True)
+    parser.add_argument("--icot-data-dir", type=str, default=None)
+    parser.add_argument("--loop-fuel-jsonl", type=str, default=None, help="Multi-family Loop-Fuel JSONL (single + paired)")
+    parser.add_argument("--loop-fuel-val-jsonl", type=str, default=None, help="Optional explicit Loop-Fuel dev JSONL")
+    parser.add_argument("--loop-fuel-val-per-family", type=int, default=40)
+    parser.add_argument("--lf-batch-size", type=int, default=16)
+    parser.add_argument("--lf-mbs-per-step", type=int, default=3)
+    parser.add_argument("--lf-max-len", type=int, default=512)
     parser.add_argument("--replay-shards-dir", type=str, default=None)
     parser.add_argument("--lua-exec-val-jsonl", type=str, default=None)
     parser.add_argument("--run-name", type=str, default="trapdoor24_1B_stage2_icot")
@@ -906,6 +1310,12 @@ def main() -> None:
         init_from=args.init_from,
         tokenizer_path=args.tokenizer,
         icot_data_dir=args.icot_data_dir,
+        loop_fuel_jsonl=args.loop_fuel_jsonl,
+        loop_fuel_val_jsonl=args.loop_fuel_val_jsonl,
+        loop_fuel_val_per_family=args.loop_fuel_val_per_family,
+        lf_batch_size=args.lf_batch_size,
+        lf_mbs_per_step=args.lf_mbs_per_step,
+        lf_max_len=args.lf_max_len,
         replay_shards_dir=args.replay_shards_dir,
         lua_exec_val_jsonl=args.lua_exec_val_jsonl,
         run_name=args.run_name,

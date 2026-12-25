@@ -144,7 +144,7 @@ class Gecko50TrainConfig:
     arch: str = "gecko50"
     run_name: str = "gecko50_1B"
     runs_dir: str = "runs/gecko50"
-    data_dir: str = "/home/nsledgianowski/Projects/trainingdata/gecko50_shards"
+    data_dir: str = "/home/nsledgianowski/Projects/hula_shards/shards_16k"
     tokenizer_path: str = "/home/nsledgianowski/Projects/trainingdata/gecko50_tokenizer/tokenizer.json"
 
     stage: Literal["gecko50", "ctrl_nonlooped", "custom"] = "gecko50"

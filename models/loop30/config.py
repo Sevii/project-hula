@@ -134,7 +134,7 @@ class TrainConfig:
     arch: str = "loop30"
     run_name: str = "stage1_base"
     runs_dir: str = "runs/loop30"
-    data_dir: str = "/home/nsledgianowski/Projects/trainingdata/loop30_shards"
+    data_dir: str = "/home/nsledgianowski/Projects/hula_shards/shards_8k"
     tokenizer_path: str = "/home/nsledgianowski/Projects/trainingdata/loop30_tokenizer/tokenizer.json"
 
     stage: Literal["stage1", "stage2a", "stage2b", "stage2c", "custom"] = "stage1"
