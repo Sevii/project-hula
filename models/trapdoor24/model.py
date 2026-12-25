@@ -24,6 +24,7 @@ import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
 from models.trapdoor24.config import Trapdoor24ModelConfig
+import models.trapdoor24.kernels  # noqa: F401  (registers trapdoor24 ops & lazy custom CUDA kernels)
 from shared.blocks import (
     RMSNorm,
     apply_partial_rope_single,
@@ -227,6 +228,7 @@ class SubLayerLaneMHC(nn.Module):
         h_sync: torch.Tensor,
         *,
         collapse_lanes: bool = False,
+        sinkhorn_backend: str = "torch",
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Return `(M[B,T,K,K], alpha_a, beta_a, alpha_m, beta_m, gamma)` in FP32."""
         b, t, k, _ = lanes.shape
@@ -243,7 +245,8 @@ class SubLayerLaneMHC(nn.Module):
         raw = self.w_out(F.silu(self.w_h(torch.cat((sig, d_feat), dim=-1)))).float()
 
         m_log, aa_log, ba_log, am_log, bm_log, g_log = torch.split(raw, [k * k, k, k, k, k, k], dim=-1)
-        m_mat = sinkhorn_knopp(m_log.view(b, t, k, k), iters=self.sinkhorn_iters)
+        sinkhorn_fn = get_op("trapdoor_sinkhorn", sinkhorn_backend)  # type: ignore[arg-type]
+        m_mat = sinkhorn_fn(m_log.view(b, t, k, k), self.sinkhorn_iters)
         alpha_a = F.softmax(aa_log, dim=-1)
         beta_a = torch.sigmoid(ba_log)
         alpha_m = F.softmax(am_log, dim=-1)
@@ -384,6 +387,7 @@ class BurrowMicroMoEFFN(nn.Module):
         delta_vec: torch.Tensor,
         *,
         swiglu_backend: str = "torch",
+        moe_decode_backend: str = "torch",
         frozen_idx: torch.Tensor | None = None,
         track_load: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -405,6 +409,21 @@ class BurrowMicroMoEFFN(nn.Module):
                 c = torch.bincount(flat_e, minlength=self.n_routed_experts).to(self._load_counts.dtype)
                 self._load_counts.add_(c)
                 self._load_total.add_(float(flat_e.numel()))
+
+        if (b * t <= 8) and (moe_decode_backend == "custom") and z_m.is_cuda:
+            moe_fn = get_op("trapdoor_moe_decode", moe_decode_backend)  # type: ignore[arg-type]
+            y_all = moe_fn(
+                z_m.reshape(b * t, d),
+                idx.reshape(b * t, self.top_k),
+                weights.reshape(b * t, self.top_k),
+                self.shared_w_gate.weight,
+                self.shared_w_up.weight,
+                self.shared_w_down.weight,
+                self.w_gate,
+                self.w_up,
+                self.w_down,
+            )
+            return y_all.view(b, t, d), idx
 
         swiglu_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
         y_shared = self.shared_w_down(swiglu_fn(self.shared_w_gate(z_m), self.shared_w_up(z_m)))
@@ -480,6 +499,10 @@ class BurrowMoECore(nn.Module):
         *,
         rmsnorm_backend: str,
         swiglu_backend: str,
+        sinkhorn_backend: str = "torch",
+        mhc_scatter_backend: str = "torch",
+        mhc_mix_backend: str = "torch",
+        moe_decode_backend: str = "torch",
         block_mask: Any = None,
         dense_mask: torch.Tensor | None = None,
         is_cached: bool = False,
@@ -490,9 +513,9 @@ class BurrowMoECore(nn.Module):
     ) -> tuple[torch.Tensor, torch.Tensor]:
         assert self.mhc is not None
         m_mat, alpha_a, beta_a, alpha_m, beta_m, gamma = self.mhc(
-            lanes, h_sync, collapse_lanes=collapse_lanes
+            lanes, h_sync, collapse_lanes=collapse_lanes, sinkhorn_backend=sinkhorn_backend
         )
-        # Step B: Fetch (read from 4 lanes -> associative cross-attn -> write into 4 lanes)
+        # Step B: Fetch (read from 4 lanes -> associative cross-attn -> fused scatter + combine)
         u_a = (lanes.float() * alpha_a.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
         d_attn = self._cross_attn(
             u_a,
@@ -506,25 +529,21 @@ class BurrowMoECore(nn.Module):
             is_cached=is_cached,
             start_pos=start_pos,
         )
-        lanes_mid = (lanes.float() + beta_a.unsqueeze(-1) * d_attn.float().unsqueeze(-2)).to(lanes.dtype)
+        sc_fn = get_op("trapdoor_mhc_scatter_combine", mhc_scatter_backend)  # type: ignore[arg-type]
+        lanes_mid, u_m = sc_fn(lanes, d_attn, beta_a, alpha_m)
 
-        # Step C: Execute & Writeback (read updated 4 lanes -> 32-expert MoE -> Sinkhorn shuffle + anchor + write)
-        u_m = (lanes_mid.float() * alpha_m.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
+        # Step C: Execute & Writeback (32-expert MoE -> fused 4x4 Sinkhorn shuffle + anchor + write)
         z_m = self.mlp_norm(u_m, rmsnorm_backend)
         d_moe, idx = self.moe(
             z_m,
             u_m - h_sync,
             swiglu_backend=swiglu_backend,
+            moe_decode_backend=moe_decode_backend,
             frozen_idx=frozen_idx,
             track_load=track_load,
         )
-        # M_b is already doubly-stochastic in [0, 1] from FP32 Sinkhorn -> matmul in lanes_mid.dtype
-        l_mix = torch.matmul(m_mat.to(lanes_mid.dtype), lanes_mid)
-        l_next = (
-            (1.0 - gamma.unsqueeze(-1)) * l_mix.float()
-            + gamma.unsqueeze(-1) * h_sync.float().unsqueeze(-2)
-            + beta_m.unsqueeze(-1) * d_moe.float().unsqueeze(-2)
-        ).to(lanes.dtype)
+        mw_fn = get_op("trapdoor_mhc_mix_writeback", mhc_mix_backend)  # type: ignore[arg-type]
+        l_next = mw_fn(lanes_mid, m_mat, h_sync, d_moe, gamma, beta_m)
         return l_next, idx
 
     def step_single_lane(
@@ -867,6 +886,10 @@ class Trapdoor24Transformer(nn.Module):
         sin = self.rope_sin[:, :, start_pos:end_pos, :]
         rmsnorm_b = self.kernels.backend_for("rmsnorm")
         swiglu_b = self.kernels.backend_for("swiglu")
+        sinkhorn_b = self.kernels.backend_for("trapdoor_sinkhorn")
+        mhc_sc_b = self.kernels.backend_for("trapdoor_mhc_scatter_combine")
+        mhc_mw_b = self.kernels.backend_for("trapdoor_mhc_mix_writeback")
+        moe_dec_b = self.kernels.backend_for("trapdoor_moe_decode")
 
         # Build reusable intra-document attention mask ONCE per microbatch (if enabled & uncached)
         use_intra = self.cfg.intra_doc_mask if intra_doc_mask is None else bool(intra_doc_mask)
@@ -970,6 +993,8 @@ class Trapdoor24Transformer(nn.Module):
                         return self.burrow_core.step_mhc(
                             st, hs, km, vm, cos, sin,
                             rmsnorm_backend=rmsnorm_b, swiglu_backend=swiglu_b,
+                            sinkhorn_backend=sinkhorn_b, mhc_scatter_backend=mhc_sc_b,
+                            mhc_mix_backend=mhc_mw_b, moe_decode_backend=moe_dec_b,
                             block_mask=block_mask, dense_mask=dense_mask,
                             is_cached=(cache is not None), start_pos=start_pos,
                             collapse_lanes=collapse_lanes, frozen_idx=frozen_for_step,
@@ -980,6 +1005,8 @@ class Trapdoor24Transformer(nn.Module):
                     state, idx = self.burrow_core.step_mhc(
                         state, h_sync, k_mem_full, v_mem_full, cos, sin,
                         rmsnorm_backend=rmsnorm_b, swiglu_backend=swiglu_b,
+                        sinkhorn_backend=sinkhorn_b, mhc_scatter_backend=mhc_sc_b,
+                        mhc_mix_backend=mhc_mw_b, moe_decode_backend=moe_dec_b,
                         block_mask=block_mask, dense_mask=dense_mask,
                         is_cached=(cache is not None), start_pos=start_pos,
                         collapse_lanes=collapse_lanes, frozen_idx=frozen_for_step,

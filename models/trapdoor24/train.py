@@ -574,6 +574,7 @@ def main() -> None:
     parser.add_argument("--no-eos-mask", action="store_true")
     parser.add_argument("--no-ema", action="store_true")
     parser.add_argument("--no-compile", action="store_true")
+    parser.add_argument("--kernels", choices=["torch", "custom"], default="torch")
     parser.add_argument("--grad-ckpt", action="store_true")
     parser.add_argument("--micro-batch-size", type=int, default=None)
     parser.add_argument("--init-from", type=str, default=None)
@@ -615,6 +616,13 @@ def main() -> None:
         cfg.use_ema = False
     if args.no_compile:
         cfg.compile_model = False
+    if args.kernels == "custom":
+        cfg.kernels.overrides.update({
+            "trapdoor_sinkhorn": "custom",
+            "trapdoor_mhc_scatter_combine": "custom",
+            "trapdoor_mhc_mix_writeback": "custom",
+            "trapdoor_moe_decode": "custom",
+        })
     if args.grad_ckpt:
         cfg.model.grad_checkpoint_burrow = True
     if args.micro_batch_size is not None:

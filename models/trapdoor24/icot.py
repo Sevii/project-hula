@@ -113,6 +113,7 @@ class Trapdoor24ICoTConfig:
     seed: int = 20261225
     device: str = "cuda"
     compile_model: bool = True
+    kernels: str = "torch"
     log_every: int = 20
     eval_every: int = 200
     eval_pq_pairs: int = 100
@@ -494,6 +495,13 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
 
     raw_model, init_ckpt = load_model_from_ckpt(Path(cfg.init_from), device)
     assert isinstance(raw_model, Trapdoor24Transformer)
+    if cfg.kernels == "custom":
+        raw_model.kernels.overrides.update({
+            "trapdoor_sinkhorn": "custom",
+            "trapdoor_mhc_scatter_combine": "custom",
+            "trapdoor_mhc_mix_writeback": "custom",
+            "trapdoor_moe_decode": "custom",
+        })
     raw_model.train()
 
     # Load iCoT datasets
@@ -889,6 +897,7 @@ def main() -> None:
     parser.add_argument("--pq-max-len", type=int, default=288)
     parser.add_argument("--phase2c-anchor-prob", type=float, default=0.0)
     parser.add_argument("--eval-every", type=int, default=200)
+    parser.add_argument("--kernels", choices=["torch", "custom"], default="torch")
     parser.add_argument("--no-compile", action="store_true")
     parser.add_argument("--seed", type=int, default=20261225)
     args = parser.parse_args()
@@ -916,6 +925,7 @@ def main() -> None:
         pq_max_len=args.pq_max_len,
         phase2c_anchor_prob=args.phase2c_anchor_prob,
         eval_every=args.eval_every,
+        kernels=args.kernels,
         compile_model=not args.no_compile,
         seed=args.seed,
     )
