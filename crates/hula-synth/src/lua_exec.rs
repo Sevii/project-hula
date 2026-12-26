@@ -36,6 +36,8 @@ const FRAMES: &[(&str, &str)] = &[
 struct StructuredLuaRecord<'a> {
     prompt: String,
     answer: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trace: Option<Vec<String>>,
     meta: LuaMeta<'a>,
 }
 
@@ -51,6 +53,8 @@ struct LuaMeta<'a> {
 struct PairedSide {
     prompt: String,
     answer: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trace: Option<Vec<String>>,
 }
 
 #[derive(Serialize)]
@@ -68,10 +72,14 @@ struct LuaEvalRecord<'a> {
     code: String,
     prompt: String,
     answer: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trace: Option<Vec<String>>,
     family: &'a str,
     bucket: &'a str,
     ops: usize,
     split: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    depth_version: Option<u8>,
 }
 
 /// Exact Lua 5.4 floored integer division `a // b` (panics if b == 0).
@@ -113,6 +121,7 @@ fn format_prompt(rng: &mut ChaCha8Rng, code: &str) -> String {
 pub struct GeneratedLua {
     pub code: String,
     pub answer: String,
+    pub trace: Vec<String>,
     pub family: &'static str,
     pub ops: usize,
 }
@@ -177,10 +186,11 @@ fn gen_local_state(rng: &mut ChaCha8Rng, min_ops: usize, max_ops: usize) -> (Gen
     }
 
     // Re-evaluate cleanly from exact emitted lines (no clamp mismatch!)
-    let eval_fn = |init_a: i64, init_b: i64, init_c: i64| -> (String, i64) {
+    let eval_fn = |init_a: i64, init_b: i64, init_c: i64| -> (String, i64, Vec<String>) {
         let mut xa = init_a;
         let mut xb = init_b;
         let mut xc = init_c;
+        let mut tr: Vec<String> = Vec::with_capacity(ops_spec.len());
         let mut ls = vec![
             format!("local {} = {}", v0, xa),
             format!("local {} = {}", v1, xb),
@@ -190,45 +200,52 @@ fn gen_local_state(rng: &mut ChaCha8Rng, min_ops: usize, max_ops: usize) -> (Gen
             if tag == 99 {
                 ls.push(format!("do local {} = {}; {} = {} + {} end", v0, k, v2, v2, v0));
                 xc += k;
+                tr.push(format!("{}={}", v2, xc));
             } else {
                 match kind {
                     0 => {
                         ls.push(format!("{} = {} + {}", v0, v0, v1));
                         xa += xb;
+                        tr.push(format!("{}={}", v0, xa));
                     }
                     1 => {
                         ls.push(format!("{} = {} - {}", v1, v1, k));
                         xb -= k;
+                        tr.push(format!("{}={}", v1, xb));
                     }
                     2 => {
                         ls.push(format!("{} = {} + {} * 2", v2, v2, v0));
                         xc += xa * 2;
+                        tr.push(format!("{}={}", v2, xc));
                     }
                     3 => {
                         ls.push(format!("{} = {} // {}", v0, v0, k));
                         xa = lua_idiv(xa, k);
+                        tr.push(format!("{}={}", v0, xa));
                     }
                     _ => {
                         ls.push(format!("{} = {} % {}", v1, v1, k));
                         xb = lua_mod(xb, k);
+                        tr.push(format!("{}={}", v1, xb));
                     }
                 }
             }
         }
         ls.push(format!("return {} + {} - {}", v0, v1, v2));
-        (ls.join("\n"), xa + xb - xc)
+        (ls.join("\n"), xa + xb - xc, tr)
     };
 
     let init_a: i64 = rng.gen_range(-15..=20);
     let init_b: i64 = rng.gen_range(-15..=20);
     let init_c: i64 = rng.gen_range(-10..=15);
-    let (code_a, ans_a) = eval_fn(init_a, init_b, init_c);
+    let (code_a, ans_a, tr_a) = eval_fn(init_a, init_b, init_c);
     let delta = if rng.gen_bool(0.5) { 3 } else { -3 };
-    let (code_b, ans_b) = eval_fn(init_a + delta, init_b, init_c);
+    let (code_b, ans_b, tr_b) = eval_fn(init_a + delta, init_b, init_c);
 
     let g_a = GeneratedLua {
         code: code_a,
         answer: ans_a.to_string(),
+        trace: tr_a,
         family: "local_state",
         ops: n_ops,
     };
@@ -236,6 +253,7 @@ fn gen_local_state(rng: &mut ChaCha8Rng, min_ops: usize, max_ops: usize) -> (Gen
         Some(GeneratedLua {
             code: code_b,
             answer: ans_b.to_string(),
+            trace: tr_b,
             family: "local_state",
             ops: n_ops,
         })
@@ -246,7 +264,7 @@ fn gen_local_state(rng: &mut ChaCha8Rng, min_ops: usize, max_ops: usize) -> (Gen
 }
 
 /// Family 2: Lua truthiness (0 and "" truthy; false/nil falsy) + if/elseif + and/or idioms.
-fn gen_lua_truthiness(rng: &mut ChaCha8Rng, min_ops: usize, max_ops: usize) -> (GeneratedLua, Option<GeneratedLua>) {
+fn gen_lua_truthiness(rng: &mut ChaCha8Rng, min_ops: usize, max_ops: usize, wide: bool) -> (GeneratedLua, Option<GeneratedLua>) {
     let vs = pick_distinct_vars(rng, 3);
     let (v0, v1, vr) = (vs[0], vs[1], vs[2]);
     let n_ops = rng.gen_range(min_ops..=max_ops);
@@ -257,21 +275,24 @@ fn gen_lua_truthiness(rng: &mut ChaCha8Rng, min_ops: usize, max_ops: usize) -> (
     let opp: Vec<(&str, bool)> = vals.iter().copied().filter(|&(_, t)| t != tr0_a).collect();
     let (lit0_b, tr0_b) = *opp.choose(rng).unwrap();
     let (lit1, tr1) = *vals.choose(rng).unwrap();
+    let init_r: i64 = if wide { rng.gen_range(1..=30) } else { 0 };
+    let max_pq: i64 = if wide { 25 } else { 12 };
 
     let mut steps: Vec<(u8, i64, i64)> = Vec::with_capacity(n_ops);
     for _ in 0..n_ops {
         let kind: u8 = rng.gen_range(0..4);
-        let p: i64 = rng.gen_range(1..=12);
-        let q: i64 = rng.gen_range(1..=12);
+        let p: i64 = rng.gen_range(1..=max_pq);
+        let q: i64 = rng.gen_range(1..=max_pq);
         steps.push((kind, p, q));
     }
 
-    let build = |l0: &str, t0: bool| -> (String, i64) {
-        let mut acc: i64 = 0;
+    let build = |l0: &str, t0: bool| -> (String, i64, Vec<String>) {
+        let mut acc: i64 = init_r;
+        let mut tr: Vec<String> = Vec::with_capacity(steps.len());
         let mut ls = vec![
             format!("local {} = {}", v0, l0),
             format!("local {} = {}", v1, lit1),
-            format!("local {} = 0", vr),
+            format!("local {} = {}", vr, init_r),
         ];
         for &(kind, p, q) in &steps {
             match kind {
@@ -308,16 +329,18 @@ fn gen_lua_truthiness(rng: &mut ChaCha8Rng, min_ops: usize, max_ops: usize) -> (
                     }
                 }
             }
+            tr.push(format!("{}={}", vr, acc));
         }
         ls.push(format!("return {}", vr));
-        (ls.join("\n"), acc)
+        (ls.join("\n"), acc, tr)
     };
 
-    let (code_a, ans_a) = build(lit0_a, tr0_a);
-    let (code_b, ans_b) = build(lit0_b, tr0_b);
+    let (code_a, ans_a, tr_a) = build(lit0_a, tr0_a);
+    let (code_b, ans_b, tr_b) = build(lit0_b, tr0_b);
     let g_a = GeneratedLua {
         code: code_a,
         answer: ans_a.to_string(),
+        trace: tr_a,
         family: "lua_truthiness",
         ops: n_ops,
     };
@@ -325,6 +348,7 @@ fn gen_lua_truthiness(rng: &mut ChaCha8Rng, min_ops: usize, max_ops: usize) -> (
         Some(GeneratedLua {
             code: code_b,
             answer: ans_b.to_string(),
+            trace: tr_b,
             family: "lua_truthiness",
             ops: n_ops,
         })
@@ -335,12 +359,12 @@ fn gen_lua_truthiness(rng: &mut ChaCha8Rng, min_ops: usize, max_ops: usize) -> (
 }
 
 /// Family 3: Numeric `for i = a, b, step do ... end` accumulators (core iterative looping task).
-fn gen_numeric_for(rng: &mut ChaCha8Rng, min_iters: usize, max_iters: usize) -> (GeneratedLua, Option<GeneratedLua>) {
+fn gen_numeric_for(rng: &mut ChaCha8Rng, min_iters: usize, max_iters: usize, wide: bool) -> (GeneratedLua, Option<GeneratedLua>) {
     let vs = pick_distinct_vars(rng, 2);
     let (vi, vacc) = (vs[0], vs[1]);
     let n_iters = rng.gen_range(min_iters..=max_iters) as i64;
     let mode: u8 = rng.gen_range(0..4);
-    let start: i64 = rng.gen_range(1..=4);
+    let start: i64 = if wide { rng.gen_range(1..=12) } else { rng.gen_range(1..=4) };
     let step: i64 = if mode == 3 {
         -1
     } else if rng.gen_bool(0.35) {
@@ -355,13 +379,14 @@ fn gen_numeric_for(rng: &mut ChaCha8Rng, min_iters: usize, max_iters: usize) -> 
     };
     let (loop_a, loop_b) = if step < 0 { (stop, start) } else { (start, stop) };
 
-    let thresh_a: i64 = rng.gen_range(2..=6);
+    let thresh_a: i64 = if wide { rng.gen_range(2..=14) } else { rng.gen_range(2..=6) };
     let thresh_b: i64 = thresh_a + 1;
-    let init_acc: i64 = rng.gen_range(0..=5);
-    let add_k: i64 = rng.gen_range(1..=4);
+    let init_acc: i64 = if wide { rng.gen_range(-20..=40) } else { rng.gen_range(0..=5) };
+    let add_k: i64 = if wide { rng.gen_range(1..=15) } else { rng.gen_range(1..=4) };
 
-    let build = |thr: i64| -> (String, i64) {
+    let build = |thr: i64| -> (String, i64, Vec<String>) {
         let mut acc = init_acc;
+        let mut tr: Vec<String> = Vec::with_capacity(n_iters as usize);
         let hdr = if step == 1 {
             format!("for {} = {}, {} do", vi, loop_a, loop_b)
         } else {
@@ -377,6 +402,7 @@ fn gen_numeric_for(rng: &mut ChaCha8Rng, min_iters: usize, max_iters: usize) -> 
                     } else {
                         acc += add_k;
                     }
+                    tr.push(format!("{}={}", vacc, acc));
                     x += step;
                 }
                 format!(
@@ -393,6 +419,7 @@ fn gen_numeric_for(rng: &mut ChaCha8Rng, min_iters: usize, max_iters: usize) -> 
                     } else {
                         acc -= x;
                     }
+                    tr.push(format!("{}={}", vacc, acc));
                     x += step;
                 }
                 format!(
@@ -405,6 +432,7 @@ fn gen_numeric_for(rng: &mut ChaCha8Rng, min_iters: usize, max_iters: usize) -> 
                 let mut x = loop_a;
                 while (step > 0 && x <= loop_b) || (step < 0 && x >= loop_b) {
                     acc = acc + x * 2 - thr;
+                    tr.push(format!("{}={}", vacc, acc));
                     x += step;
                 }
                 format!("  {} = {} + {} * 2 - {}", vacc, vacc, vi, thr)
@@ -418,6 +446,7 @@ fn gen_numeric_for(rng: &mut ChaCha8Rng, min_iters: usize, max_iters: usize) -> 
                     } else {
                         acc -= add_k;
                     }
+                    tr.push(format!("{}={}", vacc, acc));
                     x -= 1;
                 }
                 format!(
@@ -430,14 +459,15 @@ fn gen_numeric_for(rng: &mut ChaCha8Rng, min_iters: usize, max_iters: usize) -> 
             "local {} = {}\n{}\n{}\nend\nreturn {}",
             vacc, init_acc, hdr, body, vacc
         );
-        (code, acc)
+        (code, acc, tr)
     };
 
-    let (code_a, ans_a) = build(thresh_a);
-    let (code_b, ans_b) = build(thresh_b);
+    let (code_a, ans_a, tr_a) = build(thresh_a);
+    let (code_b, ans_b, tr_b) = build(thresh_b);
     let g_a = GeneratedLua {
         code: code_a,
         answer: ans_a.to_string(),
+        trace: tr_a,
         family: "numeric_for",
         ops: n_iters as usize,
     };
@@ -445,6 +475,7 @@ fn gen_numeric_for(rng: &mut ChaCha8Rng, min_iters: usize, max_iters: usize) -> 
         Some(GeneratedLua {
             code: code_b,
             answer: ans_b.to_string(),
+            trace: tr_b,
             family: "numeric_for",
             ops: n_iters as usize,
         })
@@ -472,34 +503,41 @@ fn gen_table_pointer(rng: &mut ChaCha8Rng, min_hops: usize, max_hops: usize) -> 
     let start_p = rng.gen_range(1..=n_len);
     let use_sum = rng.gen_bool(0.45);
 
-    let build = |nxt: &[usize]| -> (String, i64) {
+    let build = |nxt: &[usize]| -> (String, i64, Vec<String>) {
         let items = nxt.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ");
         let mut p = start_p;
         let mut sum: i64 = 0;
+        let mut tr: Vec<String> = Vec::with_capacity(n_hops);
         for _ in 0..n_hops {
             p = nxt[p - 1];
             sum += p as i64;
+            if use_sum {
+                tr.push(format!("total={}", sum));
+            } else {
+                tr.push(format!("{}={}", vp, p));
+            }
         }
         if use_sum {
             let code = format!(
                 "local {} = {{{}}}\nlocal {} = {}\nlocal total = 0\nfor {} = 1, {} do\n  {} = {}[{}]\n  total = total + {}\nend\nreturn total",
                 vt, items, vp, start_p, vk, n_hops, vp, vt, vp, vp
             );
-            (code, sum)
+            (code, sum, tr)
         } else {
             let code = format!(
                 "local {} = {{{}}}\nlocal {} = {}\nfor {} = 1, {} do\n  {} = {}[{}]\nend\nreturn {}",
                 vt, items, vp, start_p, vk, n_hops, vp, vt, vp, vp
             );
-            (code, p as i64)
+            (code, p as i64, tr)
         }
     };
 
-    let (code_a, ans_a) = build(&nxt_a);
-    let (code_b, ans_b) = build(&nxt_b);
+    let (code_a, ans_a, tr_a) = build(&nxt_a);
+    let (code_b, ans_b, tr_b) = build(&nxt_b);
     let g_a = GeneratedLua {
         code: code_a,
         answer: ans_a.to_string(),
+        trace: tr_a,
         family: "table_pointer",
         ops: n_hops,
     };
@@ -507,6 +545,7 @@ fn gen_table_pointer(rng: &mut ChaCha8Rng, min_hops: usize, max_hops: usize) -> 
         Some(GeneratedLua {
             code: code_b,
             answer: ans_b.to_string(),
+            trace: tr_b,
             family: "table_pointer",
             ops: n_hops,
         })
@@ -517,11 +556,13 @@ fn gen_table_pointer(rng: &mut ChaCha8Rng, min_hops: usize, max_hops: usize) -> 
 }
 
 /// Family 5: Core Lua 5.4 builtins (`#s`, inclusive 1-indexed `string.sub`, `..`, `table.insert`/`remove`, `ipairs`).
-fn gen_lua_builtins(rng: &mut ChaCha8Rng, min_ops: usize, max_ops: usize) -> (GeneratedLua, Option<GeneratedLua>) {
+fn gen_lua_builtins(
+    rng: &mut ChaCha8Rng, min_ops: usize, max_ops: usize, legacy: bool,
+) -> (GeneratedLua, Option<GeneratedLua>) {
     let vs = pick_distinct_vars(rng, 3);
     let (v0, v1, v2) = (vs[0], vs[1], vs[2]);
     let variant: u8 = rng.gen_range(0..2);
-    if variant == 0 {
+    if variant == 0 || (!legacy && max_ops == 2) {
         // String slicing & concatenation across 3 words (millions of unique combinations)
         let w1 = *WORDS.choose(rng).unwrap();
         let w2 = *WORDS.choose(rng).unwrap();
@@ -530,31 +571,51 @@ fn gen_lua_builtins(rng: &mut ChaCha8Rng, min_ops: usize, max_ops: usize) -> (Ge
         let combined = format!("{}{}{}{}{}", w1, sep, w2, sep, w3);
         let len = combined.len();
         let i_a = rng.gen_range(1..=(len.saturating_sub(2)).max(1));
-        let j_a = rng.gen_range(i_a..=len);
+        let j_a = rng.gen_range(i_a..=if legacy { len } else { len.min(i_a + 6) });
+        let depth = if legacy { min_ops.max(2) } else { rng.gen_range(min_ops.max(2)..=max_ops) };
         let i_b = if i_a < j_a { i_a + 1 } else { i_a.saturating_sub(1).max(1) };
 
-        let build = |i: usize, j: usize| -> (String, String) {
-            let sub = &combined[(i - 1)..j];
-            let code = format!(
-                "local {} = \"{}\" .. \"{}\" .. \"{}\" .. \"{}\" .. \"{}\"\nlocal {} = string.sub({}, {}, {})\nreturn {} .. tostring(#{})",
-                v0, w1, sep, w2, sep, w3, v1, v0, i, j, v1, v1
+        let build = |i: usize, j: usize| -> (String, String, Vec<String>) {
+            let mut sub = combined[(i - 1)..j].to_owned();
+            let mut code = format!(
+                "local {} = \"{}\" .. \"{}\" .. \"{}\" .. \"{}\" .. \"{}\"\nlocal {} = string.sub({}, {}, {})",
+                v0, w1, sep, w2, sep, w3, v1, v0, i, j,
             );
-            (code, format!("{}{}", sub, sub.len()))
+            let mut tr = vec![
+                format!("#{}={}", v0, combined.len()),
+                format!("#{}={}", v1, sub.len()),
+            ];
+            // Each further step rotates and transforms one byte of the previous value.
+            // Keep string lengths bounded so even D4 answers fit the execution budget.
+            if !legacy {
+                for k in 2..depth {
+                    code.push_str(&format!(
+                        "\n{v1} = string.sub({v1}, 2) .. string.char(97 + (string.byte({v1}) + {k}) % 26)"
+                    ));
+                    let first = sub.remove(0) as usize;
+                    sub.push((b'a' + ((first + k) % 26) as u8) as char);
+                    tr.push(format!("{v1}={}", sub.as_bytes()[0]));
+                }
+            }
+            code.push_str(&format!("\nreturn {v1} .. tostring(#{v1})"));
+            (code, format!("{}{}", sub, sub.len()), tr)
         };
-        let (ca, aa) = build(i_a, j_a);
-        let (cb, ab) = build(i_b, j_a);
+        let (ca, aa, tra) = build(i_a, j_a);
+        let (cb, ab, trb) = build(i_b, j_a);
         let g_a = GeneratedLua {
             code: ca,
             answer: aa.clone(),
+            trace: tra,
             family: "lua_builtins",
-            ops: min_ops.max(2),
+            ops: depth,
         };
         let g_b = if aa != ab {
             Some(GeneratedLua {
                 code: cb,
                 answer: ab,
+                trace: trb,
                 family: "lua_builtins",
-                ops: min_ops.max(2),
+                ops: depth,
             })
         } else {
             None
@@ -562,15 +623,18 @@ fn gen_lua_builtins(rng: &mut ChaCha8Rng, min_ops: usize, max_ops: usize) -> (Ge
         (g_a, g_b)
     } else {
         // table.insert / table.remove + ipairs accumulator
-        let n_init = rng.gen_range(3..=6);
+        // Two mutations, optionally a front insert, then one update per remaining item.
+        let target = if legacy { 0 } else { rng.gen_range(min_ops..=max_ops) };
+        let n_init = if legacy { rng.gen_range(3..=6) } else if target >= 6 { target - 4 } else { target - 2 };
         let arr: Vec<i64> = (0..n_init).map(|_| rng.gen_range(-10..=25)).collect();
         let ins_a: i64 = rng.gen_range(-8..=20);
         let ins_b: i64 = ins_a + 3;
         let rem_pos: usize = rng.gen_range(1..=n_init);
-        let n_ops = rng.gen_range(min_ops..=max_ops).min(12).max(2);
+        let n_ops = if legacy { rng.gen_range(min_ops..=max_ops).clamp(2, 12) } else { target };
 
-        let build = |ins_v: i64| -> (String, i64) {
+        let build = |ins_v: i64| -> (String, i64, Vec<String>) {
             let mut t = arr.clone();
+            let mut tr: Vec<String> = Vec::with_capacity(n_init + 4);
             let mut ls = vec![format!(
                 "local {} = {{{}}}",
                 v0,
@@ -578,26 +642,31 @@ fn gen_lua_builtins(rng: &mut ChaCha8Rng, min_ops: usize, max_ops: usize) -> (Ge
             )];
             ls.push(format!("table.insert({}, {})", v0, ins_v));
             t.push(ins_v);
+            tr.push(format!("#{}={}", v0, t.len()));
             ls.push(format!("table.remove({}, {})", v0, rem_pos));
             t.remove(rem_pos - 1);
-            if n_ops >= 4 {
+            tr.push(format!("#{}={}", v0, t.len()));
+            if n_ops >= (if legacy { 4 } else { 6 }) {
                 ls.push(format!("table.insert({}, 1, {})", v0, ins_v + 1));
                 t.insert(0, ins_v + 1);
+                tr.push(format!("#{}={}", v0, t.len()));
             }
             let mut total: i64 = 0;
             for (idx, &v) in t.iter().enumerate() {
                 total += (idx as i64 + 1) * v;
+                tr.push(format!("{}={}", v2, total));
             }
             ls.push(format!("local {} = 0", v2));
             ls.push(format!("for i, {} in ipairs({}) do {} = {} + i * {} end", v1, v0, v2, v2, v1));
             ls.push(format!("return {}", v2));
-            (ls.join("\n"), total)
+            (ls.join("\n"), total, tr)
         };
-        let (ca, aa) = build(ins_a);
-        let (cb, ab) = build(ins_b);
+        let (ca, aa, tra) = build(ins_a);
+        let (cb, ab, trb) = build(ins_b);
         let g_a = GeneratedLua {
             code: ca,
             answer: aa.to_string(),
+            trace: tra,
             family: "lua_builtins",
             ops: n_ops,
         };
@@ -605,6 +674,7 @@ fn gen_lua_builtins(rng: &mut ChaCha8Rng, min_ops: usize, max_ops: usize) -> (Ge
             Some(GeneratedLua {
                 code: cb,
                 answer: ab.to_string(),
+                trace: trb,
                 family: "lua_builtins",
                 ops: n_ops,
             })
@@ -627,7 +697,7 @@ fn gen_local_functions(rng: &mut ChaCha8Rng, min_calls: usize, max_calls: usize)
     let init_v: i64 = rng.gen_range(-20..=25);
     let use_mod = rng.gen_bool(0.5);
 
-    let build = |bias: i64| -> (String, i64) {
+    let build = |bias: i64| -> (String, i64, Vec<String>) {
         let body = if use_mod {
             format!("return ({} * {} + {}) % {}", vx, mult, vk, mod_n)
         } else {
@@ -639,22 +709,25 @@ fn gen_local_functions(rng: &mut ChaCha8Rng, min_calls: usize, max_calls: usize)
             format!("local {} = {}", vv, init_v),
         ];
         let mut v = init_v;
+        let mut tr: Vec<String> = Vec::with_capacity(n_calls);
         for _ in 0..n_calls {
             ls.push(format!("{} = {}({})", vv, vfn, vv));
             v = v * mult + bias;
             if use_mod {
                 v = lua_mod(v, mod_n);
             }
+            tr.push(format!("{}={}", vv, v));
         }
         ls.push(format!("return {}", vv));
-        (ls.join("\n"), v)
+        (ls.join("\n"), v, tr)
     };
 
-    let (ca, aa) = build(bias_a);
-    let (cb, ab) = build(bias_b);
+    let (ca, aa, tra) = build(bias_a);
+    let (cb, ab, trb) = build(bias_b);
     let g_a = GeneratedLua {
         code: ca,
         answer: aa.to_string(),
+        trace: tra,
         family: "local_functions",
         ops: n_calls * 2,
     };
@@ -662,6 +735,7 @@ fn gen_local_functions(rng: &mut ChaCha8Rng, min_calls: usize, max_calls: usize)
         Some(GeneratedLua {
             code: cb,
             answer: ab.to_string(),
+            trace: trb,
             family: "local_functions",
             ops: n_calls * 2,
         })
@@ -671,23 +745,34 @@ fn gen_local_functions(rng: &mut ChaCha8Rng, min_calls: usize, max_calls: usize)
     (g_a, g_b)
 }
 
+#[cfg(test)]
 pub fn generate_one_lua_exec(
     rng: &mut ChaCha8Rng,
     family_idx: usize,
     bucket: &'static str,
 ) -> (GeneratedLua, Option<GeneratedLua>) {
+    generate_one_lua_exec_with_opts(rng, family_idx, bucket, false, false)
+}
+
+pub fn generate_one_lua_exec_with_opts(
+    rng: &mut ChaCha8Rng,
+    family_idx: usize,
+    bucket: &'static str,
+    wide: bool,
+    legacy: bool,
+) -> (GeneratedLua, Option<GeneratedLua>) {
     let (min_ops, max_ops, min_calls, max_calls) = match bucket {
         "D1" => (1, 2, 1, 1),
         "D2" => (3, 5, 2, 2),
         "D3" => (6, 8, 3, 3),
-        _ => (9, 14, 4, 5), // D4 OOD
+        _ => (9, 14, if legacy { 4 } else { 5 }, 5), // D4 OOD
     };
     match family_idx % 6 {
         0 => gen_local_state(rng, min_ops, max_ops),
-        1 => gen_lua_truthiness(rng, min_ops, max_ops),
-        2 => gen_numeric_for(rng, min_ops.min(10), max_ops.min(10)),
+        1 => gen_lua_truthiness(rng, min_ops, max_ops, wide),
+        2 => gen_numeric_for(rng, min_ops.min(10), max_ops.min(10), wide),
         3 => gen_table_pointer(rng, min_ops.min(10), max_ops.min(10)),
-        4 => gen_lua_builtins(rng, min_ops, max_ops),
+        4 => gen_lua_builtins(rng, min_ops, max_ops, legacy),
         _ => gen_local_functions(rng, min_calls, max_calls),
     }
 }
@@ -711,6 +796,8 @@ pub fn run_lua_exec_generation(
     shard_bytes: usize,
     eval_per_family: usize,
     seed: u64,
+    emit_trace: bool,
+    legacy: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use rand::SeedableRng;
 
@@ -733,7 +820,7 @@ pub fn run_lua_exec_generation(
         let mut count_id = 0usize;
         while count_id < eval_per_family {
             let bkt = pick_bucket(&mut rng_eval, false);
-            let (ga, gb_opt) = generate_one_lua_exec(&mut rng_eval, fam, bkt);
+            let (ga, gb_opt) = generate_one_lua_exec_with_opts(&mut rng_eval, fam, bkt, false, legacy);
             let h = hash_code(&ga.code);
             if forbidden.contains(&h) {
                 continue;
@@ -744,10 +831,12 @@ pub fn run_lua_exec_generation(
                 code: ga.code.clone(),
                 prompt: prompt.clone(),
                 answer: format!(" {}", ga.answer),
+                trace: if emit_trace { Some(ga.trace.clone()) } else { None },
                 family: ga.family,
                 bucket: bkt,
                 ops: ga.ops,
                 split: "val_id",
+                depth_version: (!legacy).then_some(2),
             };
             serde_json::to_writer(&mut f_id, &rec)?;
             f_id.write_all(b"\n")?;
@@ -760,8 +849,16 @@ pub fn run_lua_exec_generation(
                         family: ga.family,
                         bucket: bkt,
                         ops: ga.ops,
-                        a: PairedSide { prompt, answer: format!(" {}", ga.answer) },
-                        b: PairedSide { prompt: pb, answer: format!(" {}", gb.answer) },
+                        a: PairedSide {
+                            prompt,
+                            answer: format!(" {}", ga.answer),
+                            trace: if emit_trace { Some(ga.trace) } else { None },
+                        },
+                        b: PairedSide {
+                            prompt: pb,
+                            answer: format!(" {}", gb.answer),
+                            trace: if emit_trace { Some(gb.trace) } else { None },
+                        },
                     };
                     serde_json::to_writer(&mut f_vp, &pr)?;
                     f_vp.write_all(b"\n")?;
@@ -777,7 +874,7 @@ pub fn run_lua_exec_generation(
             if attempts_ood > eval_per_family * 50 {
                 return Err(format!("Exceeded max attempts generating OOD family {}", fam).into());
             }
-            let (ga, _) = generate_one_lua_exec(&mut rng_eval, fam, "D4");
+            let (ga, _) = generate_one_lua_exec_with_opts(&mut rng_eval, fam, "D4", false, legacy);
             let h = hash_code(&ga.code);
             if forbidden.contains(&h) {
                 continue;
@@ -788,10 +885,12 @@ pub fn run_lua_exec_generation(
                 code: ga.code,
                 prompt,
                 answer: format!(" {}", ga.answer),
+                trace: if emit_trace { Some(ga.trace) } else { None },
                 family: ga.family,
                 bucket: "D4",
                 ops: ga.ops,
                 split: "test_ood",
+                depth_version: (!legacy).then_some(2),
             };
             serde_json::to_writer(&mut f_ood, &rec)?;
             f_ood.write_all(b"\n")?;
@@ -820,7 +919,7 @@ pub fn run_lua_exec_generation(
             while shard_b < shard_bytes && total_b < target_bytes {
                 let fam = rng.gen_range(0..6);
                 let bkt = pick_bucket(&mut rng, easy_only);
-                let (ga, gb_opt) = generate_one_lua_exec(&mut rng, fam, bkt);
+                let (ga, gb_opt) = generate_one_lua_exec_with_opts(&mut rng, fam, bkt, emit_trace, legacy);
                 if forbidden.contains(&hash_code(&ga.code)) {
                     continue;
                 }
@@ -834,8 +933,16 @@ pub fn run_lua_exec_generation(
                                 family: ga.family,
                                 bucket: bkt,
                                 ops: ga.ops,
-                                a: PairedSide { prompt: pa, answer: format!(" {}", ga.answer) },
-                                b: PairedSide { prompt: pb, answer: format!(" {}", gb.answer) },
+                                a: PairedSide {
+                                    prompt: pa,
+                                    answer: format!(" {}", ga.answer),
+                                    trace: if emit_trace { Some(ga.trace) } else { None },
+                                },
+                                b: PairedSide {
+                                    prompt: pb,
+                                    answer: format!(" {}", gb.answer),
+                                    trace: if emit_trace { Some(gb.trace) } else { None },
+                                },
                             };
                             line_buf.clear();
                             serde_json::to_writer(&mut line_buf, &pr)?;
@@ -852,6 +959,7 @@ pub fn run_lua_exec_generation(
                 let rec = StructuredLuaRecord {
                     prompt,
                     answer: format!(" {}", ga.answer),
+                    trace: if emit_trace { Some(ga.trace) } else { None },
                     meta: LuaMeta {
                         source: "hula_lua_exec",
                         family: ga.family,
@@ -921,6 +1029,20 @@ mod tests {
                     }
                 }
                 assert!(saw_pair, "Family {} bucket {} produced no counterfactual pair", fam, bkt);
+            }
+        }
+    }
+
+    #[test]
+    fn builtins_have_realized_depth() {
+        let mut rng = ChaCha8Rng::seed_from_u64(75);
+        for (bucket, low, high) in [("D1", 1, 2), ("D2", 3, 5), ("D3", 6, 8), ("D4", 9, 14)] {
+            for _ in 0..512 {
+                let (a, b) = generate_one_lua_exec(&mut rng, 4, bucket);
+                for row in std::iter::once(a).chain(b) {
+                    assert_eq!(row.ops, row.trace.len());
+                    assert!((low..=high).contains(&row.ops));
+                }
             }
         }
     }

@@ -98,6 +98,8 @@ The [Lua SFT plan](LUA_SFT_PLAN.md) covers 100, 1,000 and 20,000 training conver
 
 [Run Quick and Mid](docs/evaluation.md) with a frozen set of examples. Both suites use standard greedy generation for answer accuracy. See the [evaluation plan](EVALUATION_PLAN.md) for task counts and controls.
 
+[Tiny MazeEval](docs/maze_eval.md) tests navigation and recovery from wrong turns on 20 short, interactive mazes. It runs independently of Quick and Mid.
+
 ## Models & training plans
 
 - **Loop30 (29.4M):** [README](models/loop30/README.md) · [Plan](LOOP30_TRAINING_PLAN.md) · [Results](docs/model_concepts/loop30_results.md)

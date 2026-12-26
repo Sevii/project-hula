@@ -2,6 +2,7 @@
 
 import ast
 import json
+import random
 import re
 from fractions import Fraction
 
@@ -116,6 +117,103 @@ def logic_pairs():
             else:
                 prontoqa.verify_pair(other, row)
                 yield other["question"], row["question"], row["hops"]
+
+
+EXPANDED_ENTITIES = (
+    "Alex", "Blake", "Casey", "Dana", "Ellis", "Fay", "Glen", "Hana",
+    "Ivan", "Jude", "Kira", "Liam", "Mina", "Noel", "Omar", "Pia",
+    "Quinn", "Rory", "Sora", "Tess", "Uma", "Vera", "Wren", "Yuri",
+)
+EXPANDED_CLASSES = (
+    "wumpus", "jompus", "rompus", "tumpus", "zumpus", "yumpus", "impus", "dumpus",
+    "numpus", "vumpus", "lumpus", "grimpus", "shumpus", "brimpus", "flimpus", "stumpus",
+    "glorpus", "snorpus", "klorpus", "plorpus", "trorpus", "drorpus", "frorpus", "crorpus",
+    "blix", "drix", "frix", "grix", "krix", "plix", "snix", "trix",
+    "bork", "dork", "frok", "glok", "krok", "plok", "snok", "trok",
+    "meln", "peln", "reln", "seln", "teln", "veln", "weln", "zeln",
+)
+EXPANDED_PROPS = (
+    "red", "blue", "cold", "warm", "tall", "fast", "slow", "loud",
+    "bold", "calm", "kind", "mean", "rich", "wise", "soft", "firm",
+)
+
+
+def _canonical_prontoqa_pair(rng, hops):
+    """Build a fresh verified 1-3 hop counterfactual PrOntoQA pair directly in canonical Every-form."""
+    ent_a, ent_b = rng.sample(EXPANDED_ENTITIES, 2)
+    cls_pick = rng.sample(EXPANDED_CLASSES, 2 * hops)
+    left = tuple(cls_pick[:hops])
+    right = tuple(cls_pick[hops:])
+    prop = rng.choice(EXPANDED_PROPS)
+    neg_left = rng.random() < 0.5
+    query_neg = rng.random() < 0.5
+    term_l = f"not {prop}" if neg_left else prop
+    term_r = prop if neg_left else f"not {prop}"
+
+    # Build Twin A clauses: subjects are fixed in every slot so `a.subjects == b.subjects`!
+    clauses_a = [
+        f"{ent_a} is {article(left[0])} {left[0]}",
+        f"{ent_b} is {article(right[0])} {right[0]}",
+    ]
+    for i in range(hops - 1):
+        clauses_a.append(f"Every {left[i]} is {article(left[i + 1])} {left[i + 1]}")
+        clauses_a.append(f"Every {right[i]} is {article(right[i + 1])} {right[i + 1]}")
+    clauses_a.append(f"Every {left[-1]} is {term_l}")
+    clauses_a.append(f"Every {right[-1]} is {term_r}")
+
+    # Twin B swaps target predicates at exactly one cut k in [0..hops-1], preserving all subjects
+    # and terminal rules on left[-1] / right[-1] so `ent_a` lands on `right[-1]` (opposite answer!).
+    k = rng.randrange(hops)
+    clauses_b = list(clauses_a)
+    if k == 0:
+        clauses_b[0] = f"{ent_a} is {article(right[0])} {right[0]}"
+        clauses_b[1] = f"{ent_b} is {article(left[0])} {left[0]}"
+    else:
+        idx = 2 + 2 * (k - 1)
+        clauses_b[idx] = f"Every {left[k - 1]} is {article(right[k])} {right[k]}"
+        clauses_b[idx + 1] = f"Every {right[k - 1]} is {article(left[k])} {left[k]}"
+
+    order = list(range(len(clauses_a)))
+    rng.shuffle(order)
+    q_str = f"{ent_a} is {'not ' if query_neg else ''}{prop}."
+    qa = ". ".join(clauses_a[i] for i in order) + ".\nTrue or false: " + q_str
+    qb = ". ".join(clauses_b[i] for i in order) + ".\nTrue or false: " + q_str
+    return qa, qb
+
+
+def logic_pairs_expanded(target_pairs=90_000, seed=20261226):
+    """Yield existing 50k verified PrOntoQA pairs plus fresh partition=='train' pairs up to target_pairs."""
+    path = PRONTO / "train.jsonl"
+    expected = json.loads((PRONTO / "manifest.json").read_text())["files"]["train.jsonl"]
+    check(digest(path) == expected, "PrOntoQA source changed")
+    seen_families = set()
+    pending = {}
+    yielded = 0
+    with path.open() as stream:
+        for line in stream:
+            row = json.loads(line)
+            other = pending.pop(row["pair_id"], None)
+            if other is None:
+                pending[row["pair_id"]] = row
+            else:
+                seen_families.add(row["family_id"])
+                yielded += 1
+                yield other["question"], row["question"], row["hops"]
+                if yielded >= target_pairs:
+                    return
+    rng = random.Random(seed)
+    while yielded < target_pairs:
+        hops = rng.choice((1, 2, 3))
+        qa, qb = _canonical_prontoqa_pair(rng, hops)
+        sol_a = prontoqa.solve(qa)
+        if prontoqa.partition(sol_a.family, hops) != "train" or sol_a.family in seen_families:
+            continue
+        sol_b = prontoqa.solve(qb)
+        if sol_a.answer == sol_b.answer or sol_b.family != sol_a.family:
+            continue
+        seen_families.add(sol_a.family)
+        yielded += 1
+        yield qa, qb, hops
 
 
 def pointer(prompt):
@@ -277,52 +375,87 @@ STORIES = (
 TRIGGERS = ("Answer:", "Final answer:", "####")
 
 
-def math_prompts(rng, template, paired):
+def _fmt_frac(value: Fraction) -> str:
+    """Format exact integer or terminating decimal (denominator in {1, 2, 4, 5, 10})."""
+    if value.denominator == 1:
+        return str(value.numerator)
+    # Exact decimal without float rounding artifacts
+    scale = 100 if value.denominator == 4 else 10
+    scaled = int(value * scale)
+    whole, frac = divmod(scaled, scale)
+    s = f"{whole}.{frac:02d}" if scale == 100 else f"{whole}.{frac}"
+    return s.rstrip("0").rstrip(".")
+
+
+def math_prompts(rng, template, paired, *, allow_decimals=False):
     story = STORIES[template]
-    initial = rng.randint(6, 60)
-    value, clauses = initial, [story[0].format(initial)]
+    use_dec = allow_decimals and rng.random() < 0.35
+    if use_dec:
+        initial = Fraction(rng.randint(4, 18), 2)
+    else:
+        initial = Fraction(rng.randint(6, 60))
+    value, clauses = initial, [story[0].format(_fmt_frac(initial))]
     for _ in range(rng.randint(2, 5)):
-        options = [(1, rng.randint(2, 15))]
-        if value >= 5:
-            options.append((2, rng.randint(2, value - 2)))
-        if value <= 40:
-            options.append((3, rng.randint(2, 4)))
-        options.extend((4, i) for i in (2, 3, 4) if value % i == 0 and value >= 2 * i)
+        if use_dec:
+            options = [(1, Fraction(rng.randint(1, 4)))]
+            if value >= 3:
+                options.append((2, Fraction(rng.randint(1, min(4, int(value) - 1)))))
+            if value <= 4:
+                options.append((3, Fraction(2)))
+            if value >= 2 and (value / 2).denominator in (1, 2):
+                options.append((4, Fraction(2)))
+        else:
+            options = [(1, Fraction(rng.randint(2, 15)))]
+            if value >= 5:
+                options.append((2, Fraction(rng.randint(2, int(value) - 2))))
+            if value <= 40:
+                options.append((3, Fraction(rng.randint(2, 4))))
+            options.extend(
+                (4, Fraction(i)) for i in (2, 3, 4) if value % i == 0 and value >= 2 * i
+            )
         op, n = rng.choice(options)
-        value = (value + n, value - n, value * n, value // n)[op - 1]
-        clauses.append(story[op].format(n))
+        value = (value + n, value - n, value * n, value / n)[op - 1]
+        clauses.append(story[op].format(_fmt_frac(n)))
     p = ". ".join([*clauses, story[-1]]) + "\n" + rng.choice(TRIGGERS)
     if not paired:
         return [p]
-    matches = list(re.finditer(r"\d+", p))
+    pat = r"\d+(?:\.\d+)?" if allow_decimals else r"\d+"
+    matches = list(re.finditer(pat, p))
     m = rng.choice(matches)
-    return [p, p[: m.start()] + str(int(m[0]) + 1) + p[m.end() :]]
+    bumped = _fmt_frac(Fraction(m[0]) + 1)
+    return [p, p[: m.start()] + bumped + p[m.end() :]]
 
 
-def word_math(prompt):
+def word_math(prompt, *, allow_decimals=False):
     text, trigger = prompt.split("\n")
     clauses = text.split(". ")
     check(trigger in TRIGGERS and 4 <= len(clauses) <= 7, "invalid word problem")
     i = next((i for i, story in enumerate(STORIES) if clauses[-1] == story[-1]), None)
     check(i is not None, "unknown question")
     trace, edits = [], []
+    num_pat = r"\d+(?:\.\d+)?" if allow_decimals else r"[1-9]\d*"
+    allowed_denoms = (1, 2, 4, 5, 10) if allow_decimals else (1,)
     for pos, clause in enumerate(clauses[:-1]):
-        num = re.search(r"[1-9]\d*", clause)
-        check(num and 1 <= int(num[0]) <= 500, "invalid quantity")
-        n = int(num[0])
+        num = re.search(num_pat, clause)
+        check(num is not None, "invalid quantity")
+        n = Fraction(num[0])
+        check(n > 0 and n <= 500 and n.denominator in allowed_denoms, "invalid quantity")
         form = clause[: num.start()] + "{}" + clause[num.end() :]
         op = STORIES[i][:-1].index(form)
         check((pos == 0) == (op == 0), "invalid initial state")
         edits.append((op, n))
         if op == 0:
-            value = Fraction(n)
+            value = n
             continue
         value = (value + n, value - n, value * n, value / n)[op - 1]
         check(
-            value.denominator == 1 and 1 <= value <= 500, "non-integral or out of range"
+            value.denominator in allowed_denoms and Fraction(1, 4) <= value <= 500,
+            "non-terminating or out of range",
         )
-        trace.append(f"{'+-*/'[op - 1]}{n}={value}")
-    return record(MATH, len(trace), f"story_{i}", prompt, trace, f" {value}"), (
+        if not allow_decimals:
+            check(value >= 1, "non-integral or out of range")
+        trace.append(f"{'+-*/'[op - 1]}{_fmt_frac(n)}={_fmt_frac(value)}")
+    return record(MATH, len(trace), f"story_{i}", prompt, trace, f" {_fmt_frac(value)}"), (
         trigger,
         edits,
     )

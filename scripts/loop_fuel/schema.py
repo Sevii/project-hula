@@ -17,26 +17,39 @@ LUA_EVAL = ROOT / "data/loop_fuel/lua_eval_v1/eval"
 PILOT = ROOT / "data/loop_fuel/pilot_10k_v2"
 PILOT_PROFILE = "pilot_10k"
 BRIDGE = "bridge_220k"
-PROFILE_PATHS = {PILOT_PROFILE: PILOT, BRIDGE: PILOT.parent / BRIDGE}
+RELEASE = "release_1_2m"
+RELEASE_SMOKE = "release_smoke_20k"
+PROFILE_PATHS = {
+    PILOT_PROFILE: PILOT,
+    BRIDGE: PILOT.parent / BRIDGE,
+    RELEASE: PILOT.parent / "release_v1",
+    RELEASE_SMOKE: PILOT.parent / RELEASE_SMOKE,
+}
 LUA = "lua_exec_trace"
 MATH = "word_math_steps"
+AUTOMATA = "state_automata"
 LOGIC = "syllogism_multi_template"
+TRACKING = "entity_tracking_swaps"
 POINTER = "pointer_chasing_trace"
 BOOL = "bool_expr_tree"
+CONSTRAINTS = "order_constraints"
+CODE_PLAN = "lua_plan_to_code"
+CODE_TRACE = "code_trace_to_output"
 # Release shares and percentage of individual rows belonging to pairs.
 FAMILIES = {
     LUA: ("state_machine", 15, 40),
     MATH: ("state_machine", 10, 40),
-    "state_automata": ("state_machine", 5, 0),
+    AUTOMATA: ("state_machine", 5, 0),
     LOGIC: ("memory_lookup", 14, 100),
-    "entity_tracking_swaps": ("memory_lookup", 8, 50),
+    TRACKING: ("memory_lookup", 8, 50),
     POINTER: ("memory_lookup", 8, 50),
     BOOL: ("tree_reduction", 10, 50),
-    "order_constraints": ("tree_reduction", 10, 50),
-    "lua_plan_to_code": ("code_planning", 12, 0),
-    "code_trace_to_output": ("code_planning", 8, 0),
+    CONSTRAINTS: ("tree_reduction", 10, 50),
+    CODE_PLAN: ("code_planning", 12, 0),
+    CODE_TRACE: ("code_planning", 8, 0),
 }
 PILOT_FAMILIES = (LOGIC, POINTER, BOOL, MATH, LUA)
+RELEASE_FAMILIES = tuple(FAMILIES)
 
 
 def check(condition, message):
@@ -57,7 +70,7 @@ def fingerprint(obj):
     return hashlib.sha256(encode(obj).encode()).hexdigest()[:32]
 
 
-def record(family, depth, template, prompt, trace, answer, **extra):
+def record(family, depth, template, prompt, trace, answer, *, verifier=None, **extra):
     row = dict(
         family=family,
         primitive=FAMILIES[family][0],
@@ -66,7 +79,7 @@ def record(family, depth, template, prompt, trace, answer, **extra):
         prompt=prompt,
         trace=trace,
         answer=answer,
-        verifier="lua_wasm_v1" if family == LUA else "exact_python_v1",
+        verifier=verifier or ("lua_wasm_v1" if family == LUA else "exact_python_v1"),
         split="train",
         **extra,
     )
@@ -133,7 +146,8 @@ def lengths(row, tok):
         direct + size(render_icot_target(trace, answer, d)[0])
         for d in range(len(trace))
     ) + (direct,)
-    check(max(widths) <= 512, "pilot length exceeds 512 tokens")
+    max_limit = 1024 if row["family"] == POINTER else 512
+    check(max(widths) <= max_limit, f"length exceeds {max_limit} tokens")
     check(all(x > y for x, y in pairwise(widths)), "non-decreasing drop length")
     return prompt_len, widths
 

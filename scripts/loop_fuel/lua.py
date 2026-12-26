@@ -41,7 +41,7 @@ def instrument(code):
         "invalid program",
     )
     check(
-        len(lines) <= 14 and not re.search(r"\b(while|repeat|goto|load|debug)\b", code),
+        len(lines) <= 18 and not re.search(r"\b(while|repeat|goto|load|debug)\b", code),
         "invalid loop",
     )
     out = ["local _trace = {}"]
@@ -59,30 +59,57 @@ def instrument(code):
         log(local(0))
         out.append("end")
     elif lines[1].startswith("table.insert"):
-        # Keep single insert/remove plus one accumulation per table element.
         family = "lua_builtins"
         check(
-            len(lines) == 6
+            len(lines) in (6, 7)
             and lines[2].startswith("table.remove")
-            and "ipairs(" in lines[4],
+            and "ipairs(" in lines[-2],
             "unsupported table operations",
         )
         out.extend(lines[:2])
         log("#" + local(0))
         out.append(lines[2])
         log("#" + local(0))
-        out.extend((lines[3], lines[4].removesuffix(" end")))
-        log(local(3))
+        idx_acc = 3
+        if len(lines) == 7:
+            check(lines[3].startswith("table.insert"), "expected second table.insert")
+            out.append(lines[3])
+            log("#" + local(0))
+            idx_acc = 4
+        out.extend((lines[idx_acc], lines[idx_acc + 1].removesuffix(" end")))
+        log(local(idx_acc))
         out.append("end")
+    elif "string.sub(" in lines[1]:
+        family = "lua_builtins"
+        out.append(lines[0])
+        log("#" + local(0))
+        out.append(lines[1])
+        log("#" + local(1))
+        var = local(1)
+        for step, line in enumerate(lines[2:-1], 2):
+            check(
+                line == f"{var} = string.sub({var}, 2) .. string.char(97 + (string.byte({var}) + {step}) % 26)",
+                "invalid Lua string update",
+            )
+            out.append(line)
+            log(var, f"string.byte({var})")
     elif "{" in lines[0]:
         family = "table_pointer"
-        check(
-            len(lines) == 6 and lines[2].startswith("for ") and lines[4] == "end",
-            "unsupported table loop",
-        )
-        out.extend(lines[:4])
-        log(local(1))
-        out.append("end")
+        if len(lines) == 6 and lines[2].startswith("for ") and lines[4] == "end":
+            out.extend(lines[:4])
+            log(local(1))
+            out.append("end")
+        elif (
+            len(lines) == 8
+            and lines[2] == "local total = 0"
+            and lines[3].startswith("for ")
+            and lines[6] == "end"
+        ):
+            out.extend(lines[:6])
+            log("total")
+            out.append("end")
+        else:
+            raise ValueError("unsupported table loop")
     else:
         check(
             len(lines) >= 5 and "for " not in code, "unsupported straight-line program"
@@ -122,7 +149,7 @@ def run_batch(items):
 
 
 def edit(codes, family):
-    tokens = [re.findall(r'-?\d+|[a-z_]+|""|\S', code) for code in codes]
+    tokens = [re.findall(r'-?\d+|[a-z_]+|"[^"]*"|\S', code) for code in codes]
     changes = [(a, b) for a, b in zip(*tokens, strict=True) if a != b]
     if family == "table_pointer":
         check(
@@ -134,7 +161,7 @@ def edit(codes, family):
     else:
         check(
             len(changes) == 1
-            and all(re.fullmatch(r'-?\d+|false|nil|""', v) for v in changes[0]),
+            and all(re.fullmatch(r'-?\d+|false|nil|"[^"]*"', v) for v in changes[0]),
             "expected one Lua literal edit",
         )
 
@@ -160,7 +187,10 @@ def verify_lua(groups, *, split="train"):
                 dict(row, pair_id=None) == with_split(expected, split),
                 "invalid Lua metadata",
             )
-            check(re.fullmatch(r" -?\d+", row["answer"]), "invalid Lua answer")
+            if family == "lua_builtins" and "string.sub(" in code:
+                check(re.fullmatch(r" [A-Za-z0-9_:-]+", row["answer"]), "invalid Lua string answer")
+            else:
+                check(re.fullmatch(r" -?\d+", row["answer"]), "invalid Lua answer")
             jobs.extend(
                 [
                     {"code": code, "expected": row["answer"][1:]},
@@ -185,6 +215,7 @@ def candidates(binary, seed, *, pairs_only=False):
                 str(binary),
                 "--mode",
                 "lua-exec",
+                "--legacy-lua-builtins",
                 "--out-dir",
                 tmp,
                 "--train-bytes",
@@ -223,6 +254,51 @@ def candidates(binary, seed, *, pairs_only=False):
                         for code, row in zip(codes, rows)
                     ],
                 )
+
+
+def candidates_native(binary, seed, *, train_bytes=72_000_000, pairs_only=False):
+    """Consume native Rust `--emit-trace` records across all 6 Lua subfamilies (D1-D3)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(
+            [
+                str(binary),
+                "--mode",
+                "lua-exec",
+                "--emit-trace",
+                "--out-dir",
+                tmp,
+                "--train-bytes",
+                str(train_bytes),
+                "--eval-per-task",
+                "0",
+                "--seed",
+                str(seed),
+            ],
+            check=True,
+        )
+        root = Path(tmp) / "train_full"
+        files = [(True, root / "pairs.jsonl.zst")]
+        if not pairs_only:
+            files.extend((False, p) for p in sorted(root.glob("single_*.jsonl.zst")))
+        for paired, path in files:
+            if not path.is_file():
+                continue
+            for raw in _iter_jsonl(path):
+                family = (raw if paired else raw["meta"])["family"]
+                rows = sides(raw)
+                frame, _ = unwrap(rows[0]["prompt"])
+                header, footer = FRAMES[frame]
+                codes = [unwrap(r["prompt"])[1] for r in rows]
+                out_rows = []
+                ok = True
+                for code, row in zip(codes, rows):
+                    tr = row.get("trace")
+                    if not tr or not (1 <= len(tr) <= (3 if family == "local_functions" else 8)):
+                        ok = False
+                        break
+                    out_rows.append(from_trace(header + code + footer, family, tr, row["answer"]))
+                if ok:
+                    yield family, paired, out_rows
 
 
 def capture(inputs):

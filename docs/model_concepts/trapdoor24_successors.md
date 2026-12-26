@@ -56,6 +56,8 @@ Below are **three distinct Trapdoor-24M successor architectures** (`36M–48M` p
 
 ## Concept 3: `Mantis-36M` — *Two-Gear Heterogeneous Burrow + Depth-Supervised Halting*
 
+**First pilot candidate.** [Mantis-Turbo](mantis_turbo_concept.md) isolates the two-gear design at 25.65M parameters. It keeps four lanes and dynamic routing, adds one local comparison after each fetch and trains exits at 6, 9 and 12 cycles before introducing learned halting. The linked CPU reference checks the design and estimates its compute.
+
 **Thesis:** Repeating one monolithic block `12–28×` causes `4h → 5h` depth collapse, lane correlation (`0.77`), and slow inference (`237–553s` per 596-item pilot). Separating **memory retrieval** from **register computation** and supervising **adaptive halting** directly from Loop-Fuel's known step counts fixes both depth extrapolation and speed.
 
 ### Architectural Delta over Trapdoor-24M

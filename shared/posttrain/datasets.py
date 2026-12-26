@@ -24,6 +24,7 @@ from shared.posttrain.format import (
     collate_sft_batch,
     render_conversation,
     special_token_ids,
+    training_messages,
 )
 
 
@@ -77,6 +78,7 @@ class SFTDataset:
         *,
         max_tokens: int = DEFAULT_MAX_TOKENS,
         verify_expected_tokens: bool = True,
+        explicit_formats: bool = True,
     ) -> SFTDataset:
         eos_id, pad_id, _, _ = special_token_ids(tokenizer)
         rendered: list[RenderedConversation] = []
@@ -101,6 +103,14 @@ class SFTDataset:
                     raise ValueError(
                         f"Record {rec.id!r}: supervised tokens {ex.supervised_tokens} != recorded {exp_target}"
                     )
+            # Verify original lengths first. Only the training view gains an explicit cue.
+            if explicit_formats:
+                messages = training_messages(rec.messages, rec.dataset, rec.primary_intent, rec.output_format)
+                if messages is not rec.messages:
+                    ex = render_conversation(
+                        rec.id, messages, tokenizer, dataset=rec.dataset, primary_intent=rec.primary_intent,
+                        family_id=rec.family_id, max_tokens=max_tokens,
+                    )
             rendered.append(ex)
         return cls(
             rendered,
@@ -119,6 +129,7 @@ class SFTDataset:
         *,
         max_tokens: int = DEFAULT_MAX_TOKENS,
         verify_expected_tokens: bool = True,
+        explicit_formats: bool = True,
     ) -> SFTDataset:
         loaded = LoadedSFTBundles(
             rows=records,
@@ -131,6 +142,7 @@ class SFTDataset:
             tokenizer,
             max_tokens=max_tokens,
             verify_expected_tokens=verify_expected_tokens,
+            explicit_formats=explicit_formats,
         )
 
     @classmethod
@@ -142,6 +154,7 @@ class SFTDataset:
         max_tokens: int = DEFAULT_MAX_TOKENS,
         excluded_families: set[tuple[str, str]] | set[str] | None = None,
         verify_expected_tokens: bool = True,
+        explicit_formats: bool = True,
     ) -> SFTDataset:
         loaded = load_v9_bundles(
             data_root,
@@ -154,6 +167,7 @@ class SFTDataset:
             tokenizer,
             max_tokens=max_tokens,
             verify_expected_tokens=verify_expected_tokens,
+            explicit_formats=explicit_formats,
         )
 
     @classmethod
@@ -165,6 +179,7 @@ class SFTDataset:
         max_tokens: int = DEFAULT_MAX_TOKENS,
         excluded_families: set[tuple[str, str]] | set[str] | None = None,
         verify_expected_tokens: bool = True,
+        explicit_formats: bool = True,
     ) -> SFTDataset:
         loaded = load_sft_bundles(
             bundles,
@@ -177,6 +192,7 @@ class SFTDataset:
             tokenizer,
             max_tokens=max_tokens,
             verify_expected_tokens=verify_expected_tokens,
+            explicit_formats=explicit_formats,
         )
 
     def summary(self) -> dict[str, Any]:
@@ -288,5 +304,6 @@ def audit_v9_dataset(
         tokenizer_path,
         max_tokens=max_tokens,
         excluded_families=excluded_families,
+        explicit_formats=False,
     )
     return ds.summary()

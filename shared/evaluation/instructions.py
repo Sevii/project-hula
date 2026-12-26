@@ -23,7 +23,7 @@ from models import load_model_from_ckpt
 from shared.model_api import evaluation_kwargs, final_hidden
 from shared.posttrain.format import encode_prompt_prefix, special_token_ids
 
-GRADING_VERSION = "instructions-v1"
+GRADING_VERSION = "instructions-v2"
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_LUA_WORKER = ROOT / "scripts" / "lua_worker.mjs"
 DEFAULT_LUA_WASM = ROOT / "data" / "lua_sft" / "lua.wasm"
@@ -164,66 +164,28 @@ def verify_panel_join(
 # Isolated Lua 5.4 WASM runner & trusted grading harness
 # ---------------------------------------------------------------------------
 
-_LUA_TRUSTED_ENV_PREAMBLE = """
-local __H_copy = function(tbl)
-  local out = {}
-  for k, v in pairs(tbl) do out[k] = v end
-  return out
-end
-local __H_assert = assert
-local __H_error = error
-local __H_pcall = pcall
-local __H_xpcall = xpcall
-local __H_type = type
-local __H_pairs = pairs
-local __H_ipairs = ipairs
-local __H_next = next
-local __H_select = select
-local __H_tonumber = tonumber
-local __H_tostring = tostring
-local __H_rawequal = rawequal
-local __H_rawget = rawget
-local __H_rawset = rawset
-local __H_rawlen = rawlen
-local __H_getmetatable = getmetatable
-local __H_setmetatable = setmetatable
-local __H_table = __H_copy(table)
-local __H_string = __H_copy(string)
-local __H_math = __H_copy(math)
-local __H_utf8 = __H_copy(utf8)
-local __H_coroutine = __H_copy(coroutine)
-local __H_sub_env = {
-  _VERSION = _VERSION,
-  assert = assert, error = error, ipairs = ipairs, pairs = pairs,
-  next = next, pcall = pcall, xpcall = xpcall, select = select,
-  getmetatable = getmetatable, setmetatable = setmetatable,
-  rawget = rawget, rawset = rawset, rawequal = rawequal, rawlen = rawlen,
-  type = type, tonumber = tonumber, tostring = tostring, print = print,
-  math = __H_copy(math), table = __H_copy(table), string = __H_copy(string),
-  utf8 = __H_copy(utf8), coroutine = __H_copy(coroutine),
-}
-__H_sub_env._G = __H_sub_env
-"""
-
-
 def run_lua_wasm(
     source: str,
     wasm_path: Path = DEFAULT_LUA_WASM,
     *,
     worker_path: Path = DEFAULT_LUA_WORKER,
     timeout_s: float = 2.0,
+    _instruction: tuple[str, ...] | None = None,
 ) -> tuple[str, str]:
     """Run one Lua 5.4 chunk inside the pinned Wasmoon WASM worker.
 
-    Returns (status, output) where status is one of:
-      "ok", "syntax", "error", "timeout", "infra_unavailable".
+    Instruction checks also distinguish assertion failures from runtime errors.
     """
     node_bin = shutil.which("node")
     if not node_bin or not Path(wasm_path).is_file() or not Path(worker_path).is_file():
         return "infra_unavailable", f"Missing node={node_bin!r}, wasm={wasm_path}, worker={worker_path}"
+    command = [node_bin, str(worker_path), str(wasm_path)]
+    if _instruction is not None:
+        command.append("--instructions")
+        source = json.dumps([_instruction[0], source, *_instruction[1:]])
     try:
         proc = subprocess.run(
-            [node_bin, str(worker_path), str(wasm_path)],
+            command,
             input=source,
             check=False,
             capture_output=True,
@@ -248,8 +210,7 @@ def run_lua_wasm(
 
 
 def _check_lua_syntax(code: str, wasm_path: Path, worker_path: Path, timeout_s: float) -> tuple[str, str]:
-    """Compile-check a Lua snippet without executing it (also prevents lexical wrapper escape)."""
-    return run_lua_wasm(f"if false then\n{code}\nend\n", wasm_path, worker_path=worker_path, timeout_s=timeout_s)
+    return run_lua_wasm(code, wasm_path, worker_path=worker_path, timeout_s=timeout_s, _instruction=("syntax",))
 
 
 def _run_lua_code_with_tests(
@@ -261,34 +222,18 @@ def _run_lua_code_with_tests(
     timeout_s: float,
     *,
     is_module_return: bool = False,
+    local_exports: tuple[str, ...] = (),
+    fixture_inputs: tuple[str, ...] = (),
 ) -> tuple[str, str]:
-    """Execute submission in isolated _ENV, then run trusted tests outside submission _ENV."""
-    syn_status, syn_msg = _check_lua_syntax(code, wasm_path, worker_path, timeout_s)
-    if syn_status != "ok":
-        return syn_status, syn_msg
-
-    if is_module_return:
-        bind_line = f"local {entry_name} = __H_sub_ret"
-    else:
-        bind_line = f"local {entry_name} = __H_sub_env[{json.dumps(entry_name)}]"
-
-    harness = (
-        _LUA_TRUSTED_ENV_PREAMBLE
-        + "\nlocal __H_sub_ret = (function(_ENV)\n"
-        + code
-        + "\nend)(__H_sub_env)\n"
-        + "local assert, error, pcall, xpcall, type = __H_assert, __H_error, __H_pcall, __H_xpcall, __H_type\n"
-        + "local pairs, ipairs, next, select = __H_pairs, __H_ipairs, __H_next, __H_select\n"
-        + "local tonumber, tostring, rawequal = __H_tonumber, __H_tostring, __H_rawequal\n"
-        + "local rawget, rawset, rawlen = __H_rawget, __H_rawset, __H_rawlen\n"
-        + "local getmetatable, setmetatable = __H_getmetatable, __H_setmetatable\n"
-        + "local table, string, math, utf8, coroutine = __H_table, __H_string, __H_math, __H_utf8, __H_coroutine\n"
-        + bind_line
-        + "\n"
-        + tests
-        + "\n"
+    """Bind only the advertised names. Global scope is mandatory unless explicitly local."""
+    for name in (*entry_name.split(), *local_exports):
+        if not re.fullmatch(r"[a-zA-Z_]\w*", name, re.ASCII):
+            raise ValueError(f"Invalid Lua export {name!r}")
+    exports, module = ("", entry_name) if is_module_return else (entry_name, "")
+    return run_lua_wasm(
+        code, wasm_path, worker_path=worker_path, timeout_s=timeout_s,
+        _instruction=("implementation", tests, exports, " ".join(local_exports), module, " ".join(fixture_inputs)),
     )
-    return run_lua_wasm(harness, wasm_path, worker_path=worker_path, timeout_s=timeout_s)
 
 
 def _run_lua_tests_against_impl(
@@ -299,29 +244,29 @@ def _run_lua_tests_against_impl(
     worker_path: Path,
     timeout_s: float,
 ) -> tuple[str, str]:
-    """Execute submitted test assertions against a trusted implementation with assertion counting."""
-    syn_status, syn_msg = _check_lua_syntax(submitted_tests, wasm_path, worker_path, timeout_s)
-    if syn_status != "ok":
-        return syn_status, syn_msg
-
-    harness = (
-        _LUA_TRUSTED_ENV_PREAMBLE
-        + "\n"
-        + impl_code
-        + "\n"
-        + "local __H_assert_calls = 0\n"
-        + "local function __H_counted_assert(v, ...)\n"
-        + "  __H_assert_calls = __H_assert_calls + 1\n"
-        + "  return __H_assert(v, ...)\n"
-        + "end\n"
-        + f"__H_sub_env[{json.dumps(entry_name)}] = {entry_name}\n"
-        + "__H_sub_env.assert = __H_counted_assert\n"
-        + "(function(_ENV)\n"
-        + submitted_tests
-        + "\nend)(__H_sub_env)\n"
-        + "__H_assert(__H_assert_calls >= 1, 'no assertions executed')\n"
+    """Require actual assertions in a separate environment, including on mutants."""
+    return run_lua_wasm(
+        impl_code, wasm_path, worker_path=worker_path, timeout_s=timeout_s,
+        _instruction=("test", submitted_tests, entry_name, "", ""),
     )
-    return run_lua_wasm(harness, wasm_path, worker_path=worker_path, timeout_s=timeout_s)
+
+
+def verify_lua_assertions(
+    code: str, entry: str, fixtures: dict[str, Any], wasm: Path, worker: Path, timeout: float,
+) -> tuple[str, str]:
+    """Require both valid implementations and an assertion failure on each supplied mutant."""
+    for name in ("reference", "alternate", "mutant", "additional_mutant"):
+        if name == "additional_mutant" and name not in fixtures:
+            continue
+        status, detail = _run_lua_tests_against_impl(fixtures[name], entry, code, wasm, worker, timeout)
+        if status == "infra_unavailable":
+            return status, detail
+        if name.endswith("mutant"):
+            if status != "assertion":
+                return "failed", f"{name}_survived:{status}"
+        elif status != "ok":
+            return status, f"{name}_{status}:{detail[:120]}"
+    return "ok", "ok"
 
 
 def _extract_lua_code(answer: str, output_format: str) -> tuple[str | None, str | None]:
@@ -408,23 +353,11 @@ def grade_lua_item(
         code, fmt_err = _extract_lua_code(raw, "code")
         if fmt_err is not None or code is None:
             return {**base, "grading_status": "machine_graded", "passed": False, "format_ok": False, "reason": fmt_err or "bad_format"}
-        if "assert" not in code:
-            return {**base, "grading_status": "machine_graded", "passed": False, "format_ok": False, "reason": "missing_assert"}
 
-        entry = key["entry_name"]
-        for impl_name in ("reference", "alternate"):
-            st, out = _run_lua_tests_against_impl(key[impl_name], entry, code, wasm_path, worker_path, timeout_s)
-            if st == "infra_unavailable":
-                return {**base, "grading_status": "infra_unavailable", "passed": None, "format_ok": True, "reason": out}
-            if st != "ok":
-                return {**base, "grading_status": "machine_graded", "passed": False, "format_ok": True, "reason": f"{impl_name}_{st}:{out[:120]}"}
-
-        st_mut, out_mut = _run_lua_tests_against_impl(key["mutant"], entry, code, wasm_path, worker_path, timeout_s)
-        if st_mut == "infra_unavailable":
-            return {**base, "grading_status": "infra_unavailable", "passed": None, "format_ok": True, "reason": out_mut}
-        if st_mut != "error" or "assert" not in out_mut.lower():
-            return {**base, "grading_status": "machine_graded", "passed": False, "format_ok": True, "reason": f"mutant_survived:{st_mut}:{out_mut[:120]}"}
-        return {**base, "grading_status": "machine_graded", "passed": True, "format_ok": True, "reason": "ok"}
+        st, detail = verify_lua_assertions(code, key["entry_name"], key, wasm_path, worker_path, timeout_s)
+        if st == "infra_unavailable":
+            return {**base, "grading_status": st, "passed": None, "format_ok": True, "reason": detail}
+        return {**base, "grading_status": "machine_graded", "passed": st == "ok", "format_ok": True, "reason": detail}
 
     # implement / fix / edit
     out_fmt = key.get("output_format", "code")
@@ -923,6 +856,8 @@ def compare_instruction_runs(
     """Compare two evaluated instruction runs strictly paired by ID with family-resampling CIs."""
     base_sum = json.loads((baseline_dir / "summary.json").read_text(encoding="utf-8"))
     prim_sum = json.loads((primary_dir / "summary.json").read_text(encoding="utf-8"))
+    if base_sum.get("grading_version") != prim_sum.get("grading_version"):
+        raise ValueError("Cannot compare runs from different grading versions")
     if base_sum.get("panel_hashes") != prim_sum.get("panel_hashes"):
         raise ValueError("Cannot compare runs from different frozen panel hashes")
     if base_sum.get("inference") != prim_sum.get("inference"):
@@ -995,7 +930,7 @@ def compare_instruction_runs(
         }
 
     return {
-        "grading_version": GRADING_VERSION,
+        "grading_version": base_sum.get("grading_version"),
         "panel_version": base_sum.get("panel_version"),
         "panel_split": base_sum.get("panel_split"),
         "panel_hashes": base_sum.get("panel_hashes"),
@@ -1040,6 +975,9 @@ def main(argv: list[str] | None = None) -> int:
         device = torch.device(args.device)
         model, ckpt = load_model_from_ckpt(args.ckpt, device=device, kernel_backend=args.kernels)
         tokenizer = Tokenizer.from_file(str(args.tokenizer))
+        from shared.evaluation.runner import check_tokenizer
+
+        check_tokenizer(model.cfg, ckpt, sha256_file(args.tokenizer), tokenizer)
         ckpt_meta = {
             "ckpt_path": str(args.ckpt),
             "ckpt_sha256": sha256_file(args.ckpt),

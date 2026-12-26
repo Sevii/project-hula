@@ -222,3 +222,49 @@ def test_m06_word_math_drop_schedule_retains_full_traces_and_preserves_other_fam
             3, st, 1000, 3000, rng_b, phase2c_anchor_prob=0.10, total_steps=4000, override=None
         )
         assert da == db
+
+
+def test_path_a_release_schedule_1024_bucket_halving_and_r20():
+    import random
+
+    from models.trapdoor24.icot import _sample_r_burrow
+    from scripts.run_loop_fuel_release import PATH_A_OVERRIDES
+
+    tok = _tok()
+    # 1. Path A keeps word_math_steps 100% d=0 across all steps 0..total_steps-1
+    rng = random.Random(7)
+    for st in (0, 2500, 5000, 7500, 9999):
+        assert all(
+            sample_drop_steps(
+                4, st, 2500, 7500, rng, total_steps=10000, override=PATH_A_OVERRIDES[MATH]
+            )
+            == 0
+            for _ in range(30)
+        )
+    # 2. Other families (no override) still compress cleanly to d=L in Phase 2C
+    draws = [
+        sample_drop_steps(4, 9000, 2500, 7500, rng, phase2c_anchor_prob=0.10, total_steps=10000)
+        for _ in range(200)
+    ]
+    assert set(draws) <= {3, 4} and draws.count(4) > 150
+
+    # 3. 1024-token long pointer bucket automatically halves microbatch size for VRAM safety
+    long_prompt = "Graph: " + " ".join(f"n{i:03d}>n{i+1:03d}" for i in range(85)) + "\nFollow 2 from n000:"
+    long_recs = [
+        {
+            "family": "pointer_chasing_trace",
+            "prompt": f"{long_prompt} #{k}",
+            "trace": ["n001"],
+            "answer": " n002",
+        }
+        for k in range(24)
+    ]
+    sampler = LoopFuelBatchSampler(long_recs, tok, max_len=1024, balance_mode="row", seed=11)
+    assert sampler.rejected_count == 0
+    items, pad_len, fam, _ = sampler.sample_microbatch(20, 0, 250, 750)
+    assert fam == "pointer_chasing_trace" and pad_len == 1024 and len(items) == 10
+
+    # 4. R_burrow=20 sampling reaches 20 in Phase 2B/2C when enabled
+    r_draws = [_sample_r_burrow(8000, 2500, 7500, random.Random(i), allow_r20=True) for i in range(200)]
+    assert set(r_draws) == {8, 12, 16, 20}
+

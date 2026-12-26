@@ -11,6 +11,7 @@ Supports:
 from __future__ import annotations
 
 import copy
+import hashlib
 import io
 import json
 import math
@@ -30,17 +31,30 @@ from tokenizers import Tokenizer
 from models import detect_arch, load_model_from_ckpt
 from shared.evaluation.instructions import (
     CONTROL_RE,
+    DEFAULT_GENERATION_CAP,
     DEFAULT_LUA_WASM,
     DEFAULT_LUA_WORKER,
     _check_lua_syntax,
     _extract_lua_code,
-    _run_lua_tests_against_impl,
-    run_lua_wasm,
+    _run_lua_code_with_tests,
+    generation_cap_for_intent,
+    verify_lua_assertions,
 )
+from shared.evaluation.lua_exec import check_lua_exec
+from shared.evaluation.runner import check_tokenizer
 from shared.model_api import evaluation_kwargs, final_hidden
 from shared.optim import cosine_lr_at_step, save_checkpoint
-from shared.posttrain.contracts import sha256_file
-from shared.posttrain.format import encode_prompt_prefix, special_token_ids
+from shared.posttrain.contracts import (
+    _read_jsonl_verified,
+    load_sft_bundles,
+    prepare_run_dir,
+    sha256_file,
+)
+from shared.posttrain.format import (
+    encode_prompt_prefix,
+    special_token_ids,
+    training_messages,
+)
 from shared.posttrain.sft import (
     _assert_load_balance_unchanged,
     _git_revision,
@@ -50,7 +64,7 @@ from shared.posttrain.sft import (
 )
 from shared.telemetry import GpuMonitor, TelemetryLogger, compute_group_grad_norms
 
-RLOO_FORMAT_VERSION = "hula-rloo-v1"
+RLOO_FORMAT_VERSION = "hula-rloo-v2"
 RLOOTask = Literal["lua_exec", "lua_sft"]
 
 _FORBIDDEN_LUA_REBIND_RE = re.compile(
@@ -58,21 +72,6 @@ _FORBIDDEN_LUA_REBIND_RE = re.compile(
     r"|\b(?:assert|pcall|xpcall|error)\s*=(?!=)"
     r"|\bfunction\s+(?:assert|pcall|xpcall|error)\s*\()"
 )
-
-_LUA_SAFE_RESTORE_PREAMBLE = (
-    "local __H_assert = assert\n"
-    "local __H_pcall = pcall\n"
-    "local __H_xpcall = xpcall\n"
-    "local __H_error = error\n"
-)
-
-_LUA_SAFE_RESTORE_POST = (
-    "\nassert = __H_assert\n"
-    "pcall = __H_pcall\n"
-    "xpcall = __H_xpcall\n"
-    "error = __H_error\n"
-)
-
 
 @dataclass(frozen=True)
 class RLOOPrompt:
@@ -121,8 +120,8 @@ class RLOOConfig:
     steps: int = 60
     max_prompts: int = 4096
     max_new_tokens: int | None = None
-    temperature: float = 0.8
-    top_p: float = 0.95
+    temperature: float = 1.0
+    top_p: float = 1.0
     peak_lr: float = 1e-5
     min_lr_ratio: float = 0.1
     warmup_steps: int = 6
@@ -131,8 +130,8 @@ class RLOOConfig:
     beta2: float = 0.95
     grad_clip: float = 1.0
     kl_coeff: float = 0.02
-    format_reward: float = 0.05
-    syntax_reward: float = 0.15
+    format_reward: float = 0.0
+    syntax_reward: float = 0.0
     score_microbatch_size: int = 8
     wasm_workers: int = 16
     wasm_timeout_s: float = 2.0
@@ -202,12 +201,19 @@ def load_lua_exec_prompts(
     by_family: dict[str, list[dict[str, Any]]] = {}
     for fp in files:
         for row in _iter_jsonl_file(fp):
-            split = str(row.get("split", "train"))
-            if split in ("val", "val_id", "val_pairs", "test", "test_ood", "dev"):
-                raise ValueError(f"Refusing to load evaluation split {split!r} from {fp} into RL training")
+            meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+            splits = [obj["split"] for obj in (row, meta) if "split" in obj]
+            if any(split not in ("train", "train_easy", "train_full") for split in splits):
+                raise ValueError(f"Refusing evaluation split or unknown split {splits!r} from {fp}")
             if "prompt" not in row or "answer" not in row:
                 continue
-            meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+            buckets = [obj["bucket"] for obj in (row, meta) if "bucket" in obj]
+            if any(bucket not in ("D1", "D2", "D3") for bucket in buckets):
+                raise ValueError(f"Refusing evaluation or unknown bucket {buckets!r} from {fp}")
+            # Original hula-synth single shards omit split and put both fields under meta.
+            if not splits and not (meta.get("family") and meta.get("bucket")
+                                   and meta.get("source", "hula_lua_exec") == "hula_lua_exec"):
+                raise ValueError(f"Missing train split in {fp}")
             fam = str(row.get("family") or meta.get("family") or "all")
             bucket_name = str(row.get("bucket") or meta.get("bucket") or "")
             bucket = by_family.setdefault(fam, [])
@@ -263,7 +269,8 @@ def load_lua_sft_prompts(
     tokenizer: Tokenizer,
     *,
     intents: tuple[str, ...] = ("implement", "fix", "edit", "predict", "test"),
-    max_new_tokens: int = 256,
+    max_new_tokens: int = DEFAULT_GENERATION_CAP,
+    tokenizer_path: Path | None = None,
     max_seq_len: int = 1024,
     seed: int = 1729,
 ) -> list[RLOOPrompt]:
@@ -275,32 +282,34 @@ def load_lua_sft_prompts(
     if not (manifest_path.is_file() and records_path.is_file() and checks_path.is_file()):
         raise FileNotFoundError(f"Missing manifest/records/checks in {folder}")
 
+    loaded = load_sft_bundles([("lua", folder)], tokenizer_path=tokenizer_path)
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    sha_map = manifest.get("sha256", {})
-    for name, path in (("records.jsonl", records_path), ("checks.jsonl", checks_path)):
-        expected = sha_map.get(name)
-        if expected and sha256_file(path) != expected:
-            raise ValueError(f"Checksum mismatch for {path}")
-
-    records = [json.loads(l) for l in records_path.read_text(encoding="utf-8").splitlines() if l.strip()]
-    checks = {
-        c["id"]: c for c in (json.loads(l) for l in checks_path.read_text(encoding="utf-8").splitlines() if l.strip())
-    }
+    if tokenizer_path is None and manifest.get("tokenizer_sha256") not in {
+        hashlib.sha256(tokenizer.to_str(pretty=pretty).encode()).hexdigest() for pretty in (True, False)
+    }:
+        raise ValueError("Lua bundle tokenizer checksum mismatch")
+    expected = loaded.bundle_hashes["lua"].get("checks.jsonl")
+    if not expected:
+        raise ValueError("Missing checks.jsonl checksum")
+    fixtures, _ = _read_jsonl_verified(checks_path, expected)
+    checks = {c["id"]: c for c in fixtures}
+    if len(checks) != len(fixtures) or set(checks) != {r.id for r in loaded.rows}:
+        raise ValueError("Expected one Lua fixture per record ID")
 
     allowed = set(intents)
+    if not allowed <= {"implement", "fix", "edit", "predict", "test"}:
+        raise ValueError(f"Unsupported Lua intents: {intents!r}")
     prompts: list[RLOOPrompt] = []
-    for rec in records:
-        if rec.get("split") != "train":
-            raise ValueError(f"Refusing non-train record {rec.get('id')!r} (split={rec.get('split')!r})")
-        intent = str(rec["primary_intent"])
+    for rec in loaded.rows:
+        intent, rid = rec.primary_intent, rec.id
         if intent not in allowed:
             continue
-        rid = str(rec["id"])
         chk = checks[rid]
-        msgs = rec["messages"]
-        assert msgs[-1]["role"] == "assistant"
+        msgs = training_messages(rec.messages, rec.dataset, intent, rec.output_format)
+        if msgs[-1]["role"] != "assistant":
+            raise ValueError(f"Missing answer for {rid}")
         _, pids = encode_prompt_prefix(rid, msgs[:-1], tokenizer)
-        cap = min(max_new_tokens, 64) if intent == "predict" else max_new_tokens
+        cap = min(max_new_tokens, generation_cap_for_intent(intent)) if intent == "predict" else max_new_tokens
         if len(pids) + cap > max_seq_len:
             continue
         prompts.append(
@@ -312,7 +321,7 @@ def load_lua_sft_prompts(
                 max_new_tokens=cap,
                 meta={
                     "primary_intent": intent,
-                    "output_format": str(rec.get("output_format", "code")),
+                    "output_format": rec.output_format or "code",
                     "gold_answer": str(msgs[-1]["content"]),
                     "user_prompt": str(msgs[-2]["content"]),
                     "check": chk,
@@ -338,14 +347,35 @@ def grade_lua_exec_rollout(
     eos_hit: bool,
 ) -> tuple[float, bool, bool, bool, str]:
     """Exact binary {0, 1} verifier for zero-CoT Lua 5.4 execution."""
-    if not eos_hit:
-        return 0.0, False, False, False, "cap_hit"
-    cleaned = raw_text.strip()
-    if not cleaned or "\n" in cleaned:
-        return 0.0, False, False, False, "multiline_or_empty"
-    if cleaned == prompt.meta["answer"]:
-        return 1.0, True, True, True, "exact_match"
-    return 0.0, False, True, True, "wrong_value"
+    reason = check_lua_exec(prompt.meta["answer"], raw_text, eos_hit)
+    passed = reason == "exact_match"
+    formatted = passed or reason == "wrong_value"
+    return float(passed), passed, formatted, formatted, reason
+
+
+def _lua_exports(prompt: RLOOPrompt) -> tuple[str, tuple[str, ...], bool]:
+    """Read v9 entry points from trusted reference declarations, never a submission."""
+    if prompt.id == "I30":
+        return "M", (), True
+    if prompt.id == "I07":
+        return "", ("M",), False
+    meta = prompt.meta
+    if meta.get("entry_name"):
+        return meta["entry_name"], (), False
+    ref, _ = _extract_lua_code(meta["gold_answer"], meta["output_format"])
+    if not ref:
+        # Handwritten fixtures without a reference can specify a global in a simple assertion.
+        match = re.search(r"\bassert\(\s*([a-zA-Z_]\w*)\(", meta["check"]["tests"])
+        if match:
+            return match[1], (), False
+        raise ValueError(f"No Lua reference exports for {prompt.id}")
+    declarations = re.findall(r"^(local\s+)?function\s+(\w+)\s*\(", ref, re.MULTILINE)
+    globals_ = [name for local, name in declarations if not local]
+    globals_.extend(re.findall(r"^(\w+)\s*=\s*function\s*\(", ref, re.MULTILINE))
+    locals_ = tuple(name for local, name in declarations if local)
+    if not globals_ and not locals_:
+        raise ValueError(f"Unknown Lua exports for {prompt.id}")
+    return " ".join(globals_), locals_, False
 
 
 def grade_lua_sft_rollout(
@@ -356,8 +386,8 @@ def grade_lua_sft_rollout(
     wasm_path: Path = DEFAULT_LUA_WASM,
     worker_path: Path = DEFAULT_LUA_WORKER,
     timeout_s: float = 2.0,
-    format_reward: float = 0.05,
-    syntax_reward: float = 0.15,
+    format_reward: float = 0.0,
+    syntax_reward: float = 0.0,
 ) -> tuple[float, bool, bool, bool, str]:
     """Strict format + isolated Lua 5.4 WASM verifier for train-only v9 Lua tasks."""
     if not eos_hit:
@@ -372,7 +402,7 @@ def grade_lua_sft_rollout(
             return 0.0, False, False, False, "empty_answer"
         if CONTROL_RE.search(raw_text) or "```" in raw_text:
             return 0.0, False, False, False, "format_violation"
-        if raw_text.strip() == prompt.meta["gold_answer"].strip():
+        if raw_text == prompt.meta["gold_answer"]:
             return 1.0, True, True, True, "passed"
         return format_reward, False, True, True, "stdout_mismatch"
 
@@ -390,46 +420,31 @@ def grade_lua_sft_rollout(
         return format_reward, False, True, False, f"syntax:{syn_status}"
 
     if intent == "test":
-        if "assert" not in code:
-            return format_reward, False, True, True, "missing_assert"
-        ref_code = str(chk["reference"])
-        alt_code = str(chk["alternate"])
-        mut_code = str(chk["mutant"])
-        m_fn = re.search(r"\bfunction\s+([A-Za-z_]\w*)\s*\(", ref_code)
-        entry_name = m_fn.group(1) if m_fn else None
-        if entry_name is not None:
-            st_ref, msg_ref = _run_lua_tests_against_impl(ref_code, entry_name, code, wasm_path, worker_path, timeout_s)
-            if st_ref != "ok":
-                return syntax_reward, False, True, True, f"test_ref_{st_ref}:{msg_ref[:60]}"
-            st_alt, msg_alt = _run_lua_tests_against_impl(alt_code, entry_name, code, wasm_path, worker_path, timeout_s)
-            if st_alt != "ok":
-                return syntax_reward, False, True, True, f"test_alt_{st_alt}:{msg_alt[:60]}"
-            st_mut, msg_mut = _run_lua_tests_against_impl(mut_code, entry_name, code, wasm_path, worker_path, timeout_s)
-            if st_mut != "error" or "assert" not in msg_mut.lower():
-                return syntax_reward, False, True, True, "test_mutant_survived"
-            return 1.0, True, True, True, "passed"
-        # Fallback if entry_name cannot be parsed
-        st_ref, _ = run_lua_wasm(ref_code + "\n" + code, wasm_path, worker_path=worker_path, timeout_s=timeout_s)
-        st_alt, _ = run_lua_wasm(alt_code + "\n" + code, wasm_path, worker_path=worker_path, timeout_s=timeout_s)
-        st_mut, msg_mut = run_lua_wasm(mut_code + "\n" + code, wasm_path, worker_path=worker_path, timeout_s=timeout_s)
-        if st_ref == "ok" and st_alt == "ok" and st_mut == "error" and "assert" in msg_mut.lower():
-            return 1.0, True, True, True, "passed"
-        return syntax_reward, False, True, True, "test_failed"
+        match = re.search(r"\bfunction\s+([A-Za-z_]\w*)\s*\(", chk["reference"])
+        if not match:
+            raise ValueError(f"Missing test entry for {prompt.id}")
+        st, msg = verify_lua_assertions(code, match[1], chk, wasm_path, worker_path, timeout_s)
+    else:
+        exports, local_exports, module = _lua_exports(prompt)
+        inputs = {"F143": ("current_terrain",), "F235": ("render_tokens",)}.get(prompt.id, ())
+        if not isinstance(chk.get("tests"), str) or not chk["tests"].strip():
+            raise ValueError(f"Missing Lua checks for {prompt.id}")
+        for tests in (chk["tests"], chk.get("additional_lua_fresh_state")):
+            if not tests:
+                continue
+            st, msg = _run_lua_code_with_tests(
+                code, exports, tests, wasm_path, worker_path, timeout_s,
+                is_module_return=module, local_exports=local_exports, fixture_inputs=inputs,
+            )
+            if st != "ok":
+                break
 
-    # implement / fix / edit
-    exec_code = f"local M=(function()\n{code}\nend)()" if prompt.id == "I30" else code
-    tests_src = str(chk["tests"])
-    extra_probe = chk.get("additional_lua_fresh_state")
-    if isinstance(extra_probe, str) and extra_probe.strip():
-        tests_src = tests_src + "\n" + extra_probe
-
-    harness = _LUA_SAFE_RESTORE_PREAMBLE + exec_code + _LUA_SAFE_RESTORE_POST + tests_src + "\n"
-    st, msg = run_lua_wasm(harness, wasm_path, worker_path=worker_path, timeout_s=timeout_s)
     if st == "infra_unavailable":
         raise RuntimeError(f"Lua WASM verifier unavailable: {msg}")
     if st == "ok":
         return 1.0, True, True, True, "passed"
-    return syntax_reward, False, True, True, f"lua_{st}:{msg[:60]}"
+    reward = 0.0 if st in {"missing_export", "no_assertions"} else syntax_reward
+    return reward, False, True, True, f"lua_{st}:{msg[:60]}"
 
 
 # ---------------------------------------------------------------------------
@@ -437,38 +452,33 @@ def grade_lua_sft_rollout(
 # ---------------------------------------------------------------------------
 
 
-def _sample_next_token(
-    logits: torch.Tensor,
-    *,
-    temperature: float,
-    top_p: float,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Sample `[B]` next tokens and return `(token_ids, token_log_probs)` from FP32 distribution."""
-    logits_f = logits.float()
-    if temperature <= 0.0:
-        log_probs = F.log_softmax(logits_f, dim=-1)
-        tok = logits_f.argmax(dim=-1)
-        tok_lp = log_probs.gather(-1, tok.unsqueeze(-1)).squeeze(-1)
-        return tok, tok_lp
-
-    scaled = logits_f / float(temperature)
-    log_probs = F.log_softmax(scaled, dim=-1)
+def _policy_log_probs(logits: torch.Tensor, temperature: float, top_p: float) -> torch.Tensor:
+    """Identical normalization for rollout sampling, cached parity and differentiable scoring."""
+    scaled = logits.float() / temperature
     if top_p < 1.0:
-        sorted_logits, sorted_idx = torch.sort(scaled, descending=True, dim=-1)
-        probs = F.softmax(sorted_logits, dim=-1)
-        cumprobs = torch.cumsum(probs, dim=-1)
-        mask = cumprobs - probs > top_p
-        sorted_logits = sorted_logits.masked_fill(mask, float("-inf"))
-        filt_probs = F.softmax(sorted_logits, dim=-1)
-        sampled_pos = torch.multinomial(filt_probs, num_samples=1)
-        tok = sorted_idx.gather(-1, sampled_pos).squeeze(-1)
-    else:
-        probs = F.softmax(scaled, dim=-1)
-        tok = torch.multinomial(probs, num_samples=1).squeeze(-1)
+        values, indices = scaled.sort(descending=True, dim=-1)
+        probs = values.softmax(dim=-1)
+        drop = probs.cumsum(dim=-1) - probs >= top_p
+        scaled = scaled.masked_fill(drop.scatter(-1, indices, drop), -torch.inf)
+    return F.log_softmax(scaled, dim=-1)
 
-    # Record exact log-prob under the model's unmasked temperature=1 policy distribution!
-    policy_lp = F.log_softmax(logits_f, dim=-1).gather(-1, tok.unsqueeze(-1)).squeeze(-1)
-    return tok, policy_lp
+
+def _sample_next_token(
+    logits: torch.Tensor, *, temperature: float, top_p: float,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    if temperature == 0.0:
+        tok = logits.argmax(dim=-1)
+        return tok, torch.zeros_like(tok, dtype=torch.float32)
+    lp = _policy_log_probs(logits, temperature, top_p)
+    tok = torch.multinomial(lp.exp(), num_samples=1)
+    return tok.squeeze(-1), lp.gather(-1, tok).squeeze(-1)
+
+
+def _sequence_policy_loss(
+    token_log_probs: torch.Tensor, advantages: torch.Tensor, n_rollouts: int,
+) -> torch.Tensor:
+    """Input scores already exclude prompts, padding and positions after EOS."""
+    return -(advantages.detach() * token_log_probs.sum(dim=-1)).sum() / n_rollouts
 
 
 def _broadcast_trapdoor_cache(cache_1: Any, batch_size: int, device: torch.device) -> Any:
@@ -515,7 +525,7 @@ def sample_group_batched(
         cache_1 = model.make_cache(batch_size=1, max_seq_len=prompt_len + cap, dtype=cache_dtype, device=device)
         with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
             h0, _ = final_hidden(model, x0, cache=cache_1, use_flex_mask=False, **eval_kw)
-            logits0 = F.linear(h0[:, -1], model.tok_emb.weight)  # [1, V]
+        logits0 = F.linear(h0[:, -1].float(), model.tok_emb.weight.float())
         cache_g = _broadcast_trapdoor_cache(cache_1, group_size, device) if group_size > 1 else cache_1
         logits = logits0.expand(group_size, -1)
     else:
@@ -524,7 +534,7 @@ def sample_group_batched(
         )
         with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
             h0, _ = final_hidden(model, x0.expand(group_size, -1), cache=cache_g, **eval_kw)
-            logits = F.linear(h0[:, -1], model.tok_emb.weight)
+        logits = F.linear(h0[:, -1].float(), model.tok_emb.weight.float())
 
     finished = torch.zeros(group_size, dtype=torch.bool, device=device)
     emitted_cols: list[list[int]] = [[] for _ in range(group_size)]
@@ -552,7 +562,7 @@ def sample_group_batched(
                 h_next, _ = final_hidden(model, next_x, cache=cache_g, use_flex_mask=False, **eval_kw)
             else:
                 h_next, _ = final_hidden(model, next_x, cache=cache_g, **eval_kw)
-            logits = F.linear(h_next[:, -1], model.tok_emb.weight)
+        logits = F.linear(h_next[:, -1].float(), model.tok_emb.weight.float())
 
     if was_training:
         model.train()
@@ -592,6 +602,8 @@ def _score_rollout_batch(
     device: torch.device,
     use_bf16: bool,
     fwd_kwargs: dict[str, Any],
+    temperature: float = 1.0,
+    top_p: float = 1.0,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Return `(token_log_probs [B, max_gen], valid_mask [B, max_gen])` with gradients."""
     seqs: list[list[int]] = []
@@ -625,10 +637,10 @@ def _score_rollout_batch(
         pos_idx[i, :gl] = torch.arange(pl - 1, pl - 1 + gl, dtype=torch.long, device=device)
 
     gathered_h = hidden.gather(1, pos_idx.unsqueeze(-1).expand(-1, -1, hidden.size(-1)))
-    logits = F.linear(gathered_h, model.tok_emb.weight)  # [B, max_gen, V]
-    log_probs = F.log_softmax(logits.float(), dim=-1)
+    logits = F.linear(gathered_h.float(), model.tok_emb.weight.float())
+    log_probs = _policy_log_probs(logits, temperature, top_p)
     tok_lp = log_probs.gather(-1, tgt.unsqueeze(-1)).squeeze(-1)
-    return tok_lp * mask.float(), mask
+    return tok_lp.masked_fill(~mask, 0.0), mask
 
 
 def _grade_rollouts_parallel(
@@ -671,6 +683,25 @@ def _grade_rollouts_parallel(
     return [_grade_one(it) for it in prompts_and_raw]
 
 
+@torch.no_grad()
+def _first_token_kl(
+    model: torch.nn.Module, reference: torch.nn.Module, prompts: list[RLOOPrompt],
+    device: torch.device, use_bf16: bool, temperature: float, fwd_kwargs: dict[str, Any],
+) -> float:
+    """Exact KL on the same unpadded next-token distributions throughout a run."""
+    def distribution(net, x):
+        with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
+            hidden, _ = final_hidden(net, x, **fwd_kwargs)
+        return _policy_log_probs(F.linear(hidden[:, -1].float(), net.tok_emb.weight.float()), temperature, 1.0)
+
+    values = []
+    for prompt in prompts:
+        x = torch.tensor([prompt.prompt_ids], dtype=torch.long, device=device)
+        policy, ref = distribution(model, x), distribution(reference, x)
+        values.append((policy.exp() * (policy - ref)).sum())
+    return float(torch.stack(values).mean().item())
+
+
 # ---------------------------------------------------------------------------
 # Main entry point: probe-only OR full RLOO training
 # ---------------------------------------------------------------------------
@@ -683,6 +714,19 @@ def run_rloo(cfg: RLOOConfig) -> dict[str, Any]:
     if run_dir == parent_path.parent:
         raise ValueError("run_dir must be distinct from the parent checkpoint directory")
 
+    if cfg.task not in {"lua_exec", "lua_sft"}:
+        raise ValueError(f"Unsupported RLOO task: {cfg.task}")
+    if not math.isfinite(cfg.temperature) or cfg.temperature <= 0 or not 0 < cfg.top_p <= 1:
+        raise ValueError("Use positive temperature and top_p in (0, 1]")
+    if not cfg.probe_only and cfg.top_p != 1:
+        raise ValueError("RLOO training requires top_p=1. Use --probe-only for truncated sampling.")
+    if cfg.group_size < 2 or min(cfg.prompts_per_step, cfg.score_microbatch_size, cfg.max_prompts,
+                                cfg.probe_prompts, cfg.steps) < 1:
+        raise ValueError("RLOO requires group_size >= 2 and positive batch sizes, prompt counts and steps")
+    if cfg.max_new_tokens is not None and cfg.max_new_tokens < 1:
+        raise ValueError("max_new_tokens must be positive")
+    if not 0 <= cfg.format_reward <= cfg.syntax_reward < 1 or not 0 <= cfg.kl_coeff < math.inf:
+        raise ValueError("Expected 0 <= format reward <= syntax reward < 1 and finite nonnegative KL coefficient")
     device = torch.device(cfg.device)
     use_bf16 = (device.type == "cuda") if cfg.use_bf16 is None else bool(cfg.use_bf16)
 
@@ -695,8 +739,7 @@ def run_rloo(cfg: RLOOConfig) -> dict[str, Any]:
     model, parent_ckpt = load_model_from_ckpt(
         cfg.parent_ckpt, device=device, kernel_backend=cfg.kernel_backend
     )
-    if model.cfg.vocab_size != tokenizer.get_vocab_size():
-        raise ValueError(f"Vocab mismatch: model={model.cfg.vocab_size} vs tokenizer={tokenizer.get_vocab_size()}")
+    check_tokenizer(model.cfg, parent_ckpt, tokenizer_sha, tokenizer)
 
     arch = detect_arch(parent_ckpt)
     model_cfg_dict = dict(parent_ckpt["model_config"])
@@ -705,7 +748,7 @@ def run_rloo(cfg: RLOOConfig) -> dict[str, Any]:
     lb_snapshot = _snapshot_load_balance_buffers(model)
     fwd_kwargs = _train_forward_kwargs(model)
 
-    default_cap = 12 if cfg.task == "lua_exec" else 256
+    default_cap = 12 if cfg.task == "lua_exec" else DEFAULT_GENERATION_CAP
     cap = default_cap if cfg.max_new_tokens is None else int(cfg.max_new_tokens)
 
     if cfg.task == "lua_exec":
@@ -722,12 +765,31 @@ def run_rloo(cfg: RLOOConfig) -> dict[str, Any]:
             cfg.data_path,
             tokenizer,
             intents=cfg.lua_sft_intents,
+            tokenizer_path=cfg.tokenizer_path,
             max_new_tokens=cap,
             max_seq_len=min(1024, model.cfg.max_seq_len),
             seed=cfg.seed,
         )
 
-    run_dir.mkdir(parents=True, exist_ok=True)
+        prompts = prompts[:cfg.max_prompts]
+        if any(p.category != "predict" for p in prompts):
+            status, detail = _check_lua_syntax("return true", cfg.wasm_path, cfg.worker_path, cfg.wasm_timeout_s)
+            if status != "ok":
+                raise RuntimeError(f"Lua WASM preflight failed ({status}): {detail}")
+
+    pool_hash = hashlib.sha256()
+    for prompt in prompts:
+        pool_hash.update(json.dumps(asdict(prompt), sort_keys=True, separators=(",", ":")).encode())
+        pool_hash.update(b"\n")
+    identity = {
+        "format_version": RLOO_FORMAT_VERSION,
+        "run_id": prepare_run_dir(run_dir),
+        "pool_sha256": pool_hash.hexdigest(),
+        "effective_bf16": use_bf16,
+        "tokenizer_sha256": tokenizer_sha,
+        "rloo_config": cfg.to_serializable_dict(),
+        "code_revision": code_rev,
+    }
     gpu_mon = GpuMonitor()
     random.seed(cfg.seed)
     torch.manual_seed(cfg.seed)
@@ -766,12 +828,16 @@ def run_rloo(cfg: RLOOConfig) -> dict[str, Any]:
             parity_subset = sampled_graded[: min(8, len(sampled_graded))]
             with torch.no_grad():
                 rescore_lp, _ = _score_rollout_batch(
-                    model, parity_subset, pad_id=pad_id, device=device, use_bf16=use_bf16, fwd_kwargs=fwd_kwargs
+                    model, parity_subset, pad_id=pad_id, device=device, use_bf16=use_bf16, fwd_kwargs=fwd_kwargs,
+                    temperature=cfg.temperature, top_p=cfg.top_p,
                 )
             rescore_sums = rescore_lp.sum(dim=-1).tolist()
-            max_lp_diff = max(
+            # A top-p boundary can change under recomputation. Never hide this as JSON Infinity.
+            lp_diffs = [
                 abs(r.rollout_logp_sum - float(rs)) for r, rs in zip(parity_subset, rescore_sums, strict=True)
-            ) if parity_subset else 0.0
+            ]
+            nonfinite = sum(not math.isfinite(diff) for diff in lp_diffs)
+            max_lp_diff = None if nonfinite else max(lp_diffs, default=0.0)
 
             mixed_pass = 0
             mixed_reward = 0
@@ -801,10 +867,12 @@ def run_rloo(cfg: RLOOConfig) -> dict[str, Any]:
                 c["mixed_reward"] += int(max(rews) - min(rews) > 1e-8)
 
             summary = {
+                **identity,
                 "mode": "rloo_probe",
                 "task": cfg.task,
                 "parent_ckpt": str(cfg.parent_ckpt),
                 "parent_ckpt_sha256": parent_sha,
+                "n_pool_prompts": len(prompts),
                 "n_prompts": len(probe_set),
                 "group_size": cfg.group_size,
                 "temperature": cfg.temperature,
@@ -824,6 +892,7 @@ def run_rloo(cfg: RLOOConfig) -> dict[str, Any]:
                 "all_pass_groups": all_pass,
                 "all_fail_groups": all_fail,
                 "logp_parity_max_diff": max_lp_diff,
+                "logp_parity_nonfinite": nonfinite,
                 "top_reasons": Counter(x.reason for x in sampled_graded).most_common(12),
                 "by_category": by_cat,
                 "elapsed_s": time.perf_counter() - t0,
@@ -850,35 +919,31 @@ def run_rloo(cfg: RLOOConfig) -> dict[str, Any]:
             groups = [{"params": [p for p in model.parameters() if p.requires_grad], "weight_decay": cfg.weight_decay}]
         optimizer = torch.optim.AdamW(groups, lr=cfg.peak_lr, betas=(cfg.beta1, cfg.beta2))
 
-        # Fixed probe prompts for routing telemetry
-        class _ProbeStub:
-            def __init__(self, pids: list[int]) -> None:
-                self.prompt_ids = pids
-
-        routing_probes = [_ProbeStub(pr.prompt_ids) for pr in prompts[:8]]
+        def probe_metrics():
+            metrics = measure_expert_usage_unpadded(model, prompts[:8], device, use_bf16)
+            if ref_model is not None:
+                metrics["probe_first_token_kl"] = _first_token_kl(
+                    model, ref_model, prompts[:8], device, use_bf16, cfg.temperature, fwd_kwargs
+                )
+            return metrics
 
         logger = TelemetryLogger(
             run_dir,
             {
+                **identity,
                 "mode": "rloo",
                 "task": cfg.task,
-                "rloo_config": cfg.to_serializable_dict(),
                 "parent_ckpt_sha256": parent_sha,
-                "tokenizer_sha256": tokenizer_sha,
                 "n_pool_prompts": len(prompts),
-                "code_revision": code_rev,
             },
         )
 
         def _save_rloo_ckpt(path: Path, cur_step: int, stats: dict[str, Any]) -> None:
             rloo_state = {
-                "format_version": RLOO_FORMAT_VERSION,
+                **identity,
                 "task": cfg.task,
                 "parent_ckpt_path": str(cfg.parent_ckpt),
                 "parent_ckpt_sha256": parent_sha,
-                "tokenizer_sha256": tokenizer_sha,
-                "code_revision": code_rev,
-                "rloo_config": cfg.to_serializable_dict(),
                 "stage_step": cur_step,
                 "stats": stats,
             }
@@ -917,7 +982,7 @@ def run_rloo(cfg: RLOOConfig) -> dict[str, Any]:
 
         try:
             if cfg.probe_every > 0:
-                p0 = measure_expert_usage_unpadded(model, routing_probes, device, use_bf16)  # type: ignore[arg-type]
+                p0 = probe_metrics()
                 if p0:
                     logger.log_eval({"step": 0, **p0})
 
@@ -966,10 +1031,11 @@ def run_rloo(cfg: RLOOConfig) -> dict[str, Any]:
                     n_pass = sum(1 for x in grp if x.passed)
                     if 0 < n_pass < cfg.group_size:
                         mixed_pass_groups += 1
-                    if any(abs(a) > 1e-12 for a in advs):
-                        mixed_groups += 1
-                        for x, a in zip(grp, advs, strict=True):
-                            active_items.append((x, a))
+                    mixed = any(abs(a) > 1e-12 for a in advs)
+                    mixed_groups += int(mixed)
+                    # On an update, apply the reference penalty to the whole batch.
+                    if mixed or ref_model is not None:
+                        active_items.extend(zip(grp, advs, strict=True))
 
                 n_rollouts = len(graded)
                 total_rollouts += n_rollouts
@@ -997,8 +1063,9 @@ def run_rloo(cfg: RLOOConfig) -> dict[str, Any]:
                 g_norms: dict[str, float] = {}
                 updated = False
 
-                if active_items:
-                    model.train()
+                if mixed_groups:
+                    # Keep the rollout policy in eval mode. Gradients are enabled for rescoring.
+                    model.eval()
                     for grp_opt in optimizer.param_groups:
                         grp_opt["lr"] = lr
                     optimizer.zero_grad(set_to_none=True)
@@ -1016,10 +1083,9 @@ def run_rloo(cfg: RLOOConfig) -> dict[str, Any]:
                             device=device,
                             use_bf16=use_bf16,
                             fwd_kwargs=fwd_kwargs,
+                            temperature=cfg.temperature,
                         )
-                        lengths = mask.float().sum(dim=-1).clamp_min(1.0)
-                        mean_lp_per_seq = tok_lp.sum(dim=-1) / lengths
-                        pg_term = -(adv_t * mean_lp_per_seq).sum() / denom
+                        pg_term = _sequence_policy_loss(tok_lp, adv_t, n_rollouts)
 
                         kl_term = torch.zeros((), dtype=torch.float32, device=device)
                         if ref_model is not None and cfg.kl_coeff > 0.0:
@@ -1031,12 +1097,12 @@ def run_rloo(cfg: RLOOConfig) -> dict[str, Any]:
                                     device=device,
                                     use_bf16=use_bf16,
                                     fwd_kwargs=fwd_kwargs,
+                                    temperature=cfg.temperature,
                                 )
                             # Schulman k3 KL estimator: exp(logp_ref - logp_pi) - (logp_ref - logp_pi) - 1 >= 0
                             log_ratio = (ref_lp - tok_lp).clamp(-20.0, 20.0)
                             kl_tok = (torch.exp(log_ratio) - log_ratio - 1.0) * mask.float()
-                            kl_per_seq = kl_tok.sum(dim=-1) / lengths
-                            kl_term = kl_per_seq.sum() / denom
+                            kl_term = kl_tok.sum() / denom
 
                         loss = pg_term + cfg.kl_coeff * kl_term
                         if not torch.isfinite(loss):
@@ -1086,7 +1152,7 @@ def run_rloo(cfg: RLOOConfig) -> dict[str, Any]:
                 )
 
                 if cfg.probe_every > 0 and (step % cfg.probe_every == 0 or step == cfg.steps):
-                    pr_metrics = measure_expert_usage_unpadded(model, routing_probes, device, use_bf16)  # type: ignore[arg-type]
+                    pr_metrics = probe_metrics()
                     if pr_metrics:
                         logger.log_eval({"step": step, **pr_metrics})
 
@@ -1108,14 +1174,14 @@ def run_rloo(cfg: RLOOConfig) -> dict[str, Any]:
 
         k_win = min(10, len(reward_hist))
         summary = {
+            **identity,
             "mode": "rloo",
             "task": cfg.task,
             "parent_ckpt": str(cfg.parent_ckpt),
             "parent_ckpt_sha256": parent_sha,
+            "status": "completed" if total_updates else "no_updates",
             "final_ckpt": str(run_dir / "ckpt_final.pt"),
             "final_ckpt_sha256": sha256_file(run_dir / "ckpt_final.pt"),
-            "tokenizer_sha256": tokenizer_sha,
-            "code_revision": code_rev,
             "steps": cfg.steps,
             "total_updates": total_updates,
             "total_skipped": total_skipped,

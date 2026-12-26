@@ -32,6 +32,14 @@ struct Args {
     #[arg(long, default_value_t = false)]
     structured: bool,
 
+    /// Emit per-step compact intermediate traces in lua-exec mode (opt-in; legacy RNG unchanged)
+    #[arg(long, default_value_t = false)]
+    emit_trace: bool,
+
+    /// Reproduce frozen v1 Lua shards with nominal rather than measured built-in depths
+    #[arg(long, default_value_t = false)]
+    legacy_lua_builtins: bool,
+
     /// Output directory for generated synth datasets
     #[arg(long)]
     out_dir: PathBuf,
@@ -792,6 +800,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             args.shard_bytes,
             args.eval_per_task,
             args.seed,
+            args.emit_trace,
+            args.legacy_lua_builtins,
         );
     }
     let train_dir = args.out_dir.join("train");

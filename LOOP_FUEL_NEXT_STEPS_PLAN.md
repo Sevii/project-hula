@@ -1,6 +1,6 @@
 # Project Hula — `hula_loop_fuel_v1` Release & Training Execution Plan
 
-> **M0.5 evaluated · 25 Dec 2026.** The 220k bridge passed 2 of 5 M0 thresholds. Scaling remains on hold. See the [bridge evaluation and word-math diagnosis](docs/loop_fuel_bridge_m05_results.md).
+> **M0.6 evaluated · 25 Dec 2026.** Keeping complete word-math traces (`d=0`) visible longer cured step-1 forgetting (`43.7% → 98.0%`), premature stops (`16% → 0%`), and lifted trace-initiated word math to **`94.0%` (`282/300`)** — plus pushed OOD `PrOntoQA test_depth` to **`42.5%` (`58.7%` 4h, `25.0%` 5h)**, beating all §7 depth targets — **but bare-digit zero-CoT word math fell (`9% → 1.3%`)**, confirming a mode split. Scaling remains on hold pending the hybrid compact-trace vs. pure-zero-CoT math decision. See [M0.6 results](docs/loop_fuel_bridge_m06_results.md) and [M0.5 diagnosis](docs/loop_fuel_bridge_m05_results.md).
 > **Parent Spec:** [LOOP_FUEL_DATA_PLAN.md](LOOP_FUEL_DATA_PLAN.md)  
 > **Related Results:** [docs/loop_fuel_pilot_review.md](docs/loop_fuel_pilot_review.md) · [docs/trapdoor24_sft_v9_results.md](docs/trapdoor24_sft_v9_results.md) · [docs/trapdoor24_rloo_results.md](docs/trapdoor24_rloo_results.md)  
 > **Target Hardware:** `popos` (`RTX 5070 Ti`, 16 GB VRAM, Blackwell `sm_120`, Ryzen 9 9950X 16-core, using verified `--kernels custom`)
@@ -103,6 +103,15 @@ The [full results](docs/loop_fuel_bridge_m05_results.md) cover the eight-depth s
 - At 12 loops, the bridge solved 61/200 PrOntoQA depth pairs against 42/200 for the matched Stage 2 v2 rerun. Lua D4 fell to 33/240 from 39/240. Increasing depth to 32 recovered just one Lua program.
 - On the same 300 word problems, the step-1,000 teacher got 194 final answers right with visible steps. The final EMA got 27 right directly. Supplying prior results and the last operation raised next-number accuracy to 274/300. Supplying just the last operation yielded 16/300.
 - Keep 12 loops as the comparison setting. Before scaling, test whether a revised trace-removal schedule preserves the first calculation and carries intermediate results through later operations. Recheck the original five thresholds on the same holdouts.
+
+#### M0.6 controlled word-math trace-retention run · 25 Dec 2026
+
+Executed the exact compute- and data-matched follow-up (`trapdoor24_1B_loop_fuel_bridge5_m06`, `--schedule m06_math_trace`, `4,000` steps on audited `bridge_220k`, SHA-256 `fae8b6a0...`; [full results](docs/loop_fuel_bridge_m06_results.md)):
+
+- **Trace circuit cured:** `word_math_steps` `first_step_correct` jumped `131 → 294/300` (`98.0%`), `ends_after_first` dropped `48 → 0/300`, `prior_and_op` hit `296/300` (`98.7%`), counterfactual `follows_edit` hit `292/300` (`97.3%`), and `first_sign` full-chain accuracy jumped `37 → 282/300` (**`94.0%`**, `281/300` exact traces).
+- **Direct zero-CoT mode split:** Unprompted bare-digit accuracy dropped `27 → 4/300` (`1.3%`, M0 gate `2/5` passed: PrOntoQA dev `99.5%`, unseen syntax `95.5%`; Boolean pairs `54%`, Lua ID `56.7%`).
+- **OOD depth breakthrough:** At `Rb=12`, `PrOntoQA test_depth` jumped `61 → 85/200` (**`42.5%`**: `58.7%` 4-hop, `25.0%` 5-hop — clearing all §7 targets!), and `Lua D4` rose `33 → 36/240` (`15.0%`).
+- **Decision gate before M1:** Choose between **Path A** (allow compact 10–15 token traces for multi-step arithmetic while keeping logic/boolean/pointer/Lua zero-CoT) vs. **Path B** (drop `d=0` in Phase 2C and stage `depth=2` first if strict 0-token arithmetic is required).
 
 ---
 

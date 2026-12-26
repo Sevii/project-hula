@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import uuid
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,7 @@ class ConversationRecord:
     family_id: str
     messages: list[dict[str, str]]
     expected_tokens: dict[str, int] | None = None
+    output_format: str | None = None
 
 
 @dataclass(frozen=True)
@@ -112,6 +114,8 @@ def load_sft_bundles(
         if not isinstance(sha_map, dict) or "candidates.jsonl" not in sha_map or "records.jsonl" not in sha_map:
             raise ValueError(f"Bundle {folder} manifest missing required sha256 entries")
 
+        if not all(isinstance(sha_map[k], str) and sha_map[k] for k in ("records.jsonl", "candidates.jsonl")):
+            raise ValueError(f"Bundle {folder} missing required sha256 entries")
         file_hashes: dict[str, str] = {}
         candidates, file_hashes["candidates.jsonl"] = _read_jsonl_verified(
             folder / "candidates.jsonl", sha_map["candidates.jsonl"]
@@ -119,7 +123,7 @@ def load_sft_bundles(
         records, file_hashes["records.jsonl"] = _read_jsonl_verified(
             folder / "records.jsonl", sha_map["records.jsonl"]
         )
-        if "checks.jsonl" in sha_map and (folder / "checks.jsonl").is_file():
+        if "checks.jsonl" in sha_map:
             checks_sha = sha256_file(folder / "checks.jsonl")
             if checks_sha != sha_map["checks.jsonl"]:
                 raise ValueError(
@@ -183,6 +187,7 @@ def load_sft_bundles(
                     family_id=family_id,
                     messages=cand["messages"],
                     expected_tokens=expected_tokens,
+                    output_format=rec.get("output_format"),
                 )
             )
 
@@ -206,3 +211,27 @@ def load_v9_bundles(
         tokenizer_path=tokenizer_path,
         excluded_families=excluded_families,
     )
+
+
+def prepare_run_dir(path: Path, *, resume: dict[str, Any] | None = None) -> str:
+    """Reserve a fresh destination, or verify the exact checkpoint boundary in place."""
+    path.mkdir(parents=True, exist_ok=True)
+    marker = path / ".posttrain-run"
+    if not any(path.iterdir()):
+        run_id = uuid.uuid4().hex
+        with marker.open("x", encoding="utf-8") as fh:
+            fh.write(run_id)
+        return run_id
+    if resume is None or not marker.is_file():
+        raise ValueError(f"Run directory must be empty for a new job: {path}")
+    run_id = marker.read_text(encoding="utf-8")
+    if run_id != resume.get("run_id") or (path / "run_summary.json").exists():
+        raise ValueError("Resume directory belongs to another run or is already complete")
+    config = json.loads((path / "config.json").read_text(encoding="utf-8"))
+    if config.get("run_id") != run_id:
+        raise ValueError("Resume configuration does not match the run ID")
+    metrics = (path / "metrics.jsonl").read_text(encoding="utf-8").splitlines()
+    last = json.loads(metrics[-1]) if metrics else {}
+    if last.get("step") != resume["stage_step"] or last.get("stage_examples_seen") != resume["cursor"]:
+        raise ValueError("Resume checkpoint and log cursor differ. Choose a fresh run directory.")
+    return run_id

@@ -1,13 +1,14 @@
-"""Five-family pilot and bridge allocations, screening and bounded sampling."""
+"""Five-family pilot/bridge and ten-family release allocations, screening, and sampling."""
 
 import json
 import random
 import re
 import sys
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from itertools import batched, chain
 
-from . import lua
+from . import automata, code_plan, constraints, lua, tracking
 from .overlap import normalize
 from .reasoning import (
     RULES,
@@ -15,14 +16,19 @@ from .reasoning import (
     STORIES,
     bool_prompts,
     logic_pairs,
+    logic_pairs_expanded,
     math_prompts,
     paraphrase,
     pointer_prompts,
     verify_edit,
 )
 from .schema import (
+    AUTOMATA,
     BOOL,
     BRIDGE,
+    CODE_PLAN,
+    CODE_TRACE,
+    CONSTRAINTS,
     FAMILIES,
     LOGIC,
     LUA,
@@ -31,6 +37,10 @@ from .schema import (
     PILOT_PROFILE,
     POINTER,
     PROFILE_PATHS,
+    RELEASE,
+    RELEASE_FAMILIES,
+    RELEASE_SMOKE,
+    TRACKING,
     check,
     digest,
     group,
@@ -46,13 +56,41 @@ TEMPLATES = {
     POINTER: ["ptr"],
     BOOL: ["boolean"],
     LUA: [f"{name}_{i}" for name in lua.KINDS for i in range(len(lua.FRAMES))],
+    AUTOMATA: list(automata.TEMPLATES),
+    TRACKING: list(tracking.TEMPLATES),
+    CONSTRAINTS: list(constraints.TEMPLATES),
+    CODE_PLAN: list(code_plan.PLAN_TEMPLATES),
+    CODE_TRACE: list(code_plan.TRACE_TEMPLATES),
 }
 
 
 BRIDGE_ROWS = {LOGIC: 96_000, POINTER: 24_000, BOOL: 40_000, MATH: 40_000, LUA: 20_000}
+RELEASE_ROWS = {
+    LUA: 180_000,
+    MATH: 120_000,
+    AUTOMATA: 60_000,
+    LOGIC: 168_000,
+    TRACKING: 96_000,
+    POINTER: 96_000,
+    BOOL: 120_000,
+    CONSTRAINTS: 120_000,
+    CODE_PLAN: 144_000,
+    CODE_TRACE: 96_000,
+}
+RELEASE_SMOKE_ROWS = {k: v // 60 for k, v in RELEASE_ROWS.items()}
 # Equal length draws consumed 27% of full-trace and 31% of direct tokens at
 # bridge quotas. Sample the same three lengths 12:3:1 to center both near 20%.
 BRIDGE_POINTER_LENGTHS = (128,) * 12 + (256,) * 3 + (448,)
+# Release adds ~6% long-context (512..1024) pointer-chasing rows.
+RELEASE_POINTER_LENGTHS = (128,) * 10 + (256,) * 3 + (448,) * 2 + (768,)
+
+
+def _is_release(profile):
+    return profile in (RELEASE, RELEASE_SMOKE)
+
+
+def _has_val(profile):
+    return profile in (BRIDGE, RELEASE, RELEASE_SMOKE)
 
 
 def allocation(profile=PILOT_PROFILE, split="train"):
@@ -60,15 +98,28 @@ def allocation(profile=PILOT_PROFILE, split="train"):
     check(profile in PROFILE_PATHS, f"unknown profile: {profile}")
     if split == "reserve":
         return dict.fromkeys(allocation(profile), 1)
-    check(split == "train" or (split == "val" and profile == BRIDGE), "invalid split")
+    check(split == "train" or (split == "val" and _has_val(profile)), "invalid split")
     quotas = {}
-    for family in PILOT_FAMILIES:
-        rows = BRIDGE_ROWS[family] if profile == BRIDGE else 2000
-        pairs = rows * FAMILIES[family][2] // 200
+    families = RELEASE_FAMILIES if _is_release(profile) else PILOT_FAMILIES
+    for family in families:
+        if profile == RELEASE:
+            rows = RELEASE_ROWS[family]
+        elif profile == RELEASE_SMOKE:
+            rows = RELEASE_SMOKE_ROWS[family]
+        elif profile == BRIDGE:
+            rows = BRIDGE_ROWS[family]
+        else:
+            rows = 2000
+        pair_pct = FAMILIES[family][2]
+        pairs = rows * pair_pct // 200
         singles = rows - 2 * pairs
         if split == "val":
-            # Give paired accuracy a denominator of at least 100 per family.
-            pairs, singles = (200, 0) if family == LOGIC else (100, 100)
+            if pair_pct == 100:
+                pairs, singles = 200, 0
+            elif pair_pct == 0:
+                pairs, singles = 0, 200
+            else:
+                pairs, singles = 100, 100
         for paired, count in [(True, pairs), (False, singles)]:
             if not count:
                 continue
@@ -86,9 +137,27 @@ def cell(item):
 
 
 def solve_group(family, prompts, *, boolean_work=None, profile=PILOT_PROFILE):
+    if family == TRACKING:
+        solved = [tracking.solve_tracking(p) for p in prompts]
+        if len(solved) == 2:
+            tracking.verify_tracking_edit(solved[0][1], solved[1][1])
+        return group(*(row for row, _ in solved))
+    if family == CONSTRAINTS:
+        solved = [constraints.solve_constraints(p) for p in prompts]
+        if len(solved) == 2:
+            constraints.verify_constraint_edit(solved[0][1], solved[1][1])
+        return group(*(row for row, _ in solved))
+    if family == AUTOMATA:
+        solved = [automata.solve_automata(p) for p in prompts]
+        return group(*(row for row, _ in solved))
+    if family == CODE_TRACE:
+        solved = [code_plan.solve_code_trace(p) for p in prompts]
+        return group(*(row for row, _ in solved))
     kwargs = {"work": boolean_work} if family == BOOL else {}
-    if family == LOGIC and profile == BRIDGE:
+    if family == LOGIC and _has_val(profile):
         kwargs["explicit_positive"] = True
+    if family == MATH and _is_release(profile):
+        kwargs["allow_decimals"] = True
     solved = [SOLVERS[family](p, **kwargs) for p in prompts]
     if len(solved) == 2:
         (a, left), (b, right) = solved
@@ -106,7 +175,7 @@ class Screening:
         self.exclusions = exclusions
         self.seen = set()
         self.proofs = set()
-        self.lua_keys = set() if profile == BRIDGE else None
+        self.lua_keys = set() if _has_val(profile) else None
 
     def accept(self, item, *, split="train"):
         sizes = validate(item, self.tok, split=split)
@@ -212,8 +281,13 @@ def generate_splits(
     check(not repair_from or profile == PILOT_PROFILE, "repair requires pilot_10k")
     rng = random.Random(seed)
     screening = Screening(tok, exclusions, profile)
-    pointer_lengths = BRIDGE_POINTER_LENGTHS if profile == BRIDGE else (128, 256, 448)
-    val = allocation(profile, "val") if profile == BRIDGE else {}
+    if _is_release(profile):
+        pointer_lengths = RELEASE_POINTER_LENGTHS
+    elif profile == BRIDGE:
+        pointer_lengths = BRIDGE_POINTER_LENGTHS
+    else:
+        pointer_lengths = (128, 256, 448)
+    val = allocation(profile, "val") if _has_val(profile) else {}
     if repair_from:
         records, edits = _baseline(repair_from, screening)
         needs = Counter(
@@ -231,7 +305,11 @@ def generate_splits(
         )
         edits = []
     pools, rejected = defaultdict(list), Counter()
-    proofs = iter(logic_pairs())
+    proofs = (
+        iter(logic_pairs_expanded(target_pairs=95_000, seed=seed + 1))
+        if profile == RELEASE
+        else iter(logic_pairs())
+    )
 
     def add(key, item):
         check(key[:3] == cell(item), "wrong template cell")
@@ -239,9 +317,10 @@ def generate_splits(
         screening.accept(item)
         pools[key].append(item)
 
+    lua_plan_idx = 0
     for key, count in needs.items():
         family, template, paired, depth = key
-        if family == LUA:
+        if family in (LUA, CODE_PLAN):
             continue
         for _ in range(max(2000, 100 * count)):
             if len(pools[key]) == count:
@@ -263,14 +342,32 @@ def generate_splits(
                 elif family == BOOL:
                     prompts = bool_prompts(rng, depth or rng.randint(2, 6), paired)
                 elif family == MATH:
-                    prompts = math_prompts(rng, int(template.split("_")[1]), paired)
-                else:
+                    prompts = math_prompts(
+                        rng,
+                        int(template.split("_")[1]),
+                        paired,
+                        allow_decimals=_is_release(profile),
+                    )
+                elif family == POINTER:
                     prompts = pointer_prompts(
                         rng,
                         depth or rng.randint(2, 6),
                         rng.choice(pointer_lengths),
                         paired,
                     )
+                elif family == TRACKING:
+                    prompts = tracking.tracking_prompts(rng, template, paired)
+                    if paired and len(prompts) != 2:
+                        raise ValueError("tracking pair fallback")
+                elif family == CONSTRAINTS:
+                    prompts = constraints.constraint_prompts(rng, template, paired)
+                elif family == AUTOMATA:
+                    prompts = [automata.automata_prompts(rng, template)]
+                elif family == CODE_TRACE:
+                    rec, _ = code_plan.generate_code_trace_candidate(rng, template)
+                    prompts = [rec["prompt"]]
+                else:
+                    raise ValueError(f"unsupported family: {family}")
                 add(key, solve_group(family, prompts, profile=profile))
             except ValueError as error:
                 rejected[family, str(error).split(":")[0]] += 1
@@ -279,32 +376,117 @@ def generate_splits(
             f"insufficient capacity: {key}, rejected {rejected}",
         )
 
-        if profile == BRIDGE:
+        if _has_val(profile):
             print(f"filled {key[:3]} ({count} groups)", file=sys.stderr, flush=True)
+
+    # Synthesize & batch-verify `lua_plan_to_code` records in pinned lua.wasm.
+    plan_keys = [key for key in needs if key[0] == CODE_PLAN]
+    if plan_keys:
+        plan_batches = []
+        for key in plan_keys:
+            _, template, _, _ = key
+            count = needs[key]
+            accepted_pairs = []
+            for _ in range(max(2000, 10 * count)):
+                if len(accepted_pairs) == count:
+                    break
+                lua_plan_idx += 1
+                try:
+                    rec, harness = code_plan.generate_lua_plan_candidate(
+                        rng, template, lua_plan_idx
+                    )
+                    add(key, rec)
+                    accepted_pairs.append((rec, harness))
+                except ValueError as error:
+                    rejected[CODE_PLAN, str(error).split(":")[0]] += 1
+            check(
+                len(pools[key]) == count,
+                f"insufficient capacity: {key}, rejected {rejected}",
+            )
+            plan_batches.extend(batched(accepted_pairs, 2048))
+            if _has_val(profile):
+                print(
+                    f"synthesized {key[:3]} ({count} groups)",
+                    file=sys.stderr,
+                    flush=True,
+                )
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            list(ex.map(code_plan.verify_lua_plan_batch, plan_batches))
+        if _has_val(profile):
+            print(
+                f"WASM-verified {sum(len(b) for b in plan_batches)} lua_plan_to_code records",
+                file=sys.stderr,
+                flush=True,
+            )
 
     # Dispatch only requested Lua frames to WASM. The executed depth becomes
     # available after instrumentation, especially for the builtins family.
     pending = {key for key in needs if key[0] == LUA}
 
-    def needed():
-        # Only a small fraction of truthiness pairs survive the frozen 12-gram
-        # screen. Keep the pilot seed range intact and bound bridge retries.
-        streams = (
-            lua.candidates(binary, seed + offset, pairs_only=all(k[2] for k in pending))
-            for offset in range(48 if profile == BRIDGE else 4)
-        )
-        for kind, paired, prompts in chain.from_iterable(streams):
+    if pending and _is_release(profile):
+        # Release uses native Rust `--emit-trace` across all 6 subfamilies + parallel WASM audit.
+        train_bytes = 180_000_000 if profile == RELEASE else 36_000_000
+        max_offsets = 96 if profile == RELEASE else 12
+        lua_verify_queue = []
+        for offset in range(max_offsets):
             if not pending:
                 break
-            frame = lua.unwrap(prompts[0][0])[0]
-            if not any(key[1:3] == (f"{kind}_{frame}", paired) for key in pending):
-                continue
-            if any(exclusions.overlaps(p) for p, _ in prompts):
-                rejected[LUA, "held-out prompt or 12-word span"] += 1
-            else:
-                yield kind, paired, prompts
+            pairs_only = all(k[2] for k in pending)
+            for kind, paired, rows in lua.candidates_native(
+                binary, seed + offset, train_bytes=train_bytes, pairs_only=pairs_only
+            ):
+                if not pending:
+                    break
+                item = group(*rows)
+                key = (*cell(item), None)
+                if key not in pending:
+                    continue
+                if any(exclusions.overlaps(r["prompt"]) for r in rows):
+                    rejected[LUA, "held-out prompt or 12-word span"] += 1
+                    continue
+                try:
+                    if paired:
+                        lua.edit([lua.unwrap(r["prompt"])[1] for r in rows], kind)
+                    add(key, item)
+                    lua_verify_queue.append(item)
+                    if len(pools[key]) == needs[key]:
+                        pending.remove(key)
+                        print(
+                            f"filled {key[:3]} ({needs[key]} groups, remaining={len(pending)})",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                except ValueError as error:
+                    rejected[LUA, str(error).split(":")[0]] += 1
+        if lua_verify_queue:
+            with ThreadPoolExecutor(max_workers=8) as ex:
+                list(ex.map(lua.verify_lua, batched(lua_verify_queue, 2048)))
+            print(
+                f"WASM-verified {len(lua_verify_queue)} native lua_exec_trace groups",
+                file=sys.stderr,
+                flush=True,
+            )
+    elif pending:
+        def needed():
+            # Only a small fraction of truthiness pairs survive the frozen 12-gram
+            # screen. Keep the pilot seed range intact and bound bridge retries.
+            streams = (
+                lua.candidates(
+                    binary, seed + offset, pairs_only=all(k[2] for k in pending)
+                )
+                for offset in range(48 if profile == BRIDGE else 4)
+            )
+            for kind, paired, prompts in chain.from_iterable(streams):
+                if not pending:
+                    break
+                frame = lua.unwrap(prompts[0][0])[0]
+                if not any(key[1:3] == (f"{kind}_{frame}", paired) for key in pending):
+                    continue
+                if any(exclusions.overlaps(p) for p, _ in prompts):
+                    rejected[LUA, "held-out prompt or 12-word span"] += 1
+                else:
+                    yield kind, paired, prompts
 
-    if pending:
         for batch in batched(needed(), 256):
             for kind, paired, rows in lua.capture(batch):
                 item = group(*rows)

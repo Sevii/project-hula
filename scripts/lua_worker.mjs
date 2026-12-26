@@ -39,7 +39,10 @@ lua.luaL_openlibs(state);
 const source = readFileSync(0,"utf8");
 // The benchmark harness loads the submission and the tests in separate Lua environments.
 // Only this fixed, trusted file may replace the wrapper. Stdin stays data.
-const wrapper = process.argv[3] === "--math-lua"
+const instructions = process.argv[3] === "--instructions";
+const wrapper = instructions
+  ? readFileSync(new URL("../shared/evaluation/instructions.lua", import.meta.url), "utf8")
+  : process.argv[3] === "--math-lua"
   ? readFileSync(new URL("../shared/evaluation/math_lua/worker.lua", import.meta.url), "utf8")
   : `
 assert(_VERSION == "Lua 5.4")
@@ -77,6 +80,7 @@ function result(idx) {
 }
 push(wrapper);
 if (lua.luaL_loadstring(state,lua.lua_tolstring(state,-1,0))) throw Error(result(-1));
-push(source);
-if (lua.lua_pcallk(state,1,2,0,0,0)) throw Error(result(-1));
+const args = instructions ? JSON.parse(source) : [source];
+for (const arg of args) push(arg);
+if (lua.lua_pcallk(state,args.length,2,0,0,0)) throw Error(result(-1));
 console.log(JSON.stringify([result(-2), result(-1)]));

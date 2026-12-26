@@ -2,23 +2,27 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import random
 import subprocess
 import time
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, Protocol
 
 import torch
 from tokenizers import Tokenizer
 
 from models import detect_arch, load_model_from_ckpt
+from shared.evaluation.runner import check_tokenizer
 from shared.model_api import evaluation_kwargs, final_hidden
 from shared.optim import cosine_lr_at_step, save_checkpoint
-from shared.posttrain.contracts import sha256_file
+from shared.posttrain.contracts import prepare_run_dir, sha256_file
 from shared.posttrain.datasets import (
     SFTDataset,
     make_step_batch,
@@ -27,7 +31,7 @@ from shared.posttrain.datasets import (
 from shared.posttrain.format import DEFAULT_MAX_TOKENS, RenderedConversation
 from shared.telemetry import GpuMonitor, TelemetryLogger, compute_group_grad_norms
 
-POSTTRAIN_FORMAT_VERSION = "hula-sft-v1"
+POSTTRAIN_FORMAT_VERSION = "hula-sft-v2"
 
 
 @dataclass
@@ -191,10 +195,15 @@ def _select_diagnostic_16(dataset: SFTDataset, seed: int) -> list[RenderedConver
     return chosen
 
 
+class _ProbePrompt(Protocol):
+    @property
+    def prompt_ids(self) -> list[int]: ...
+
+
 @torch.no_grad()
 def measure_expert_usage_unpadded(
     model: torch.nn.Module,
-    probe_examples: list[RenderedConversation],
+    probe_examples: Sequence[_ProbePrompt],
     device: torch.device,
     use_bf16: bool,
 ) -> dict[str, float]:
@@ -324,6 +333,10 @@ def _load_dataset(cfg: SFTConfig) -> SFTDataset:
     )
 
 
+def _ordered_ids_digest(dataset: SFTDataset) -> str:
+    return hashlib.sha256(json.dumps([x.id for x in dataset.examples]).encode()).hexdigest()
+
+
 def _verify_resume_compatibility(
     resume_ckpt: dict[str, Any],
     *,
@@ -344,13 +357,28 @@ def _verify_resume_compatibility(
         ("dataset_bundle_hashes", pt.get("dataset_bundle_hashes"), dataset.bundle_hashes),
         ("arch", detect_arch(resume_ckpt), arch),
         ("model_config", resume_ckpt.get("model_config"), model_cfg_dict),
-        ("seed", pt.get("sft_config", {}).get("seed"), cfg.seed),
-        ("batch_size", pt.get("sft_config", {}).get("batch_size"), cfg.batch_size),
+        ("dataset_manifest_hashes", pt.get("dataset_manifest_hashes"), dataset.manifest_hashes),
+        ("ordered_ids_sha256", pt.get("ordered_ids_sha256"), _ordered_ids_digest(dataset)),
+        ("eval_panel_hashes", pt.get("eval_panel_hashes"), cfg.eval_panel_hashes or {}),
         ("total_steps", pt.get("total_steps"), expected_total_steps),
     ]
+    for name in (
+        "seed", "batch_size", "microbatch_size", "epochs", "peak_lr", "min_lr_ratio", "warmup_steps",
+        "weight_decay", "beta1", "beta2", "grad_clip", "max_tokens", "ce_chunk_tokens", "kernel_backend",
+    ):
+        checks.append((name, pt.get("sft_config", {}).get(name), getattr(cfg, name)))
+    checks.append(("effective_bf16", pt.get("effective_bf16"),
+                   torch.device(cfg.device).type == "cuda" if cfg.use_bf16 is None else cfg.use_bf16))
     for field, found, expected in checks:
         if found != expected:
             raise ValueError(f"Incompatible resume checkpoint ({field}): found {found!r}, expected {expected!r}")
+    order = _build_epoch_order(len(dataset), cfg.epochs, cfg.seed)
+    step = pt["stage_step"]
+    cursor = min(step * cfg.batch_size, len(order))
+    if (not 0 < step < expected_total_steps or resume_ckpt["step"] != step or pt["cursor"] != cursor
+            or pt["stage_examples_seen"] != cursor or pt["order"] != order
+            or pt["seen_example_ids"] != [dataset.examples[i].id for i in order[:cursor]]):
+        raise ValueError("Incompatible resume checkpoint (order or cursor)")
     return pt
 
 
@@ -414,17 +442,31 @@ def run_sft(cfg: SFTConfig) -> dict[str, Any]:
     if run_dir == parent_path.parent:
         raise ValueError("run_dir must be distinct from the parent checkpoint directory")
 
+    if cfg.resume and (cfg.diagnostic_16 or cfg.dry_run):
+        raise ValueError("Resume requires a training run")
+    if min(cfg.batch_size, cfg.microbatch_size, cfg.epochs, cfg.diagnostic_steps) < 1 or (
+        cfg.max_steps is not None and cfg.max_steps < 1
+    ):
+        raise ValueError("Batch sizes, epochs and steps must be positive")
     dataset = _load_dataset(cfg)
     tokenizer_sha = sha256_file(cfg.tokenizer_path)
     parent_sha = sha256_file(cfg.parent_ckpt)
     ds_summary = dataset.summary()
 
     if cfg.dry_run:
+        # Check metadata without constructing the network or allocating its weights.
+        metadata = torch.load(parent_path, map_location="meta", weights_only=False)
+        model_cfg = SimpleNamespace(**metadata["model_config"])
+        check_tokenizer(model_cfg, metadata, tokenizer_sha, Tokenizer.from_file(str(cfg.tokenizer_path)))
+        if cfg.max_tokens > getattr(model_cfg, "max_seq_len", cfg.max_tokens):
+            raise ValueError(f"max_tokens={cfg.max_tokens} exceeds model max_seq_len={model_cfg.max_seq_len}")
         plan_steps = math.ceil(len(dataset) * cfg.epochs / cfg.batch_size)
         if cfg.max_steps is not None:
             plan_steps = min(plan_steps, cfg.max_steps)
         return {
             "mode": "dry_run",
+            "format_version": POSTTRAIN_FORMAT_VERSION,
+            "ordered_ids_sha256": _ordered_ids_digest(dataset),
             "parent_ckpt": str(cfg.parent_ckpt),
             "parent_ckpt_sha256": parent_sha,
             "tokenizer_sha256": tokenizer_sha,
@@ -443,10 +485,7 @@ def run_sft(cfg: SFTConfig) -> dict[str, Any]:
     model, parent_ckpt = load_model_from_ckpt(
         cfg.parent_ckpt, device=device, kernel_backend=cfg.kernel_backend
     )
-    if model.cfg.vocab_size != tokenizer.get_vocab_size():
-        raise ValueError(
-            f"Vocab mismatch: model={model.cfg.vocab_size} vs tokenizer={tokenizer.get_vocab_size()}"
-        )
+    check_tokenizer(model.cfg, parent_ckpt, tokenizer_sha, tokenizer)
     if cfg.max_tokens > model.cfg.max_seq_len:
         raise ValueError(f"max_tokens={cfg.max_tokens} exceeds model max_seq_len={model.cfg.max_seq_len}")
 
@@ -459,13 +498,13 @@ def run_sft(cfg: SFTConfig) -> dict[str, Any]:
     fwd_kwargs = _train_forward_kwargs(model)
     code_rev = _git_revision()
 
-    run_dir.mkdir(parents=True, exist_ok=True)
     gpu_mon = GpuMonitor()
 
     # ------------------------------------------------------------------
     # Mode A: Fixed 16-row overfit diagnostic (discards weights)
     # ------------------------------------------------------------------
     if cfg.diagnostic_16:
+        prepare_run_dir(run_dir)
         diag_examples = _select_diagnostic_16(dataset, cfg.seed)
         diag_order = list(range(len(diag_examples)))
         step_batch, _ = make_step_batch(
@@ -587,6 +626,7 @@ def run_sft(cfg: SFTConfig) -> dict[str, Any]:
     per_dataset_counts: Counter[str] = Counter()
     seen_example_ids: list[str] = []
 
+    resume_state = None
     if cfg.resume is not None:
         resumed_model, resume_ckpt = load_model_from_ckpt(cfg.resume, device=device)
         pt = _verify_resume_compatibility(
@@ -602,6 +642,19 @@ def run_sft(cfg: SFTConfig) -> dict[str, Any]:
         model.load_state_dict(resumed_model.state_dict(), strict=True)
         del resumed_model
         lb_snapshot = _snapshot_load_balance_buffers(model)
+        resume_state = pt
+        saved_groups = resume_ckpt["optimizer_state_dict"]["param_groups"]
+        initial_groups = optimizer.state_dict()["param_groups"]
+        expected_lr = cosine_lr_at_step(
+            pt["stage_step"] - 1, warmup_steps=cfg.warmup_steps, total_steps=total_steps,
+            peak_lr=cfg.peak_lr, min_lr_ratio=cfg.min_lr_ratio,
+        )
+        for old, new in zip(saved_groups, initial_groups, strict=True):
+            if old.get("lr") != expected_lr:
+                raise ValueError("Incompatible resume checkpoint (optimizer lr)")
+            for key in ("params", "weight_decay", "betas", "eps", "amsgrad", "maximize"):
+                if old.get(key) != new.get(key):
+                    raise ValueError(f"Incompatible resume checkpoint (optimizer {key})")
         optimizer.load_state_dict(resume_ckpt["optimizer_state_dict"])
         stage_step = int(pt["stage_step"])
         cursor = int(pt["cursor"])
@@ -619,10 +672,15 @@ def run_sft(cfg: SFTConfig) -> dict[str, Any]:
         if device.type == "cuda":
             torch.cuda.manual_seed_all(cfg.seed)
 
+    run_id = prepare_run_dir(run_dir, resume=resume_state)
+    ordered_digest = _ordered_ids_digest(dataset)
     logger = TelemetryLogger(
         run_dir,
         {
             "mode": "sft",
+            "run_id": run_id,
+            "ordered_ids_sha256": ordered_digest,
+            "format_version": POSTTRAIN_FORMAT_VERSION,
             "sft_config": cfg.to_serializable_dict(),
             "parent_ckpt_sha256": parent_sha,
             "tokenizer_sha256": tokenizer_sha,
@@ -636,6 +694,9 @@ def run_sft(cfg: SFTConfig) -> dict[str, Any]:
     def _build_posttrain_state(cur_step: int, cur_cursor: int) -> dict[str, Any]:
         return {
             "format_version": POSTTRAIN_FORMAT_VERSION,
+            "run_id": run_id,
+            "ordered_ids_sha256": ordered_digest,
+            "effective_bf16": use_bf16,
             "parent_ckpt_path": str(cfg.parent_ckpt),
             "parent_ckpt_sha256": parent_sha,
             "parent_step": parent_step,
@@ -771,6 +832,9 @@ def run_sft(cfg: SFTConfig) -> dict[str, Any]:
 
     run_summary = {
         "mode": "sft",
+        "format_version": POSTTRAIN_FORMAT_VERSION,
+        "run_id": run_id,
+        "ordered_ids_sha256": ordered_digest,
         "parent_ckpt": str(cfg.parent_ckpt),
         "parent_ckpt_sha256": parent_sha,
         "final_ckpt": str(run_dir / "ckpt_final.pt"),

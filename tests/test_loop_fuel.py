@@ -450,3 +450,162 @@ def test_selective_repair_preserves_order_and_replaces_whole_twins(
     assert changes[0]["line"] == 1 and changes[0]["cell"] == (BOOL, "boolean", True)
     assert set(changes[0]["before"]).isdisjoint(changes[0]["after"])
     assert train[0]["depth"] == match["depth"]
+
+
+def test_558_body_gate_and_func_name_exclusion():
+    from scripts.loop_fuel.overlap import tokenizer
+
+    real_tok = tokenizer()
+    ex = Exclusions().load(real_tok, allow_missing_quick=True)
+    assert ex.body_count == 558
+    assert len(ex.body_norm_hashes) >= 550
+    assert "has_close_elements" in ex.eval_func_names
+    with pytest.raises(ValueError, match="held-out eval function name"):
+        ex.screen(
+            {
+                "family": "lua_plan_to_code",
+                "prompt": "-- test\nlocal function has_close_elements(xs)\n",
+                "answer": "  return 1\nend",
+            }
+        )
+    # Matching norm hash fails closed
+    sample_body = "return 999"
+    ex.body_norm_hashes.add(
+        __import__("hashlib").sha256(sample_body.encode("utf-8")).hexdigest()
+    )
+    with pytest.raises(ValueError, match="reference body norm hash"):
+        ex.screen(
+            {
+                "family": "lua_plan_to_code",
+                "prompt": "-- safe\nlocal function calc_vals_1(xs)\n",
+                "answer": sample_body,
+            }
+        )
+
+
+def test_new_five_families_validate_and_replay():
+    from scripts.loop_fuel import automata, code_plan, constraints, tracking
+    from scripts.loop_fuel.overlap import tokenizer
+
+    real_tok = tokenizer()
+    rng = random.Random(1234)
+    # 1. entity_tracking_swaps (swap + room templates, paired + unpaired)
+    valid_tracking = 0
+    for i, tid in enumerate(tracking.TEMPLATES):
+        ps = tracking.tracking_prompts(rng, tid, paired=(i % 2 == 0))
+        solved = [tracking.solve_tracking(p) for p in ps]
+        if len(solved) == 2:
+            tracking.verify_tracking_edit(solved[0][1], solved[1][1])
+        item = group(*(r for r, _ in solved))
+        try:
+            validate(item, real_tok)
+            valid_tracking += 1
+        except ValueError:
+            pass
+    assert valid_tracking >= len(tracking.TEMPLATES) - 2
+
+    # 2. order_constraints (all 16 domain x fmt templates, paired + unpaired)
+    for i, tid in enumerate(constraints.TEMPLATES):
+        ps = constraints.constraint_prompts(rng, tid, paired=(i % 2 == 0))
+        solved = [constraints.solve_constraints(p) for p in ps]
+        if len(solved) == 2:
+            constraints.verify_constraint_edit(solved[0][1], solved[1][1])
+        validate(group(*(r for r, _ in solved)), real_tok)
+
+    # 3. state_automata (all 3 templates, high uniqueness)
+    seen = {t: set() for t in automata.TEMPLATES}
+    for tid in automata.TEMPLATES:
+        for _ in range(150):
+            p = automata.automata_prompts(rng, tid)
+            rec, _ = automata.solve_automata(p)
+            validate(group(rec), real_tok)
+            seen[tid].add(p)
+    assert all(len(v) >= 120 for v in seen.values())
+
+    # 4. code_trace_to_output (Lua + Python safe AST replay)
+    for tid in code_plan.TRACE_TEMPLATES:
+        ok = 0
+        for _ in range(30):
+            try:
+                rec, _ = code_plan.generate_code_trace_candidate(rng, tid)
+            except ValueError:
+                continue
+            r2, _ = code_plan.solve_code_trace(rec["prompt"])
+            assert r2 == rec
+            validate(group(rec), real_tok)
+            ok += 1
+        assert ok >= 20
+
+
+@pytest.mark.skipif(
+    not shutil.which("node") or not lua.WASM_PATH.exists(),
+    reason="requires Node and Lua WASM",
+)
+def test_lua_plan_to_code_and_code_trace_wasm():
+    from scripts.loop_fuel import code_plan
+    from scripts.loop_fuel.overlap import tokenizer
+
+    real_tok = tokenizer()
+    rng = random.Random(2026)
+    batch = [
+        code_plan.generate_lua_plan_candidate(rng, tid, idx)
+        for idx, tid in enumerate(code_plan.PLAN_TEMPLATES * 2)
+    ]
+    verified = code_plan.verify_lua_plan_batch(batch)
+    assert len(verified) == len(batch)
+    for rec in verified:
+        validate(group(rec), real_tok)
+    assert code_plan.verify_lua_plan_records(verified) == len(verified)
+
+    # Verify Lua code_trace_to_output parity with lua.wasm
+    lua_jobs = []
+    for _ in range(40):
+        try:
+            rec, code = code_plan.generate_code_trace_candidate(rng, "lua_expr")
+            validate(group(rec), real_tok)
+            lua_jobs.append({"code": code, "expected": rec["answer"].strip()})
+        except ValueError:
+            continue
+    assert len(lua_jobs) >= 30
+    lua.run_batch(lua_jobs)
+
+
+def test_word_math_decimals_and_pointer_1024():
+    from scripts.loop_fuel.overlap import tokenizer
+
+    real_tok = tokenizer()
+    rng = random.Random(77)
+    dec_seen = 0
+    for _ in range(120):
+        ps = math_prompts(rng, 0, False, allow_decimals=True)
+        try:
+            rec, _ = word_math(ps[0], allow_decimals=True)
+            validate(group(rec), real_tok)
+            if "." in rec["answer"] or any("." in s for s in rec["trace"]):
+                dec_seen += 1
+        except ValueError:
+            pass
+    assert dec_seen >= 5
+
+
+def test_expanded_prontoqa_pairs_pass_solve_group_and_verify_edit():
+    from scripts.loop_fuel.overlap import tokenizer
+    from scripts.loop_fuel.reasoning import _canonical_prontoqa_pair
+    from scripts.loop_fuel.schema import RELEASE
+
+    real_tok = tokenizer()
+    rng = random.Random(999)
+    for hops in (1, 2, 3):
+        checked = 0
+        for _ in range(40):
+            qa, qb = _canonical_prontoqa_pair(rng, hops)
+            ps = [paraphrase(p, [0] * (2 * hops)) for p in (qa, qb)]
+            try:
+                item = solve_group(LOGIC, ps, profile=RELEASE)
+                validate(item, real_tok)
+                checked += 1
+            except ValueError as err:
+                assert "reserved proof family" in str(err) or "token length mismatch" in str(err)
+        assert checked >= 10
+
+

@@ -101,6 +101,7 @@ class Trapdoor24ICoTConfig:
     # Optional per-family drop schedule overrides (empty dict -> exact M0 behavior for all families!)
     family_drop_overrides: dict[str, dict[str, float]] = field(default_factory=dict)
     save_mid_phase2b_ckpt: bool = False  # Save ckpt_step2000.pt at midpoint of Phase 2B for stage diagnosis
+    r_burrow_max_20: bool = False  # Sample R_burrow=20 in Phase 2B/2C for deep 4-5 hop scaling
 
     # Loss & distillation weights
     w_trace: float = 1.0
@@ -314,10 +315,28 @@ def sample_drop_steps(
     return max(0, min(trace_len, base + jitter))
 
 
-def _sample_r_burrow(step: int, p2a_end: int, p2b_end: int, rng: random.Random) -> int:
+def _sample_r_burrow(
+    step: int, p2a_end: int, p2b_end: int, rng: random.Random, *, allow_r20: bool = False
+) -> int:
     if step < p2a_end:
         return rng.choice((8, 12))
     r = rng.random()
+    if allow_r20:
+        if step < p2b_end:
+            if r < 0.15:
+                return 8
+            if r < 0.60:
+                return 12
+            if r < 0.85:
+                return 16
+            return 20
+        if r < 0.10:
+            return 8
+        if r < 0.50:
+            return 12
+        if r < 0.80:
+            return 16
+        return 20
     if step < p2b_end:
         if r < 0.20:
             return 8
@@ -395,8 +414,8 @@ class ReplayMixer:
         )
 
 
-# 4 compact static bucket lengths for Loop-Fuel microbatches (high token density, minimal compile shapes)
-LOOP_FUEL_BUCKETS: tuple[int, ...] = (128, 192, 288, 512)
+# Compact static bucket lengths for Loop-Fuel microbatches (512 for pilot/bridge; +1024 for release_v1)
+LOOP_FUEL_BUCKETS: tuple[int, ...] = (128, 192, 288, 512, 1024)
 
 # Measured per-family full-trace generation caps (from audit.json max_target_with_eos + safety margin)
 LOOP_FUEL_TRACE_MAX_TOKS: dict[str, int] = {
@@ -405,7 +424,15 @@ LOOP_FUEL_TRACE_MAX_TOKS: dict[str, int] = {
     "word_math_steps": 48,
     "pointer_chasing_trace": 40,
     "syllogism_multi_template": 32,
+    "state_automata": 64,
+    "entity_tracking_swaps": 48,
+    "order_constraints": 40,
+    "lua_plan_to_code": 112,
+    "code_trace_to_output": 36,
 }
+
+# Families whose direct zero-CoT answer is multi-token/multi-line code rather than a single scalar token
+LOOP_FUEL_MULTILINE_FAMILIES: frozenset[str] = frozenset({"lua_plan_to_code"})
 
 
 def _loop_fuel_sides(record: dict[str, Any]) -> list[dict[str, Any]]:
@@ -613,12 +640,15 @@ class LoopFuelBatchSampler:
             weights = [len(bmap[b]) for b in b_keys]
             bucket = self.rng.choices(b_keys, weights=weights, k=1)[0]
 
+        # Halve effective batch size for 1024-token long-context buckets so peak VRAM stays <= 512-bucket levels
+        target_bs = max(2, (batch_size // 2) & ~1) if bucket > 512 else batch_size
+
         items: list[tuple[str, list[str], str, int]] = []
         drop_fracs: list[float] = []
         max_actual_len = 0
 
-        while len(items) < batch_size:
-            remaining = batch_size - len(items)
+        while len(items) < target_bs:
+            remaining = target_bs - len(items)
             if not paired or remaining == 1:
                 single = self._next_single_for_bucket(fam, bucket)
                 if single is None:
@@ -716,7 +746,8 @@ def eval_loop_fuel_families(
     out: dict[str, dict[str, float]] = {}
     for fam in sorted(val_by_fam.keys()):
         groups = val_by_fam[fam][:max_per_family]
-        max_toks = LOOP_FUEL_TRACE_MAX_TOKS.get(fam, 64) if allow_trace else 8
+        is_multiline = fam in LOOP_FUEL_MULTILINE_FAMILIES
+        max_toks = LOOP_FUEL_TRACE_MAX_TOKS.get(fam, 64) if (allow_trace or is_multiline) else 8
         row_ok = 0
         row_tot = 0
         pair_ok = 0
@@ -729,7 +760,13 @@ def eval_loop_fuel_families(
                 inp = torch.tensor([ids], dtype=torch.long, device=device)
                 gen = model.generate_asymmetric(inp, max_new_tokens=max_toks, r_burrow_answer=r_burrow, eos_id=eos_id)
                 raw = tok.decode(gen[0].tolist(), skip_special_tokens=True)
-                if allow_trace:
+                if is_multiline:
+                    stripped = raw.strip()
+                    if allow_trace:
+                        got = stripped.rsplit("|", 1)[-1].strip() if "|" in stripped else stripped
+                    else:
+                        got = "" if ("->" in stripped or "|" in stripped) else stripped
+                elif allow_trace:
                     got = _parse_final_answer_token(raw)
                 else:
                     stripped = raw.strip()
@@ -1077,9 +1114,25 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                 raw_model, tok, ptr_val, r_burrow=12, max_items=cfg.eval_ptr_items, device=device, allow_trace=False
             )
         if lf_val_by_fam:
+            trace_kept_fams = {
+                f
+                for f, ov in (cfg.family_drop_overrides or {}).items()
+                if float(ov.get("phase2a_frac", 0.0)) >= 1.0 and f in lf_val_by_fam
+            }
             if cur_step <= p2b_end:
                 ev["lf_val_trace_rb12"] = eval_loop_fuel_families(
                     raw_model, tok, lf_val_by_fam, r_burrow=12, max_per_family=cfg.lf_eval_per_family, device=device, allow_trace=True
+                )
+            elif trace_kept_fams:
+                # Path A: evaluate trace-kept families (e.g. word_math_steps) in compact-trace mode even in Phase 2C/final!
+                ev["lf_val_trace_rb12"] = eval_loop_fuel_families(
+                    raw_model,
+                    tok,
+                    {f: lf_val_by_fam[f] for f in sorted(trace_kept_fams)},
+                    r_burrow=12,
+                    max_per_family=cfg.lf_eval_per_family,
+                    device=device,
+                    allow_trace=True,
                 )
             ev["lf_val_zerocot_rb12"] = eval_loop_fuel_families(
                 raw_model, tok, lf_val_by_fam, r_burrow=12, max_per_family=cfg.lf_eval_per_family, device=device, allow_trace=False
@@ -1181,7 +1234,9 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                 for pg in optimizer.param_groups:
                     pg["lr"] = adam_lr
 
-            r_burrow = _sample_r_burrow(step, p2a_end, p2b_end, rng)
+            r_burrow = _sample_r_burrow(
+                step, p2a_end, p2b_end, rng, allow_r20=cfg.r_burrow_max_20
+            )
             use_kl_now = (step >= p2b_end) and (cfg.kl_coeff > 0.0) and (teacher_model is not None)
 
             # Build all microbatches for this step so global-step weight denominator is exact!
@@ -1434,6 +1489,8 @@ def main() -> None:
     parser.add_argument("--paraphrase-train", action="store_true")
     parser.add_argument("--pq-max-len", type=int, default=288)
     parser.add_argument("--phase2c-anchor-prob", type=float, default=0.0)
+    parser.add_argument("--r-burrow-max-20", action="store_true")
+    parser.add_argument("--family-drop-overrides-json", type=str, default=None)
     parser.add_argument("--eval-every", type=int, default=200)
     parser.add_argument("--kernels", choices=["torch", "custom"], default="torch")
     parser.add_argument("--no-compile", action="store_true")
@@ -1470,6 +1527,12 @@ def main() -> None:
         paraphrase_train=args.paraphrase_train,
         pq_max_len=args.pq_max_len,
         phase2c_anchor_prob=args.phase2c_anchor_prob,
+        family_drop_overrides=(
+            json.loads(args.family_drop_overrides_json)
+            if args.family_drop_overrides_json
+            else {}
+        ),
+        r_burrow_max_20=args.r_burrow_max_20,
         eval_every=args.eval_every,
         kernels=args.kernels,
         compile_model=not args.no_compile,

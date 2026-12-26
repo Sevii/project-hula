@@ -95,6 +95,25 @@ def validate_messages(
     return out
 
 
+def training_messages(
+    messages: list[dict[str, str]], dataset: str, intent: str, output_format: str | None,
+) -> list[dict[str, str]]:
+    """Make the v9 grading contract visible without rewriting the frozen bundle."""
+    if dataset != "lua" or intent not in ("fix", "edit"):
+        return messages
+    instructions = {
+        "code": "Return only raw Lua code without Markdown or explanation.",
+        "sentence_and_code": "Give one explanatory sentence followed by exactly one fenced Lua code block.",
+    }
+    if output_format not in instructions:
+        raise ValueError(f"Missing or unknown Lua {intent} output format: {output_format!r}")
+    prompt = messages[-2]
+    suffix = instructions[output_format]
+    if prompt["content"].rstrip().endswith(suffix):
+        return messages
+    return [*messages[:-2], {**prompt, "content": prompt["content"] + "\n\n" + suffix}, messages[-1]]
+
+
 def render_prefix(messages: list[dict[str, str]]) -> str:
     """Render visible conversation history ending with the final 'Assistant\\n' cue."""
     return "".join(f"{m['role'].title()}\n{m['content']}\n" for m in messages) + "Assistant\n"

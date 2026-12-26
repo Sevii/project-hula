@@ -18,6 +18,7 @@ from tokenizers import Tokenizer
 from models import load_model_from_ckpt
 from models.trapdoor24.model import Trapdoor24Transformer
 from shared.data import MultiDomainDataLoader
+from shared.evaluation.lua_exec import check_lua_exec
 from shared.optim import evaluate_val_losses
 
 
@@ -78,6 +79,8 @@ def eval_lua_exec(
 ) -> dict[str, Any]:
     """Score exact direct output match on procedural Lua 5.4 snippets (zero CoT!), stratified by family."""
     eos_id = tokenizer.token_to_id("<|eos|>")
+    if eos_id is None:
+        raise ValueError("Lua execution scoring requires an EOS token")
     all_rows = [json.loads(l) for l in eval_jsonl.open("r", encoding="utf-8") if l.strip()]
     if max_items > 0 and len(all_rows) > max_items:
         grouped: dict[str, list[dict[str, Any]]] = {}
@@ -102,19 +105,31 @@ def eval_lua_exec(
         rows = all_rows
 
     hits = 0
+    first_line_hits = 0
+    depth_hits: list[int] = []
     by_fam: dict[str, list[int]] = {}
     for row in rows:
         ids = tokenizer.encode(row["prompt"], add_special_tokens=False).ids
         inp = torch.tensor([ids], dtype=torch.long, device=device)
         gen = model.generate_asymmetric(inp, max_new_tokens=12, r_burrow_answer=r_burrow, eos_id=eos_id)
-        pred = tokenizer.decode(gen[0].tolist(), skip_special_tokens=True).strip().splitlines()
-        got = pred[0].strip() if pred else ""
-        expected = row["answer"].strip()
-        ok = int(got == expected)
+        tokens = gen[0].tolist()
+        eos_hit = bool(tokens and tokens[-1] == eos_id)
+        raw = tokenizer.decode(tokens[:-1] if eos_hit else tokens, skip_special_tokens=False)
+        ok = int(check_lua_exec(row["answer"], raw, eos_hit) == "exact_match")
         hits += ok
-        by_fam.setdefault(str(row.get("family", "all")), []).append(ok)
+        first_line_hits += int(raw.partition("\n")[0].strip() == row["answer"].strip())
+        family = str(row.get("family", "all"))
+        by_fam.setdefault(family, []).append(ok)
+        # Legacy built-ins used nominal depths, and some D4 function rows had only 8 ops.
+        if (row.get("bucket") == "D4" and 9 <= row.get("ops", 0) <= 14
+                and (family != "lua_builtins" or row.get("depth_version") == 2)):
+            depth_hits.append(ok)
     return {
         "n_items": len(rows),
+        "grading_version": "lua-exec-strict-v2",
+        "first_line_accuracy": first_line_hits / max(1, len(rows)),
+        "d4_depth_items": len(depth_hits),
+        "d4_depth_exact_match": sum(depth_hits) / len(depth_hits) if depth_hits else None,
         "exact_match": hits / max(1, len(rows)),
         "by_family": {f: sum(v) / max(1, len(v)) for f, v in sorted(by_fam.items())},
     }

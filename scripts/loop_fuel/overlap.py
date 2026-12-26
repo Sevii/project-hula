@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from tokenizers import Tokenizer
@@ -26,6 +27,9 @@ from .structure import bbh_expression, boolean_key, lua_key
 EVAL = ROOT / "data/eval"
 QUICK = EVAL / "quick_mid_2048_v1.json"
 QUICK_SHA = "6493756dbe402d0b5815422fc57f8d660f5e479e1e7f48d9fed67e0e8e57b819"
+BODIES_558 = EVAL / "math_lua_v1/reference_bodies_558.json"
+BODIES_558_SHA = "50e864fd5724cb36ae4f705f1ca83b763138bdf01f045d051d9f6e8a563f0bc4"
+_FUNC_NAME_RE = re.compile(r"\b(?:local\s+)?function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(")
 LUA_HASHES = {
     "test_ood": "2da7ce26c6a3190d02c0f55043584dc84e8b227c73fe56f179f01041441513d3",
     "val_id": "ed7d089c7710495ccb8c64a9449d5c373c2ef523610073d57e4d25c4972c08bb",
@@ -74,6 +78,10 @@ class Exclusions:
         self.proofs = set()
         self.boolean_trees = set()
         self.lua_programs = set()
+        self.body_norm_hashes = set()
+        self.body_struct_hashes = set()
+        self.eval_func_names = set()
+        self.body_count = 0
         self.sources = {}
         self.missing = []
         self.complete = False
@@ -105,6 +113,29 @@ class Exclusions:
             check(
                 lua_key(prompt) not in self.lua_programs, "renamed held-out Lua program"
             )
+        if row["family"] == "lua_plan_to_code":
+            body = row["answer"]
+            check(not self.overlaps(body), "held-out Lua reference body")
+            norm_h = hashlib.sha256(normalize(body).encode("utf-8")).hexdigest()
+            struct_h = hashlib.sha256(
+                json.dumps(lua_key(body), separators=(",", ":")).encode("utf-8")
+            ).hexdigest()
+            check(norm_h not in self.body_norm_hashes, "held-out reference body norm hash")
+            check(struct_h not in self.body_struct_hashes, "held-out reference body struct hash")
+            check(lua_key(body) not in self.lua_programs, "renamed held-out Lua program")
+            match = _FUNC_NAME_RE.search(prompt)
+            if match:
+                check(
+                    match.group(1) not in self.eval_func_names,
+                    "held-out eval function name",
+                )
+        if row["family"] == "code_trace_to_output":
+            norm_h = hashlib.sha256(normalize(prompt).encode("utf-8")).hexdigest()
+            struct_h = hashlib.sha256(
+                json.dumps(lua_key(prompt), separators=(",", ":")).encode("utf-8")
+            ).hexdigest()
+            check(norm_h not in self.body_norm_hashes, "held-out reference body norm hash")
+            check(struct_h not in self.body_struct_hashes, "held-out reference body struct hash")
         return normalize(prompt)
 
     def pin(self, path, expected):
@@ -184,9 +215,23 @@ class Exclusions:
                         code = unwrap(side["prompt"])[1]
                         self.add(code)
                         self.lua_programs.add(lua_key(code))
+        self.pin(BODIES_558, BODIES_558_SHA)
+        bodies_doc = json.loads(BODIES_558.read_text())
+        entries = bodies_doc.get("entries", {})
+        check(
+            bodies_doc.get("count") == 558 and len(entries) == 558,
+            "incomplete 558 reference-body index",
+        )
+        for entry in entries.values():
+            self.body_norm_hashes.add(entry["body_norm_sha256"])
+            self.body_struct_hashes.add(entry["body_struct_sha256"])
+            if entry.get("func_name"):
+                self.eval_func_names.add(entry["func_name"])
+        self.body_count = len(entries)
         # These cardinalities are fixed by the pinned evaluation files above.
         check(len(self.boolean_trees) == 219, "incomplete BBH Boolean index")
         check(len(self.lua_programs) == 14178, "incomplete Lua execution index")
+        check(self.body_count == 558, "incomplete 558 reference-body index")
         self.complete = not self.missing
         return self
 

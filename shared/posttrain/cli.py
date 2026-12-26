@@ -63,16 +63,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_rloo.add_argument("--steps", type=int, default=60)
     p_rloo.add_argument("--max-prompts", type=int, default=4096)
     p_rloo.add_argument("--max-new-tokens", type=int, default=None)
-    p_rloo.add_argument("--temperature", type=float, default=0.8)
-    p_rloo.add_argument("--top-p", type=float, default=0.95)
+    p_rloo.add_argument("--temperature", type=float, default=1.0)
+    p_rloo.add_argument("--top-p", type=float, default=1.0, help="Nucleus sampling is probe-only")
     p_rloo.add_argument("--peak-lr", type=float, default=1e-5)
     p_rloo.add_argument("--min-lr-ratio", type=float, default=0.1)
     p_rloo.add_argument("--warmup-steps", type=int, default=6)
     p_rloo.add_argument("--weight-decay", type=float, default=0.0)
     p_rloo.add_argument("--grad-clip", type=float, default=1.0)
     p_rloo.add_argument("--kl-coeff", type=float, default=0.02)
-    p_rloo.add_argument("--format-reward", type=float, default=0.05)
-    p_rloo.add_argument("--syntax-reward", type=float, default=0.15)
+    p_rloo.add_argument("--format-reward", type=float, default=0.0)
+    p_rloo.add_argument("--syntax-reward", type=float, default=0.0)
     p_rloo.add_argument("--score-microbatch-size", type=int, default=8)
     p_rloo.add_argument("--wasm-workers", type=int, default=16)
     p_rloo.add_argument("--intents", type=str, default="implement,fix,edit,predict,test")
@@ -165,7 +165,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         summary = run_rloo(cfg)
         print(json.dumps(summary, indent=2, sort_keys=True))
-        return 0
+        return 2 if summary.get("status") == "no_updates" else 0
     return 1
 
 

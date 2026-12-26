@@ -18,6 +18,8 @@ from scripts.loop_fuel.schema import (
     PILOT_PROFILE,
     PROFILE_PATHS,
     PRONTO,
+    RELEASE,
+    RELEASE_SMOKE,
     ROOT,
     check,
     digest,
@@ -52,16 +54,20 @@ def build(
                     stream.write(encode(item) + "\n")
         del splits
         report = replay(root, tok, exclusions, profile=profile)
+        versions = {
+            PILOT_PROFILE: "loop_fuel_pilot_v2",
+            BRIDGE: "loop_fuel_bridge_v1",
+            RELEASE: "loop_fuel_release_v1",
+            RELEASE_SMOKE: "loop_fuel_release_smoke_v1",
+        }
         meta = {
-            "version": "loop_fuel_bridge_v1"
-            if profile == BRIDGE
-            else "loop_fuel_pilot_v2",
+            "version": versions[profile],
             "seed": seed,
             "files": report["files"],
             "source_train_sha256": digest(PRONTO / "train.jsonl"),
             "rejected": rejected,
         }
-        if profile == BRIDGE:
+        if profile != PILOT_PROFILE:
             meta["profile"] = profile
         if repair_from:
             changes = root / "changes.jsonl"

@@ -151,6 +151,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jsonl", type=Path, nargs="+", required=True)
     parser.add_argument("--limit", type=int, default=10_000)
+    parser.add_argument(
+        "--verify-traces",
+        action="store_true",
+        help="Also instrument each program and verify Rust-emitted trace + answer in WASM",
+    )
     args = parser.parse_args()
 
     items: list[dict[str, str]] = []
@@ -175,9 +180,23 @@ def main() -> None:
                         "family": str(row.get("family", "")),
                     }
                 )
-                if len(items) >= args.limit:
+                if args.verify_traces:
+                    from scripts.loop_fuel.lua import instrument
+
+                    fam, probe = instrument(code)
+                    tr = row.get("trace")
+                    if not isinstance(tr, list) or not tr:
+                        raise ValueError(f"Missing trace in row: {row.get('family')}")
+                    items.append(
+                        {
+                            "code": probe,
+                            "expected": "|".join([*tr, str(row["answer"]).strip()]),
+                            "family": f"{fam}:trace",
+                        }
+                    )
+                if len(items) >= (args.limit * (2 if args.verify_traces else 1)):
                     break
-        if len(items) >= args.limit:
+        if len(items) >= (args.limit * (2 if args.verify_traces else 1)):
             break
 
     proc = subprocess.run(

@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import copy
 import json
+import math
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
 
 from models import load_model_from_ckpt
 from shared.evaluation.instructions import DEFAULT_LUA_WASM
+from shared.posttrain import rloo
 from shared.posttrain.rloo import (
     RLOOConfig,
     RLOOPrompt,
@@ -119,7 +123,7 @@ def test_lua_sft_verifier_format_wasm_and_antihack() -> None:
     assert rew2 == 0.0 and reason2 == "forbidden_rebind"
 
 
-def test_trapdoor24_rloo_probe_logp_parity_and_train(tmp_path: Path) -> None:
+def test_trapdoor24_rloo_probe_logp_parity_and_train(tmp_path: Path, monkeypatch) -> None:
     tok_path = tmp_path / "tokenizer.json"
     tok = _make_tokenizer_file(tok_path)
     parent_dir = tmp_path / "parent"
@@ -146,6 +150,7 @@ def test_trapdoor24_rloo_probe_logp_parity_and_train(tmp_path: Path) -> None:
             seed=1729,
             group_size=4,
             max_new_tokens=6,
+            temperature=0.8,
             probe_only=True,
             probe_prompts=4,
             device="cpu",
@@ -155,7 +160,27 @@ def test_trapdoor24_rloo_probe_logp_parity_and_train(tmp_path: Path) -> None:
     assert probe_sum["mode"] == "rloo_probe"
     assert probe_sum["logp_parity_max_diff"] < 1e-3
 
-    # 2. Full 2-step RLOO run with frozen ref KL, verifies reloadable ckpt & frozen load_balance_bias
+    assert probe_sum["logp_parity_nonfinite"] == 0
+    assert probe_sum["rloo_config"]["top_p"] == 1
+    assert probe_sum["rloo_config"]["seed"] == 1729
+    assert len(probe_sum["pool_sha256"]) == 64
+
+    # One mixed and one uniform group, then an entirely uniform step. No AdamW
+    # momentum, decay or other update may leak into the skipped step.
+    rewards = iter([1, 0, 1, 0] + [0] * 12)
+
+    def grade(*args):
+        value = next(rewards)
+        return float(value), bool(value), True, True, "fixture"
+
+    refs = []
+
+    def capture_reference(model):
+        refs.append(copy.deepcopy(model))
+        return refs[-1]
+
+    monkeypatch.setattr(rloo, "grade_lua_exec_rollout", grade)
+    monkeypatch.setattr(rloo, "copy", SimpleNamespace(deepcopy=capture_reference))
     run_dir = tmp_path / "rloo_run"
     summary = run_rloo(
         RLOOConfig(
@@ -170,6 +195,9 @@ def test_trapdoor24_rloo_probe_logp_parity_and_train(tmp_path: Path) -> None:
             steps=2,
             max_new_tokens=6,
             peak_lr=1e-4,
+            warmup_steps=0,
+            weight_decay=0.01,
+            score_microbatch_size=3,
             kl_coeff=0.05,
             save_every=1,
             probe_every=1,
@@ -183,3 +211,21 @@ def test_trapdoor24_rloo_probe_logp_parity_and_train(tmp_path: Path) -> None:
     model, ckpt = load_model_from_ckpt(run_dir / "ckpt_final.pt", device="cpu")
     assert ckpt["arch"] == "trapdoor24"
     assert model.count_parameters() > 0
+
+    assert summary["status"] == "completed"
+    assert (summary["total_updates"], summary["total_skipped"]) == (1, 1)
+    metrics = [json.loads(line) for line in (run_dir / "metrics.jsonl").read_text().splitlines()]
+    assert [row["updated"] for row in metrics] == [1, 0]
+    assert math.isfinite(metrics[0]["grad_norm"]) and metrics[0]["grad_norm"] > 0
+    probes = [json.loads(line) for line in (run_dir / "evals.jsonl").read_text().splitlines()]
+    assert probes[0]["probe_first_token_kl"] == pytest.approx(0, abs=1e-8)
+    assert probes[-1]["probe_first_token_kl"] > 0
+    adam = ckpt["optimizer_state_dict"]["state"]
+    assert {int(state["step"]) for state in adam.values()} == {1}
+    initial, _ = load_model_from_ckpt(parent_ckpt, device="cpu")
+    after_one, _ = load_model_from_ckpt(run_dir / "ckpt_step_0001.pt", device="cpu")
+    assert not torch.equal(model.tok_emb.weight, initial.tok_emb.weight)
+    assert all(not p.requires_grad for p in refs[0].parameters())
+    for key, value in initial.state_dict().items():
+        assert torch.equal(value, refs[0].state_dict()[key])
+        assert torch.equal(model.state_dict()[key], after_one.state_dict()[key])
