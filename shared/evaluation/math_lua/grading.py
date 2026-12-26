@@ -3,6 +3,8 @@
 import re
 from decimal import Decimal
 
+from shared.benchmarks.sampling import strip_think, summarize_voting
+
 from .suite import BBH, CONSTANT, LUA
 
 NUMBER = r"(?:[+-]?\$?|\$[+-])(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"
@@ -45,9 +47,10 @@ def label(task, text, three_shot=False):
     return None
 
 
-def grade(item, key, gen, *, sandbox=None, three_shot=False):
+def grade(item, key, gen, *, sandbox=None, three_shot=False, strip_thinking=False):
     task = item["task"]
-    text = gen["completion"]
+    raw_text = gen["completion"]
+    text = strip_think(raw_text) if strip_thinking else raw_text
     failed = "limit" if gen["stop"] == "limit" else "empty" if not text.strip() else None
     if task in LUA or task == "lua_expression":
         if sandbox is None or not sandbox.info["available"]:
@@ -84,10 +87,17 @@ def grade(item, key, gen, *, sandbox=None, three_shot=False):
         target = int(target)
     correct = parsed == target
     status = failed or ("invalid" if parsed is None else "pass" if correct else "wrong")
-    return dict(
+    result = dict(
         status=status,
         correct=int(correct),
         valid=int(parsed is not None),
         prediction=str(parsed) if parsed is not None else None,
         **extras,
     )
+    if gen.get("samples"):
+        sample_outcomes = [
+            grade(item, key, s, sandbox=sandbox, three_shot=three_shot, strip_thinking=strip_thinking)
+            for s in gen["samples"]
+        ]
+        result.update(summarize_voting(sample_outcomes, ks=(4, 8)))
+    return result

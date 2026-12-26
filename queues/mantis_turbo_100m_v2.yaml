@@ -1,0 +1,91 @@
+# Mantis-Turbo upgraded v2_1b data packing + 100M ordered pilot + multi-exit eval
+# (No matched Trapdoor control arm per user request.)
+batch: mantis_turbo_100m_v2
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 25
+
+jobs:
+  - name: pack_mantis_1b_shards
+    group: cpu
+    est_min: 15
+    description: Pack DCLM-Edu, FineMath-4+, StarCoder Lua, and OpenFrontier-10K into shards_8k
+    artifact: "~/Projects/hula_shards/shards_8k/openfrontier_2048/val/manifest.json"
+    requires_paths:
+      - "~/Projects/trainingdata/dclm_edu"
+      - "~/Projects/trainingdata/finemath/finemath-4plus"
+      - "~/Projects/trainingdata/starcoderdata/lua"
+      - "~/Projects/trainingdata/OpenFrontier-10K"
+    cmd:
+      - python
+      - scripts/prepare_mantis_1b_data.py
+
+  - name: mantis_bench_12c
+    group: gpu
+    est_min: 2
+    description: Profile Mantis-Turbo 12-cycle VRAM and throughput on RTX 5070 Ti
+    cmd:
+      - python
+      - -m
+      - models.mantis_turbo.bench
+      - --mode
+      - train
+      - --cycles
+      - "12"
+      - --kernels
+      - custom
+
+  - name: mantis_pilot_100M_v2
+    group: gpu
+    depends_on: [pack_mantis_1b_shards, mantis_bench_12c]
+    est_min: 15
+    description: 100M Mantis-Turbo ordered pilot on upgraded v2_1b mix (6->12->6/9/12 cycles)
+    run_dir: "runs/mantis_turbo/pilot_mantis_ordered_100M_v2"
+    artifact: "runs/mantis_turbo/pilot_mantis_ordered_100M_v2/ckpt_final_ema.pt"
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k"
+    cmd:
+      - python
+      - -m
+      - models.mantis_turbo.train
+      - --stage
+      - mantis_turbo
+      - --pilot-scale
+      - "0.1"
+      - --mix
+      - v2_1b
+      - --schedule
+      - ordered
+      - --kernels
+      - custom
+      - --run-name
+      - pilot_mantis_ordered_100M_v2
+
+  - name: mantis_pilot_100M_v2_eval
+    group: gpu
+    depends_on: [mantis_pilot_100M_v2]
+    est_min: 5
+    description: Multi-exit cycle sweep (0/6/9/12/15), Gear B interventions, and lua_exec eval
+    run_dir: "runs/mantis_turbo/pilot_mantis_ordered_100M_v2"
+    artifact: "runs/mantis_turbo/pilot_mantis_ordered_100M_v2/eval_summary.json"
+    cmd:
+      - python
+      - -m
+      - models.mantis_turbo.eval
+      - --ckpt
+      - runs/mantis_turbo/pilot_mantis_ordered_100M_v2/ckpt_final_ema.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --data-dir
+      - /home/nsledgianowski/Projects/hula_shards/shards_8k
+      - --lua-exec-id
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - --lua-exec-ood
+      - data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl
+      - --cycle-sweep
+      - "0,6,9,12,15"
+      - --kernels
+      - custom
+      - --out-json
+      - runs/mantis_turbo/pilot_mantis_ordered_100M_v2/eval_summary.json

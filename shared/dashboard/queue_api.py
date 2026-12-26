@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
-from shared.dashboard.runs_api import list_runs
+from shared.dashboard.runs_api import list_runs, queue_run_info
 from shared.queue.manifest import ALLOWED_GROUPS
 from shared.queue.pueue_client import extract_pueue_log, normalize_pueue_payload
 
@@ -49,15 +49,6 @@ def _load_meta_by_pueue_id(runs_dir: Path) -> dict[int, dict[str, Any]]:
         if pid is not None:
             out[int(pid)] = data
     return out
-
-
-def _normalize_run_id(run_dir: str | None) -> str | None:
-    if not run_dir:
-        return None
-    s = str(run_dir).strip().rstrip("/")
-    if s.startswith("runs/"):
-        s = s[len("runs/") :]
-    return s or None
 
 
 def get_queue_status(
@@ -105,8 +96,11 @@ def get_queue_status(
     for t in norm["tasks"]:
         tid = t["id"]
         m = meta_by_id.get(tid, {})
-        run_id = _normalize_run_id(m.get("run_dir"))
+        run_id, method = queue_run_info(m, t["command"])
         live_run = runs_by_id.get(run_id) if run_id else None
+        # Evaluation jobs may point to the very same directory as the training job.
+        if live_run and not method and live_run["queue_job"] and live_run["queue_job"]["method"]:
+            live_run = None
         est_min = float(m.get("est_min") or 0.0)
 
         state = t["state"]
@@ -151,6 +145,7 @@ def get_queue_status(
                 "elapsed_s": m.get("elapsed_s"),
                 "est_min": est_min,
                 "run_id": run_id,
+                "method": method,
                 "artifact": m.get("artifact"),
                 "git_rev": m.get("git_rev"),
                 "sync_mode": m.get("sync_mode"),
@@ -162,6 +157,8 @@ def get_queue_status(
                         "last_step": live_run["last_step"],
                         "total_steps": live_run["total_steps"],
                         "last_loss": live_run["last_loss"],
+                        "reward_mean": live_run["reward_mean"],
+                        "pass_rate": live_run["pass_rate"],
                         "last_val": live_run["last_val"],
                         "tok_per_sec": live_run["tok_per_sec"],
                         "eta_sec": live_run["eta_sec"],

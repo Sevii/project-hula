@@ -19,6 +19,7 @@ dependencies = [
 
 [project.scripts]
 hula-q = "shared.queue.cli:main"
+hula-bench = "shared.benchmarks.cli:main"
 
 [dependency-groups]
 dev = [

@@ -48,7 +48,7 @@ def summarize(rows):
                 / n
                 * sum(part[field] for field in ("prefill_s", "decode_s", "diagnostic_s", "grade_s"))
             )
-        for field in ("valid", "constant", "last_number_hit", "rank_hit"):
+        for field in ("valid", "constant", "last_number_hit", "rank_hit", "maj_at_4", "maj_at_8", "pass_at_4", "pass_at_8"):
             if all(r.get(field) is not None for r in group):
                 part[field] = mean(r[field] for r in group)
         if "target_tokens" in group[0]:

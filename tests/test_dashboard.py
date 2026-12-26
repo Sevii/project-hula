@@ -33,7 +33,9 @@ def _mock_pueue_state() -> dict[str, Any]:
                 "original_command": "python scripts/prepare_mantis_1b_data.py",
                 "path": "/tmp/snap",
                 "dependencies": [],
-                "status": {"Done": {"result": "Success", "start": "2026-12-25T22:00:00Z", "end": "2026-12-25T22:10:00Z"}},
+                "status": {
+                    "Done": {"result": "Success", "start": "2026-12-25T22:00:00Z", "end": "2026-12-25T22:10:00Z"}
+                },
             },
             "11": {
                 "id": 11,
@@ -248,3 +250,137 @@ def test_dashboard_http_routes_and_csrf_guard(tmp_path: Path):
         body=json.dumps({"group": "gpu; rm -rf /"}).encode("utf-8"),
     )
     assert status == 400
+
+
+def _write_run(directory: Path, config: dict, *metrics: dict) -> None:
+    directory.mkdir(parents=True)
+    (directory / "config.json").write_text(json.dumps(config))
+    (directory / "metrics.jsonl").write_text("".join(json.dumps(m) + "\n" for m in metrics))
+
+
+def test_posttraining_progress_and_results(tmp_path: Path):
+    base = tmp_path / "trapdoor24"
+    _write_run(
+        base / "policy",
+        {"mode": "rloo", "rloo_config": {"steps": 60}, "task": "lua_sft"},
+        {"ts": 1, "step": 60, "reward_mean": 0.4, "pass_rate": 0.0, "pg_loss": -0.21, "kl_k3": 0.12},
+    )
+    (base / "policy" / "run_summary.json").write_text(
+        json.dumps({"mode": "rloo", "steps": 60, "total_updates": 0, "status": "no_updates", "elapsed_s": 147})
+    )
+    _write_run(
+        base / "finetune",
+        {"mode": "sft", "sft_config": {}, "total_steps": 10},
+        {
+            "step": 4,
+            "train_loss": 0.62,
+            "stage_supervised_tokens": 1048,
+            "stage_examples_seen": 64,
+            "sup_tok_per_sec": 85.7,
+            "step_s": 0.5,
+        },
+    )
+    _write_run(
+        base / "test",
+        {"mode": "diagnostic_16", "sft_config": {"diagnostic_steps": 100}},
+        {"step": 100, "ts": 1, "train_loss": 0.3},
+    )
+    _write_run(
+        base / "bridge",
+        {"stage": "stage2_icot", "run_steps": 250, "total_steps": 1000, "loop_fuel_mode": True},
+        {"step": 250, "ts": 1, "train_loss": 0.5},
+    )
+    runs = {r["name"].split("/")[-1]: r for r in list_runs(tmp_path)}
+    assert {r["phase"] for r in runs.values()} == {"posttrain"}
+    rl = runs["policy"]
+    assert rl["status"] == "completed" and rl["total_steps"] == 60 and rl["method"] == "RLOO"
+    assert rl["outcome"] == "no_updates" and rl["total_updates"] == 0 and rl["wall_sec"] == 147
+    assert rl["reward_mean"] == 0.4 and rl["pass_rate"] == 0 and rl["last_loss"] == -0.21
+    assert {"reward_mean", "pass_rate", "kl_k3", "pg_loss"} <= set(rl["available_metrics"])
+    sft = runs["finetune"]
+    assert sft["method"] == "SFT" and sft["status"] == "active" and sft["mode"] == "sft"
+    assert sft["tokens_seen"] == 1048 and sft["tok_per_sec"] == 85.7 and sft["eta_sec"] == 3
+    assert runs["test"]["total_steps"] == 100 and runs["test"]["status"] == "completed"
+    assert runs["bridge"]["method"] == "Loop Fuel" and runs["bridge"]["status"] == "completed"
+
+
+def test_summary_and_checkpoint_only_discovery(tmp_path: Path):
+    probe = tmp_path / "trapdoor24" / "probe"
+    probe.mkdir(parents=True)
+    summary = {
+        "mode": "rloo_probe",
+        "task": "lua_exec",
+        "rloo_config": {"steps": 60},
+        "sampled_reward_mean": 0.6,
+        "sampled_pass_rate": 0.35,
+        "pass_at_g_rate": 0.73,
+    }
+    (probe / "probe_summary.json").write_text(json.dumps(summary))
+    alignment = tmp_path / "trapdoor24" / "m5_align_sft"
+    alignment.mkdir()
+    (alignment / "ckpt_final.pt").write_bytes(b"checkpoint")
+    diagnostic = tmp_path / "diagnostic"
+    diagnostic.mkdir()
+    (diagnostic / "diagnostic_summary.json").write_text(
+        json.dumps({"mode": "diagnostic_16", "passed": False, "steps": 20, "final_loss": 2.0})
+    )
+    runs = {r["name"]: r for r in list_runs(tmp_path)}
+    assert len(runs) == 3
+    assert all(r["phase"] == "posttrain" and r["status"] == "completed" for r in runs.values())
+    assert runs["trapdoor24/m5_align_sft"]["method"] == "SFT"
+    assert runs["diagnostic"]["outcome"] == "failed" and runs["diagnostic"]["last_loss"] == 2.0
+    row = runs["trapdoor24/probe"]
+    assert row["total_steps"] == 0 and row["method"] == "RLOO probe" and row["pass_at_g_rate"] == 0.73
+    payload = load_run_payload(tmp_path, row["name"])
+    assert payload["summary"] == summary and payload["metrics"] == []
+
+
+def test_partial_telemetry_and_refresh(tmp_path: Path, monkeypatch):
+    run = tmp_path / "example"
+    now = time.time()
+    _write_run(run, {"total_steps": 15}, {"ts": now, "step": 3, "train_loss": 1.2, "val_loss": float("nan")})
+    path = run / "metrics.jsonl"
+    with path.open("a") as stream:
+        stream.write('{"step":')
+    first = list_runs(tmp_path)[0]
+    assert first["status"] == "active" and first["phase"] == "pretrain" and first["best_val"] is None
+    json.dumps(load_run_payload(tmp_path, "example"), allow_nan=False)
+    monkeypatch.setattr(time, "time", lambda: now + 300)
+    assert list_runs(tmp_path)[0]["status"] == "stopped"
+    with path.open("a") as stream:
+        stream.write('14, "ts": 1, "val_loss": 0.0}\n')
+    updated = list_runs(tmp_path)[0]
+    assert updated["version"] != first["version"] and updated["last_val"] == 0
+    (run / "ckpt_final_ema.pt").write_bytes(b"done")
+    assert list_runs(tmp_path)[0]["status"] == "completed"
+
+
+def test_queue_before_metrics_and_eval_sharing_run_dir(tmp_path: Path):
+    _seed_runs_and_meta(tmp_path)
+    meta = tmp_path / "queue" / "meta"
+    (meta / "later_eval.json").write_text(
+        json.dumps(
+            {
+                "pueue_id": 12,
+                "run_dir": "runs/mantis_turbo/pilot_100M",
+                "cmd": ["python", "-m", "models.mantis_turbo.eval"],
+            }
+        )
+    )
+    (meta / "next_train.json").write_text(
+        json.dumps(
+            {
+                "pueue_id": 13,
+                "cmd": ["python", "-m", "shared.posttrain", "rloo", "--run-dir", "runs/shrew16/new"],
+            }
+        )
+    )
+    state = _mock_pueue_state()
+    for tid in (12, 13):
+        state["tasks"][str(tid)] = {"id": tid, "group": "gpu", "status": "Queued"}
+    queue = get_queue_status(tmp_path, pueue_runner=lambda _: (0, json.dumps(state), ""))
+    tasks = {task["id"]: task for task in queue["tasks"]}
+    assert list_runs(tmp_path)[0]["queue_job"]["pueue_id"] == 11
+    assert tasks[11]["method"] == "Pretraining"
+    assert tasks[12]["method"] is None and tasks[12]["live_run"] is None
+    assert tasks[13]["method"] == "RLOO" and tasks[13]["run_id"] == "shrew16/new"

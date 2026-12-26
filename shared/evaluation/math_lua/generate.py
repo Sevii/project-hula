@@ -7,6 +7,8 @@ import torch
 from tokenizers import Tokenizer
 
 from models import load_model_from_ckpt
+from shared.benchmarks import resolve_depth_kwargs
+from shared.benchmarks.sampling import decode_batch
 from shared.model_api import evaluation_kwargs
 from shared.posttrain.format import encode_prompt_prefix
 
@@ -29,7 +31,11 @@ def code_hash():
     )
 
 
-def inference_settings(model, passes):
+def inference_settings(model, passes, depth=None):
+    if depth is not None:
+        if passes is not None:
+            raise ValueError("Pass either --depth or --passes, not both")
+        return resolve_depth_kwargs(model, depth)
     if getattr(model, "ARCH", "") == "gecko50":
         if model.cfg.mode == "ctrl_nonlooped" and passes not in (None, 1):
             raise ValueError("The Gecko control has only one pass")
@@ -96,11 +102,21 @@ def run(args):
     checksum = digest(args.tokenizer)
     if args.tokenizer_sha256 and args.tokenizer_sha256 != checksum:
         raise ValueError("Wrong tokenizer digest")
-    model, state = load_model_from_ckpt(args.ckpt, device)
+    kernels = getattr(args, "kernels", "torch")
+    depth = getattr(args, "depth", None)
+    samples = int(getattr(args, "samples", 1) or 1)
+    temperature = float(getattr(args, "temperature", 0.6))
+    top_p = float(getattr(args, "top_p", 0.95))
+    seed = int(getattr(args, "seed", 1729))
+    strip_think_flag = bool(getattr(args, "strip_think", False))
+
+    model, state = load_model_from_ckpt(
+        args.ckpt, device, kernel_backend=kernels if device.type == "cuda" else "torch"
+    )
     verified = check_tokenizer(model.cfg, state, checksum, tok)
     if not verified and not args.tokenizer_sha256:
         raise ValueError("Legacy checkpoint: specify the original --tokenizer-sha256")
-    settings = inference_settings(model, args.passes)
+    settings = inference_settings(model, args.passes, depth=depth)
     context = model.cfg.max_seq_len
     inputs = prepare_inputs(prompts, tok, context, chat=args.chat)
     meta = dict(
@@ -113,6 +129,9 @@ def run(args):
         arch=getattr(model, "ARCH", "loop30"),
         model_mode=model.cfg.mode,
         inference=settings,
+        kernels=kernels,
+        samples=samples,
+        strip_think=strip_think_flag,
         context_length=context,
         tokenizer=checksum,
         chat=args.chat,
@@ -138,7 +157,27 @@ def run(args):
             pred = decode(
                 model, tok, ids, p["task"], device, cap=p["cap"], stops=p["stops"], inference=settings
             )
-            gens.append(dict(id=p["id"], prompt_tokens=len(ids), **pred))
+            rec = dict(id=p["id"], prompt_tokens=len(ids), **pred)
+            if samples > 1 and p["task"] == "gsm8k":
+                sampled = decode_batch(
+                    model,
+                    tok,
+                    ids,
+                    p["task"],
+                    device,
+                    n_samples=samples,
+                    cap=p["cap"],
+                    stops=p["stops"],
+                    inference=settings,
+                    temperature=temperature,
+                    top_p=top_p,
+                    seed=seed + index * 1009,
+                )
+                rec["samples"] = [
+                    {"completion": s["completion"], "stop": s["stop"], "new_tokens": s["new_tokens"]}
+                    for s in sampled
+                ]
+            gens.append(rec)
         meta["generation_s"] = time.perf_counter() - t
         # The model has finished every free-running answer before opening the answer file.
         keys = load_keys(args.bundle, manifest)

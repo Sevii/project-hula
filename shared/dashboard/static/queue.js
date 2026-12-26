@@ -3,7 +3,6 @@
 window.HULA_QUEUE = (() => {
   let latestQueue = null;
   let openLogTaskId = null;
-  let openLogTaskName = "";
 
   function stateBadge(state) {
     const map = {
@@ -19,15 +18,15 @@ window.HULA_QUEUE = (() => {
       dependency_failed: ["badge-fail", "DEP FAILED"],
     };
     const [cls, lbl] = map[state] || ["badge-stop", String(state || "UNKNOWN").toUpperCase()];
-    return `<span class="badge ${cls}">${lbl}</span>`;
+    return `<span class="badge ${cls}">${window.HULA.escHtml(lbl)}</span>`;
   }
 
   function updateHeaderSummary(q) {
     const badge = document.getElementById("tab-queue-badge");
     const strip = document.getElementById("sys-queue");
     if (!q || !q.available) {
-      badge.textContent = "!";
-      strip.innerHTML = `Queue: <b style="color:#e3b341;">offline</b> (run setup_popos_queue.sh)`;
+      badge.textContent = "Offline";
+      strip.innerHTML = `Queue: <b style="color:#e3b341;">offline</b>`;
       return;
     }
     const s = q.summary || {};
@@ -57,7 +56,6 @@ window.HULA_QUEUE = (() => {
 
   function openLogs(taskId, taskName) {
     openLogTaskId = taskId;
-    openLogTaskName = taskName;
     document.getElementById("log-drawer-title").textContent = `#${taskId} ${taskName}`;
     document.getElementById("log-drawer-sub").textContent = " (tail 400 lines, auto-refreshing)";
     document.getElementById("log-drawer-body").textContent = "Loading...";
@@ -129,7 +127,10 @@ window.HULA_QUEUE = (() => {
 
     const grpFilter = document.getElementById("q-filter-group").value;
     const stFilter = document.getElementById("q-filter-state").value;
+    const phase = document.getElementById("q-filter-phase").value;
     const filtered = (q.tasks || []).filter(t => {
+      if (phase === "posttrain" && (!t.method || t.method === "Pretraining")) return false;
+      if (phase === "pretrain" && t.method !== "Pretraining") return false;
       if (grpFilter !== "all" && t.group !== grpFilter) return false;
       if (stFilter === "active") return ["running", "queued", "stashed", "paused", "locked"].includes(t.state);
       if (stFilter === "failed") return ["failed", "failed_missing_artifact", "killed", "dependency_failed"].includes(t.state);
@@ -156,13 +157,21 @@ window.HULA_QUEUE = (() => {
       const revTag = t.git_rev ? `<span class="tag">${escHtml(t.git_rev)}</span>` : "";
 
       let progHtml = `<span class="sub">${escHtml(t.description || "-")}</span>`;
-      if (t.live_run) {
+      if (t.live_run && !["queued", "stashed"].includes(t.state)) {
         const lr = t.live_run;
-        const pct = lr.total_steps > 0 ? Math.min(100, (100 * lr.last_step) / lr.total_steps) : 0;
-        const lossStr = lr.last_val != null ? `val ${lr.last_val.toFixed(4)}` : (lr.last_loss != null ? `loss ${lr.last_loss.toFixed(4)}` : "");
-        const etaStr = lr.eta_sec != null ? ` · ETA ${fmtDur(lr.eta_sec)}` : "";
-        progHtml = `<div><b>step ${lr.last_step.toLocaleString()}/${lr.total_steps.toLocaleString()}</b> (${pct.toFixed(1)}%) ${lossStr}${etaStr}</div>
-          <div class="prog-bar" style="margin-top:4px;"><div class="prog-fill" style="width:${pct.toFixed(1)}%"></div></div>`;
+        const pct = lr.total_steps ? Math.min(100, 100 * lr.last_step / lr.total_steps) : null;
+        const info = [];
+        if (pct != null) info.push(`Step ${lr.last_step.toLocaleString()} / ${lr.total_steps.toLocaleString()}`);
+        else if (lr.last_step) info.push(`Step ${lr.last_step.toLocaleString()}`);
+        if (lr.reward_mean != null) info.push(`Reward ${lr.reward_mean.toFixed(3)}`);
+        else if (lr.last_val != null) info.push(`Val ${lr.last_val.toFixed(4)}`);
+        else if (lr.last_loss != null) info.push(`Loss ${lr.last_loss.toFixed(4)}`);
+        if (lr.pass_rate != null) info.push(`Pass ${(100 * lr.pass_rate).toFixed(1)}%`);
+        if (lr.eta_sec != null && t.state === "running") info.push(`ETA ${fmtDur(lr.eta_sec)}`);
+        progHtml = info.join(" · ") || progHtml;
+        if (pct != null && t.state === "running") {
+          progHtml += `<div class="prog-bar"><div class="prog-fill" style="width:${pct}%"></div></div>`;
+        }
       } else if (t.artifact) {
         progHtml = `<div class="sub">artifact: <code>${escHtml(t.artifact)}</code></div>`;
       }
@@ -173,7 +182,7 @@ window.HULA_QUEUE = (() => {
 
       const btns = [];
       btns.push(`<button class="btn-sm" data-logs="${t.id}" data-name="${escHtml(t.name)}">Logs</button>`);
-      if (t.run_id) {
+      if (t.run_id && (t.live_run || t.method || t.state === "done")) {
         btns.push(`<button class="btn-sm" data-open-run="${escHtml(t.run_id)}">Open Run</button>`);
       }
       if (t.state === "stashed") {
@@ -189,7 +198,7 @@ window.HULA_QUEUE = (() => {
       html += `<tr class="${rowCls}">
         <td><b>#${t.id}</b></td>
         <td class="left">
-          <div><b>${escHtml(t.name)}</b> ${byTag} ${revTag} ${deps}</div>
+          <div><b>${escHtml(t.name)}</b> ${t.method ? `<span class="tag">${escHtml(t.method)}</span>` : ""} ${byTag} ${revTag} ${deps}</div>
           <div class="q-cmd" title="${escHtml(t.command)}">${escHtml(t.command)}</div>
         </td>
         <td><span class="tag">${escHtml(t.group)}</span></td>
@@ -228,12 +237,15 @@ window.HULA_QUEUE = (() => {
   async function poll() {
     try {
       const res = await fetch("/api/queue");
-      if (!res.ok) return;
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       latestQueue = await res.json();
-      updateHeaderSummary(latestQueue);
-      if (window.HULA.getActiveTab() === "queue") render();
-      if (openLogTaskId !== null) refreshLogDrawer();
-    } catch (_) {}
+    } catch (err) {
+      latestQueue = {available: false, error: err.message, tasks: []};
+    }
+    updateHeaderSummary(latestQueue);
+    if (window.HULA.getActiveTab() === "queue") render();
+    await window.HULA_RUNS.updateQueue(latestQueue.tasks);
+    if (openLogTaskId !== null) refreshLogDrawer();
   }
 
   window.addEventListener("DOMContentLoaded", () => {
@@ -241,6 +253,8 @@ window.HULA_QUEUE = (() => {
     document.getElementById("q-resume-all").onclick = () => runAction("resume", { group: "all" });
     document.getElementById("q-clean-done").onclick = () => runAction("clean", {}, "Remove finished tasks from pueue list?");
     document.getElementById("q-filter-group").onchange = render;
+    document.getElementById("q-filter-phase").onchange = render;
+    document.addEventListener("keydown", e => { if (e.key === "Escape") closeLogs(); });
     document.getElementById("q-filter-state").onchange = render;
     document.getElementById("log-close-btn").onclick = closeLogs;
     document.getElementById("log-refresh-btn").onclick = refreshLogDrawer;

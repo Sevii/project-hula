@@ -94,11 +94,13 @@ The [Ling-Coder Lua improvement plan](LING_CODER_LUA_PLAN.md) starts with 100 so
 
 The [Lua SFT plan](LUA_SFT_PLAN.md) covers 100, 1,000 and 20,000 training conversations. [Generate or verify the pilot](docs/lua_sft_generation.md) using the [100 authoring briefs](docs/lua_sft_pilot.md).
 
-## Checkpoint evaluation
+## Benchmarks (`hula-bench`)
 
-[Run Quick and Mid](docs/evaluation.md) with a frozen set of examples. Both suites use standard greedy generation for answer accuracy. See the [evaluation plan](EVALUATION_PLAN.md) for task counts and controls.
+All Hula evaluations—including the bundled original Quick/Mid suite (`core`), `math-lua`, `instructions`, `maze`, and the new Superintelligence-1 comparison suite (`lm-eval`, `math500`, `hf-baseline`, `compare`)—are unified under **`uv run hula-bench`** (see **[docs/benchmarks.md](docs/benchmarks.md)**).
 
-[Tiny MazeEval](docs/maze_eval.md) tests navigation and recovery from wrong turns on 20 short, interactive mazes. It runs independently of Quick and Mid.
+[Run Quick and Mid](docs/evaluation.md) (`hula-bench core`) with a frozen set of examples. Both suites use standard greedy generation for answer accuracy. See the [evaluation plan](EVALUATION_PLAN.md) for task counts and controls.
+
+[Tiny MazeEval](docs/maze_eval.md) (`hula-bench maze`) tests navigation and recovery from wrong turns on 20 short, interactive mazes. It runs independently of Quick and Mid.
 
 ## Models & training plans
 

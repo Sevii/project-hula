@@ -122,8 +122,16 @@ def run_job(meta_path: Path, *, force: bool = False, use_inhibit: bool = True) -
     _atomic_write_json(meta_path, meta)
 
     exec_cmd = _build_exec_cmd(list(meta["cmd"]), job_name=job_name, use_inhibit=use_inhibit)
+    path_parts = [str(Path(sys.executable).parent)]
+    cuda_home = Path(os.environ.get("CUDA_HOME") or "/usr/local/cuda-13.2")
+    if cuda_home.is_dir():
+        path_parts.append(str(cuda_home / "bin"))
+    if os.environ.get("PATH"):
+        path_parts.append(os.environ["PATH"])
     job_env = {
         **os.environ,
+        "PATH": os.pathsep.join(path_parts),
+        **({"CUDA_HOME": str(cuda_home)} if cuda_home.is_dir() else {}),
         "PYTHONPATH": str(cwd),
         "PYTHONUNBUFFERED": "1",
         **{str(k): str(v) for k, v in (meta.get("env") or {}).items()},

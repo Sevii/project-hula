@@ -31,7 +31,7 @@ def describe(prompts):
     }
 
 
-def finish(out, meta, graders, rows, grading_s):
+def finish(out, meta, graders, rows, grading_s, *, args_output=None):
     write_rows(out / "items.jsonl", rows)
     here = Path(__file__).parent
     summary = dict(
@@ -49,7 +49,11 @@ def finish(out, meta, graders, rows, grading_s):
         elapsed_s=meta["inference_elapsed_s"] + grading_s,
         **summarize(rows),
     )
-    (out / "summary.json").write_text(line(summary))
+    summary_text = line(summary)
+    (out / "summary.json").write_text(summary_text)
+    if args_output is not None:
+        args_output.mkdir(parents=True, exist_ok=True)
+        (args_output / "latest_summary.json").write_text(summary_text)
     for task, part in summary["tasks"].items():
         print(f"{task}: {part.get('hits', 'unavailable')}/{part['n']}")
     print("Domain scores", summary["domains"])
@@ -79,7 +83,14 @@ def grade_run(args, meta, out, prompts, keys, gens):
             raise ValueError("Generation IDs or order changed")
         t = time.perf_counter()
         engine = diag if p["task"] == "lua_expression" else main
-        outcome = grade(p, keys[p["id"]], g, sandbox=engine, three_shot=meta["split"] == "bbh3")
+        outcome = grade(
+            p,
+            keys[p["id"]],
+            g,
+            sandbox=engine,
+            three_shot=meta["split"] == "bbh3",
+            strip_thinking=bool(meta.get("strip_think", False)),
+        )
         fields = {
             k: g[k]
             for k in (
@@ -104,7 +115,7 @@ def grade_run(args, meta, out, prompts, keys, gens):
                 diagnostic_s=g.get("diagnostic_s", 0.0),
             )
         )
-    return finish(out, meta, graders, rows, time.perf_counter() - started)
+    return finish(out, meta, graders, rows, time.perf_counter() - started, args_output=getattr(args, "output", None))
 
 
 def regrade(args):

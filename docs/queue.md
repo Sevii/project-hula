@@ -104,8 +104,9 @@ uv run hula-q dashboard status
 ssh -N -L 8787:127.0.0.1:8787 popos
 ```
 
-The Dashboard provides:
-- Persistent RTX 5070 Ti / CPU / RAM / NVMe / Queue health strip across all views.
-- **Queue** tab: live `gpu` & `cpu` lanes, dependency chips, overnight ETA rollup, slide-out live log drawer, Job ↔ Run deep links, and Pause / Resume / Cancel / Restart controls.
-- **Runs** tab: multi-architecture scoreboard & charts (Mantis-Turbo, Trapdoor-24M, Gecko-50M, Shrew-16M, ProbeLoop-50M, Loop30) with dynamic metric selectors and multi-exit cards.
-- **X-Ray** tab: model inspection & side-by-side diff view.
+**Runs** opens on active work. When the queue is idle it shows one recent run with telemetry. Expand **Run history** to browse older runs, or search across the full history. Selecting a run turns off **Follow live** until you turn it back on.
+
+- Choose **Post-training** to see SFT, diagnostics, RLOO, probes, iCoT and Loop Fuel. Use the filter button to narrow the list by model, method or state. Jobs submitted through the queue can appear before the first step.
+- RLOO opens on mean reward. SFT shows supervised token counts and throughput. Probes show their saved results. A final checkpoint can establish completion even if step metrics were never written.
+- Use **Compare** to select additional curves. **Run details** contains configuration and saved summaries. Diagnostics and evaluations appear when the run has logged them.
+- Open the host menu in the header for GPU, memory, disk and queue estimates. The **Queue** tab has CPU and GPU lanes, job dependencies, logs and job controls. **X-Ray** opens the model inspector and side-by-side report comparison.
