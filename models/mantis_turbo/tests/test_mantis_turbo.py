@@ -35,6 +35,9 @@ _CUSTOM_OVERRIDES = {
     "trapdoor_mhc_scatter_combine": "custom",
     "trapdoor_mhc_mix_writeback": "custom",
     "trapdoor_moe_decode": "custom",
+    "mantis_compare_prep": "custom",
+    "mantis_compare_writeback": "custom",
+    "mantis_compare_decode": "custom",
 }
 
 

@@ -1,0 +1,77 @@
+# Full 1B Mantis-Turbo Pretraining Run (v2_1b upgraded mix + new Blackwell Gear B CUDA kernels)
+# Chained: compute-sanitizer memcheck gate -> 1.0B ordered WSD+EMA training -> multi-exit + intervention eval
+batch: mantis_turbo_1b_v2
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 30
+
+jobs:
+  - name: mantis_kernels_memcheck
+    group: gpu
+    est_min: 2
+    description: CUDA compute-sanitizer memcheck gate on Mantis-Turbo custom CUDA kernels
+    cmd:
+      - python
+      - -m
+      - models.mantis_turbo.kernels.verify
+      - --sanitizer
+
+  - name: mantis_turbo_1B_v2
+    group: gpu
+    depends_on: [mantis_kernels_memcheck]
+    est_min: 270
+    description: Full 1B Mantis-Turbo (25.65M, v2_1b mix, ordered 6->12->6/9/12, Muon, custom CUDA kernels)
+    run_dir: "runs/mantis_turbo/mantis_turbo_1B_v2"
+    artifact: "runs/mantis_turbo/mantis_turbo_1B_v2/ckpt_final_ema.pt"
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k/prose_dclm/train/manifest.json"
+      - "~/Projects/hula_shards/shards_8k/finemath/train/manifest.json"
+      - "~/Projects/hula_shards/shards_8k/lua_starcoder/train/manifest.json"
+      - "~/Projects/hula_shards/shards_8k/openfrontier_2048/train/manifest.json"
+    cmd:
+      - python
+      - -m
+      - models.mantis_turbo.train
+      - --stage
+      - mantis_turbo
+      - --pilot-scale
+      - "1.0"
+      - --mix
+      - v2_1b
+      - --schedule
+      - ordered
+      - --kernels
+      - custom
+      - --micro-batch-size
+      - "4"
+      - --run-name
+      - mantis_turbo_1B_v2
+
+  - name: mantis_turbo_1B_v2_eval
+    group: gpu
+    depends_on: [mantis_turbo_1B_v2]
+    est_min: 5
+    description: Multi-exit cycle sweep (0/6/9/12/15), Gear B interventions, and lua_exec ID/OOD eval
+    run_dir: "runs/mantis_turbo/mantis_turbo_1B_v2"
+    artifact: "runs/mantis_turbo/mantis_turbo_1B_v2/eval_summary.json"
+    cmd:
+      - python
+      - -m
+      - models.mantis_turbo.eval
+      - --ckpt
+      - runs/mantis_turbo/mantis_turbo_1B_v2/ckpt_final_ema.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --data-dir
+      - /home/nsledgianowski/Projects/hula_shards/shards_8k
+      - --lua-exec-id
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - --lua-exec-ood
+      - data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl
+      - --cycle-sweep
+      - "0,6,9,12,15"
+      - --kernels
+      - custom
+      - --out-json
+      - runs/mantis_turbo/mantis_turbo_1B_v2/eval_summary.json

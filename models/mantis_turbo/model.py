@@ -17,8 +17,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
+import models.mantis_turbo.kernels  # noqa: F401
 import models.trapdoor24.kernels  # noqa: F401
 from models.mantis_turbo.config import MantisTurboModelConfig
+from models.mantis_turbo.kernels.reference import MODE_CONTEXT_ONLY, MODE_TO_ID
 from models.trapdoor24.model import (
     Trapdoor24KVCache,
     Trapdoor24Transformer,
@@ -111,18 +113,81 @@ class CompareLanes(nn.Module):
         *,
         mode: GearMode = "compare",
         swiglu_backend: str = "torch",
+        prep_backend: str = "torch",
+        writeback_backend: str = "torch",
+        decode_backend: str = "torch",
         return_stats: bool = False,
     ) -> tuple[torch.Tensor, dict[str, float] | None]:
+        mode_id = MODE_CONTEXT_ONLY if self.context_only else MODE_TO_ID[mode]
+
+        # Fast path 1: single-launch 1-wave Blackwell N=1 decode kernel for the entire Gear B
+        if (
+            decode_backend == "custom"
+            and (not return_stats)
+            and (not torch.is_grad_enabled())
+            and (not torch.compiler.is_compiling())
+            and lanes.is_cuda
+            and lanes.numel() == 4 * self.gate.in_features
+            and self.gate.in_features == 512
+            and self.rank == 32
+        ):
+            dec_fn = get_op("mantis_compare_decode", "custom")
+            lanes_next = dec_fn(
+                lanes,
+                self.qk.weight,
+                self.read,
+                self.write,
+                self.read_bias,
+                self.write_bias,
+                self.gate.weight,
+                self.up.weight,
+                self.down.weight,
+                diff_floor=self.diff_floor,
+                eps=self.rmsnorm_eps,
+                mode_id=mode_id,
+            )
+            return lanes_next, None
+
+        # Fast path 2: fused CUDA prep + dense FFN + fused CUDA writeback (training & batched decode)
+        if prep_backend == "custom" and (not return_stats) and lanes.is_cuda:
+            in_autocast = torch.is_autocast_enabled("cuda")
+            out_bf16 = (
+                (torch.get_autocast_dtype("cuda") == torch.bfloat16)
+                if in_autocast
+                else (self.gate.weight.dtype == torch.bfloat16)
+            )
+            qk_in = lanes if (in_autocast or lanes.dtype == self.qk.weight.dtype) else lanes.to(self.qk.weight.dtype)
+            qk_raw = self.qk(qk_in)
+            prep_fn = get_op("mantis_compare_prep", prep_backend)  # type: ignore[arg-type]
+            g_in, u_in, write = prep_fn(
+                lanes,
+                qk_raw,
+                self.read,
+                self.write,
+                self.read_bias,
+                self.write_bias,
+                diff_floor=self.diff_floor,
+                eps=self.rmsnorm_eps,
+                mode_id=mode_id,
+                out_bf16=out_bf16,
+            )
+            swiglu_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
+            update = self.down(swiglu_fn(self.gate(g_in), self.up(u_in)))
+            wb_fn = get_op("mantis_compare_writeback", writeback_backend)  # type: ignore[arg-type]
+            lanes_next = wb_fn(lanes, update, write)
+            return lanes_next, None
+
+        # Reference/PyTorch path (also used when return_stats=True for telemetry)
         # Controller math stays strictly FP32; only the three dense FFN projections use outer autocast.
         with torch.autocast(device_type=lanes.device.type, enabled=False):
             unit = parameter_free_rms(lanes.float(), self.rmsnorm_eps)
-            q, k = self.qk(unit).chunk(2, dim=-1)
+            q, k = F.linear(unit, self.qk.weight.float()).chunk(2, dim=-1)
             scores = (q @ k.transpose(-1, -2)) / math.sqrt(self.rank)
             if mode == "uniform":
                 scores = torch.zeros_like(scores)
             peers = scores.masked_fill(self.diagonal, -torch.inf).softmax(dim=-1)
-            read = (q @ self.read + self.read_bias).softmax(dim=-1)
-            write = (k @ self.write + self.write_bias).tanh()
+            read = (q @ self.read.float() + self.read_bias.float()).softmax(dim=-1)
+            write = (k @ self.write.float() + self.write_bias.float()).tanh()
             context, diff, diff_sq_mean, floor_term = lane_inputs(
                 unit, read, peers, diff_floor=self.diff_floor, eps=self.rmsnorm_eps
             )
@@ -141,6 +206,10 @@ class CompareLanes(nn.Module):
         g_in = diff_in if diff_in.dtype == w_dtype else diff_in.to(w_dtype)
         u_in = context if context.dtype == w_dtype else context.to(w_dtype)
         update = self.down(swiglu_fn(self.gate(g_in), self.up(u_in)))
+
+        if writeback_backend == "custom" and (not return_stats) and lanes.is_cuda:
+            wb_fn = get_op("mantis_compare_writeback", writeback_backend)  # type: ignore[arg-type]
+            return wb_fn(lanes, update, write), None
 
         delta = write.unsqueeze(-1) * update.float().unsqueeze(-2)
         lanes_next = (lanes.float() + delta).to(lanes.dtype)
@@ -288,6 +357,9 @@ class MantisTurboTransformer(nn.Module):
         mhc_sc_b = self.kernels.backend_for("trapdoor_mhc_scatter_combine")
         mhc_mw_b = self.kernels.backend_for("trapdoor_mhc_mix_writeback")
         moe_dec_b = self.kernels.backend_for("trapdoor_moe_decode")
+        cmp_prep_b = self.kernels.backend_for("mantis_compare_prep")
+        cmp_wb_b = self.kernels.backend_for("mantis_compare_writeback")
+        cmp_dec_b = self.kernels.backend_for("mantis_compare_decode")
 
         use_intra = self.cfg.intra_doc_mask if intra_doc_mask is None else bool(intra_doc_mask)
         block_mask = None
@@ -395,13 +467,27 @@ class MantisTurboTransformer(nn.Module):
             if run_b:
                 if use_ckpt_b and not return_diagnostics:
                     def _run_gear_b(st: torch.Tensor) -> torch.Tensor:
-                        out_b, _ = self.compare(st, mode=gear, swiglu_backend=swiglu_b, return_stats=False)
+                        out_b, _ = self.compare(
+                            st,
+                            mode=gear,
+                            swiglu_backend=swiglu_b,
+                            prep_backend=cmp_prep_b,
+                            writeback_backend=cmp_wb_b,
+                            decode_backend=cmp_dec_b,
+                            return_stats=False,
+                        )
                         return out_b
 
                     lanes = checkpoint(_run_gear_b, lanes, use_reentrant=False)
                 else:
                     lanes, b_stats = self.compare(
-                        lanes, mode=gear, swiglu_backend=swiglu_b, return_stats=return_diagnostics
+                        lanes,
+                        mode=gear,
+                        swiglu_backend=swiglu_b,
+                        prep_backend=cmp_prep_b,
+                        writeback_backend=cmp_wb_b,
+                        decode_backend=cmp_dec_b,
+                        return_stats=return_diagnostics,
                     )
                     if b_stats is not None:
                         b_stats_list.append(b_stats)

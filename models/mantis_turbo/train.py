@@ -319,6 +319,8 @@ def run_training(cfg: MantisTurboTrainConfig) -> Path:
                 "rmsnorm", "swiglu", "rope", "cross_entropy",
                 "trapdoor_sinkhorn", "trapdoor_mhc_scatter_combine",
                 "trapdoor_mhc_mix_writeback", "trapdoor_moe_decode",
+                "mantis_compare_prep", "mantis_compare_writeback",
+                "mantis_compare_decode",
             )),
         },
     )
@@ -715,6 +717,9 @@ def main() -> None:
             "trapdoor_mhc_scatter_combine": "custom",
             "trapdoor_mhc_mix_writeback": "custom",
             "trapdoor_moe_decode": "custom",
+            "mantis_compare_prep": "custom",
+            "mantis_compare_writeback": "custom",
+            "mantis_compare_decode": "custom",
         })
     if args.grad_ckpt_compare:
         cfg.model.grad_checkpoint_compare = True
