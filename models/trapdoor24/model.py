@@ -410,7 +410,7 @@ class BurrowMicroMoEFFN(nn.Module):
                 self._load_counts.add_(c)
                 self._load_total.add_(float(flat_e.numel()))
 
-        if (b * t <= 8) and (moe_decode_backend == "custom") and z_m.is_cuda:
+        if (b * t <= 8) and (moe_decode_backend != "torch") and (self.n_shared_experts == 1):
             moe_fn = get_op("trapdoor_moe_decode", moe_decode_backend)  # type: ignore[arg-type]
             y_all = moe_fn(
                 z_m.reshape(b * t, d),
