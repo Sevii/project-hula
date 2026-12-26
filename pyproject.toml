@@ -9,12 +9,16 @@ dependencies = [
     "numpy>=2.0.0",
     "tokenizers>=0.20.0,<0.23.0",
     "rich>=13.9.0",
+    "pyyaml>=6.0",
     "zstandard>=0.23.0",
     "pyarrow>=17.0.0",
     "huggingface-hub>=0.26.0",
     "ninja>=1.11.1",
     "nvidia-ml-py>=12.560.0; sys_platform == 'linux'",
 ]
+
+[project.scripts]
+hula-q = "shared.queue.cli:main"
 
 [dependency-groups]
 dev = [

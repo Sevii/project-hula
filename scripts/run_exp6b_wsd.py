@@ -64,13 +64,14 @@ def main() -> None:
     }
     cfg.cooldown_domain_weights = {
         "loop_fuel": 0.35,
-        "prose": 0.20,
-        "code": 0.15,
+        "prose": 0.19,
+        "code": 0.14,
         "lua_oss": 0.08,
         "lua_exec_pairs": 0.08,
         "lua_exec": 0.06,
         "synth": 0.05,
         "science": 0.03,
+        "prontoqa": 0.02,
     }
     print(
         json.dumps(

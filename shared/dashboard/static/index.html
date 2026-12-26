@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Project Hula — Mission Control</title>
+<link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+<header>
+  <div class="hdr-left">
+    <h1><span class="dot idle" id="live-dot"></span>Project Hula &mdash; Mission Control</h1>
+    <nav class="nav-tabs" aria-label="Primary views">
+      <button class="nav-tab active" data-tab="runs" id="tab-btn-runs">Runs &amp; Charts</button>
+      <button class="nav-tab" data-tab="queue" id="tab-btn-queue">Queue <span class="tab-count" id="tab-queue-badge">0</span></button>
+      <a class="nav-tab nav-link" href="/xray">X-Ray &rarr;</a>
+    </nav>
+  </div>
+  <div class="hdr-right">
+    <label><input type="checkbox" id="auto-refresh" checked /> Live</label>
+    <button id="refresh-btn">Refresh</button>
+  </div>
+</header>
+
+<div class="sys-strip" id="sys-strip">
+  <span class="sys-item" id="sys-gpu">GPU: checking...</span>
+  <span class="sys-item" id="sys-mem">RAM: -</span>
+  <span class="sys-item" id="sys-disk">Disk: -</span>
+  <span class="sys-item sys-queue" id="sys-queue" title="Click to open Queue tab">Queue: checking...</span>
+</div>
+
+<main class="container">
+  <!-- ===================== QUEUE VIEW ===================== -->
+  <section id="view-queue" class="view-section" style="display:none;">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Desktop Job Queue (<span id="q-host">popos</span>)</h2>
+          <div class="sub" id="q-summary-line">Loading pueue status...</div>
+        </div>
+        <div class="controls">
+          <button id="q-pause-all">Pause All</button>
+          <button id="q-resume-all">Resume All</button>
+          <button id="q-clean-done">Clean Done</button>
+        </div>
+      </div>
+      <div id="q-unavailable" class="warn-box" style="display:none;"></div>
+      <div id="q-groups" class="q-groups"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Queued &amp; Recent Jobs</h2>
+        <div class="controls">
+          <label>Group:
+            <select id="q-filter-group">
+              <option value="all">All</option>
+              <option value="gpu">gpu</option>
+              <option value="cpu">cpu</option>
+            </select>
+          </label>
+          <label>State:
+            <select id="q-filter-state">
+              <option value="all">All</option>
+              <option value="active">Active (Running/Queued/Stashed)</option>
+              <option value="failed">Failed</option>
+              <option value="done">Done</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div id="q-tasks-box"></div>
+    </div>
+  </section>
+
+  <!-- ===================== RUNS VIEW ===================== -->
+  <section id="view-runs" class="view-section">
+    <div class="controls-bar">
+      <div class="sub" id="kernel-line">Watching runs/...</div>
+      <div class="controls">
+        <label>Primary: <select id="primary-run"></select></label>
+        <label>Baseline: <select id="baseline-run"></select></label>
+        <label>X-Axis:
+          <select id="x-axis">
+            <option value="cumulative_flops">Cumulative FLOPs</option>
+            <option value="tokens_seen">Tokens Seen</option>
+            <option value="step">Steps</option>
+            <option value="wall_sec">Wall-Clock (min)</option>
+          </select>
+        </label>
+        <label>Metric: <select id="loss-metric"></select></label>
+        <label title="Client-side exponential smoothing">Smooth: <input type="range" id="smooth" min="0" max="0.92" step="0.04" value="0" /><span id="smooth-val">0.00</span></label>
+        <label><input type="checkbox" id="clip-step0" checked /> Clip Step-0</label>
+        <label><input type="checkbox" id="follow-live" checked /> Follow Active</label>
+      </div>
+    </div>
+
+    <div class="live-banner idle" id="live-banner">
+      <div class="live-top">
+        <div class="live-title" id="live-title">Checking active training runs...</div>
+        <div id="live-actions"></div>
+      </div>
+      <div class="live-stats" id="live-stats"></div>
+      <div class="prog-bar" id="live-prog-wrap" style="display:none; height:8px; margin-top:8px;">
+        <div class="prog-fill" id="live-prog" style="background:linear-gradient(90deg, var(--green), var(--cyan));"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Runs Comparison Scoreboard &amp; Overlay Selector</h2>
+        <div class="controls">
+          <div class="arch-pills" id="arch-pills"></div>
+          <span class="sub" id="run-count">0 runs</span>
+        </div>
+      </div>
+      <div class="run-pills" id="run-pills"></div>
+      <div id="scoreboard-box"></div>
+    </div>
+
+    <div class="strip">
+      <div class="kpi"><div class="k">Primary Run / Step</div><div class="v" id="kpi-step">-</div><div class="prog-bar"><div class="prog-fill" id="kpi-prog"></div></div></div>
+      <div class="kpi"><div class="k">Loss (Val / Train EMA)</div><div class="v" id="kpi-loss">-</div><div class="s" id="kpi-loss-sub">-</div></div>
+      <div class="kpi"><div class="k">Throughput &amp; MFU</div><div class="v" id="kpi-tps">-</div><div class="s" id="kpi-tflops">-</div></div>
+      <div class="kpi"><div class="k">GPU VRAM</div><div class="v" id="kpi-vram">-</div><div class="s" id="kpi-vram-sub">-</div></div>
+      <div class="kpi"><div class="k">GPU Temp / Power</div><div class="v" id="kpi-pwr">-</div><div class="s" id="kpi-util">-</div></div>
+      <div class="kpi"><div class="k">Elapsed / ETA</div><div class="v" id="kpi-eta">-</div><div class="s" id="kpi-lr">-</div></div>
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <div class="card-head"><h2>Multi-Run Metric Comparison</h2><span class="sub" id="loss-sub">-</span></div>
+        <div class="canvas-wrap"><canvas id="c-loss"></canvas><div class="tooltip" id="tt-loss"></div></div>
+        <div class="legend" id="leg-loss"></div>
+      </div>
+      <div class="card" id="card-exits" style="display:none;">
+        <div class="card-head"><h2>Multi-Exit Validation Loss (Cycles / Rounds)</h2><span class="sub" id="exits-sub">Primary run exit curves</span></div>
+        <div class="canvas-wrap"><canvas id="c-exits"></canvas><div class="tooltip" id="tt-exits"></div></div>
+        <div class="legend" id="leg-exits"></div>
+      </div>
+      <div class="card" id="card-local-mass">
+        <div class="card-head"><h2>Pass-2 Local Attention Mass vs. Context Position</h2><span class="sub">vs. uniform drowning-out curve</span></div>
+        <div class="canvas-wrap"><canvas id="c-local-mass"></canvas><div class="tooltip" id="tt-local-mass"></div></div>
+        <div class="legend" id="leg-local-mass"></div>
+      </div>
+    </div>
+
+    <div class="grid2" id="row-loop30-gates">
+      <div class="card">
+        <div class="card-head">
+          <h2>Gate Openness &mdash; Mean &sigma;(w&top;z + b)</h2>
+          <select id="gate-filter">
+            <option value="p2">Pass 2 Only</option>
+            <option value="all">All Gates (P1 + P2)</option>
+            <option value="p1">Pass 1 Only</option>
+          </select>
+        </div>
+        <div class="canvas-wrap"><canvas id="c-gates"></canvas><div class="tooltip" id="tt-gates"></div></div>
+        <div class="legend" id="leg-gates"></div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>Pass-2 Relative Residual Update &amp; Cross-Pass Cosine</h2>
+          <select id="upd-mode">
+            <option value="rel_update">Relative Update: RMS(gF(z)) / RMS(x)</option>
+            <option value="p1_p2_cos">Cross-Pass Cosine: cos(u1, u2)</option>
+            <option value="std">Gate Selectivity: Std Across Tokens</option>
+            <option value="w_norm">Gate Vector Norm: ||w||&#8322;</option>
+            <option value="bias">Gate Scalar Bias: b</option>
+          </select>
+        </div>
+        <div class="canvas-wrap"><canvas id="c-rel-upd"></canvas><div class="tooltip" id="tt-rel-upd"></div></div>
+        <div class="legend" id="leg-rel-upd"></div>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <div class="card-head"><h2>Residual Stream RMS Norms Across Blocks &amp; Passes</h2><span class="sub">Detects recurrent blowup or collapse</span></div>
+        <div class="canvas-wrap"><canvas id="c-resid"></canvas><div class="tooltip" id="tt-resid"></div></div>
+        <div class="legend" id="leg-resid"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Optimization Stability (Per-Group Grad Norms)</h2><span class="sub">embed / in_out / core / gates / controllers</span></div>
+        <div class="canvas-wrap"><canvas id="c-grads"></canvas><div class="tooltip" id="tt-grads"></div></div>
+        <div class="legend" id="leg-grads"></div>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <div class="card-head"><h2>Evaluation</h2>
+          <select id="eval-suite" aria-label="Evaluation suite">
+            <option value="">Latest</option><option value="quick">Quick</option><option value="mid">Mid</option>
+          </select>
+        </div>
+        <div id="suite-scores" class="sub"></div>
+        <h2>Gate ablation</h2>
+        <div id="ablation-box" class="sub">No eval results logged yet.</div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>Flagship 2D Pointer-Chasing Accuracy Heatmap</h2>
+          <select id="hm-mode">
+            <option value="delta">Delta (Primary &minus; Baseline)</option>
+            <option value="raw">Primary Raw Accuracy</option>
+          </select>
+        </div>
+        <div id="heatmap-box" class="sub">No pointer-chasing grid eval logged yet.</div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- Slide-out Log Drawer -->
+<aside id="log-drawer" class="log-drawer" style="display:none;">
+  <div class="log-drawer-head">
+    <div>
+      <b id="log-drawer-title">Job Logs</b>
+      <span class="sub" id="log-drawer-sub"></span>
+    </div>
+    <div class="controls">
+      <button id="log-copy-btn">Copy</button>
+      <button id="log-refresh-btn">Refresh</button>
+      <button id="log-close-btn">&times; Close</button>
+    </div>
+  </div>
+  <pre id="log-drawer-body" class="log-drawer-body">Loading...</pre>
+</aside>
+
+<script src="/static/app.js"></script>
+<script src="/static/queue.js"></script>
+<script src="/static/runs.js"></script>
+</body>
+</html>

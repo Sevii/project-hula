@@ -129,11 +129,21 @@ The [Loop30 RL pilot plan](RL_PLAN.md) starts with 256 sampled answers to simple
 
 Follow the [Custom Kernel Authoring Guide](docs/kernel_authoring.md) (Blackwell `sm_120` / CUDA 13.2 rules, `torch.library.custom_op` pattern, 5-stage gatekeeper, and roofline profiling playbook) and the [LLM Kernel Prompt Kit](docs/kernel_prompts.md) (ready-to-run mission prompts for DeepSeek 4.1 Flash and other coding models targeting `pass2_attn`, `pass2_decode`, `resid_add_rmsnorm_gate`, and shared ops). See [`models/loop30/kernels/custom/rmsnorm_gate/`](models/loop30/kernels/custom/rmsnorm_gate/) for the verified reference CUDA kernel (`2.39×` faster GPU time than `torch.compile`, `884 GB/s` = `98.6%` peak GDDR7 bandwidth, `0` sanitizer errors).
 
-## Live Training Dashboard & Model X-Ray (`shared.dashboard` / `shared.inspection`)
+## Live Training Dashboard, Job Queue (`hula-q`), & Model X-Ray
 
-Training runs write flushed JSONL telemetry (`metrics.jsonl`, `evals.jsonl`, `config.json`) under `runs/<run_name>/` on `popos`. The self-hosted dashboard watches `runs/` live with zero external dependencies and displays multi-run FLOP/token/step loss overlays, GPU telemetry, the 16 Loop30 gates + relative residual updates + cross-pass cosine similarity, Pass-2 local attention mass vs. context position, the 2D pointer-chasing heatmap, and the 4-way gate ablation table.
+Overnight and remote desktop jobs on `popos` are queued via **`hula-q`** (`pueue` + snapshot isolation + `gpu`/`cpu` lanes; full guide & agent runbook in **[docs/queue.md](docs/queue.md)**):
 
-The integrated **Model X-Ray** tab (`/xray`, see [INSPECTION_PLAN.md](INSPECTION_PLAN.md)) inspects any checkpoint (`shared.inspection.runner --tier quick|deep`) for dead/sparse MLP units, verified Taylor pruning curves, full attention head knockout grids, exact FP32 Core Jacobian spectra, `SVD(W)` / `SVD(ΔW)` / activation PCA, Logit Lens, and Side-by-Side Model Diff Mode.
+```bash
+# One-time popos setup (pueued + hula-dashboard systemd user services)
+ssh popos 'bash -s' < scripts/setup_popos_queue.sh
+
+# Check popos health and queue a YAML batch from Mac
+uv run hula-q doctor
+uv run hula-q submit queues/examples/smoke_test.yaml --dry-run
+uv run hula-q submit queues/examples/smoke_test.yaml
+```
+
+Training runs write flushed JSONL telemetry (`metrics.jsonl`, `evals.jsonl`, `config.json`) under `runs/<run_name>/` on `popos`. The modular self-hosted dashboard (`shared.dashboard`, zero external dependencies) integrates **Runs & Charts**, live **Queue** control + log viewer, live RTX 5070 Ti host telemetry, and the **Model X-Ray** tab (`/xray`, see [INSPECTION_PLAN.md](INSPECTION_PLAN.md)).
 
 ### Start on `popos`
 ```bash

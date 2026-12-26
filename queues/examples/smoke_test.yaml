@@ -1,0 +1,40 @@
+# CPU-only 2-step smoke test (safe to run even while a GPU job is active on popos)
+batch: queue_smoke_test
+defaults:
+  group: cpu
+  snapshot: true
+  min_free_disk_gb: 5
+
+jobs:
+  - name: smoke_step1
+    group: cpu
+    est_min: 0.1
+    description: Write a tiny verification marker into runs/queue/smoke/step1.txt
+    artifact: runs/queue/smoke/step1.txt
+    cmd:
+      - python
+      - -c
+      - |
+        from pathlib import Path
+        import time
+        p = Path("runs/queue/smoke/step1.txt")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f"step1 ok at {time.time()}\n", encoding="utf-8")
+        print("wrote", p)
+
+  - name: smoke_step2
+    group: cpu
+    depends_on: [smoke_step1]
+    est_min: 0.1
+    description: Verify step1 marker exists and emit step2 marker
+    artifact: runs/queue/smoke/step2.txt
+    cmd:
+      - python
+      - -c
+      - |
+        from pathlib import Path
+        s1 = Path("runs/queue/smoke/step1.txt")
+        assert s1.is_file(), "step1 artifact missing!"
+        s2 = Path("runs/queue/smoke/step2.txt")
+        s2.write_text("step2 ok after: " + s1.read_text(encoding="utf-8"), encoding="utf-8")
+        print("verified step1 and wrote", s2)
