@@ -99,4 +99,25 @@ def load_model_from_ckpt(
         model.eval()
         return model, ckpt
 
+    if arch == "mantis_turbo":
+        from models.mantis_turbo.config import MantisTurboModelConfig
+        from models.mantis_turbo.model import MantisTurboTransformer
+
+        if kernel_backend == "custom":
+            kernels = KernelConfig(
+                default="torch",
+                overrides={
+                    "trapdoor_sinkhorn": "custom",
+                    "trapdoor_mhc_scatter_combine": "custom",
+                    "trapdoor_mhc_mix_writeback": "custom",
+                    "trapdoor_moe_decode": "custom",
+                },
+            )
+        mcfg_dict = {k: v for k, v in ckpt["model_config"].items() if k != "arch"}
+        mcfg = MantisTurboModelConfig(**mcfg_dict)
+        model = MantisTurboTransformer(mcfg, kernels).to(device)
+        model.load_state_dict(ckpt["model_state_dict"], strict=True)
+        model.eval()
+        return model, ckpt
+
     raise ValueError(f"Unknown model architecture in checkpoint {ckpt_path}: {arch}")

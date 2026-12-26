@@ -278,8 +278,8 @@ class BurrowMicroMoEFFN(nn.Module):
         self.w_down = nn.Parameter(torch.empty(cfg.n_routed_experts, cfg.d_model, cfg.d_expert))
 
         self.register_buffer("load_balance_bias", torch.zeros(cfg.n_routed_experts, dtype=torch.float32))
-        self.register_buffer("_load_counts", torch.zeros(cfg.n_routed_experts, dtype=torch.float64), persistent=False)
-        self.register_buffer("_load_total", torch.zeros((), dtype=torch.float64), persistent=False)
+        self.register_buffer("_load_counts", torch.zeros(cfg.n_routed_experts, dtype=torch.float32), persistent=False)
+        self.register_buffer("_load_total", torch.zeros((), dtype=torch.float32), persistent=False)
 
         self.reset_parameters(cfg.init_std, cfg.residual_init_std)
 
@@ -772,6 +772,9 @@ class TrapdoorReadoutCoda(nn.Module):
         *,
         rmsnorm_backend: str,
         swiglu_backend: str,
+        h_sync: torch.Tensor | None = None,
+        exit_normalize: bool = False,
+        exit_sync_alpha: float = 0.0,
     ) -> torch.Tensor:
         if self.uses_mhc:
             assert self.w_ro is not None and self.b_ro is not None
@@ -781,6 +784,13 @@ class TrapdoorReadoutCoda(nn.Module):
             h = (state.float() * w_out.unsqueeze(-1)).sum(dim=-2).to(state.dtype)
         else:
             h = state
+        if exit_normalize or exit_sync_alpha != 0.0:
+            hf = h.float()
+            res = parameter_free_rms(hf, self.rmsnorm_eps) if exit_normalize else hf
+            if exit_sync_alpha != 0.0:
+                assert h_sync is not None, "h_sync is required when exit_sync_alpha != 0.0"
+                res = res + float(exit_sync_alpha) * parameter_free_rms(h_sync.float(), self.rmsnorm_eps)
+            h = res.to(h.dtype)
         z = self.coda_norm(h, rmsnorm_backend)
         swiglu_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
         return h + self.w_down(swiglu_fn(self.w_gate(z), self.w_up(z)))
@@ -1237,11 +1247,25 @@ class Trapdoor24Transformer(nn.Module):
 
             if return_early_burrow_at is not None and step_b == return_early_burrow_at:
                 with torch.no_grad():
-                    early_coda = self.coda(state.detach(), rmsnorm_backend=rmsnorm_b, swiglu_backend=swiglu_b)
+                    early_coda = self.coda(
+                        state.detach(),
+                        rmsnorm_backend=rmsnorm_b,
+                        swiglu_backend=swiglu_b,
+                        h_sync=h_sync.detach(),
+                        exit_normalize=self.cfg.exit_normalize,
+                        exit_sync_alpha=self.cfg.exit_sync_alpha,
+                    )
                     early_hidden = self.final_norm(early_coda, rmsnorm_b)
 
         # 5. Token-Wise Trapdoor Readout & Coda
-        h_coda = self.coda(state, rmsnorm_backend=rmsnorm_b, swiglu_backend=swiglu_b)
+        h_coda = self.coda(
+            state,
+            rmsnorm_backend=rmsnorm_b,
+            swiglu_backend=swiglu_b,
+            h_sync=h_sync,
+            exit_normalize=self.cfg.exit_normalize,
+            exit_sync_alpha=self.cfg.exit_sync_alpha,
+        )
         h_out = self.final_norm(h_coda, rmsnorm_b)
 
         diag: dict[str, Any] | None = None

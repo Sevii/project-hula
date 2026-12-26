@@ -15,6 +15,8 @@ def evaluation_kwargs(model: Any) -> dict[str, Any]:
         if model.cfg.mode == "ctrl_dense_1pass":
             return {"r_burrow": 0, "intra_doc_mask": False}
         return {"r_burrow": model.cfg.default_eval_burrow, "intra_doc_mask": False}
+    if arch == "mantis_turbo":
+        return {"cycles": model.cfg.default_eval_cycles, "intra_doc_mask": False}
     return {}
 
 

@@ -155,7 +155,11 @@ def run_training(cfg: Trapdoor24TrainConfig) -> Path:
 
     # Filter configured domain weights to domains actually present in data_dir
     data_root = Path(cfg.data_dir)
-    present_weights = {d: w for d, w in cfg.domain_weights.items() if (data_root / d).exists()}
+    present_weights = {
+        d: w
+        for d, w in cfg.domain_weights.items()
+        if resolve_domain_dir(data_root, d, cfg.seq_len, prefer_binpack=True).exists()
+    }
     if not present_weights:
         raise FileNotFoundError(f"No configured domains found under {data_root}")
     cfg.domain_weights = present_weights

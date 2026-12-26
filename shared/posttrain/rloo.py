@@ -65,7 +65,7 @@ from shared.posttrain.sft import (
 from shared.telemetry import GpuMonitor, TelemetryLogger, compute_group_grad_norms
 
 RLOO_FORMAT_VERSION = "hula-rloo-v2"
-RLOOTask = Literal["lua_exec", "lua_sft"]
+RLOOTask = Literal["lua_exec", "lua_sft", "lua_code"]
 
 _FORBIDDEN_LUA_REBIND_RE = re.compile(
     r"(?:\blocal\s+(?:function\s+)?(?:assert|pcall|xpcall|error)\b"
@@ -643,11 +643,150 @@ def _score_rollout_batch(
     return tok_lp.masked_fill(~mask, 0.0), mask
 
 
+def load_lua_code_prompts(
+    data_path: Path,
+    tokenizer: Tokenizer,
+    *,
+    max_prompts: int = 4096,
+    max_new_tokens: int = 128,
+    max_seq_len: int = 1024,
+    seed: int = 1729,
+) -> list[RLOOPrompt]:
+    """Load plain-completion Lua 5.4 function synthesis prompts + unit assertions from JSONL."""
+    prompts: list[RLOOPrompt] = []
+    for row in _iter_jsonl_file(data_path):
+        prompt = row.get("prompt")
+        tests = row.get("tests")
+        if not isinstance(prompt, str) or not isinstance(tests, list) or not tests:
+            continue
+        pids = list(tokenizer.encode(prompt, add_special_tokens=False).ids)
+        if not pids or len(pids) + max_new_tokens > max_seq_len:
+            continue
+        prompts.append(
+            RLOOPrompt(
+                id=str(row.get("id") or f"lua_code_{len(prompts):05d}"),
+                task="lua_code",
+                category=str(row.get("pattern") or row.get("template_id") or "lua_code"),
+                prompt_ids=pids,
+                max_new_tokens=max_new_tokens,
+                meta={"prompt_text": prompt, "tests": [str(t) for t in tests]},
+            )
+        )
+    rng = random.Random(seed)
+    rng.shuffle(prompts)
+    prompts = prompts[:max_prompts]
+    if not prompts:
+        raise ValueError(f"No valid lua_code prompts loaded from {data_path}")
+    return prompts
+
+
+def _grade_lua_code_batch(
+    cfg: RLOOConfig,
+    prompts_and_raw: list[tuple[RLOOPrompt, list[int], bool, str, float]],
+) -> list[GradedRollout]:
+    """Grade plain-completion Lua 5.4 functions in one batched pinned `lua.wasm` call with partial assertion credit."""
+    import subprocess
+    from scripts.loop_fuel import lua as lf_lua
+
+    out: list[GradedRollout | None] = [None] * len(prompts_and_raw)
+    wasm_indices: list[int] = []
+    wasm_jobs: list[dict[str, Any]] = []
+    for idx, (pr, gids, eos_hit, raw_text, lp_sum) in enumerate(prompts_and_raw):
+        if not eos_hit:
+            out[idx] = GradedRollout(pr.id, pr.category, pr.prompt_ids, gids, eos_hit, raw_text, lp_sum, 0.0, False, False, False, "cap_hit")
+            continue
+        body = raw_text.strip()
+        if not body or "```" in body or "|" in body or "->" in body:
+            out[idx] = GradedRollout(pr.id, pr.category, pr.prompt_ids, gids, eos_hit, raw_text, lp_sum, 0.0, False, False, False, "format_error")
+            continue
+        if _FORBIDDEN_LUA_REBIND_RE.search(body):
+            out[idx] = GradedRollout(pr.id, pr.category, pr.prompt_ids, gids, eos_hit, raw_text, lp_sum, 0.0, False, False, False, "forbidden_rebind")
+            continue
+        tests = pr.meta["tests"]
+        checks = "\n".join(f"if pcall(function() {t} end) then _p = _p + 1 end" for t in tests)
+        harness = f"{pr.meta['prompt_text']}{raw_text}\nlocal _p = 0\n{checks}\nreturn _p"
+        wasm_indices.append(idx)
+        wasm_jobs.append({"code": harness, "capture": True})
+
+    if wasm_jobs:
+        from scripts.verify_lua_exec_wasm import BATCH_NODE_SCRIPT
+
+        preamble = BATCH_NODE_SCRIPT.split("const runner = `", 1)[0]
+        per_item_script = (
+            preamble
+            + r"""
+const runner = `
+local env = {}
+for name in ("_VERSION assert error ipairs pairs next pcall xpcall select math table string tostring tonumber type"):gmatch("%S+") do
+  env[name] = _G[name]
+end
+local sethook = debug and debug.sethook or nil
+return function(src)
+  local fn, err = load(src, "@cand", "t", env)
+  if not fn then return "syntax", tostring(err) end
+  if sethook then sethook(function() error("step_limit") end, "", 50000) end
+  local ok, val = pcall(fn)
+  if sethook then sethook() end
+  if not ok then return "error", tostring(val) end
+  return "ok", tostring(val)
+end
+`;
+push(runner);
+if (lua.luaL_loadstring(state, lua.lua_tolstring(state, -1, 0))) throw Error(result(-1));
+if (lua.lua_pcallk(state, 0, 1, 0, 0, 0)) throw Error(result(-1));
+const items = JSON.parse(readFileSync(0, "utf8"));
+const results = [];
+for (let i = 0; i < items.length; i++) {
+  lua.lua_pushvalue(state, -1);
+  push(items[i].code);
+  if (lua.lua_pcallk(state, 1, 2, 0, 0, 0)) {
+    results.push({ ok: false, out: "", err: result(-1).slice(0, 120) });
+    lua.lua_settop(state, 2);
+    continue;
+  }
+  const st = result(-2);
+  const got = result(-1);
+  lua.lua_settop(state, 2);
+  results.push({ ok: st === "ok", out: st === "ok" ? got.trim() : "", err: st === "ok" ? "" : (st + ":" + got).slice(0, 120) });
+}
+console.log(JSON.stringify(results));
+"""
+        )
+        proc = subprocess.run(
+            ["node", "--input-type=module", "-e", per_item_script, "--", str(cfg.wasm_path)],
+            input=json.dumps(wasm_jobs),
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=60,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"lua_code WASM batch failed: {proc.stderr[:300]}")
+        res_list = json.loads(proc.stdout)
+        for idx, r in zip(wasm_indices, res_list, strict=True):
+            pr, gids, eos_hit, raw_text, lp_sum = prompts_and_raw[idx]
+            n_tests = len(pr.meta["tests"])
+            if r["ok"] and r["out"].isdigit():
+                n_pass = int(r["out"])
+                if n_pass >= n_tests:
+                    out[idx] = GradedRollout(pr.id, pr.category, pr.prompt_ids, gids, eos_hit, raw_text, lp_sum, 1.0, True, True, True, "passed")
+                else:
+                    partial = cfg.syntax_reward + (1.0 - cfg.syntax_reward) * 0.5 * (n_pass / max(1, n_tests))
+                    out[idx] = GradedRollout(pr.id, pr.category, pr.prompt_ids, gids, eos_hit, raw_text, lp_sum, partial, False, True, True, f"assert_{n_pass}/{n_tests}")
+            else:
+                out[idx] = GradedRollout(pr.id, pr.category, pr.prompt_ids, gids, eos_hit, raw_text, lp_sum, cfg.format_reward, False, True, False, f"lua_err:{r['err'][:60]}")
+
+    return [x for x in out if x is not None]
+
+
 def _grade_rollouts_parallel(
     cfg: RLOOConfig,
     prompts_and_raw: list[tuple[RLOOPrompt, list[int], bool, str, float]],
     executor: ThreadPoolExecutor | None,
 ) -> list[GradedRollout]:
+    if cfg.task == "lua_code":
+        return _grade_lua_code_batch(cfg, prompts_and_raw)
+
     def _grade_one(item: tuple[RLOOPrompt, list[int], bool, str, float]) -> GradedRollout:
         pr, gids, eos_hit, raw_text, lp_sum = item
         if pr.task == "lua_exec":
@@ -714,7 +853,7 @@ def run_rloo(cfg: RLOOConfig) -> dict[str, Any]:
     if run_dir == parent_path.parent:
         raise ValueError("run_dir must be distinct from the parent checkpoint directory")
 
-    if cfg.task not in {"lua_exec", "lua_sft"}:
+    if cfg.task not in {"lua_exec", "lua_sft", "lua_code"}:
         raise ValueError(f"Unsupported RLOO task: {cfg.task}")
     if not math.isfinite(cfg.temperature) or cfg.temperature <= 0 or not 0 < cfg.top_p <= 1:
         raise ValueError("Use positive temperature and top_p in (0, 1]")
@@ -748,7 +887,7 @@ def run_rloo(cfg: RLOOConfig) -> dict[str, Any]:
     lb_snapshot = _snapshot_load_balance_buffers(model)
     fwd_kwargs = _train_forward_kwargs(model)
 
-    default_cap = 12 if cfg.task == "lua_exec" else DEFAULT_GENERATION_CAP
+    default_cap = 12 if cfg.task == "lua_exec" else (128 if cfg.task == "lua_code" else DEFAULT_GENERATION_CAP)
     cap = default_cap if cfg.max_new_tokens is None else int(cfg.max_new_tokens)
 
     if cfg.task == "lua_exec":
@@ -758,6 +897,15 @@ def run_rloo(cfg: RLOOConfig) -> dict[str, Any]:
             max_prompts=cfg.max_prompts,
             max_new_tokens=cap,
             max_seq_len=model.cfg.max_seq_len,
+            seed=cfg.seed,
+        )
+    elif cfg.task == "lua_code":
+        prompts = load_lua_code_prompts(
+            cfg.data_path,
+            tokenizer,
+            max_prompts=cfg.max_prompts,
+            max_new_tokens=cap,
+            max_seq_len=min(1024, model.cfg.max_seq_len),
             seed=cfg.seed,
         )
     else:

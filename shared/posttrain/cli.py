@@ -50,8 +50,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_sft.add_argument("--diagnostic-min-drop", type=float, default=0.20)
     p_sft.add_argument("--resume", type=Path, default=None, help="Resume from a completed SFT step checkpoint")
 
-    p_rloo = sub.add_parser("rloo", help="Run verifiable RLOO probe or training (lua_exec or lua_sft)")
-    p_rloo.add_argument("--task", choices=["lua_exec", "lua_sft"], required=True)
+    p_rloo = sub.add_parser("rloo", help="Run verifiable RLOO probe or training (lua_exec, lua_sft, or lua_code)")
+    p_rloo.add_argument("--task", choices=["lua_exec", "lua_sft", "lua_code"], required=True)
     p_rloo.add_argument("--ckpt", type=Path, required=True, help="Frozen parent checkpoint path")
     p_rloo.add_argument("--tokenizer", type=Path, required=True, help="Tokenizer JSON path")
     p_rloo.add_argument("--data-path", type=Path, required=True, help="Train-only lua_exec dir/file or v9 SFT root")

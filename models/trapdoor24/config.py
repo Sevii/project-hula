@@ -80,6 +80,8 @@ class Trapdoor24ModelConfig:
     slot_ctrl_ff: int = 280
     intra_doc_mask: bool = True
     grad_checkpoint_burrow: bool = False
+    exit_normalize: bool = False
+    exit_sync_alpha: float = 0.0
 
     def __post_init__(self) -> None:
         if self.n_q_heads * self.head_dim != self.d_model:

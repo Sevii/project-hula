@@ -718,11 +718,14 @@ class MultiDomainDataLoader:
     def load_state_dict(self, state: dict[str, Any]) -> None:
         """Restore complete loader state across dynamic splits, weights, and batch sizes."""
         for d, split_name in state["active_splits"].items():
-            if self.active_splits.get(d) != split_name:
+            if d in self.streams and self.active_splits.get(d) != split_name:
                 self.switch_domain_split(d, split_name)
         for d, st in state["streams"].items():
-            self.streams[d].load_state_dict(st)
-        self.weights = {k: float(v) for k, v in state["weights"].items()}
+            if d in self.streams:
+                self.streams[d].load_state_dict(st)
+        self.weights = {k: float(v) for k, v in state["weights"].items() if k in self.streams}
+        for d in self.streams:
+            self.weights.setdefault(d, 0.0)
         self.global_batch_seqs = int(state["global_batch_seqs"])
         self._rebuild_domain_template()
         self.rng.bit_generator.state = state["rng_state"]
