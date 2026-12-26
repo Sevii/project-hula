@@ -37,7 +37,7 @@ These labels describe the sampling rules. They are approximate. The training dat
 
 ## Use with the existing trainer
 
-The bundle is Git-ignored. Only the three files in `data/smol_sft_v1/` are required in addition to the updated trainer and the v9 inputs. Run from the Hula root on a machine with the frozen parent. Omitting `--extra-bundle` preserves the original v9 run.
+The bundle is Git-ignored. Only the three files in `data/smol_sft_v1/` are required in addition to the updated trainer and the v9 inputs. Run from the Hula root on a machine with the frozen parent. Omitting `--extra-bundle` selects the 2,000 reviewed v9 examples. The [v2 trainer](posttrain_v2.md) adds visible format instructions to Lua fixes and edits in either mix.
 
 ```sh
 uv run python -m shared.posttrain sft \
@@ -50,7 +50,7 @@ uv run python -m shared.posttrain sft \
   --save-every 250 --dry-run
 ```
 
-The dry run should report 1,375 updates and 5,097,702 rendered tokens. For the first training comparison, remove `--dry-run`, compare against the frozen parent on Quick and the 120 development prompts, and leave the blind test sealed. Report drift as well as verified task passes. A lower training loss alone did not predict success in the v9 sweep.
+The dry run should report 1,375 updates, 5,103,824 rendered tokens and 2,082,082 supervised tokens. For the first training comparison, remove `--dry-run`, compare against the frozen parent on Quick and the 120 development prompts, and leave the blind test sealed. Report drift as well as verified task passes. A lower training loss alone did not predict success in the v9 sweep.
 
 ## Rebuild
 

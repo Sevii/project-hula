@@ -109,6 +109,8 @@ The [Lua SFT plan](LUA_SFT_PLAN.md) covers 100, 1,000 and 20,000 training conver
 
 ## Post-training (CPT, SFT, RFT, RLOO, DPO)
 
+See [SFT and Lua RL v2](docs/posttrain_v2.md) for current grading rules, training defaults, checkpoint compatibility and local checks.
+
 The [Shrew16 SFT and evaluation plan](SHREW16_SFT_EVAL_PLAN.md) lays out the next implementation steps for the 2,000-example v9 pilot. The [readiness assessment](docs/shrew16_v9_readiness.md) records the local checks and remaining blockers.
 
 The [General PyTorch Post-Training Plan](POST_TRAINING_PLAN.md) proposes a shared native PyTorch stack for the Hula models. Task specs live in [LUA_SFT_PLAN.md](LUA_SFT_PLAN.md), [ASSISTANT_SFT_PLAN.md](ASSISTANT_SFT_PLAN.md), [PRONTOQA_SFT_PLAN.md](PRONTOQA_SFT_PLAN.md), and [RL_PLAN.md](RL_PLAN.md).

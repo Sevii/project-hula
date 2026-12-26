@@ -11,12 +11,14 @@ from tokenizers import Tokenizer
 
 from models.trapdoor24.eval import eval_lua_exec
 from shared.evaluation import instructions as grading
-from shared.posttrain import rloo
+from shared.posttrain import cli, rloo
 from shared.posttrain.contracts import discover_v9_bundles, prepare_run_dir
 from shared.posttrain.datasets import SFTDataset
+from shared.posttrain.format import training_messages
 from shared.posttrain.sft import SFTConfig, run_sft
 from tests.test_sft_trainer import (
     _make_tiny_parent_ckpt,
+    _make_tiny_trapdoor24_ckpt,
     _make_tokenizer_file,
     _write_fixture_v9_root,
 )
@@ -264,3 +266,76 @@ def test_run_directory_identity_and_cursor(tmp_path):
         prepare_run_dir(tmp_path, resume={**resume, "run_id": "other"})
     with pytest.raises(ValueError, match="empty"):
         prepare_run_dir(tmp_path)
+
+
+def test_cli_reports_wholly_uniform_run(tmp_path, monkeypatch):
+    tok_path = tmp_path / "tok.json"
+    tok = _make_tokenizer_file(tok_path)
+    parent = tmp_path / "parent.pt"
+    _make_tiny_trapdoor24_ckpt(parent, tok.get_vocab_size())
+    train = tmp_path / "train.jsonl"
+    train.write_text('{"prompt":"p","answer":"1","split":"train"}\n')
+    run_dir = tmp_path / "run"
+    monkeypatch.setattr(
+        rloo,
+        "grade_lua_exec_rollout",
+        lambda *args: (0, False, False, False, "fixture"),
+    )
+    status = cli.main(
+        [
+            "rloo",
+            "--task",
+            "lua_exec",
+            "--ckpt",
+            str(parent),
+            "--tokenizer",
+            str(tok_path),
+            "--data-path",
+            str(train),
+            "--run-dir",
+            str(run_dir),
+            "--device",
+            "cpu",
+            "--prompts-per-step",
+            "1",
+            "--group-size",
+            "2",
+            "--max-new-tokens",
+            "2",
+            "--steps",
+            "1",
+            "--probe-every",
+            "0",
+        ]
+    )
+    assert status == 2
+    summary = json.loads((run_dir / "run_summary.json").read_text())
+    assert summary["status"] == "no_updates"
+    assert summary["total_updates"] == 0 and summary["total_skipped"] == 1
+
+
+@requires_wasm
+def test_same_lua_code_with_opposite_visible_format_instructions():
+    code = "function double(x) return x*2 end"
+    fenced = f"This doubles the argument.\n```lua\n{code}\n```"
+    for fmt, target, wrong, cue in [
+        ("code", code, fenced, "raw Lua"),
+        ("sentence_and_code", fenced, code, "fenced Lua"),
+    ]:
+        msgs = [
+            {"role": "user", "content": "Fix double."},
+            {"role": "assistant", "content": target},
+        ]
+        view = training_messages(msgs, "lua", "fix", fmt)
+        assert cue in view[0]["content"]
+        assert view[1] == msgs[1] and msgs[0]["content"] == "Fix double."
+        meta = {
+            "primary_intent": "fix",
+            "check": {"tests": "assert(double(3)==6)"},
+            "output_format": fmt,
+            "gold_answer": target,
+            "user_prompt": view[0]["content"],
+        }
+        p = rloo.RLOOPrompt("F01", "lua_sft", "fix", [5], 64, meta)
+        assert rloo.grade_lua_sft_rollout(p, target, True)[0] == 1
+        assert rloo.grade_lua_sft_rollout(p, wrong, True)[0] == 0
