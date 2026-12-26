@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 import torch
 from tokenizers import Tokenizer
 
@@ -12,8 +13,13 @@ from models.trapdoor24.icot import (
     LOOP_FUEL_BUCKETS,
     LoopFuelBatchSampler,
     collate_icot_batch,
+    load_loop_fuel_val,
+    sample_drop_steps,
     split_loop_fuel_train_val,
 )
+from scripts.loop_fuel.schema import BOOL, LOGIC, MATH, PILOT_FAMILIES
+from scripts.prepare_icot_data import render_icot_target
+from scripts.run_loop_fuel_bridge import M06_MATH_OVERRIDE, gate
 
 TOK_PATH = Path("data/lua_sft/tokenizer.json")
 PILOT_TRAIN = Path("data/loop_fuel/pilot_10k_v2/train.jsonl")
@@ -21,6 +27,74 @@ PILOT_TRAIN = Path("data/loop_fuel/pilot_10k_v2/train.jsonl")
 
 def _tok() -> Tokenizer:
     return Tokenizer.from_file(str(TOK_PATH))
+
+
+def test_row_sampling_counts_twins_and_reports_rendered_tokens_by_window():
+    tok = _tok()
+
+    def row(prompt):
+        return {"family": "short", "prompt": prompt, "trace": ["x=1", "x=2"], "answer": " 2"}
+
+    pairs = [
+        {"family": "proof", "a": row(f"item {i} yes " * 4), "b": row(f"item {i} no " * 4)}
+        for i in range(4)
+    ]
+    records = [*pairs, *(row(f"Q{i}?") for i in range(4))]
+    sampler = LoopFuelBatchSampler(records, tok, balance_mode="row")
+    for step in (0, 100):
+        seen = set()
+        tokens = {"proof": 0, "short": 0}
+        for _ in range(3):
+            items, bucket, family, _ = sampler.sample_microbatch(4, step, 25, 75)
+            assert len(items) == 4 and bucket == 128
+            for p, tr, ans, d in items:
+                assert p not in seen
+                seen.add(p)
+                prefix, answer = render_icot_target(tr, ans, d)
+                tokens[family] += 1 + sum(len(tok.encode(s).ids) for s in (p, prefix, answer))
+        assert len(seen) == 12
+        metrics = sampler.window_metrics()
+        assert metrics["lf_row_share"] == {"proof": 2 / 3, "short": 1 / 3}
+        assert metrics["lf_token_share"]["proof"] == tokens["proof"] / sum(tokens.values())
+        assert metrics["lf_padded_token_share"] == metrics["lf_row_share"]
+        assert metrics["lf_drop_frac"] == dict.fromkeys(tokens, float(step == 100))
+    with pytest.raises(ValueError, match="even"):
+        sampler.sample_microbatch(3, 0, 25, 75)
+
+
+def test_explicit_validation_must_be_present_complete_and_disjoint(tmp_path):
+    train = [{"family": "task", "a": {"prompt": "one"}, "b": {"prompt": "two"}}]
+    path = tmp_path / "val.jsonl"
+    with pytest.raises(FileNotFoundError):
+        load_loop_fuel_val(path, train)
+    path.write_text("")
+    with pytest.raises(ValueError, match="families"):
+        load_loop_fuel_val(path, train)
+    path.write_text(json.dumps({"family": "task", "prompt": "two"}))
+    with pytest.raises(ValueError, match="overlaps"):
+        load_loop_fuel_val(path, train)
+    item = {"family": "task", "prompt": "three"}
+    path.write_text(json.dumps(item))
+    assert load_loop_fuel_val(path, train) == {"task": [item]}
+
+
+def test_bridge_gate_requires_all_five_scores_and_full_holdouts():
+    families = {
+        f: {"n_rows": 400, "n_pairs": 200} if f == LOGIC else {"n_rows": 300, "n_pairs": 100}
+        for f in PILOT_FAMILIES
+    }
+    families[BOOL].update(row_acc=0.90, paired_acc=0.60)
+    families[MATH].update(row_acc=0.25, paired_acc=0.05)
+    pronto = {
+        "dev": {"paired_acc": 0.90, "n_pairs": 200},
+        "test_in_range": {"paired_acc": 0.80, "n_pairs": 200},
+    }
+    lua = {"n_items": 240, "exact_match": 0.60}
+    assert gate(pronto, families, lua)["go"]
+    families[BOOL]["paired_acc"] = 0.59
+    assert not gate(pronto, families, lua)["go"]
+    with pytest.raises(ValueError, match="incomplete"):
+        gate(pronto, families, {**lua, "n_items": 60})
 
 
 def test_loop_fuel_sampler_pair_safety_and_oversize_rejection():
@@ -113,3 +187,38 @@ def test_pilot_10k_v2_loads_zero_rejects_and_clean_split():
     sampler = LoopFuelBatchSampler(train_recs, tok, max_len=512, seed=456)
     assert sampler.rejected_count == 0
     assert len(sampler.families) == 5
+
+
+def test_m06_word_math_drop_schedule_retains_full_traces_and_preserves_other_families():
+    import random
+
+    ov = M06_MATH_OVERRIDE[MATH]
+    # 1. Still 100% d=0 at step 1200 (delayed p2a_end=1400 vs global 1000)
+    rng = random.Random(1)
+    assert all(
+        sample_drop_steps(3, 1200, 1000, 3000, rng, total_steps=4000, override=ov) == 0
+        for _ in range(50)
+    )
+    # 2. Retains >= 15% d=0 even late in Phase 2B (step 2800)
+    rng = random.Random(2)
+    draws_2b = [
+        sample_drop_steps(3, 2800, 1000, 3000, rng, total_steps=4000, override=ov)
+        for _ in range(400)
+    ]
+    assert draws_2b.count(0) / len(draws_2b) > 0.18
+    # 3. Phase 2C (step 3600): ONLY d=0 (complete trace) or d=3 (direct), ZERO d=2 single-step truncation!
+    rng = random.Random(3)
+    draws_2c = [
+        sample_drop_steps(3, 3600, 1000, 3000, rng, total_steps=4000, override=ov)
+        for _ in range(400)
+    ]
+    assert set(draws_2c) == {0, 3}
+    assert 0.10 < draws_2c.count(0) / len(draws_2c) < 0.22
+    # 4. Exact backward compatibility when override=None (other 4 families untouched!)
+    rng_a, rng_b = random.Random(99), random.Random(99)
+    for st in (500, 1500, 2500, 3500):
+        da = sample_drop_steps(3, st, 1000, 3000, rng_a, phase2c_anchor_prob=0.10)
+        db = sample_drop_steps(
+            3, st, 1000, 3000, rng_b, phase2c_anchor_prob=0.10, total_steps=4000, override=None
+        )
+        assert da == db

@@ -48,7 +48,7 @@ def paraphrase(question, indices):
     return re.sub(r"\bEvery ([a-z]+) is ([^.]+)", render, question) + TRIGGER
 
 
-def logic(prompt):
+def logic(prompt, *, explicit_positive=False):
     """Invert each rule separately, retaining its position and original wording."""
     check(prompt.endswith(TRIGGER), "invalid answer trigger")
     check(
@@ -83,6 +83,10 @@ def logic(prompt):
     trace = [extract_prontoqa_state(sol.initial_fact)] + [
         extract_prontoqa_state(s["derived_fact"]) for s in sol.steps
     ]
+    # Balance positive and negative conclusions ("is red" / "not red").
+    # Bare red, fast, mean and kind are single tokens in the pinned vocabulary.
+    if explicit_positive and not trace[-1].startswith("not "):
+        trace[-1] = "is " + trace[-1]
     template = "mixed" if len(set(indices)) > 1 else f"rule_{indices[0]}"
     return record(
         LOGIC,

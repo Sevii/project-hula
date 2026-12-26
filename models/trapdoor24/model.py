@@ -433,6 +433,141 @@ class BurrowMicroMoEFFN(nn.Module):
         return y_shared + y_routed, idx
 
 
+class PrivateBurrowSlots(nn.Module):
+    """Per-token private addressable KV scratchpad slots (read-only or delta-rule writable).
+
+    Strictly token-private (`[B, T, H_s, S, D_sh]`): slots at position `t` never interact with
+    any other position `j != t`, preserving packed-doc isolation and exact asymmetric prefill.
+    """
+
+    def __init__(self, cfg: Trapdoor24ModelConfig) -> None:
+        super().__init__()
+        assert cfg.slot_mode in ("readonly", "writable")
+        self.writable = cfg.slot_mode == "writable"
+        self.n_slots = cfg.n_slots
+        self.n_heads = cfg.n_slot_heads
+        self.head_dim = cfg.slot_head_dim
+        self.slot_dim = cfg.slot_dim
+        self.scale = self.head_dim ** -0.5
+
+        # Factored per-token slot initializer from h_sync
+        self.init_norm = RMSNorm(cfg.d_model, eps=cfg.rmsnorm_eps)
+        self.w_init_down = nn.Linear(cfg.d_model, cfg.slot_init_rank, bias=False)
+        self.w_k_init_up = nn.Linear(cfg.slot_init_rank, cfg.n_slots * self.slot_dim, bias=False)
+        self.w_v_init_up = nn.Linear(cfg.slot_init_rank, cfg.n_slots * self.slot_dim, bias=False)
+        self.p_slot_k = nn.Parameter(torch.empty(cfg.n_slots, self.slot_dim))
+        self.p_slot_v = nn.Parameter(torch.empty(cfg.n_slots, self.slot_dim))
+        self.k_slot_norm = PerHeadRMSNorm(self.head_dim, eps=cfg.rmsnorm_eps)
+
+        # Per-step read path (zero-init output -> exact warm start from pretrained Trapdoor24!)
+        self.w_q = nn.Linear(cfg.d_model, self.slot_dim, bias=False)
+        self.q_norm = PerHeadRMSNorm(self.head_dim, eps=cfg.rmsnorm_eps)
+        self.w_o = nn.Linear(self.slot_dim, cfg.d_model, bias=False)
+
+        # Per-step delta-rule writeback (only when writable)
+        if self.writable:
+            self.write_norm = RMSNorm(cfg.d_model, eps=cfg.rmsnorm_eps)
+            self.w_k_write = nn.Linear(cfg.d_model, self.slot_dim, bias=False)
+            self.k_write_norm = PerHeadRMSNorm(self.head_dim, eps=cfg.rmsnorm_eps)
+            self.w_v_write = nn.Linear(cfg.d_model, self.slot_dim, bias=False)
+            self.w_beta_write = nn.Linear(cfg.d_model, self.n_heads, bias=True)
+        else:
+            self.write_norm = None
+            self.w_k_write = None
+            self.k_write_norm = None
+            self.w_v_write = None
+            self.w_beta_write = None
+
+        self.reset_parameters(cfg.init_std)
+
+    def reset_parameters(self, init_std: float) -> None:
+        nn.init.normal_(self.w_init_down.weight, mean=0.0, std=init_std)
+        nn.init.normal_(self.w_k_init_up.weight, mean=0.0, std=init_std)
+        nn.init.normal_(self.w_v_init_up.weight, mean=0.0, std=init_std)
+        nn.init.normal_(self.p_slot_k, mean=0.0, std=0.1)
+        nn.init.normal_(self.p_slot_v, mean=0.0, std=0.02)
+        nn.init.normal_(self.w_q.weight, mean=0.0, std=init_std)
+        nn.init.zeros_(self.w_o.weight)
+        if self.writable:
+            assert self.w_k_write is not None and self.w_v_write is not None and self.w_beta_write is not None
+            nn.init.normal_(self.w_k_write.weight, mean=0.0, std=init_std)
+            nn.init.normal_(self.w_v_write.weight, mean=0.0, std=init_std)
+            nn.init.normal_(self.w_beta_write.weight, mean=0.0, std=init_std)
+            nn.init.constant_(self.w_beta_write.bias, -1.0)
+
+    def init_slots(self, h_sync: torch.Tensor, *, rmsnorm_backend: str) -> tuple[torch.Tensor, torch.Tensor]:
+        """Initialize per-token `(k_slot, v_slot)` of shape `[B, T, H_s, S, D_sh]` in FP32."""
+        b, t, _ = h_sync.shape
+        z = self.init_norm(h_sync, rmsnorm_backend)
+        h_r = self.w_init_down(z)
+        k_raw = self.w_k_init_up(h_r).view(b, t, self.n_slots, self.slot_dim) + self.p_slot_k.to(h_r.dtype).view(
+            1, 1, self.n_slots, self.slot_dim
+        )
+        v_raw = self.w_v_init_up(h_r).view(b, t, self.n_slots, self.slot_dim) + self.p_slot_v.to(h_r.dtype).view(
+            1, 1, self.n_slots, self.slot_dim
+        )
+        k_slot = k_raw.view(b, t, self.n_slots, self.n_heads, self.head_dim).permute(0, 1, 3, 2, 4).contiguous()
+        k_slot = self.k_slot_norm(k_slot).float()
+        v_slot = v_raw.view(b, t, self.n_slots, self.n_heads, self.head_dim).permute(0, 1, 3, 2, 4).contiguous().float()
+        return k_slot, v_slot
+
+    def read(self, z_a: torch.Tensor, k_slot: torch.Tensor, v_slot: torch.Tensor) -> torch.Tensor:
+        """Read from token's own `S` slots and return `[B, T, D]` residual."""
+        b, t, _ = z_a.shape
+        q = self.w_q(z_a).view(b, t, self.n_heads, 1, self.head_dim)
+        q = self.q_norm(q).float()
+        scores = torch.matmul(q, k_slot.transpose(-2, -1)) * self.scale  # [B, T, H_s, 1, S]
+        attn = F.softmax(scores, dim=-1)
+        out = torch.matmul(attn, v_slot).squeeze(-2).reshape(b, t, self.slot_dim).to(z_a.dtype)
+        return self.w_o(out)
+
+    def write(
+        self,
+        u_w: torch.Tensor,
+        k_slot: torch.Tensor,
+        v_slot: torch.Tensor,
+        *,
+        rmsnorm_backend: str,
+    ) -> torch.Tensor:
+        """Rank-1 non-expansive DeltaNet writeback to token's own `v_slot` in FP32."""
+        if not self.writable:
+            return v_slot
+        assert (
+            self.write_norm is not None
+            and self.w_k_write is not None
+            and self.k_write_norm is not None
+            and self.w_v_write is not None
+            and self.w_beta_write is not None
+        )
+        b, t, _ = u_w.shape
+        z_w = self.write_norm(u_w, rmsnorm_backend)
+        k_w = self.k_write_norm(self.w_k_write(z_w).view(b, t, self.n_heads, 1, self.head_dim)).float()
+        v_w = self.w_v_write(z_w).view(b, t, self.n_heads, 1, self.head_dim).float()
+        beta = torch.sigmoid(self.w_beta_write(z_w).float()).view(b, t, self.n_heads, 1, 1)
+        addr = F.softmax(torch.matmul(k_w, k_slot.transpose(-2, -1)) * self.scale, dim=-1)  # [B, T, H_s, 1, S]
+        v_old = torch.matmul(addr, v_slot)  # [B, T, H_s, 1, D_sh]
+        return v_slot + beta * addr.transpose(-2, -1) * (v_w - v_old)
+
+
+class BurrowResidualMLPCtrl(nn.Module):
+    """Parameter-matched SwiGLU residual MLP control inside Burrow (zero-init output for exact warm start)."""
+
+    def __init__(self, cfg: Trapdoor24ModelConfig) -> None:
+        super().__init__()
+        self.norm = RMSNorm(cfg.d_model, eps=cfg.rmsnorm_eps)
+        self.w_gate = nn.Linear(cfg.d_model, cfg.slot_ctrl_ff, bias=False)
+        self.w_up = nn.Linear(cfg.d_model, cfg.slot_ctrl_ff, bias=False)
+        self.w_down = nn.Linear(cfg.slot_ctrl_ff, cfg.d_model, bias=False)
+        nn.init.normal_(self.w_gate.weight, mean=0.0, std=cfg.init_std)
+        nn.init.normal_(self.w_up.weight, mean=0.0, std=cfg.init_std)
+        nn.init.zeros_(self.w_down.weight)
+
+    def forward(self, u: torch.Tensor, *, rmsnorm_backend: str, swiglu_backend: str) -> torch.Tensor:
+        z = self.norm(u, rmsnorm_backend)
+        swiglu_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
+        return self.w_down(swiglu_fn(self.w_gate(z), self.w_up(z)))
+
+
 class BurrowMoECore(nn.Module):
     """Dedicated Burrow Core: associative cross-attention to `(K_mem, V_mem)` + 32-expert MoE + 4-lane mHC."""
 
@@ -451,6 +586,13 @@ class BurrowMoECore(nn.Module):
 
         self.mlp_norm = RMSNorm(cfg.d_model, eps=cfg.rmsnorm_eps)
         self.moe = BurrowMicroMoEFFN(cfg)
+
+        self.slots: PrivateBurrowSlots | None = (
+            PrivateBurrowSlots(cfg) if cfg.slot_mode in ("readonly", "writable") else None
+        )
+        self.ctrl_mlp: BurrowResidualMLPCtrl | None = (
+            BurrowResidualMLPCtrl(cfg) if cfg.slot_mode == "mlp_ctrl" else None
+        )
 
         if self.uses_mhc:
             self.p_lane = nn.Parameter(torch.empty(cfg.k_lanes, cfg.d_model))
@@ -477,6 +619,8 @@ class BurrowMoECore(nn.Module):
         dense_mask: torch.Tensor | None,
         is_cached: bool,
         start_pos: int,
+        k_slot: torch.Tensor | None = None,
+        v_slot: torch.Tensor | None = None,
     ) -> torch.Tensor:
         b, t, _ = u_a.shape
         z_a = self.attn_norm(u_a, rmsnorm_backend)
@@ -486,7 +630,10 @@ class BurrowMoECore(nn.Module):
             attn_out = _cached_causal_sdpa(q, k_mem, v_mem, start_pos)
         else:
             attn_out = intra_doc_sdpa(q, k_mem, v_mem, block_mask=block_mask, dense_mask=dense_mask, is_causal=True)
-        return self.wo(attn_out.transpose(1, 2).contiguous().view(b, t, self.n_q_heads * self.head_dim))
+        out = self.wo(attn_out.transpose(1, 2).contiguous().view(b, t, self.n_q_heads * self.head_dim))
+        if self.slots is not None and k_slot is not None and v_slot is not None:
+            out = out + self.slots.read(z_a, k_slot, v_slot)
+        return out
 
     def step_mhc(
         self,
@@ -510,12 +657,14 @@ class BurrowMoECore(nn.Module):
         collapse_lanes: bool = False,
         frozen_idx: torch.Tensor | None = None,
         track_load: bool = False,
-    ) -> tuple[torch.Tensor, torch.Tensor]:
+        k_slot: torch.Tensor | None = None,
+        v_slot: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
         assert self.mhc is not None
         m_mat, alpha_a, beta_a, alpha_m, beta_m, gamma = self.mhc(
             lanes, h_sync, collapse_lanes=collapse_lanes, sinkhorn_backend=sinkhorn_backend
         )
-        # Step B: Fetch (read from 4 lanes -> associative cross-attn -> fused scatter + combine)
+        # Step B: Fetch (read from 4 lanes -> associative cross-attn (+ private slot read) -> fused scatter + combine)
         u_a = (lanes.float() * alpha_a.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
         d_attn = self._cross_attn(
             u_a,
@@ -528,11 +677,13 @@ class BurrowMoECore(nn.Module):
             dense_mask=dense_mask,
             is_cached=is_cached,
             start_pos=start_pos,
+            k_slot=k_slot,
+            v_slot=v_slot,
         )
         sc_fn = get_op("trapdoor_mhc_scatter_combine", mhc_scatter_backend)  # type: ignore[arg-type]
         lanes_mid, u_m = sc_fn(lanes, d_attn, beta_a, alpha_m)
 
-        # Step C: Execute & Writeback (32-expert MoE -> fused 4x4 Sinkhorn shuffle + anchor + write)
+        # Step C: Execute & Writeback (32-expert MoE (+ optional matched MLP ctrl) -> fused 4x4 Sinkhorn shuffle + anchor + write)
         z_m = self.mlp_norm(u_m, rmsnorm_backend)
         d_moe, idx = self.moe(
             z_m,
@@ -542,9 +693,14 @@ class BurrowMoECore(nn.Module):
             frozen_idx=frozen_idx,
             track_load=track_load,
         )
+        if self.ctrl_mlp is not None:
+            d_moe = d_moe + self.ctrl_mlp(u_m, rmsnorm_backend=rmsnorm_backend, swiglu_backend=swiglu_backend)
         mw_fn = get_op("trapdoor_mhc_mix_writeback", mhc_mix_backend)  # type: ignore[arg-type]
         l_next = mw_fn(lanes_mid, m_mat, h_sync, d_moe, gamma, beta_m)
-        return l_next, idx
+        v_slot_next = v_slot
+        if self.slots is not None and self.slots.writable and k_slot is not None and v_slot is not None:
+            v_slot_next = self.slots.write(l_next.mean(dim=-2), k_slot, v_slot, rmsnorm_backend=rmsnorm_backend)
+        return l_next, idx, v_slot_next
 
     def step_single_lane(
         self,
@@ -812,7 +968,7 @@ class Trapdoor24Transformer(nn.Module):
             for name, p in self.named_parameters():
                 if not p.requires_grad:
                     continue
-                if p.ndim < 2 or "tok_emb" in name or "norm" in name or "p_lane" in name or "bias" in name:
+                if p.ndim < 2 or "tok_emb" in name or "norm" in name or "p_lane" in name or "p_slot" in name or "bias" in name:
                     no_decay.append(p)
                 else:
                     decay.append(p)
@@ -874,6 +1030,8 @@ class Trapdoor24Transformer(nn.Module):
         intra_doc_mask: bool | None = None,
         use_flex_mask: bool = True,
         adaptive_halt_tol: float | None = None,
+        reset_slot_v_before_read: bool = False,
+        slot_init_perturb: tuple[int, torch.Tensor] | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor | None, dict[str, Any] | None]:
         """Forward pass returning `(final_hidden, optional_early_hidden, diagnostics)`."""
         b, t = input_ids.shape
@@ -975,6 +1133,17 @@ class Trapdoor24Transformer(nn.Module):
         else:
             state = h_sync
 
+        k_slot: torch.Tensor | None = None
+        v_slot_0: torch.Tensor | None = None
+        v_slot: torch.Tensor | None = None
+        if rb > 0 and self.burrow_core.slots is not None:
+            k_slot, v_slot_0 = self.burrow_core.slots.init_slots(h_sync, rmsnorm_backend=rmsnorm_b)
+            if slot_init_perturb is not None:
+                p_idx, p_delta = slot_init_perturb
+                v_slot_0 = v_slot_0.clone()
+                v_slot_0[:, p_idx, ...] = v_slot_0[:, p_idx, ...] + p_delta.to(v_slot_0.dtype)
+            v_slot = v_slot_0
+
         early_hidden: torch.Tensor | None = None
         first_idx: torch.Tensor | None = None
         prev_idx: torch.Tensor | None = None
@@ -986,23 +1155,46 @@ class Trapdoor24Transformer(nn.Module):
         for step_b in range(1, rb + 1):
             prev_bar = state.mean(dim=-2) if self.cfg.uses_mhc else state
             frozen_for_step = first_idx if (freeze_burrow1_routing and step_b > 1) else None
+            v_slot_in = v_slot_0 if (reset_slot_v_before_read and v_slot_0 is not None) else v_slot
 
             if self.cfg.uses_mhc:
                 if self.cfg.grad_checkpoint_burrow and self.training and torch.is_grad_enabled():
-                    def _run_mhc(st: torch.Tensor, hs: torch.Tensor, km: torch.Tensor, vm: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-                        return self.burrow_core.step_mhc(
-                            st, hs, km, vm, cos, sin,
-                            rmsnorm_backend=rmsnorm_b, swiglu_backend=swiglu_b,
-                            sinkhorn_backend=sinkhorn_b, mhc_scatter_backend=mhc_sc_b,
-                            mhc_mix_backend=mhc_mw_b, moe_decode_backend=moe_dec_b,
-                            block_mask=block_mask, dense_mask=dense_mask,
-                            is_cached=(cache is not None), start_pos=start_pos,
-                            collapse_lanes=collapse_lanes, frozen_idx=frozen_for_step,
-                            track_load=track_load,
+                    if k_slot is not None and v_slot_in is not None:
+                        def _run_mhc_s(
+                            st: torch.Tensor, hs: torch.Tensor, km: torch.Tensor, vm: torch.Tensor,
+                            ks: torch.Tensor, vs: torch.Tensor,
+                        ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+                            ln, ix, vn = self.burrow_core.step_mhc(
+                                st, hs, km, vm, cos, sin,
+                                rmsnorm_backend=rmsnorm_b, swiglu_backend=swiglu_b,
+                                sinkhorn_backend=sinkhorn_b, mhc_scatter_backend=mhc_sc_b,
+                                mhc_mix_backend=mhc_mw_b, moe_decode_backend=moe_dec_b,
+                                block_mask=block_mask, dense_mask=dense_mask,
+                                is_cached=(cache is not None), start_pos=start_pos,
+                                collapse_lanes=collapse_lanes, frozen_idx=frozen_for_step,
+                                track_load=track_load, k_slot=ks, v_slot=vs,
+                            )
+                            assert vn is not None
+                            return ln, ix, vn
+                        state, idx, v_slot = checkpoint(
+                            _run_mhc_s, state, h_sync, k_mem_full, v_mem_full, k_slot, v_slot_in, use_reentrant=False
                         )
-                    state, idx = checkpoint(_run_mhc, state, h_sync, k_mem_full, v_mem_full, use_reentrant=False)
+                    else:
+                        def _run_mhc(st: torch.Tensor, hs: torch.Tensor, km: torch.Tensor, vm: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+                            ln, ix, _ = self.burrow_core.step_mhc(
+                                st, hs, km, vm, cos, sin,
+                                rmsnorm_backend=rmsnorm_b, swiglu_backend=swiglu_b,
+                                sinkhorn_backend=sinkhorn_b, mhc_scatter_backend=mhc_sc_b,
+                                mhc_mix_backend=mhc_mw_b, moe_decode_backend=moe_dec_b,
+                                block_mask=block_mask, dense_mask=dense_mask,
+                                is_cached=(cache is not None), start_pos=start_pos,
+                                collapse_lanes=collapse_lanes, frozen_idx=frozen_for_step,
+                                track_load=track_load,
+                            )
+                            return ln, ix
+                        state, idx = checkpoint(_run_mhc, state, h_sync, k_mem_full, v_mem_full, use_reentrant=False)
                 else:
-                    state, idx = self.burrow_core.step_mhc(
+                    state, idx, v_slot = self.burrow_core.step_mhc(
                         state, h_sync, k_mem_full, v_mem_full, cos, sin,
                         rmsnorm_backend=rmsnorm_b, swiglu_backend=swiglu_b,
                         sinkhorn_backend=sinkhorn_b, mhc_scatter_backend=mhc_sc_b,
@@ -1010,7 +1202,7 @@ class Trapdoor24Transformer(nn.Module):
                         block_mask=block_mask, dense_mask=dense_mask,
                         is_cached=(cache is not None), start_pos=start_pos,
                         collapse_lanes=collapse_lanes, frozen_idx=frozen_for_step,
-                        track_load=track_load,
+                        track_load=track_load, k_slot=k_slot, v_slot=v_slot_in,
                     )
             else:
                 state, idx = self.burrow_core.step_single_lane(
@@ -1090,6 +1282,8 @@ class Trapdoor24Transformer(nn.Module):
         intra_doc_mask: bool | None = None,
         use_flex_mask: bool = True,
         adaptive_halt_tol: float | None = None,
+        reset_slot_v_before_read: bool = False,
+        slot_init_perturb: tuple[int, torch.Tensor] | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor | None, dict[str, Any] | None]:
         h_out, early_h, diag = self.forward_hidden(
             input_ids,
@@ -1103,6 +1297,8 @@ class Trapdoor24Transformer(nn.Module):
             intra_doc_mask=intra_doc_mask,
             use_flex_mask=use_flex_mask,
             adaptive_halt_tol=adaptive_halt_tol,
+            reset_slot_v_before_read=reset_slot_v_before_read,
+            slot_init_perturb=slot_init_perturb,
         )
         logits = F.linear(h_out, self.tok_emb.weight)
         if early_h is not None:
@@ -1124,6 +1320,7 @@ class Trapdoor24Transformer(nn.Module):
         r_burrow_answer: int | None = None,
         eos_id: int | None = None,
         adaptive_halt_tol: float | None = None,
+        reset_slot_v_before_read: bool = False,
     ) -> torch.Tensor:
         """Asymmetric Trapdoor Strike decoding: prompt runs `R_burrow=0` (fast 5-block prefill!),
         answer-trigger and generated tokens run full `r_burrow_answer` (exact parity!)."""
@@ -1141,7 +1338,11 @@ class Trapdoor24Transformer(nn.Module):
 
             # Answer-trigger token (last prompt token) executes full R_burrow!
             logits, _, _ = self.forward(
-                prompt_ids[:, -1:], r_burrow=rb, cache=cache, adaptive_halt_tol=adaptive_halt_tol
+                prompt_ids[:, -1:],
+                r_burrow=rb,
+                cache=cache,
+                adaptive_halt_tol=adaptive_halt_tol,
+                reset_slot_v_before_read=reset_slot_v_before_read,
             )
             next_tok = logits[:, -1, :].argmax(dim=-1, keepdim=True)
             generated = [next_tok]
@@ -1151,7 +1352,11 @@ class Trapdoor24Transformer(nn.Module):
                 if b == 1 and int(next_tok.item()) == stop_eos:
                     break
                 logits, _, _ = self.forward(
-                    next_tok, r_burrow=rb, cache=cache, adaptive_halt_tol=adaptive_halt_tol
+                    next_tok,
+                    r_burrow=rb,
+                    cache=cache,
+                    adaptive_halt_tol=adaptive_halt_tol,
+                    reset_slot_v_before_read=reset_slot_v_before_read,
                 )
                 next_tok = logits[:, -1, :].argmax(dim=-1, keepdim=True)
                 generated.append(next_tok)

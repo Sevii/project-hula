@@ -15,6 +15,9 @@ TOKENIZER_SHA = "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16
 PRONTO = ROOT / "data/prontoqa/100k_v1/full"
 LUA_EVAL = ROOT / "data/loop_fuel/lua_eval_v1/eval"
 PILOT = ROOT / "data/loop_fuel/pilot_10k_v2"
+PILOT_PROFILE = "pilot_10k"
+BRIDGE = "bridge_220k"
+PROFILE_PATHS = {PILOT_PROFILE: PILOT, BRIDGE: PILOT.parent / BRIDGE}
 LUA = "lua_exec_trace"
 MATH = "word_math_steps"
 LOGIC = "syllogism_multi_template"
@@ -87,6 +90,17 @@ def sides(item):
     return (item["a"], item["b"]) if "a" in item else (item,)
 
 
+def with_split(item, split):
+    """The split participates in both row and pair fingerprints."""
+
+    def assign(row):
+        body = {k: v for k, v in row.items() if k not in ("record_id", "pair_id")}
+        body["split"] = split
+        return dict(body, record_id=fingerprint(body), pair_id=None)
+
+    return group(*(assign(row) for row in sides(item)))
+
+
 def lengths(row, tok):
     """Count segmented encodings exactly as the trainer does, including EOS."""
 
@@ -124,7 +138,7 @@ def lengths(row, tok):
     return prompt_len, widths
 
 
-def validate(item, tok):
+def validate(item, tok, *, split="train"):
     rows = sides(item)
     sizes = []
     for row in rows:
@@ -135,7 +149,7 @@ def validate(item, tok):
         )
         check(type(row["depth"]) is int and row["depth"] > 0, "invalid depth")
         check(
-            row["split"] == "train"
+            row["split"] == split
             and isinstance(row["template_id"], str)
             and row["template_id"],
             "split/template",

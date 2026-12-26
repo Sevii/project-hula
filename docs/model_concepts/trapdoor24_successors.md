@@ -35,6 +35,8 @@ Below are **three distinct Trapdoor-24M successor architectures** (`36M–48M` p
 - **Target wins:** `pointer_chasing`, `tracking_shuffled`, `swap1`/`swap3`, `lua_exec` `D4` / `table_ptr`, and `sum5` / `gsm8k`.
 - **Main risk:** Delta-rule writeback needs clean gradient flow (solved via `β_w ∈ (0, 1)` sigmoid gate + slot RMSNorm + full BPTT).
 
+> **Empirical Update (25 Dec 2026 — DO NOT SCALE):** A controlled 4-arm ablation from `trapdoor24_1B/ckpt_final_ema.pt` (`none`, `readonly`, `writable`, parameter-matched `mlp_ctrl`) on matched live-state counterfactual twins (`L ∈ {1,2,4,8}`, `U ∈ {2,4,6}`, unseen templates/names, 2 training regimes × 2 seeds; full report in [trapdoor24_slot_ablation_results.md](../trapdoor24_slot_ablation_results.md)) **falsified the writable-slot advantage**: `writable` failed to beat `none`/`readonly`/`mlp_ctrl` (`writable − none` both-ok `-0.62 pp [-1.88, +0.62]` on `seed=1729`, `0.00 pp [-1.25, +1.25]` on `seed=2026`), showed no growing gain with `L`, and **resetting `V_slot ← V_slot_0` before every read removed `0.00 pp [0.00, 0.00]`** across both seeds while costing `+18.6%` VRAM, `-16.1%` train tok/s, and `+48.3%` decode latency (`11.55` vs `7.79 ms/tok`). Do **not** scale `Antlion` slots or combine them with `Mantis`; revisit only if scaled trace-to-zero-CoT Loop-Fuel training later proves a state-capacity ceiling.
+
 ---
 
 ## Concept 2: `Badger-48M` — *Persistent Latent-Carry Burrow ("Connected Tunnel")*
@@ -79,7 +81,8 @@ Below are **three distinct Trapdoor-24M successor architectures** (`36M–48M` p
 | **Implementation Risk** | Proven | Low–Medium (slot delta-rule) | Medium (chunked carry / mask parity) | **Low** (cleanest drop-in to `trapdoor24`) |
 | **Est. 2B-tok Train (5070 Ti)** | `~11h` (1B) | `~22h` | `~25h` | `~16h` (half prompt-attn FLOPs) |
 
-### Recommended Roadmap (Once Scaled `hula_loop_fuel_v1` + `5B` DCLM-Edu Are Ready)
-1. **Start with `Mantis-36M` (fastest, lowest-risk win):** Run a matched `100M`-token pilot + `5k`-step Loop-Fuel ablation against `Trapdoor-24M` to validate Two-Gear (`A → B`), `6 × 6` register attention, lane orthogonality, and depth-supervised halting.
-2. **Test `Antlion-42M`'s 8 writable slots as a modular drop-in:** If `Mantis-36M`'s `6 × 6` register attention still bottlenecks on `D4` `lua_exec` / `pointer_chasing` / `swap3`, add `Antlion`'s `8` private writable slots directly onto Gear A — **combining Mantis + Antlion gives a full Fetch/Store/ALU micro-CPU inside the Burrow.**
-3. **Graduate to `Badger-48M` for the `mbpp-lua` & `gsm8k` push:** Once `lua_plan_to_code` is scaled up and Lua WASM RLOO is ready to chain after Loop-Fuel iCoT, `Badger`'s cross-token latent carry directly unlocks coherent multi-token code synthesis.
+### Recommended Roadmap (Updated Post-Slot-Ablation)
+1. **Scale `hula_loop_fuel_v1` trace-to-zero-CoT curriculum first:** Cold-start zero-CoT fine-tuning saturated by `R_burrow=4` (`0–1.5%` held-out both-ok on `L4`/`L8`) across all 4 arms, confirming data/curriculum — not missing slot hardware — is the active bottleneck.
+2. **Test `Mantis-36M` standalone (no `Antlion` slots):** Run a matched `100M`-token pilot + Loop-Fuel ablation against slot-free `Trapdoor-24M` to validate Two-Gear (`A → B`), `6 × 6` register attention, lane orthogonality, and depth-supervised halting.
+3. **Graduate to `Badger-48M` for the `mbpp-lua` & `gsm8k` push:** Once `lua_plan_to_code` is scaled up and Lua WASM RLOO is ready to chain after Loop-Fuel iCoT, `Badger`'s cross-token latent carry directly targets coherent multi-token code synthesis.
+4. **Shelve `Antlion-42M` writable slots** unless a future post-curriculum ablation with high `L4`/`L8` headroom passes both the `readonly`/`mlp_ctrl` controls and the Reset-V persistence intervention.

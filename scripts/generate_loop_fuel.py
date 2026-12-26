@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a deterministic 10,000-row pilot. Publish only after replay from disk."""
+"""Build a deterministic five-family corpus. Publish only after replay from disk."""
 
 import argparse
 import json
@@ -12,33 +12,57 @@ if __package__ in (None, ""):
 
 from scripts.audit_loop_fuel import replay
 from scripts.loop_fuel.overlap import QUICK, Exclusions, tokenizer
-from scripts.loop_fuel.pilot import V1_FILES, generate
-from scripts.loop_fuel.schema import PILOT, PRONTO, ROOT, check, digest, encode
+from scripts.loop_fuel.pilot import V1_FILES, generate_splits
+from scripts.loop_fuel.schema import (
+    BRIDGE,
+    PILOT_PROFILE,
+    PROFILE_PATHS,
+    PRONTO,
+    ROOT,
+    check,
+    digest,
+    encode,
+)
 
 
-def build(out, binary, seed, quick, allow_missing_quick, repair_from=None):
+def build(
+    out,
+    binary,
+    seed,
+    quick,
+    allow_missing_quick,
+    repair_from=None,
+    *,
+    profile=PILOT_PROFILE,
+):
     check(not out.exists(), f"refusing to overwrite {out}")
+    check(not repair_from or profile == PILOT_PROFILE, "repair requires pilot_10k")
     tok = tokenizer()
     exclusions = Exclusions().load(tok, quick, allow_missing_quick)
-    train, reserve, rejected, edits = generate(
-        tok, exclusions, binary, seed, repair_from
+    splits, rejected, edits = generate_splits(
+        tok, exclusions, binary, seed, repair_from, profile=profile
     )
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as temp:
-        root = Path(temp) / "pilot"
+        root = Path(temp) / profile
         root.mkdir()
-        for name, records in [("train", train), ("reserve", reserve)]:
+        for name, records in splits.items():
             with (root / f"{name}.jsonl").open("w") as stream:
                 for item in records:
                     stream.write(encode(item) + "\n")
-        report = replay(root, tok, exclusions)
+        del splits
+        report = replay(root, tok, exclusions, profile=profile)
         meta = {
-            "version": "loop_fuel_pilot_v2",
+            "version": "loop_fuel_bridge_v1"
+            if profile == BRIDGE
+            else "loop_fuel_pilot_v2",
             "seed": seed,
             "files": report["files"],
             "source_train_sha256": digest(PRONTO / "train.jsonl"),
             "rejected": rejected,
         }
+        if profile == BRIDGE:
+            meta["profile"] = profile
         if repair_from:
             changes = root / "changes.jsonl"
             changes.write_text("".join(encode(e) + "\n" for e in edits))
@@ -54,7 +78,8 @@ def build(out, binary, seed, quick, allow_missing_quick, repair_from=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, default=PILOT)
+    parser.add_argument("--profile", choices=PROFILE_PATHS, default=PILOT_PROFILE)
+    parser.add_argument("--out", type=Path)
     parser.add_argument(
         "--hula-synth", type=Path, default=ROOT / "target/release/hula-synth"
     )
@@ -72,12 +97,13 @@ def main():
     )
     args = parser.parse_args()
     report = build(
-        args.out,
+        args.out or PROFILE_PATHS[args.profile],
         args.hula_synth,
         args.seed,
         args.quick,
         args.allow_missing_quick,
         args.repair_from,
+        profile=args.profile,
     )
     print(json.dumps(report, indent=2, sort_keys=True))
 

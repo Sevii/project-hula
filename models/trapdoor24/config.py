@@ -11,6 +11,7 @@ from shared.kernels.registry import KernelConfig
 from shared.optim import wsd_lr_at_tokens
 
 Trapdoor24Mode = Literal["trapdoor24", "ctrl_single_lane", "ctrl_dense_1pass"]
+Trapdoor24SlotMode = Literal["none", "readonly", "writable", "mlp_ctrl"]
 Trapdoor24Optimizer = Literal["adamw", "muon"]
 
 TRAPDOOR24_EXACT_PARAMS = 24_833_704
@@ -71,6 +72,12 @@ class Trapdoor24ModelConfig:
     init_sync_anchor_bias: float = -2.1972245773362196  # sigmoid -> 0.10
 
     mode: Trapdoor24Mode = "trapdoor24"
+    slot_mode: Trapdoor24SlotMode = "none"
+    n_slots: int = 8
+    n_slot_heads: int = 4
+    slot_head_dim: int = 32
+    slot_init_rank: int = 64
+    slot_ctrl_ff: int = 280
     intra_doc_mask: bool = True
     grad_checkpoint_burrow: bool = False
 
@@ -102,6 +109,27 @@ class Trapdoor24ModelConfig:
     @property
     def uses_mhc(self) -> bool:
         return self.mode == "trapdoor24" and self.k_lanes > 1
+
+    @property
+    def slot_dim(self) -> int:
+        return self.n_slot_heads * self.slot_head_dim
+
+    def extra_slot_params(self) -> int:
+        if self.slot_mode == "none" or self.mode == "ctrl_dense_1pass":
+            return 0
+        d = self.d_model
+        if self.slot_mode == "mlp_ctrl":
+            return d + 3 * d * self.slot_ctrl_ff
+        sd = self.slot_dim
+        s = self.n_slots
+        shd = self.slot_head_dim
+        rk = self.slot_init_rank
+        init_p = d + d * rk + 2 * (rk * s * sd + s * sd) + shd
+        read_p = d * sd + shd + sd * d
+        if self.slot_mode == "readonly":
+            return init_p + read_p
+        write_p = d + d * sd + shd + d * sd + (d * self.n_slot_heads + self.n_slot_heads)
+        return init_p + read_p + write_p
 
     @property
     def residual_init_std(self) -> float:
@@ -169,6 +197,7 @@ class Trapdoor24ModelConfig:
             + coda_readout
             + coda_ffn
             + final_norm
+            + self.extra_slot_params()
         )
 
     def active_non_emb_params(self, r_burrow: int | None = None) -> int:

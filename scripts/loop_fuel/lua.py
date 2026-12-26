@@ -9,7 +9,7 @@ from pathlib import Path
 from scripts.prepare_trapdoor_data import _iter_jsonl
 from scripts.verify_lua_exec_wasm import BATCH_NODE_SCRIPT, WASM_PATH
 
-from .schema import LUA, check, record, sides
+from .schema import LUA, check, record, sides, with_split
 
 KINDS = (
     "local_state",
@@ -146,7 +146,7 @@ def from_trace(prompt, family, trace, answer):
     return record(LUA, depth, f"{family}_{frame}", prompt, trace, answer)
 
 
-def verify_lua(groups):
+def verify_lua(groups, *, split="train"):
     # Re-execute raw and instrumented versions independently of stored traces.
     jobs = []
     for item in groups:
@@ -156,7 +156,10 @@ def verify_lua(groups):
             codes.append(code)
             family, probe = instrument(code)
             expected = from_trace(row["prompt"], family, row["trace"], row["answer"])
-            check(dict(row, pair_id=None) == expected, "invalid Lua metadata")
+            check(
+                dict(row, pair_id=None) == with_split(expected, split),
+                "invalid Lua metadata",
+            )
             check(re.fullmatch(r" -?\d+", row["answer"]), "invalid Lua answer")
             jobs.extend(
                 [
@@ -174,7 +177,7 @@ def verify_lua(groups):
     return len(jobs) // 2
 
 
-def candidates(binary, seed):
+def candidates(binary, seed, *, pairs_only=False):
     """Use a different training seed and exclude the original eval independently."""
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(
@@ -198,6 +201,8 @@ def candidates(binary, seed):
             (True, root / "pairs.jsonl.zst"),
             (False, root / "single_0000.jsonl.zst"),
         ]:
+            if pairs_only and not paired:
+                continue
             for raw in _iter_jsonl(path):
                 family = (raw if paired else raw["meta"])["family"]
                 rows = sides(raw)

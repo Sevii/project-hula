@@ -11,7 +11,7 @@ import pytest
 from scripts.audit_loop_fuel import replay
 from scripts.loop_fuel import lua
 from scripts.loop_fuel.overlap import Exclusions, strings
-from scripts.loop_fuel.pilot import Screening, allocation, solve_group
+from scripts.loop_fuel.pilot import Screening, allocation, generate_splits, solve_group
 from scripts.loop_fuel.reasoning import (
     RULES,
     STORIES,
@@ -24,6 +24,7 @@ from scripts.loop_fuel.reasoning import (
 )
 from scripts.loop_fuel.schema import (
     BOOL,
+    BRIDGE,
     FAMILIES,
     LOGIC,
     LUA,
@@ -34,6 +35,7 @@ from scripts.loop_fuel.schema import (
     record,
     sides,
     validate,
+    with_split,
 )
 from scripts.prepare_icot_data import render_icot_target
 from shared.posttrain.verifiers.prontoqa import partition
@@ -71,6 +73,74 @@ def test_accounting():
     assert rows == dict.fromkeys([LUA, BOOL, POINTER, MATH, LOGIC], 2000)
     assert sum(allocation().values()) == 7200
     assert allocation()[LOGIC, "mixed", True] == 200
+
+
+def test_bridge_quotas_and_disjoint_splits():
+    expected = {
+        LOGIC: (48_000, 0),
+        BOOL: (10_000, 20_000),
+        MATH: (8_000, 24_000),
+        POINTER: (6_000, 12_000),
+        LUA: (4_000, 12_000),
+    }
+    train = allocation(BRIDGE)
+    val = allocation(BRIDGE, "val")
+    for family, counts in expected.items():
+        assert (
+            tuple(
+                sum(n for (f, _, p), n in train.items() if f == family and p == paired)
+                for paired in (True, False)
+            )
+            == counts
+        )
+        assert sum(n for (f, _, _), n in val.items() if f == family) == 200
+    assert train[LOGIC, "mixed", True] == 9_600
+    assert allocation(BRIDGE, "reserve") == dict.fromkeys(train, 1)
+    assert sum(train.values()) == 144_000
+    with pytest.raises(ValueError, match="profile"):
+        allocation("typo")
+    with pytest.raises(ValueError, match="pilot_10k"):
+        generate_splits(TOK, Exclusions(), None, 0, "pilot", profile=BRIDGE)
+
+
+def test_bridge_proof_conclusions_and_replay():
+    from scripts.loop_fuel.overlap import tokenizer
+    from scripts.loop_fuel.schema import TOKENIZER
+
+    if not TOKENIZER.exists():
+        pytest.skip("requires frozen tokenizer")
+    tok = tokenizer()
+    prompts = [paraphrase(q, [0] * 4) for q in (QUESTION, TWIN)]
+    pair = solve_group(LOGIC, prompts, profile=BRIDGE)
+    assert [r["trace"][-1] for r in sides(pair)] == ["is nervous", "not nervous"]
+    value = with_split(pair, "val")
+    assert value["pair_id"] != pair["pair_id"]
+    assert with_split(value, "train") == pair
+    with pytest.raises(ValueError, match="split"):
+        validate(value, tok)
+    screen = Screening(tok, Exclusions(), BRIDGE)
+    screen.accept(value, split="val")
+    with pytest.raises(ValueError, match="duplicate"):
+        screen.accept(pair)
+    for word in ("red", "kind", "mean", "fast"):
+        assert len(tok.encode(word).ids) == 1
+        assert 2 <= len(tok.encode("is " + word).ids) <= 6
+
+
+def test_bridge_rejects_renamed_lua_across_splits():
+    first, renamed = [
+        lua.from_trace(
+            f"local {x} = 1\nfor i = 1, 2 do\n  {x} = {x} + i\nend\nreturn {x}\nOutput:",
+            "numeric_for",
+            [f"{x}=2", f"{x}=4"],
+            " 4",
+        )
+        for x in ("s", "t")
+    ]
+    screen = Screening(TOK, Exclusions(), BRIDGE)
+    screen.accept(first)
+    with pytest.raises(ValueError, match="renamed"):
+        screen.accept(with_split(renamed, "val"), split="val")
 
 
 def test_ids_pair_envelope_and_parity():
@@ -267,6 +337,7 @@ def test_wasm_replays_intermediate_state():
     example = next(lua.capture([("numeric_for", False, [(prompt, " 4")])]))[2][0]
     assert example["trace"] == ["s=2", "s=4"]
     assert lua.verify_lua([example]) == 1
+    assert lua.verify_lua([with_split(example, "val")], split="val") == 1
     bad = lua.from_trace(prompt, "numeric_for", ["s=3", "s=4"], " 4")
     with pytest.raises(ValueError, match="Lua mismatch"):
         lua.verify_lua([bad])

@@ -1,6 +1,6 @@
 # Project Hula — `hula_loop_fuel_v1` Release & Training Execution Plan
 
-> **Status:** Draft v1.0 (25 Dec 2026) · Starts from cleared `v0.5` 10k 5-family pilot (`data/loop_fuel/pilot_10k_v2`)  
+> **M0.5 evaluated · 25 Dec 2026.** The 220k bridge passed 2 of 5 M0 thresholds. Scaling remains on hold. See the [bridge evaluation and word-math diagnosis](docs/loop_fuel_bridge_m05_results.md).
 > **Parent Spec:** [LOOP_FUEL_DATA_PLAN.md](LOOP_FUEL_DATA_PLAN.md)  
 > **Related Results:** [docs/loop_fuel_pilot_review.md](docs/loop_fuel_pilot_review.md) · [docs/trapdoor24_sft_v9_results.md](docs/trapdoor24_sft_v9_results.md) · [docs/trapdoor24_rloo_results.md](docs/trapdoor24_rloo_results.md)  
 > **Target Hardware:** `popos` (`RTX 5070 Ti`, 16 GB VRAM, Blackwell `sm_120`, Ryzen 9 9950X 16-core, using verified `--kernels custom`)
@@ -24,7 +24,7 @@
 
 ---
 
-## 2. Execution Roadmap (6 Milestones)
+## 2. Execution Roadmap
 
 ```mermaid
 flowchart TD
@@ -35,7 +35,9 @@ flowchart TD
     M4["M4: Phase 6 Controlled Training (Stage 2 + Stage 1.5 WSD)"]
     M5["M5: SFT + Hard-Frontier Verifiable RLOO Reconnection"]
 
-    M0 --> M1
+    M05["M0.5: Evaluate the bridge and diagnose word math"]
+    M0 --> M05
+    M05 -->|Review failed gates| M1
     M1 --> M2
     M2 --> M3
     M3 --> M4
@@ -49,7 +51,7 @@ flowchart TD
 **Goal:** Before writing 5 new builders, verify on `popos` (`~40 min` with `--kernels custom`) that scaling the **5 already-built, audited families** breaks the binary syllogism zero-CoT saddle *simultaneously* with `bool_expr_tree`, `word_math_steps`, `pointer_chasing_trace`, and `lua_exec_trace`.
 
 - **Dataset (`data/loop_fuel/bridge_220k/`, train + dedicated `val.jsonl` of `200` groups/family):**
-  - `syllogism_multi_template`: `96,000` rows (`48,000` pairs from existing `50k` train pool, leaving `2,000` for val/reserve)
+  - `syllogism_multi_template`: `96,000` rows (`48,000` pairs from the existing `50k` train pool, plus 200 validation pairs and 13 spares, leaving 1,787 unused)
   - `bool_expr_tree`: `40,000` rows (`10,000` pairs + `20,000` singles)
   - `word_math_steps`: `40,000` rows (`8,000` pairs + `24,000` singles)
   - `pointer_chasing_trace`: `24,000` rows (`6,000` pairs + `12,000` singles — lower row count so token share stays `~20%` instead of `45%`!)
@@ -62,6 +64,45 @@ flowchart TD
   - `PrOntoQA dev` paired `>= 90%` AND `test_in_range` paired `>= 80%` (confirming multi-family iCoT matches Stage 2 v2 once syllogism diversity is restored).
   - `bool_expr_tree` zero-CoT paired `>= 60%`, `word_math_steps` zero-CoT `>= 25%`, `lua_exec` ID `>= 60%` (matching or beating base!).
   - If syllogisms still lag despite `48k` pairs, diagnose per-family drop rate / loss balance *now* before building 5 more families.
+
+#### M0 execution record · 25 Dec 2026
+
+The [generator](scripts/generate_loop_fuel.py) and [standalone audit](scripts/audit_loop_fuel.py) both cleared `data/loop_fuel/bridge_220k/` on `popos` with all pinned inputs present and zero detected overlaps. The training file has 144,000 groups, including 76,000 pairs. The audit checked 1,112,298 training renderings across all drop depths and replayed 20,354 Lua programs in WASM across train, validation and reserve. Training SHA-256 is `744b5107f07cc970790922dd6a486c2b43a3a4e148dd2d23f860187849f94f23`.
+
+| Family | Train rows | Train pairs | Validation groups (pairs) | Full token share | Direct token share |
+|---|---:|---:|---:|---:|---:|
+| Syllogisms | 96,000 | 48,000 | 200 (200) | 46.3% | 50.5% |
+| Boolean trees | 40,000 | 10,000 | 200 (100) | 14.3% | 8.7% |
+| Word math | 40,000 | 8,000 | 200 (100) | 13.3% | 12.2% |
+| Pointer chasing | 24,000 | 6,000 | 200 (100) | 19.0% | 21.7% |
+| Lua execution | 20,000 | 4,000 | 200 (100) | 7.1% | 6.9% |
+
+The bridge uses explicit positive conclusions such as `is red` to keep single-token properties within the 2–6 token rule. It draws 128, 256 and 448 token pointer prompts in a 12:3:1 ratio. Equal draws consumed 27.1% of full tokens and 31.2% of direct tokens. Lua selection allows up to 48 deterministic seeds and rejects renamed duplicates across all splits. Validation has 1,600 rows. The 83 spare groups (131 rows) remain outside training and validation.
+
+The [M0 launcher](scripts/run_loop_fuel_bridge.py) rechecks the corpus before training. It passes the dedicated validation file to [iCoT](models/trapdoor24/icot.py) and uses row-proportional sampling, three 20-row batches plus one replay batch per step, custom kernels, zero KL and a 10% Phase 2C anchor. A CPU simulation of the 4,000 steps reached all 48,000 proof pairs and 219,995 distinct training rows. Whole-batch allocation left three Boolean and two Lua singles undrawn.
+
+Every 200 steps, `metrics.jsonl` records each family's share of rows, rendered tokens including EOS, padded compute positions, mean fraction of trace steps dropped and mean microbatch cross-entropy. Replay is excluded from these family metrics. At step 200, the measured mix matched the simulation. Syllogisms accounted for 43.5% of rows and 46.0% of tokens. Pointers accounted for 11.0% of rows and 19.4% of tokens.
+
+Interim evaluations sample 40 validation groups per family. The final gate uses `ckpt_final_ema.pt` at `Rb=12` on all 1,000 validation groups, the first 200 sorted PrOntoQA pairs per split and 240 stratified Lua ID programs. The 4,000-step run finished with `go=false` in `runs/trapdoor24/trapdoor24_1B_loop_fuel_bridge5/m0_gate.json`. PrOntoQA passed on dev (99.5%) and unseen syntax (96%). Boolean pairs (56% vs 60%), word math (9% vs 25%) and Lua ID (57.5% vs 60%) missed their thresholds.
+
+To reproduce from the repository root on `popos`, use fresh output paths. The generator and launcher refuse to overwrite existing work.
+
+```bash
+source .venv/bin/activate
+export CUDA_HOME=/usr/local/cuda-13.2 PATH=/usr/local/cuda-13.2/bin:$PATH
+python scripts/generate_loop_fuel.py --profile bridge_220k --seed 20261225
+python -u scripts/run_loop_fuel_bridge.py
+```
+
+For an independent audit, run `python scripts/audit_loop_fuel.py --root data/loop_fuel/bridge_220k`. To score an existing final EMA again, run `python scripts/run_loop_fuel_bridge.py --score-only`.
+
+#### M0.5 evaluation and diagnosis · 25 Dec 2026
+
+The [full results](docs/loop_fuel_bridge_m05_results.md) cover the eight-depth sweep, Quick (438 items), the `math_lua_v1` development pilot (596 items) and HumanEval-Lua (161 items). All evaluations used saved checkpoints. No training ran during M0.5.
+
+- At 12 loops, the bridge solved 61/200 PrOntoQA depth pairs against 42/200 for the matched Stage 2 v2 rerun. Lua D4 fell to 33/240 from 39/240. Increasing depth to 32 recovered just one Lua program.
+- On the same 300 word problems, the step-1,000 teacher got 194 final answers right with visible steps. The final EMA got 27 right directly. Supplying prior results and the last operation raised next-number accuracy to 274/300. Supplying just the last operation yielded 16/300.
+- Keep 12 loops as the comparison setting. Before scaling, test whether a revised trace-removal schedule preserves the first calculation and carries intermediate results through later operations. Recheck the original five thresholds on the same holdouts.
 
 ---
 
@@ -154,7 +195,8 @@ Once Experiment 6A/6B produces a stronger Loop-Fuel base (`MBPP-Lua` valid/pass@
 
 | Milestone | Key Deliverable | Primary Verification Gate | Est. `popos` GPU Time |
 |---|---|---|---:|
-| **M0** | `bridge_220k` 5-family scale check | `PrOntoQA dev >= 90%`, `test_in_range >= 80%`, `bool >= 60%`, `lua_exec >= 60%` | `~40 min` |
+| **M0** | `bridge_220k` 5-family scale check | `PrOntoQA dev >= 90%`, `test_in_range >= 80%`, `bool paired >= 60%`, `word math >= 25%`, `lua_exec >= 60%` | `~40 min` |
+| **M0.5** | [Frozen bridge evaluation](docs/loop_fuel_bridge_m05_results.md) | Eight depths, Quick, `math_lua_v1` and matched word-math controls completed | Evaluation only |
 | **M1** | Rust `--emit-trace` + `84k` PrOntoQA + decimals/1024-ptr | `10,000/10,000` `lua.wasm` trace+answer parity; `0` sealed family leaks | CPU (`~5 min`) |
 | **M2** | 5 new builders + `558`-body hash index | `100%` solver + `lua.wasm` tests; `558/558` body index pinned in `overlap.py` | CPU (`~10 min`) |
 | **M3** | `release_v1` (`1.2M` rows) + `val.jsonl` | Strict `popos` `audit_loop_fuel.py`: `overlaps == 0`, `training_cleared: true` | CPU (`~15–25 min`) |

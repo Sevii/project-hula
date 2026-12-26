@@ -21,7 +21,7 @@ import math
 import random
 import re
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -92,11 +92,15 @@ class Trapdoor24ICoTConfig:
     lf_batch_size: int = 16
     lf_mbs_per_step: int = 3
     lf_max_len: int = 512
+    balance_mode: str = "uniform"  # "row" follows corpus row quotas, including both twins
     lf_eval_per_family: int = 40
     replay_batch_size: int = 2
     replay_seq_len: int = 2048
     paraphrase_train: bool = False  # 5-template syntactic paraphrasing on train ONLY (dev/test stay sealed!)
     phase2c_anchor_prob: float = 0.0  # Optional fraction of 1-step anchor (d=L-1) in Phase 2C
+    # Optional per-family drop schedule overrides (empty dict -> exact M0 behavior for all families!)
+    family_drop_overrides: dict[str, dict[str, float]] = field(default_factory=dict)
+    save_mid_phase2b_ckpt: bool = False  # Save ckpt_step2000.pt at midpoint of Phase 2B for stage diagnosis
 
     # Loss & distillation weights
     w_trace: float = 1.0
@@ -261,10 +265,42 @@ def sample_drop_steps(
     rng: random.Random,
     *,
     phase2c_anchor_prob: float = 0.0,
+    total_steps: int | None = None,
+    override: dict[str, float] | None = None,
 ) -> int:
     """Smooth 3-phase iCoT step-dropping schedule (shared identically by Twin A and Twin B)."""
     if trace_len <= 0:
         return 0
+    if override:
+        tot = total_steps if total_steps is not None else max(p2b_end + 1, round(p2b_end / 0.75))
+        fam_p2a = (
+            max(1, round(tot * float(override["phase2a_frac"])))
+            if "phase2a_frac" in override
+            else p2a_end
+        )
+        fam_p2b = (
+            max(fam_p2a + 1, round(tot * float(override["phase2b_frac"])))
+            if "phase2b_frac" in override
+            else p2b_end
+        )
+        if step < fam_p2a:
+            return 0
+        if step >= fam_p2b:
+            p_start = float(override.get("full_trace_prob_2c_start", 0.0))
+            p_end = float(override.get("full_trace_prob_2c_end", p_start))
+            v = min(1.0, max(0.0, (step - fam_p2b) / float(max(1, tot - fam_p2b))))
+            p_full = p_start + v * (p_end - p_start)
+            if p_full > 0.0 and rng.random() < p_full:
+                return 0
+            return trace_len
+        p_full_2b = float(override.get("full_trace_prob_2b", 0.0))
+        if p_full_2b > 0.0 and rng.random() < p_full_2b:
+            return 0
+        u = (step - fam_p2a) / float(max(1, fam_p2b - fam_p2a))
+        mu = u * trace_len
+        base = round(mu)
+        jitter = rng.choice((-1, 0, 0, 1))
+        return max(0, min(trace_len, base + jitter))
     if step < p2a_end:
         return 0
     if step >= p2b_end:
@@ -364,7 +400,7 @@ LOOP_FUEL_BUCKETS: tuple[int, ...] = (128, 192, 288, 512)
 
 # Measured per-family full-trace generation caps (from audit.json max_target_with_eos + safety margin)
 LOOP_FUEL_TRACE_MAX_TOKS: dict[str, int] = {
-    "bool_expr_tree": 176,
+    "bool_expr_tree": 224,  # bridge validation needs 201 tokens including EOS
     "lua_exec_trace": 64,
     "word_math_steps": 48,
     "pointer_chasing_trace": 40,
@@ -378,9 +414,9 @@ def _loop_fuel_sides(record: dict[str, Any]) -> list[dict[str, Any]]:
     return [record]
 
 
-def _loop_fuel_group_max_len(tok: Tokenizer, record: dict[str, Any], drop_steps: int) -> int:
-    """Return max full sequence token length (including EOS, so x length is `len - 1`) across sides."""
-    longest = 0
+def _loop_fuel_lengths(tok: Tokenizer, record: dict[str, Any], drop_steps: int) -> list[int]:
+    """Segmented lengths including EOS, matching the data audit at the chosen drop depth."""
+    lengths = []
     for side in _loop_fuel_sides(record):
         trace_part, ans_part = render_icot_target(side["trace"], side["answer"], drop_steps)
         n_tok = (
@@ -389,8 +425,8 @@ def _loop_fuel_group_max_len(tok: Tokenizer, record: dict[str, Any], drop_steps:
             + len(tok.encode(ans_part, add_special_tokens=False).ids)
             + 1
         )
-        longest = max(longest, n_tok)
-    return longest
+        lengths.append(n_tok)
+    return lengths
 
 
 def _bucket_for_len(seq_len_with_eos: int, buckets: tuple[int, ...] = LOOP_FUEL_BUCKETS) -> int:
@@ -409,7 +445,7 @@ class LoopFuelBatchSampler:
       1. Oversized or malformed groups are rejected up front at load time (never silently zeroed).
       2. Paired records always share the exact same `drop_steps` `d` and land in adjacent rows
          `(2j, 2j+1)` of the same microbatch, routed to the bucket fitting the longer twin.
-      3. Uniform family balance across all present families (tracks per-family row & token shares).
+      3. Uniform pilot sampling or row-proportional exposure across families and buckets.
     """
 
     def __init__(
@@ -420,7 +456,11 @@ class LoopFuelBatchSampler:
         max_len: int = 512,
         buckets: tuple[int, ...] = LOOP_FUEL_BUCKETS,
         seed: int = 20261225,
+        balance_mode: str = "uniform",
     ) -> None:
+        if balance_mode not in ("uniform", "row"):
+            raise ValueError(f"Unknown balance mode: {balance_mode}")
+        self.balance_mode = balance_mode
         self.tok = tok
         self.max_len = max_len
         self.buckets = tuple(b for b in buckets if b <= max_len) or (max_len,)
@@ -464,13 +504,18 @@ class LoopFuelBatchSampler:
         self.fam_singles: dict[str, dict[int, list[dict[str, Any]]]] = {}
         self.cursors: dict[tuple[str, int], int] = {}
         self.single_cursors: dict[tuple[str, int], int] = {}
+        self.bucket_rows: dict[tuple[str, int, bool], int] = {}
         for fam in self.families:
             bmap: dict[int, list[dict[str, Any]]] = {}
             smap: dict[int, list[dict[str, Any]]] = {}
             for rec, flen in self.by_family[fam]:
                 b = _bucket_for_len(flen, self.buckets)
-                bmap.setdefault(b, []).append(rec)
-                if len(_loop_fuel_sides(rec)) == 1:
+                paired = len(_loop_fuel_sides(rec)) == 2
+                key = fam, b, paired
+                self.bucket_rows[key] = self.bucket_rows.get(key, 0) + (2 if paired else 1)
+                if paired or self.balance_mode == "uniform":
+                    bmap.setdefault(b, []).append(rec)
+                if not paired:
                     smap.setdefault(b, []).append(rec)
             for b, lst in bmap.items():
                 self.rng.shuffle(lst)
@@ -482,8 +527,28 @@ class LoopFuelBatchSampler:
             self.fam_singles[fam] = smap
 
         self.fam_cursor = 0
+        self.drawn_rows = dict.fromkeys(self.bucket_rows, 0)
         self.row_counts: dict[str, int] = {f: 0 for f in self.families}
         self.token_counts: dict[str, int] = {f: 0 for f in self.families}
+        self.padded_counts = dict.fromkeys(self.families, 0)
+        self.drop_totals = dict.fromkeys(self.families, 0.0)
+
+    def window_metrics(self) -> dict[str, dict[str, float]]:
+        """Report and reset the current logging window. Replay is excluded."""
+        def shares(counts):
+            total = max(1, sum(counts.values()))
+            return {f: n / total for f, n in counts.items()}
+
+        metrics = {
+            "lf_row_share": shares(self.row_counts),
+            "lf_token_share": shares(self.token_counts),
+            "lf_padded_token_share": shares(self.padded_counts),
+            "lf_drop_frac": {f: self.drop_totals[f] / max(1, n) for f, n in self.row_counts.items()},
+        }
+        for f in self.families:
+            self.row_counts[f] = self.token_counts[f] = self.padded_counts[f] = 0
+            self.drop_totals[f] = 0.0
+        return metrics
 
     def _next_from_bucket(self, fam: str, bucket: int) -> dict[str, Any]:
         lst = self.fam_buckets[fam][bucket]
@@ -523,19 +588,30 @@ class LoopFuelBatchSampler:
         p2b_end: int,
         *,
         phase2c_anchor_prob: float = 0.0,
+        total_steps: int | None = None,
+        family_drop_overrides: dict[str, dict[str, float]] | None = None,
     ) -> tuple[list[tuple[str, list[str], str, int]], int, str, list[float]]:
         """Sample a pair-safe microbatch of `<= batch_size` rows from one family & static bucket.
 
         Returns `(items, static_pad_len, family, drop_fracs)`.
         """
-        fam = self.families[self.fam_cursor % len(self.families)]
-        self.fam_cursor += 1
-
-        # Pick bucket weighted by group count inside this family
-        bmap = self.fam_buckets[fam]
-        b_keys = sorted(bmap.keys())
-        weights = [len(bmap[b]) for b in b_keys]
-        bucket = self.rng.choices(b_keys, weights=weights, k=1)[0]
+        if self.balance_mode == "row" and (batch_size < 2 or batch_size % 2):
+            raise ValueError("Row sampling requires a positive even batch size for paired groups")
+        if self.balance_mode == "row":
+            # Interleave by fractional epoch at the next batch midpoint. Keep
+            # singles on one cursor so a filler cannot repeat a row mid-epoch.
+            fam, bucket, paired = min(
+                self.bucket_rows,
+                key=lambda k: (self.drawn_rows[k] + batch_size / 2) / self.bucket_rows[k],
+            )
+        else:
+            paired = True  # The pilot mixes singles and pairs in its main cursor.
+            fam = self.families[self.fam_cursor % len(self.families)]
+            self.fam_cursor += 1
+            bmap = self.fam_buckets[fam]
+            b_keys = sorted(bmap.keys())
+            weights = [len(bmap[b]) for b in b_keys]
+            bucket = self.rng.choices(b_keys, weights=weights, k=1)[0]
 
         items: list[tuple[str, list[str], str, int]] = []
         drop_fracs: list[float] = []
@@ -543,7 +619,7 @@ class LoopFuelBatchSampler:
 
         while len(items) < batch_size:
             remaining = batch_size - len(items)
-            if remaining == 1:
+            if not paired or remaining == 1:
                 single = self._next_single_for_bucket(fam, bucket)
                 if single is None:
                     break  # Pure-pair family (e.g. syllogism) with odd batch_size: never split a pair!
@@ -562,15 +638,22 @@ class LoopFuelBatchSampler:
                 p2b_end,
                 self.rng,
                 phase2c_anchor_prob=phase2c_anchor_prob,
+                total_steps=total_steps,
+                override=(family_drop_overrides or {}).get(fam),
             )
             drop_fracs.append(d / max(1, tlen))
-            max_actual_len = max(max_actual_len, _loop_fuel_group_max_len(self.tok, rec, d))
+            lengths = _loop_fuel_lengths(self.tok, rec, d)
+            max_actual_len = max(max_actual_len, *lengths)
+            self.token_counts[fam] += sum(lengths)
+            self.drop_totals[fam] += len(sides) * drop_fracs[-1]
             for s in sides:
                 items.append((s["prompt"], s["trace"], s["answer"], d))
 
         pad_len = _bucket_for_len(max_actual_len, self.buckets)
+        if self.balance_mode == "row":
+            self.drawn_rows[fam, bucket, paired] += len(items)
         self.row_counts[fam] += len(items)
-        self.token_counts[fam] += len(items) * pad_len
+        self.padded_counts[fam] += len(items) * pad_len
         return items, pad_len, fam, drop_fracs
 
 
@@ -594,6 +677,27 @@ def split_loop_fuel_train_val(
         val_by_fam[fam] = grp[:n_val]
         train_out.extend(grp[n_val:])
     return train_out, val_by_fam
+
+
+def load_loop_fuel_val(path: Path, train: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Require a complete, disjoint explicit holdout. Never fall back to a training slice."""
+    by_family: dict[str, list[dict[str, Any]]] = {}
+    prompts: set[str] = set()
+    with path.open(encoding="utf-8") as stream:
+        for line in stream:
+            if not line.strip():
+                continue
+            record = json.loads(line)
+            by_family.setdefault(record["family"], []).append(record)
+            for side in _loop_fuel_sides(record):
+                if side["prompt"] in prompts:
+                    raise ValueError("Duplicate Loop-Fuel validation prompt")
+                prompts.add(side["prompt"])
+    if not by_family or set(by_family) != {r["family"] for r in train}:
+        raise ValueError("Loop-Fuel validation families differ from training")
+    if any(side["prompt"] in prompts for rec in train for side in _loop_fuel_sides(rec)):
+        raise ValueError("Loop-Fuel validation overlaps training")
+    return by_family
 
 
 @torch.no_grad()
@@ -827,13 +931,9 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
         assert cfg.loop_fuel_jsonl is not None
         with Path(cfg.loop_fuel_jsonl).open("r", encoding="utf-8") as fh:
             lf_all = [json.loads(line) for line in fh if line.strip()]
-        if cfg.loop_fuel_val_jsonl and Path(cfg.loop_fuel_val_jsonl).exists():
+        if cfg.loop_fuel_val_jsonl:
             lf_train_recs = lf_all
-            with Path(cfg.loop_fuel_val_jsonl).open("r", encoding="utf-8") as fh:
-                for line in fh:
-                    if line.strip():
-                        rec = json.loads(line)
-                        lf_val_by_fam.setdefault(str(rec["family"]), []).append(rec)
+            lf_val_by_fam = load_loop_fuel_val(Path(cfg.loop_fuel_val_jsonl), lf_all)
         else:
             lf_train_recs, lf_val_by_fam = split_loop_fuel_train_val(
                 lf_all, val_per_family=cfg.loop_fuel_val_per_family, seed=cfg.seed + 99
@@ -844,6 +944,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             max_len=cfg.lf_max_len,
             buckets=LOOP_FUEL_BUCKETS,
             seed=cfg.seed + 101,
+            balance_mode=cfg.balance_mode,
         )
         if lf_sampler.rejected_count > 0:
             console.print(f"[yellow]LoopFuelBatchSampler rejected {lf_sampler.rejected_count} oversized/invalid groups[/yellow]")
@@ -905,7 +1006,10 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             "n_ptr_train": len(ptr_train),
             "loop_fuel_mode": use_loop_fuel,
             "loop_fuel_families": lf_sampler.families if lf_sampler is not None else [],
+            "lf_train_rows": sum(lf_sampler.bucket_rows.values()) if lf_sampler else 0,
+            "lf_val_groups": {f: len(groups) for f, groups in lf_val_by_fam.items()},
             "replay_active": replay is not None,
+            "replay_domains": [s[0] for s in replay.streams] if replay else [],
         },
     )
 
@@ -922,6 +1026,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
     tokens_seen = 0
     cumulative_flops = 0.0
     train_loss_ema: float | None = None
+    lf_family_losses: dict[str, list[float]] = {}
     t_start = time.perf_counter()
 
     def _next_pq_pairs(n: int) -> list[dict[str, Any]]:
@@ -1038,6 +1143,19 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                         p.requires_grad_(False)
                     console.print(f"[magenta][step={step}] Froze Phase-2A CoT teacher for Phase 2C KL distillation[/magenta]")
 
+            mid_p2b = (p2a_end + p2b_end) // 2
+            if cfg.save_mid_phase2b_ckpt and step == mid_p2b:
+                save_checkpoint(
+                    run_dir / f"ckpt_step{step}.pt",
+                    raw_model,
+                    optimizer,
+                    ckpt_cfg,
+                    step,
+                    tokens_seen,
+                    cumulative_flops,
+                    arch="trapdoor24",
+                )
+
             if step == p2b_end:
                 save_checkpoint(
                     run_dir / "ckpt_phase2b_end.pt",
@@ -1072,16 +1190,20 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             drop_fracs: list[float] = []
             lf_nonpad_toks = 0
             lf_total_toks = 0
+            lf_mb_families: list[str] = []
 
             if lf_sampler is not None:
                 for _ in range(cfg.lf_mbs_per_step):
-                    lf_items, pad_len, _fam, df_list = lf_sampler.sample_microbatch(
+                    lf_items, pad_len, family, df_list = lf_sampler.sample_microbatch(
                         cfg.lf_batch_size,
                         step,
                         p2a_end,
                         p2b_end,
                         phase2c_anchor_prob=cfg.phase2c_anchor_prob,
+                        total_steps=cfg.total_steps,
+                        family_drop_overrides=cfg.family_drop_overrides,
                     )
+                    lf_mb_families.append(family)
                     drop_fracs.extend(df_list)
                     xs, ys, ws, vm, ss, sl = collate_icot_batch(
                         tok, lf_items, max_len=pad_len, eos_id=eos_id, pad_id=pad_id,
@@ -1168,7 +1290,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             step_kl = 0.0
             step_toks = 0
             step_flops = 0.0
-            for xs, ys, ws, vm, use_intra, ss, sl, t_pack in mbs:
+            for mb_index, (xs, ys, ws, vm, use_intra, ss, sl, t_pack) in enumerate(mbs):
                 w_sum = max(float(ws.sum().item()), 1e-6)
                 v_cnt = max(int(vm.sum().item()), 1)
                 with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
@@ -1196,7 +1318,10 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                     mb_loss = mb_loss + (cfg.kl_coeff / float(cfg.pq_mbs_per_step)) * kl_val
                     step_kl += float(kl_val.detach().item()) / float(cfg.pq_mbs_per_step)
                 mb_loss.backward()
-                step_ce += float((unwt_sum.detach() / v_cnt).item()) / float(n_mbs)
+                mb_ce = float((unwt_sum.detach() / v_cnt).item())
+                step_ce += mb_ce / float(n_mbs)
+                if mb_index < len(lf_mb_families):
+                    lf_family_losses.setdefault(lf_mb_families[mb_index], []).append(mb_ce)
                 btoks = int(xs.numel())
                 step_toks += btoks
                 step_flops += raw_model.cfg.training_flops_per_token(xs.shape[1], r_burrow=r_burrow) * btoks
@@ -1215,7 +1340,13 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             train_loss_ema = step_ce if train_loss_ema is None else (0.95 * train_loss_ema + 0.05 * step_ce)
             progress.update(ptask, advance=1)
 
-            if (step + 1) % cfg.log_every == 0 or (step + 1) == run_steps:
+            log_shares = lf_sampler is not None and ((step + 1) % 200 == 0 or step + 1 == run_steps)
+            if (step + 1) % cfg.log_every == 0 or (step + 1) == run_steps or log_shares:
+                lf_metrics = {}
+                if log_shares and lf_sampler is not None:
+                    lf_metrics = lf_sampler.window_metrics()
+                    lf_metrics["lf_mean_mb_ce"] = {f: sum(v) / len(v) for f, v in lf_family_losses.items()}
+                    lf_family_losses.clear()
                 wall_sec = time.perf_counter() - t_start
                 eta_sec = max(0.0, wall_sec / max(1, step + 1) * (run_steps - step - 1))
                 phase = "2A" if step < p2a_end else ("2B" if step < p2b_end else "2C")
@@ -1237,6 +1368,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                     "tok_per_sec": step_toks / max(dt, 1e-6),
                     "tflops": step_flops / max(dt, 1e-6) / 1e12,
                     "lf_pad_density": lf_nonpad_toks / max(1, lf_total_toks) if lf_total_toks > 0 else 1.0,
+                    **lf_metrics,
                     **lb_stats,
                     **gpu_mon.sample(),
                 })
@@ -1282,6 +1414,8 @@ def main() -> None:
     parser.add_argument("--lf-batch-size", type=int, default=16)
     parser.add_argument("--lf-mbs-per-step", type=int, default=3)
     parser.add_argument("--lf-max-len", type=int, default=512)
+    parser.add_argument("--balance-mode", choices=["uniform", "row"], default="uniform")
+    parser.add_argument("--lf-eval-per-family", type=int, default=40)
     parser.add_argument("--replay-shards-dir", type=str, default=None)
     parser.add_argument("--lua-exec-val-jsonl", type=str, default=None)
     parser.add_argument("--run-name", type=str, default="trapdoor24_1B_stage2_icot")
@@ -1316,6 +1450,8 @@ def main() -> None:
         lf_batch_size=args.lf_batch_size,
         lf_mbs_per_step=args.lf_mbs_per_step,
         lf_max_len=args.lf_max_len,
+        balance_mode=args.balance_mode,
+        lf_eval_per_family=args.lf_eval_per_family,
         replay_shards_dir=args.replay_shards_dir,
         lua_exec_val_jsonl=args.lua_exec_val_jsonl,
         run_name=args.run_name,
