@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101024">
+  <title>Burrow · Tiny MazeEval</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="boards.js" defer></script>
+  <script src="rules.js" defer></script>
+  <script src="art.js" defer></script>
+  <script src="game.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 4.9 2.3c-1.1.8-1.9 1.1-1.9 2.5M12 17v.15"/></symbol>
+    <symbol id="sound" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/></symbol>
+    <symbol id="quiet" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 10l5 5m-5 0 5-5"/></symbol>
+    <symbol id="retry" viewBox="0 0 24 24"><path d="M3.5 10A8.6 8.6 0 1 1 5 17M3 4v6h6"/></symbol>
+    <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="hide" viewBox="0 0 24 24"><path d="M4 4l16 16M9 5.6c7-2 11 3 13 6.4a17 17 0 0 1-3 4M6 8a20 20 0 0 0-4 4s5.2 9.4 13.5 6.3"/></symbol>
+    <symbol id="list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.4M3 12h.4M3 18h.4"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12m0-12L6 18"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
+  </svg>
+  <canvas id="cave" aria-hidden="true"></canvas>
+  <header>
+    <h1><span class="sr">Burrow</span><canvas width="256" height="42" id="wordmark" aria-hidden="true"></canvas></h1>
+    <span class="subtitle">Tiny MazeEval</span>
+    <nav aria-label="Game menu">
+      <button id="picker"><svg><use href="#grid"/></svg>Mazes</button>
+      <button class="icon" id="audio" aria-label="Sound effects" aria-pressed="false" title="Sound effects"><svg><use href="#quiet"/></svg></button>
+      <button id="guide" class="icon" aria-label="How to play" title="How to play"><svg><use href="#help"/></svg></button>
+    </nav>
+  </header>
+  <main>
+    <section id="playfield" aria-label="Maze">
+      <div id="stage">
+        <canvas id="board" width="320" height="320" role="img" aria-label="Maze"></canvas>
+        <div id="toast" hidden></div>
+      </div>
+      <div class="utilities">
+        <button id="reveal"><svg><use href="#eye"/></svg><span>Reveal map</span></button>
+        <button id="history"><svg><use href="#list"/></svg>Move log <span id="log-count">0</span></button>
+      </div>
+    </section>
+    <section id="console" aria-label="Maze controls">
+      <div class="heading">
+        <div>
+          <div class="eyebrow"><span id="number"></span><span id="size"></span></div>
+          <h2 id="title"></h2>
+        </div>
+        <button id="restart" class="icon" title="Restart maze (R)" aria-label="Restart maze"><svg><use href="#retry"/></svg></button>
+      </div>
+      <div class="locations">
+        <div><canvas id="fox-icon" width="26" height="26" aria-hidden="true"></canvas><span>You<strong id="you"></strong></span></div>
+        <div><canvas id="flag-icon" width="26" height="26" aria-hidden="true"></canvas><span>Goal<strong id="goal"></strong></span></div>
+      </div>
+      <div class="middle">
+        <div id="controls">
+          <div class="dpad" role="group" aria-label="Move one cell">
+            <button data-d="0"><svg><use href="#arrow"/></svg><span></span></button>
+            <button data-d="3"><svg><use href="#arrow"/></svg><span></span></button>
+            <div class="compass" aria-hidden="true">
+              <svg viewBox="0 0 80 80" fill="none">
+                <circle cx="40" cy="40" r="25" stroke="#474a69" stroke-width="2" stroke-dasharray="1 5.54"/>
+                <path d="M40 8 47 33 72 40 47 47 40 72 33 47 8 40 33 33Z" fill="#414665"/>
+                <path d="M40 8 40 40 33 33ZM72 40 40 40 47 33ZM40 72 40 40 47 47ZM8 40 40 40 33 47Z" fill="#787997"/>
+                <path d="M40 8 47 33 40 40 33 33Z" fill="#72eacc"/><circle cx="40" cy="40" r="5" fill="#252740"/>
+              </svg>
+            </div>
+            <button data-d="1"><svg><use href="#arrow"/></svg><span></span></button>
+            <button data-d="2"><svg><use href="#arrow"/></svg><span></span></button>
+          </div>
+          <div class="keys">Move with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys</div>
+          <div id="hint"></div>
+        </div>
+        <div id="finish" hidden>
+          <div id="outcome" class="eyebrow"></div>
+          <h3 id="result"></h3>
+          <p id="detail"></p>
+          <button class="primary" id="advance"></button>
+          <button id="alternate"></button>
+        </div>
+      </div>
+      <dl class="stats">
+        <div><dt>Moves</dt><dd><b id="count"></b><span id="cap"></span></dd></div>
+        <div><dt>Wall hits</dt><dd id="hits"></dd></div>
+        <div><dt>Cell visits</dt><dd><b id="visits"></b><span> / 4</span></dd></div>
+      </dl>
+    </section>
+    <div class="sr" id="announce" role="status" aria-live="polite"></div>
+  </main>
+  <dialog id="modal" aria-labelledby="modal-title">
+    <div class="heading">
+      <h2 id="modal-title"></h2>
+      <button class="icon" id="close-modal" aria-label="Close"><svg><use href="#close"/></svg></button>
+    </div>
+    <div id="choose" hidden>
+      <div class="tabs" role="group" aria-label="Maze collection">
+        <button data-pack="tiny">Tiny MazeEval</button><button data-pack="fuel">Loop Fuel</button><button data-pack="free">Free play</button>
+      </div>
+      <div id="levels"></div>
+    </div>
+    <div id="log" hidden>
+      <p id="log-status"></p>
+      <table>
+        <caption class="sr">Position and open cells before each move, newest first</caption>
+        <thead><tr><th>#</th><th>Position</th><th>N</th><th>E</th><th>S</th><th>W</th><th>Move</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div id="instructions" hidden>
+      <p>Guide the fox to the golden flag. Use the arrow keys, WASD or the four direction buttons. Each move travels <strong>one cell</strong>.</p>
+      <p>Buttons show how far you can see in a straight line. <strong>Wall</strong> means zero cells. East increases x and south increases y. The top left is (0, 0).</p>
+      <p>The mist hides unknown passages. Dots mark your trail. <strong>Move log</strong> shows what you saw at each position. Revealing the whole map marks that attempt as assisted.</p>
+      <p>Reach the flag within the move limit. Visiting any cell <strong>four times</strong> ends the round. Hitting a wall costs one move and another visit to your current cell.</p>
+      <p>In <strong>Loop Fuel</strong> you inherit an earlier trail. Check the log to find the untried branch. The move counter includes the earlier steps.</p>
+      <p class="shortcuts"><kbd>R</kbd> Restart <kbd>M</kbd> Map <kbd>L</kbd> Log</p>
+      <button class="primary" id="got-it">Back to the maze</button>
+    </div>
+  </dialog>
+  <noscript>This game needs JavaScript enabled in your browser.</noscript>
+</body>
+</html>
