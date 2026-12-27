@@ -164,3 +164,95 @@ def test_quotas_and_delays():
     for split in SPLITS:
         delays = {d for kind, d in tasks(split, False) if kind in ("control", "memory")}
         assert delays == ({2, 4} if split in ("train", "val") else {6, 8})
+
+
+def test_mantis_turbo_update_and_causal_eval(tmp_path, smoke):
+    from models.mantis_turbo.config import MantisTurboModelConfig
+    from models.mantis_turbo.model import MantisTurboTransformer
+    from shared.optim import save_checkpoint
+
+    from . import TOKENIZER_SHA
+    from .evaluate import CAUSAL_INTERVENTIONS, evaluate
+    from .train import initialize, update
+
+    tok = Tokenizer.from_file(str(TOKENIZER))
+    cfg = MantisTurboModelConfig(
+        vocab_size=tok.get_vocab_size(),
+        d_model=64,
+        n_q_heads=4,
+        n_kv_heads=2,
+        head_dim=16,
+        d_ff_prelude=64,
+        d_ff_sync=64,
+        d_ff_coda=64,
+        anchor_bottleneck=16,
+        n_routed_experts=4,
+        n_shared_experts=1,
+        d_expert=32,
+        top_k=2,
+        k_lanes=4,
+        mhc_sig_dim=8,
+        mhc_delta_dim=16,
+        mhc_hidden_dim=16,
+        sinkhorn_iters=4,
+        compare_rank=8,
+        r_sync=2,
+        default_eval_cycles=2,
+        max_train_cycles=4,
+        max_seq_len=512,
+    )
+    torch.manual_seed(7)
+    tiny = MantisTurboTransformer(cfg)
+    ckpt = tmp_path / "tiny_mantis.pt"
+    opt = torch.optim.AdamW(tiny.parameters(), lr=1e-3)
+    save_checkpoint(
+        ckpt,
+        tiny,
+        opt,
+        {"model": cfg.to_dict(), "train": {"tokenizer_sha256": TOKENIZER_SHA}},
+        0,
+        0,
+        0.0,
+        arch="mantis_turbo",
+        extra_payload={"tokenizer_sha256": TOKENIZER_SHA},
+    )
+
+    # 1. Verify Mantis-Turbo train.initialize + train.update
+    rows = load(smoke, "train")
+    twin = next(g for g in rows if g["a"]["template_id"] == "memory")
+    items = [(s["prompt"], s["trace"], s["answer"], 0) for s in sides(twin)]
+    model, tok2, mopt = initialize(ckpt, torch.device("cpu"))
+    before = model.tok_emb.weight.detach().clone()
+    res = update(
+        model,
+        mopt,
+        0,
+        2,
+        [batch(tok2, items, torch.device("cpu")), batch(tok2, direct(items), torch.device("cpu"))],
+    )
+    assert res["loss"] > 0 and (before - model.tok_emb.weight.detach()).norm().item() > 0
+
+    # 2. Verify Mantis-Turbo evaluate + parity + Gear B causal probe
+    out_dir = tmp_path / "eval_out"
+    ev = evaluate(
+        smoke,
+        ckpt,
+        "cpu",
+        depths=(0, 1, 2),
+        episodes=2,
+        trace_pairs=1,
+        eval_depth=2,
+        out_dir=out_dir,
+        causal_probe=True,
+    )
+    report = json.loads((out_dir / "report.json").read_text())
+    assert ev["report"] == str(out_dir / "report.json")
+    assert report["arch"] == "mantis_turbo"
+    assert report["depths"] == [0, 1, 2]
+    assert report["eval_depth"] == 2
+    assert "episodes_r2" in report and "traces_r2" in report
+    probe = report["causal_probe"]
+    assert probe["depth"] == 2
+    for name, _ in CAUSAL_INTERVENTIONS:
+        assert f"{name}/all" in probe["splits"]["val"]
+        assert f"{name}/all" in probe["splits"]["long"]

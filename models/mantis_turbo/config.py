@@ -136,6 +136,10 @@ class MantisTurboModelConfig:
         return "mantis_turbo"
 
     @property
+    def mode(self) -> str:
+        return "mantis_turbo_context_only" if self.compare_context_only else "mantis_turbo"
+
+    @property
     def kv_dim(self) -> int:
         return self.n_kv_heads * self.head_dim
 

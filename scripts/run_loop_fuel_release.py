@@ -20,11 +20,14 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from models import load_model_from_ckpt
+from models.mantis_turbo.eval import eval_lua_exec as eval_lua_exec_mantis
 from models.trapdoor24.eval import eval_lua_exec
 from models.trapdoor24.icot import (
     LOOP_FUEL_TRACE_MAX_TOKS,
     ReplayMixer,
     Trapdoor24ICoTConfig,
+    _gen_asym,
+    _is_mantis,
     eval_loop_fuel_families,
     eval_prontoqa_icot,
     run_icot,
@@ -88,9 +91,7 @@ def eval_lua_plan_wasm(
     for idx, rec in enumerate(records):
         ids = tok.encode(rec["prompt"], add_special_tokens=False).ids
         inp = torch.tensor([ids], dtype=torch.long, device=device)
-        gen = model.generate_asymmetric(
-            inp, max_new_tokens=max_toks, r_burrow_answer=r_burrow, eos_id=eos_id
-        )
+        gen = _gen_asym(model, inp, max_toks, r_burrow, eos_id)
         raw = tok.decode(gen[0].tolist(), skip_special_tokens=True)
         body = raw.strip()
         if "->" in body or "|" in body:
@@ -149,24 +150,30 @@ def score(checkpoint: Path, corpus: Path) -> dict:
             grp = json.loads(line)
             val.setdefault(grp["family"], []).append(grp)
 
-    # 1. All 10 families zero-CoT @ Rb=12 + Path-A compact-trace word_math_steps @ Rb=12
+    is_mantis = _is_mantis(model)
+    eval_depth = 9 if is_mantis else 12
+    pronto_depths = (9, 12, 15) if is_mantis else (12, 16, 20)
+    lua_depths = (9, 12) if is_mantis else (12, 16)
+    depth_prefix = "c" if is_mantis else "rb"
+
+    # 1. All 10 families zero-CoT + Path-A compact-trace word_math_steps
     families_0cot = eval_loop_fuel_families(
-        model, tok, val, r_burrow=12, max_per_family=200, device=device, allow_trace=False
+        model, tok, val, r_burrow=eval_depth, max_per_family=200, device=device, allow_trace=False
     )
     math_trace = eval_loop_fuel_families(
         model,
         tok,
         {MATH: val[MATH]},
-        r_burrow=12,
+        r_burrow=eval_depth,
         max_per_family=200,
         device=device,
         allow_trace=True,
     )[MATH]
     lua_plan_wasm = eval_lua_plan_wasm(
-        model, tok, val[CODE_PLAN][:200], r_burrow=12, device=device
+        model, tok, val[CODE_PLAN][:200], r_burrow=eval_depth, device=device
     )
 
-    # 2. PrOntoQA sealed splits (`dev`, `test_in_range`, `test_depth`) @ Rb=12, 16, 20
+    # 2. PrOntoQA sealed splits (`dev`, `test_in_range`, `test_depth`)
     pronto: dict[str, dict] = {}
     with TemporaryDirectory() as temp:
         for split in ("dev", "test_in_range", "test_depth"):
@@ -179,8 +186,8 @@ def score(checkpoint: Path, corpus: Path) -> dict:
             )
             pairs = [json.loads(l) for l in path.open(encoding="utf-8") if l.strip()]
             pronto[split] = {}
-            for rb in (12, 16, 20):
-                pronto[split][f"rb{rb}"] = eval_prontoqa_icot(
+            for rb in pronto_depths:
+                pronto[split][f"{depth_prefix}{rb}"] = eval_prontoqa_icot(
                     model,
                     tok,
                     pairs,
@@ -190,19 +197,29 @@ def score(checkpoint: Path, corpus: Path) -> dict:
                     allow_trace=False,
                 )
 
-    # 3. Lua execution val_id (240) and test_ood D4 (240) @ Rb=12 and Rb=16
+    # 3. Lua execution val_id (240) and test_ood D4 (240)
     lua_scores: dict[str, dict] = {}
     for split_name in ("val_id", "test_ood"):
         lua_scores[split_name] = {}
-        for rb in (12, 16):
-            lua_scores[split_name][f"rb{rb}"] = eval_lua_exec(
-                model,
-                tok,
-                LUA_EVAL / f"{split_name}.jsonl",
-                device=device,
-                r_burrow=rb,
-                max_items=240,
-            )
+        for rb in lua_depths:
+            if is_mantis:
+                lua_scores[split_name][f"{depth_prefix}{rb}"] = eval_lua_exec_mantis(
+                    model,
+                    tok,
+                    LUA_EVAL / f"{split_name}.jsonl",
+                    device=device,
+                    cycles=rb,
+                    max_items=240,
+                )
+            else:
+                lua_scores[split_name][f"{depth_prefix}{rb}"] = eval_lua_exec(
+                    model,
+                    tok,
+                    LUA_EVAL / f"{split_name}.jsonl",
+                    device=device,
+                    r_burrow=rb,
+                    max_items=240,
+                )
 
     report = {
         "checkpoint": checkpoint.name,

@@ -521,7 +521,7 @@ def sample_group_batched(
 
     # Prefill B=1
     x0 = torch.tensor([prompt.prompt_ids], dtype=torch.long, device=device)
-    if getattr(model, "ARCH", None) == "trapdoor24":
+    if getattr(model, "ARCH", None) in ("trapdoor24", "mantis_turbo"):
         cache_1 = model.make_cache(batch_size=1, max_seq_len=prompt_len + cap, dtype=cache_dtype, device=device)
         with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
             h0, _ = final_hidden(model, x0, cache=cache_1, use_flex_mask=False, **eval_kw)
@@ -558,7 +558,7 @@ def sample_group_batched(
         # Feed next tokens (finished lanes feed eos_id harmlessly)
         next_x = torch.where(finished, torch.full_like(tok, eos_id), tok).unsqueeze(1)
         with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
-            if getattr(model, "ARCH", None) == "trapdoor24":
+            if getattr(model, "ARCH", None) in ("trapdoor24", "mantis_turbo"):
                 h_next, _ = final_hidden(model, next_x, cache=cache_g, use_flex_mask=False, **eval_kw)
             else:
                 h_next, _ = final_hidden(model, next_x, cache=cache_g, **eval_kw)

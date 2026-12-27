@@ -39,8 +39,24 @@ from rich.progress import (
 from tokenizers import Tokenizer
 
 from models import load_model_from_ckpt
+from models.mantis_turbo.eval import eval_lua_exec as eval_lua_exec_mantis
+from models.mantis_turbo.model import MantisTurboTransformer
 from models.trapdoor24.eval import eval_lua_exec
 from models.trapdoor24.model import Trapdoor24Transformer
+
+
+def _is_mantis(model: Any) -> bool:
+    return getattr(model, "ARCH", "") == "mantis_turbo"
+
+
+def _depth_kw(model: Any, depth: int) -> dict[str, int]:
+    return {"cycles": int(depth)} if _is_mantis(model) else {"r_burrow": int(depth)}
+
+
+def _gen_asym(model: Any, inp: torch.Tensor, max_new_tokens: int, depth: int, eos_id: int | None) -> torch.Tensor:
+    if _is_mantis(model):
+        return model.generate_asymmetric(inp, max_new_tokens=max_new_tokens, cycles_answer=int(depth), eos_id=eos_id)
+    return model.generate_asymmetric(inp, max_new_tokens=max_new_tokens, r_burrow_answer=int(depth), eos_id=eos_id)
 from scripts.prepare_icot_data import render_icot_target
 from shared.data import (
     DEFAULT_UNIFORM_WEIGHTS,
@@ -316,8 +332,26 @@ def sample_drop_steps(
 
 
 def _sample_r_burrow(
-    step: int, p2a_end: int, p2b_end: int, rng: random.Random, *, allow_r20: bool = False
+    step: int,
+    p2a_end: int,
+    p2b_end: int,
+    rng: random.Random,
+    *,
+    allow_r20: bool = False,
+    is_mantis: bool = False,
 ) -> int:
+    if is_mantis:
+        # Compute-matched Mantis-Turbo cycles paired with Trapdoor {8, 12, 16, 20} -> {6, 9, 12, 15}
+        if step < p2a_end:
+            return rng.choice((6, 9))
+        r = rng.random()
+        if allow_r20:
+            if step < p2b_end:
+                return 6 if r < 0.15 else (9 if r < 0.60 else (12 if r < 0.85 else 15))
+            return 6 if r < 0.10 else (9 if r < 0.50 else (12 if r < 0.80 else 15))
+        if step < p2b_end:
+            return 6 if r < 0.20 else (9 if r < 0.70 else 12)
+        return 6 if r < 0.15 else (9 if r < 0.65 else 12)
     if step < p2a_end:
         return rng.choice((8, 12))
     r = rng.random()
@@ -732,7 +766,7 @@ def load_loop_fuel_val(path: Path, train: list[dict[str, Any]]) -> dict[str, lis
 
 @torch.no_grad()
 def eval_loop_fuel_families(
-    model: Trapdoor24Transformer,
+    model: Trapdoor24Transformer | MantisTurboTransformer,
     tok: Tokenizer,
     val_by_fam: dict[str, list[dict[str, Any]]],
     *,
@@ -758,7 +792,7 @@ def eval_loop_fuel_families(
             for s in sides:
                 ids = tok.encode(s["prompt"], add_special_tokens=False).ids
                 inp = torch.tensor([ids], dtype=torch.long, device=device)
-                gen = model.generate_asymmetric(inp, max_new_tokens=max_toks, r_burrow_answer=r_burrow, eos_id=eos_id)
+                gen = _gen_asym(model, inp, max_toks, r_burrow, eos_id)
                 raw = tok.decode(gen[0].tolist(), skip_special_tokens=True)
                 if is_multiline:
                     stripped = raw.strip()
@@ -798,7 +832,7 @@ def _parse_final_answer_token(text: str) -> str:
 
 @torch.no_grad()
 def eval_prontoqa_icot(
-    model: Trapdoor24Transformer,
+    model: Trapdoor24Transformer | MantisTurboTransformer,
     tok: Tokenizer,
     pairs: list[dict[str, Any]],
     *,
@@ -821,7 +855,7 @@ def eval_prontoqa_icot(
         for side in ("a", "b"):
             ids = tok.encode(row[side]["prompt"], add_special_tokens=False).ids
             inp = torch.tensor([ids], dtype=torch.long, device=device)
-            gen = model.generate_asymmetric(inp, max_new_tokens=max_toks, r_burrow_answer=r_burrow, eos_id=eos_id)
+            gen = _gen_asym(model, inp, max_toks, r_burrow, eos_id)
             raw = tok.decode(gen[0].tolist(), skip_special_tokens=True)
             if allow_trace:
                 got = _parse_final_answer_token(raw)
@@ -847,7 +881,7 @@ def eval_prontoqa_icot(
 
 @torch.no_grad()
 def eval_pointer_icot(
-    model: Trapdoor24Transformer,
+    model: Trapdoor24Transformer | MantisTurboTransformer,
     tok: Tokenizer,
     rows: list[dict[str, Any]],
     *,
@@ -863,7 +897,7 @@ def eval_pointer_icot(
     for row in sub:
         ids = tok.encode(row["prompt"], add_special_tokens=False).ids
         inp = torch.tensor([ids], dtype=torch.long, device=device)
-        gen = model.generate_asymmetric(inp, max_new_tokens=max_toks, r_burrow_answer=r_burrow, eos_id=eos_id)
+        gen = _gen_asym(model, inp, max_toks, r_burrow, eos_id)
         raw = tok.decode(gen[0].tolist(), skip_special_tokens=True)
         if allow_trace:
             got = _parse_final_answer_token(raw)
@@ -892,7 +926,7 @@ def _compute_teacher_kl(
     """Compute temperature-scaled KL(teacher_with_cot || student_zero_cot) on exact answer tokens."""
     with torch.no_grad(), torch.amp.autocast(device_type=device_type, dtype=torch.bfloat16, enabled=use_bf16):
         t_logits, _, _ = teacher_model(
-            t_xs, targets=None, r_burrow=teacher_r_burrow, intra_doc_mask=False, use_flex_mask=False
+            t_xs, targets=None, **_depth_kw(teacher_model, teacher_r_burrow), intra_doc_mask=False, use_flex_mask=False
         )
 
     s_slices: list[torch.Tensor] = []
@@ -932,8 +966,10 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
     pad_id = tok.token_to_id("<|pad|>")
     assert eos_id is not None and pad_id is not None, "Tokenizer must define <|eos|> and <|pad|>"
 
-    raw_model, _init_ckpt = load_model_from_ckpt(Path(cfg.init_from), device)
-    assert isinstance(raw_model, Trapdoor24Transformer)
+    raw_model, _init_ckpt = load_model_from_ckpt(Path(cfg.init_from), device, kernel_backend=cfg.kernels)
+    assert isinstance(raw_model, (Trapdoor24Transformer, MantisTurboTransformer))
+    arch_name = getattr(raw_model, "ARCH", "trapdoor24")
+    is_mantis = _is_mantis(raw_model)
     if cfg.kernels == "custom":
         raw_model.kernels.overrides.update({
             "trapdoor_sinkhorn": "custom",
@@ -941,6 +977,12 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             "trapdoor_mhc_mix_writeback": "custom",
             "trapdoor_moe_decode": "custom",
         })
+        if is_mantis:
+            raw_model.kernels.overrides.update({
+                "mantis_compare_prep": "custom",
+                "mantis_compare_writeback": "custom",
+                "mantis_compare_decode": "custom",
+            })
     raw_model.train()
 
     # Load iCoT datasets (either Loop-Fuel multi-family JSONL or legacy PrOntoQA + pointer dir)
@@ -1033,7 +1075,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
         run_dir,
         config_dict={
             **cfg.to_dict(),
-            "arch": "trapdoor24",
+            "arch": arch_name,
             "stage": "stage2_icot",
             "param_count": raw_model.count_parameters(),
             "p2a_end": p2a_end,
@@ -1056,7 +1098,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
         f"kl={cfg.kl_coeff} | replay={replay is not None}[/cyan]"
     )
 
-    teacher_model: Trapdoor24Transformer | None = None
+    teacher_model: Trapdoor24Transformer | MantisTurboTransformer | None = None
     ema: ModelEMA | None = None
     pq_cursor = 0
     ptr_cursor = 0
@@ -1088,30 +1130,33 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             ptr_cursor += 1
         return out
 
+    eval_depth = 9 if is_mantis else 12
+    eval_pq_depths = (0, 3, 9, 12) if is_mantis else (0, 4, 12, 16)
+
     def _run_eval(cur_step: int, tag: str = "") -> dict[str, Any]:
         raw_model.eval()
         ev: dict[str, Any] = {"step": cur_step, "tokens_seen": tokens_seen, "tag": tag}
         if pq_dev:
             if cur_step <= p2b_end:
                 tr_res = eval_prontoqa_icot(
-                    raw_model, tok, pq_dev, r_burrow=12, max_pairs=cfg.eval_pq_pairs, device=device, allow_trace=True
+                    raw_model, tok, pq_dev, r_burrow=eval_depth, max_pairs=cfg.eval_pq_pairs, device=device, allow_trace=True
                 )
                 ev["pq_dev_trace_paired_rb12"] = tr_res["paired_acc"]
                 ev["pq_dev_trace_by_hop"] = tr_res["paired_by_hop"]
-            for rb in (0, 4, 12, 16):
+            for rb, key_rb in zip(eval_pq_depths, (0, 4, 12, 16)):
                 zc_res = eval_prontoqa_icot(
                     raw_model, tok, pq_dev, r_burrow=rb, max_pairs=cfg.eval_pq_pairs, device=device, allow_trace=False
                 )
-                ev[f"pq_dev_zerocot_paired_rb{rb}"] = zc_res["paired_acc"]
-                if rb == 12:
+                ev[f"pq_dev_zerocot_paired_rb{key_rb}"] = zc_res["paired_acc"]
+                if key_rb == 12:
                     ev["pq_dev_zerocot_single_rb12"] = zc_res["single_acc"]
                     ev["pq_dev_zerocot_by_hop_rb12"] = zc_res["paired_by_hop"]
         if ptr_val:
             ev["ptr_val_trace_em_rb12"] = eval_pointer_icot(
-                raw_model, tok, ptr_val, r_burrow=12, max_items=cfg.eval_ptr_items, device=device, allow_trace=True
+                raw_model, tok, ptr_val, r_burrow=eval_depth, max_items=cfg.eval_ptr_items, device=device, allow_trace=True
             )
             ev["ptr_val_zerocot_em_rb12"] = eval_pointer_icot(
-                raw_model, tok, ptr_val, r_burrow=12, max_items=cfg.eval_ptr_items, device=device, allow_trace=False
+                raw_model, tok, ptr_val, r_burrow=eval_depth, max_items=cfg.eval_ptr_items, device=device, allow_trace=False
             )
         if lf_val_by_fam:
             trace_kept_fams = {
@@ -1121,7 +1166,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             }
             if cur_step <= p2b_end:
                 ev["lf_val_trace_rb12"] = eval_loop_fuel_families(
-                    raw_model, tok, lf_val_by_fam, r_burrow=12, max_per_family=cfg.lf_eval_per_family, device=device, allow_trace=True
+                    raw_model, tok, lf_val_by_fam, r_burrow=eval_depth, max_per_family=cfg.lf_eval_per_family, device=device, allow_trace=True
                 )
             elif trace_kept_fams:
                 # Path A: evaluate trace-kept families (e.g. word_math_steps) in compact-trace mode even in Phase 2C/final!
@@ -1129,18 +1174,23 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                     raw_model,
                     tok,
                     {f: lf_val_by_fam[f] for f in sorted(trace_kept_fams)},
-                    r_burrow=12,
+                    r_burrow=eval_depth,
                     max_per_family=cfg.lf_eval_per_family,
                     device=device,
                     allow_trace=True,
                 )
             ev["lf_val_zerocot_rb12"] = eval_loop_fuel_families(
-                raw_model, tok, lf_val_by_fam, r_burrow=12, max_per_family=cfg.lf_eval_per_family, device=device, allow_trace=False
+                raw_model, tok, lf_val_by_fam, r_burrow=eval_depth, max_per_family=cfg.lf_eval_per_family, device=device, allow_trace=False
             )
         if cfg.lua_exec_val_jsonl and Path(cfg.lua_exec_val_jsonl).exists():
-            lua_res = eval_lua_exec(
-                raw_model, tok, Path(cfg.lua_exec_val_jsonl), r_burrow=12, max_items=cfg.eval_lua_items, device=device
-            )
+            if is_mantis:
+                lua_res = eval_lua_exec_mantis(
+                    raw_model, tok, Path(cfg.lua_exec_val_jsonl), cycles=eval_depth, max_items=cfg.eval_lua_items, device=device
+                )
+            else:
+                lua_res = eval_lua_exec(
+                    raw_model, tok, Path(cfg.lua_exec_val_jsonl), r_burrow=eval_depth, max_items=cfg.eval_lua_items, device=device
+                )
             ev["lua_exec_id_em_rb12"] = lua_res["exact_match"]
         raw_model.train()
         logger.log_eval(ev)
@@ -1187,7 +1237,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                     step,
                     tokens_seen,
                     cumulative_flops,
-                    arch="trapdoor24",
+                    arch=arch_name,
                 )
                 _run_eval(step, tag="phase2a_end")
                 if cfg.kl_coeff > 0.0:
@@ -1206,7 +1256,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                     step,
                     tokens_seen,
                     cumulative_flops,
-                    arch="trapdoor24",
+                    arch=arch_name,
                 )
 
             if step == p2b_end:
@@ -1218,7 +1268,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                     step,
                     tokens_seen,
                     cumulative_flops,
-                    arch="trapdoor24",
+                    arch=arch_name,
                 )
                 if cfg.use_ema and ema is None:
                     ema = ModelEMA(raw_model, decay=cfg.ema_decay)
@@ -1235,7 +1285,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                     pg["lr"] = adam_lr
 
             r_burrow = _sample_r_burrow(
-                step, p2a_end, p2b_end, rng, allow_r20=cfg.r_burrow_max_20
+                step, p2a_end, p2b_end, rng, allow_r20=cfg.r_burrow_max_20, is_mantis=is_mantis
             )
             use_kl_now = (step >= p2b_end) and (cfg.kl_coeff > 0.0) and (teacher_model is not None)
 
@@ -1352,7 +1402,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                     logits, _, _ = compiled_model(
                         xs,
                         targets=None,
-                        r_burrow=r_burrow,
+                        **_depth_kw(raw_model, r_burrow),
                         intra_doc_mask=use_intra,
                         use_flex_mask=use_intra,
                         track_load=True,
@@ -1379,7 +1429,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                     lf_family_losses.setdefault(lf_mb_families[mb_index], []).append(mb_ce)
                 btoks = int(xs.numel())
                 step_toks += btoks
-                step_flops += raw_model.cfg.training_flops_per_token(xs.shape[1], r_burrow=r_burrow) * btoks
+                step_flops += raw_model.cfg.training_flops_per_token(xs.shape[1], **_depth_kw(raw_model, r_burrow)) * btoks
 
             grad_norm = float(torch.nn.utils.clip_grad_norm_(raw_model.parameters(), cfg.grad_clip).item())
             if not math.isfinite(grad_norm):
@@ -1434,7 +1484,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
     # Final checkpoint & eval
     final_path = run_dir / ("ckpt_teacher_cot.pt" if cfg.phase2a_only else "ckpt_final.pt")
     save_checkpoint(
-        final_path, raw_model, optimizer, ckpt_cfg, run_steps, tokens_seen, cumulative_flops, arch="trapdoor24"
+        final_path, raw_model, optimizer, ckpt_cfg, run_steps, tokens_seen, cumulative_flops, arch=arch_name
     )
     _run_eval(run_steps, tag="final")
     if ema is not None:
@@ -1448,7 +1498,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                 run_steps,
                 tokens_seen,
                 cumulative_flops,
-                arch="trapdoor24",
+                arch=arch_name,
                 extra_payload={"is_ema": True},
             )
 

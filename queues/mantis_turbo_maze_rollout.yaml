@@ -1,0 +1,153 @@
+# Part 1: Tiny MazeEval + lua_exec retention on 3-arm pilot (continued, direct, drop)
+# Part 2: Build leakage-free 16k full-episode DFS rollout corpus -> 1,000-step continuation from direct -> full eval + Tiny MazeEval + retention
+batch: mantis_turbo_maze_rollout
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 20
+
+jobs:
+  - name: mantis_maze_pilot_retention
+    group: gpu
+    est_min: 3
+    description: "Part 1 — Tiny MazeEval (20 boards, 16 recovery, compass shortcut, 12 demo pairs) + lua_exec ID/OOD retention on continued/direct/drop"
+    run_dir: "runs/mantis_turbo/maze_pilot_retention"
+    artifact: "runs/mantis_turbo/maze_pilot_retention/summary.json"
+    requires_paths:
+      - "~/Projects/hula/runs/mantis_turbo/maze_pilot_continued/ckpt_final_ema.pt"
+      - "~/Projects/hula/runs/mantis_turbo/maze_pilot_direct/ckpt_final_ema.pt"
+      - "~/Projects/hula/runs/mantis_turbo/maze_pilot_drop/ckpt_final_ema.pt"
+      - "~/Projects/hula/data/loop_fuel/lua_eval_v1/eval/val_id.jsonl"
+      - "~/Projects/hula/data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl"
+    cmd:
+      - python
+      - scripts/eval_maze_retention.py
+      - --entry
+      - continued=runs/mantis_turbo/maze_pilot_continued/ckpt_final_ema.pt
+      - --entry
+      - direct=runs/mantis_turbo/maze_pilot_direct/ckpt_final_ema.pt
+      - --entry
+      - drop=runs/mantis_turbo/maze_pilot_drop/ckpt_final_ema.pt
+      - --eval-depth
+      - "9"
+      - --kernels
+      - custom
+      - --out-json
+      - runs/mantis_turbo/maze_pilot_retention/summary.json
+
+  - name: build_maze_rollout_corpus
+    group: cpu
+    est_min: 1
+    description: "Part 2a — Build leakage-free 16,000-row full-episode DFS rollout + wall-recovery corpus (holding out Tiny MazeEval, demo, pilot, and 128 fresh boards)"
+    run_dir: "data/loop_fuel/maze_rollouts_v1"
+    artifact: "data/loop_fuel/maze_rollouts_v1/manifest.json"
+    requires_paths:
+      - "~/Projects/hula/maze_loop_fuel/outputs/pilot/manifest.json"
+      - "~/Projects/hula/maze_loop_fuel/outputs/pilot/boards.jsonl"
+    cmd:
+      - python
+      - -m
+      - maze_loop_fuel.rollout
+      - build
+      - --pilot
+      - /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      - --out-dir
+      - data/loop_fuel/maze_rollouts_v1
+      - --target-rows
+      - "16000"
+      - --fresh-holdout
+      - "128"
+
+  - name: mantis_maze_rollout_train
+    group: gpu
+    depends_on: [mantis_maze_pilot_retention, build_maze_rollout_corpus]
+    est_min: 12
+    description: "Part 2b — 1,000-step continuation from maze_pilot_direct mixing full-episode DFS rollouts + counterfactual twins + release_v1 + 5-domain replay"
+    run_dir: "runs/mantis_turbo/maze_rollout_v1"
+    artifact: "runs/mantis_turbo/maze_rollout_v1/ckpt_final_ema.pt"
+    requires_paths:
+      - "~/Projects/hula/runs/mantis_turbo/maze_pilot_direct/ckpt_final_ema.pt"
+      - "~/Projects/hula/data/loop_fuel/release_v1/manifest.json"
+      - "~/Projects/hula_shards/shards_8k/lua_exec_pairs_2048"
+      - "~/Projects/hula_shards/shards_8k/lua_exec_2048"
+    cmd:
+      - python
+      - -m
+      - maze_loop_fuel.rollout
+      - train
+      - --pilot
+      - /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      - --rollout-dir
+      - data/loop_fuel/maze_rollouts_v1
+      - --ckpt
+      - runs/mantis_turbo/maze_pilot_direct/ckpt_final_ema.pt
+      - --release
+      - data/loop_fuel/release_v1
+      - --shards
+      - /home/nsledgianowski/Projects/hula_shards/shards_8k
+      - --out-dir
+      - runs/mantis_turbo/maze_rollout_v1
+      - --steps
+      - "1000"
+      - --kernels
+      - custom
+      - --lr-scale
+      - "0.6"
+      - --rollout-frac
+      - "0.5"
+
+  - name: mantis_maze_rollout_score
+    group: gpu
+    depends_on: [mantis_maze_rollout_train]
+    est_min: 2
+    description: "Part 2c — Score maze_rollout_v1 on cycle sweep (0/3/6/9/12/15), 36 unseen fresh episodes, and all 7 Gear B causal ablations"
+    run_dir: "runs/mantis_turbo/maze_rollout_v1/score_c9"
+    artifact: "runs/mantis_turbo/maze_rollout_v1/score_c9/report.json"
+    cmd:
+      - python
+      - -m
+      - maze_loop_fuel
+      - --corpus
+      - /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      - score
+      - --ckpt
+      - runs/mantis_turbo/maze_rollout_v1/ckpt_final_ema.pt
+      - --device
+      - cuda
+      - --depths
+      - "0"
+      - "3"
+      - "6"
+      - "9"
+      - "12"
+      - "15"
+      - --eval-depth
+      - "9"
+      - --episodes
+      - "36"
+      - --trace-pairs
+      - "10"
+      - --kernels
+      - custom
+      - --causal-probe
+      - --out-dir
+      - runs/mantis_turbo/maze_rollout_v1/score_c9
+
+  - name: mantis_maze_rollout_retention
+    group: gpu
+    depends_on: [mantis_maze_rollout_score]
+    est_min: 2
+    description: "Part 2d — Tiny MazeEval (20 boards, 16 recovery, compass shortcut, 12 demo pairs) + lua_exec ID/OOD retention on maze_rollout_v1"
+    run_dir: "runs/mantis_turbo/maze_rollout_v1"
+    artifact: "runs/mantis_turbo/maze_rollout_v1/retention_summary.json"
+    cmd:
+      - python
+      - scripts/eval_maze_retention.py
+      - --entry
+      - rollout_v1=runs/mantis_turbo/maze_rollout_v1/ckpt_final_ema.pt
+      - --eval-depth
+      - "9"
+      - --kernels
+      - custom
+      - --out-json
+      - runs/mantis_turbo/maze_rollout_v1/retention_summary.json

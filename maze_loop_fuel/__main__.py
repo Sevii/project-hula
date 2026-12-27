@@ -24,19 +24,41 @@ def main():
     train.add_argument(
         "--shards", type=Path, default=ROOT.parent / "hula_shards/shards_8k"
     )
+    train.add_argument("--out-dir", type=Path, default=None)
+    train.add_argument("--kernels", choices=("torch", "custom"), default="torch")
     score = commands.add_parser("score")
     score.add_argument("--ckpt", type=Path, default=PATH_A)
     score.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
-    score.add_argument("--depths", nargs="+", type=int, default=[0, 4, 8, 12, 16])
+    score.add_argument("--depths", nargs="+", type=int, default=None)
+    score.add_argument("--eval-depth", type=int, default=None)
     score.add_argument("--episodes", type=int, default=36)
     score.add_argument(
-        "--trace-pairs", type=int, default=10, help="validation pairs per task at R=12"
+        "--trace-pairs",
+        type=int,
+        default=10,
+        help="validation pairs per task at eval depth (9 for Mantis, 12 for Trapdoor)",
+    )
+    score.add_argument("--out-dir", type=Path, default=None)
+    score.add_argument("--kernels", choices=("torch", "custom"), default="torch")
+    score.add_argument(
+        "--causal-probe",
+        action="store_true",
+        help="Run Mantis-Turbo Gear B & 4-lane causal ablations on val + long",
     )
     cli.add_argument("--name", default="pilot")
+    cli.add_argument(
+        "--corpus",
+        type=Path,
+        default=None,
+        help="Explicit corpus directory (overrides maze_loop_fuel/outputs/<name>)",
+    )
     args = cli.parse_args()
-    if not args.name.isidentifier():
-        cli.error("choose a simple local dataset name")
-    folder = OUTPUT / args.name
+    if args.corpus is not None:
+        folder = args.corpus
+    else:
+        if not args.name.isidentifier():
+            cli.error("choose a simple local dataset name")
+        folder = OUTPUT / args.name
     from . import corpus
 
     if args.command == "build":
@@ -48,7 +70,15 @@ def main():
     elif args.command == "train":
         from .train import train
 
-        result = train(folder, args.arm, args.ckpt, args.release, args.shards)
+        result = train(
+            folder,
+            args.arm,
+            args.ckpt,
+            args.release,
+            args.shards,
+            out_dir=args.out_dir,
+            kernels=args.kernels,
+        )
     elif args.command == "schedule":
         from .schedule import dry_run
 
@@ -65,9 +95,13 @@ def main():
             folder,
             args.ckpt,
             args.device,
-            tuple(args.depths),
+            tuple(args.depths) if args.depths is not None else None,
             args.episodes,
             args.trace_pairs,
+            kernels=args.kernels,
+            eval_depth=args.eval_depth,
+            out_dir=args.out_dir,
+            causal_probe=args.causal_probe,
         )
     else:
         result = corpus.audit(folder)

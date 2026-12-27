@@ -1,0 +1,61 @@
+# Kestrel-25M 100M Ordered Pilot (no grad-ckpt needed: R=16 fits in 7.80 GiB @ 101k tok/s!) + Step 2 Causal Eval
+batch: kestrel25_pilot_100m_v2
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 20
+
+jobs:
+  - name: kestrel25_pilot_100m_v2
+    group: gpu
+    est_min: 16
+    description: "Kestrel-25M Step 1 100M-token BF16 ordered pilot (v2_1b mix, Muon, 8->16->{8,12,16}, ckpt=0 @ 101k-120k tok/s)"
+    run_dir: "runs/kestrel25/pilot_kestrel25_100M_v2"
+    artifact: "runs/kestrel25/pilot_kestrel25_100M_v2/ckpt_final_ema.pt"
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k/prose_dclm/train/manifest.json"
+      - "~/Projects/hula_shards/shards_8k/finemath/train/manifest.json"
+      - "~/Projects/hula_shards/shards_8k/lua_starcoder/train/manifest.json"
+      - "~/Projects/hula_shards/shards_8k/openfrontier_2048/train/manifest.json"
+    cmd:
+      - python
+      - -m
+      - models.kestrel25.train
+      - --run-name
+      - pilot_kestrel25_100M_v2
+      - --pilot-scale
+      - "0.1"
+      - --mix
+      - v2_1b
+      - --optimizer
+      - muon
+      - --kernels
+      - custom
+      - --micro-batch-size
+      - "4"
+
+  - name: kestrel25_pilot_100m_eval
+    group: gpu
+    depends_on: [kestrel25_pilot_100m_v2]
+    est_min: 4
+    description: "Kestrel-25M Step 2 depth sweep (R=0/4/8/12/16), lua_exec ID/OOD, and all 4 causal interventions"
+    run_dir: "runs/kestrel25/pilot_kestrel25_100M_v2"
+    artifact: "runs/kestrel25/pilot_kestrel25_100M_v2/eval_summary.json"
+    cmd:
+      - python
+      - -m
+      - models.kestrel25.eval
+      - --ckpt
+      - runs/kestrel25/pilot_kestrel25_100M_v2/ckpt_final_ema.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --data-dir
+      - /home/nsledgianowski/Projects/hula_shards/shards_8k
+      - --mix
+      - v2_1b
+      - --depths
+      - "0,4,8,12,16"
+      - --kernels
+      - custom
+      - --out-json
+      - runs/kestrel25/pilot_kestrel25_100M_v2/eval_summary.json

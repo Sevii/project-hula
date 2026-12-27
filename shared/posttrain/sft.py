@@ -132,6 +132,14 @@ def _train_forward_kwargs(model: torch.nn.Module) -> dict[str, Any]:
             "intra_doc_mask": False,
             "use_flex_mask": False,
         }
+    if arch == "mantis_turbo":
+        return {
+            "cycles": model.cfg.default_eval_cycles,
+            "cache": None,
+            "track_load": False,
+            "intra_doc_mask": False,
+            "use_flex_mask": False,
+        }
     return {}
 
 
@@ -209,8 +217,9 @@ def measure_expert_usage_unpadded(
 ) -> dict[str, float]:
     """Measure MoE routing entropy/load on fixed unpadded prompts (batch_size=1, no padding)."""
     arch = getattr(model, "ARCH", None)
-    if arch == "trapdoor24":
-        if getattr(model, "burrow_core", None) is None:
+    if arch in ("trapdoor24", "mantis_turbo"):
+        burrow_core = getattr(model, "burrow_core", None) or getattr(getattr(model, "base", None), "burrow_core", None)
+        if burrow_core is None:
             return {}
         was_training = model.training
         model.eval()

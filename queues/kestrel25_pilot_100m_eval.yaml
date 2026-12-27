@@ -1,0 +1,34 @@
+# Standalone Kestrel-25M Step 2 Causal Eval & lua_exec ID/OOD Sweep on completed 100M EMA checkpoint
+batch: kestrel25_pilot_100m_eval
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 15
+
+jobs:
+  - name: kestrel25_pilot_100m_eval
+    group: gpu
+    est_min: 3
+    description: "Kestrel-25M Step 2 depth sweep (R=0/4/8/12/16), lua_exec ID/OOD, and all 4 causal interventions"
+    run_dir: "runs/kestrel25/pilot_kestrel25_100M_v2"
+    artifact: "runs/kestrel25/pilot_kestrel25_100M_v2/eval_summary.json"
+    requires_paths:
+      - "~/Projects/hula/runs/kestrel25/pilot_kestrel25_100M_v2/ckpt_final_ema.pt"
+    cmd:
+      - python
+      - -m
+      - models.kestrel25.eval
+      - --ckpt
+      - runs/kestrel25/pilot_kestrel25_100M_v2/ckpt_final_ema.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --data-dir
+      - /home/nsledgianowski/Projects/hula_shards/shards_8k
+      - --mix
+      - v2_1b
+      - --depths
+      - "0,4,8,12,16"
+      - --kernels
+      - custom
+      - --out-json
+      - runs/kestrel25/pilot_kestrel25_100M_v2/eval_summary.json

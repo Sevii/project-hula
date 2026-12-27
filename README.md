@@ -17,6 +17,23 @@ By fast I mean takes 1-2 hours on my desktop.
 5. Post on twitter and make jokes
 6. Repeat 
 
+## Current Flagship: Mantis-Turbo (`25.65M`)
+
+Read the full technical report: **[Mantis-Turbo Technical Report](docs/mantis_turbo_technical_report.md)** · **[21-Model `math_lua_v1` Scorecard](docs/math_lua_model_comparison.md)** · **[Maze Loop-Fuel & Rollout Results](docs/mantis_turbo_maze_results.md)**.
+
+**Mantis-Turbo** (`25.65M` params, 4-lane mHC + alternating 32-expert Micro-MoE Gear A / signed peer-comparison Gear B, custom Blackwell `sm_120` CUDA kernels, `12 MiB` KV cache at `T=2048`) trains on `1.0B` tokens in **`3.27 hrs`** (`8.26 GiB` VRAM) on a single RTX 5070 Ti and currently holds Project Hula's top marks across reasoning, code, and interactive spatial navigation:
+
+| Benchmark | Result | Checkpoint |
+|---|---|---|
+| **`math_lua_v1` Pilot Overall** *(21 models, WASM)* | **`16.67%`** (**#1**, `90s` / `189 MiB` VRAM) | `mantis_turbo_1B_v2_maze_rollout_m5_rloo` |
+| **GSM8K / BBH Boolean / BBH Logical Deduction** | **`3/100`** (`89%`v) · **`78/100`** · **`34/100`** *(all-time highs)* | `mantis_turbo_1B_v2_maze_rollout_m5_rloo` |
+| **MBPP-Lua (`pass@1` / valid / EOS)** | **`1/100`** (`93%` valid / `98%` EOS) | `mantis_turbo_1B_v2_maze_rollout_m5_rloo` |
+| **Frozen Tiny MazeEval (`20` unseen boards, unmasked)** | **`20/20` (`100.0%`, `0.0%` wall)** · **`16/16`** recovery · **`12/12`** Demo A/B | `maze_rollout_v2` (`16/20` retained after M5-RLOO) |
+| **Fresh Unseen `4×4–6×6` Mazes (`36` episodes)** | **`34/36` (`94.4%`, `0.0%` wall, `0.663` eff > DFS `0.614`)** | `maze_rollout_v1` (`32/36`, `0.692` eff on `v2`) |
+| **Counterfactual Maze Twins (`val` / OOD `6–8` delay)** | **`299/300` (`99.7%`)** · **`104/150` (`69.3%`)** (`0%` on suffix-only) | `maze_rollout_v2` / `maze_rollout_v1` |
+| **Lua 5.4 Execution (`val_id`) & WASM Plan-to-Code** | **`71.25%`** exact match · **`100.0%` (`200/200`)** WASM `pass@1` | `mantis_turbo_1B_v2_stage2_pathA` |
+| **Custom Blackwell (`sm_120`) Gear B CUDA Kernels** | **`11.72×`** `B=1` kernel (`20.0 µs`), **`1.48×`** E2E decode (`136.1 tok/s`), **`0`** memcheck errors | `models/mantis_turbo/kernels/` |
+
 
 
 
@@ -104,10 +121,13 @@ All Hula evaluations—including the bundled original Quick/Mid suite (`core`), 
 
 ## Models & training plans
 
-- **Loop30 (29.4M):** [README](models/loop30/README.md) · [Plan](LOOP30_TRAINING_PLAN.md) · [Results](docs/model_concepts/loop30_results.md)
-- **ProbeLoop-50M (50.1M):** [README](models/probeloop50/README.md) · [Plan](PROBELOOP50_TRAINING_PLAN.md) · [Results](docs/probeloop50_results.md)
-- **Gecko-50M (`gecko50`, Loop-50 49.2M, Lua + PrOntoQA mix):** [README](models/gecko50/README.md) · [Plan](LOOP50_TRAINING_PLAN.md) · [Spec](docs/model_concepts/loop50_concept.md)
-- **Shrew-16M (`shrew16`, RouteLoop-16M 16.6M tiny heavily-looped micro-MoE):** [README](models/shrew16/README.md) · [Spec](docs/model_concepts/routeloop16_concept.md) · [Results](docs/model_concepts/shrew16_results.md)
+- **Kestrel-Mantis (26.03M, design concept)** combines Kestrel’s once-per-token FiLM specialists with Mantis’s four-lane comparison. [Design and pilot plan](docs/model_concepts/kestrel_mantis_concept.md) · [CPU reference](scripts/check_kestrel_mantis.py)
+- **Mantis-Turbo (`mantis_turbo`, `25.65M` Two-Gear alternating Micro-MoE + signed 4-lane comparison):** [Technical Report](docs/mantis_turbo_technical_report.md) · [Maze Results](docs/mantis_turbo_maze_results.md) · [21-Model Scorecard](docs/math_lua_model_comparison.md) · [Package](models/mantis_turbo/)
+- **Trapdoor-24M (`trapdoor24`, `24.8M` Burrow Micro-MoE + 4-lane mHC + Causal KV Latch):** [Exp 6A Results](docs/loop_fuel_release_v1_exp6a_results.md) · [M5 & Exp 6B Results](docs/m5_and_exp6b_results.md) · [Slot Ablation](docs/trapdoor24_slot_ablation_results.md) · [Package](models/trapdoor24/)
+- **Shrew-16M (`shrew16`, RouteLoop-16M `16.6M` tiny heavily-looped micro-MoE):** [README](models/shrew16/README.md) · [Spec](docs/model_concepts/routeloop16_concept.md) · [Results](docs/model_concepts/shrew16_results.md)
+- **Gecko-50M (`gecko50`, Loop-50 `49.2M`, Lua + PrOntoQA mix):** [README](models/gecko50/README.md) · [Plan](LOOP50_TRAINING_PLAN.md) · [Results](docs/gecko50_results.md)
+- **ProbeLoop-50M (`50.1M`):** [README](models/probeloop50/README.md) · [Plan](PROBELOOP50_TRAINING_PLAN.md) · [Results](docs/probeloop50_results.md)
+- **Loop30 (`29.4M`):** [README](models/loop30/README.md) · [Plan](LOOP30_TRAINING_PLAN.md) · [Results](docs/model_concepts/loop30_results.md)
 
 ## Post-training (CPT, SFT, RFT, RLOO, DPO)
 
@@ -182,8 +202,12 @@ uv run python -m models.probeloop50.train --stage ctrl_recurrence --pilot-scale 
 uv run python -m models.shrew16.bench
 uv run python -m models.shrew16.train --stage shrew16 --pilot-scale 0.1
 uv run python -m models.shrew16.train --stage shrew16
-uv run python -m models.shrew16.train --stage ctrl_dense_loop
-uv run python -m models.shrew16.train --stage ctrl_dense_1pass
+
+# Mantis-Turbo (flagship 25.65M Two-Gear looped Micro-MoE via hula-q on popos)
+uv run hula-q submit queues/mantis_turbo_1b_v2.yaml
+uv run hula-q submit queues/mantis_turbo_maze_pilot.yaml
+uv run hula-q submit queues/mantis_turbo_maze_rollout.yaml
+uv run hula-q submit queues/mantis_turbo_maze_m5_and_v2.yaml
 ```
 
 
@@ -220,8 +244,10 @@ It is in secrets.env
 
 # Structure
 
-- `shared/` — model-agnostic building blocks (`blocks.py`), uint16 multi-domain dataloader (`data.py`), kernel registry (`kernels/`), optimizer/checkpointing (`optim.py`), telemetry (`telemetry.py`), latency/memory profiler (`bench.py`), frozen evaluation suite (`evaluation/`), and multi-model dashboard (`dashboard.py`).
-- `models/<model_name>/` — self-contained tiny model packages (`models/loop30/`, `models/probeloop50/`, and future models), each with its own `config.py`, `model.py`, `kernels/`, `train.py`, `eval.py`, `bench.py`, and `tests/`.
+- `shared/` — model-agnostic building blocks (`blocks.py`), uint16 multi-domain dataloader (`data.py`), kernel registry (`kernels/`), optimizer/checkpointing (`optim.py`), post-training SFT/RLOO (`posttrain/`), job queue (`queue/`), frozen evaluation suite (`evaluation/`), and multi-model dashboard (`dashboard.py`).
+- `models/<model_name>/` — self-contained tiny model packages (`mantis_turbo/`, `trapdoor24/`, `shrew16/`, `gecko50/`, `probeloop50/`, `loop30/`), each with its own `config.py`, `model.py`, `kernels/`, `train.py`, `eval.py`, `bench.py`, and `tests/`.
+- `maze_loop_fuel/` — isolated counterfactual maze twin corpus builder, leakage-free full-episode DFS & hard-fork rollout generator (`rollout.py`), evaluator with Gear B causal probes, and unit tests.
+- `queues/` — declarative YAML `hula-q` (`pueue`) job graphs for reproducible remote runs on `popos`.
 - `hula/` — thin backward-compatibility shims re-exporting `shared/` and `models/loop30/` so legacy commands keep working.
 
 

@@ -75,6 +75,8 @@ def resolve_depth_kwargs(model: Any, depth: int | None = None) -> dict[str, Any]
         if getattr(model.cfg, "mode", "") == "ctrl_dense_1pass" and depth != 0:
             raise ValueError("Trapdoor-24M 1-pass control only supports --depth 0")
         return {**base, "r_burrow": int(depth)}
+    if arch == "kestrel25":
+        return {**base, "r_burrow": int(depth)}
     if arch == "gecko50":
         if getattr(model.cfg, "mode", "") == "ctrl_nonlooped" and depth != 1:
             raise ValueError("Gecko-50M non-looped control only supports --depth 1")

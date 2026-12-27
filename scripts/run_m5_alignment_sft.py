@@ -100,6 +100,8 @@ def run_m5_sft(
     print(f"Loaded {len(encoded)}/{len(rows)} encoded SFT examples from {sft_jsonl}", flush=True)
 
     model, _ = load_model_from_ckpt(init_from, device, kernel_backend=kernels)
+    arch_name = getattr(model, "ARCH", "trapdoor24")
+    is_mantis = arch_name == "mantis_turbo"
     model.train()
     lb_snap = _snapshot_load_balance_buffers(model)
 
@@ -128,7 +130,12 @@ def run_m5_sft(
             pg["lr"] = lr
 
         batch_idx = order[step * batch_size : (step + 1) * batch_size]
-        r_burrow = 12 if rng.random() < 0.7 else 16
+        if is_mantis:
+            depth = 9 if rng.random() < 0.7 else 12
+            depth_kw = {"cycles": depth}
+        else:
+            depth = 12 if rng.random() < 0.7 else 16
+            depth_kw = {"r_burrow": depth}
         optimizer.zero_grad(set_to_none=True)
         step_loss = 0.0
         for mb_i in range(accum):
@@ -138,7 +145,7 @@ def run_m5_sft(
             xs, ys, ws, vm = _collate(sub, pad_id, device)
             with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
                 logits, _, _ = model(
-                    xs, targets=None, r_burrow=r_burrow, intra_doc_mask=False, use_flex_mask=False, track_load=False
+                    xs, targets=None, **depth_kw, intra_doc_mask=False, use_flex_mask=False, track_load=False
                 )
             ce_sum, unwt_sum, v_cnt, z_sum = weighted_cross_entropy_sum_and_z_loss(
                 logits, ys, ws, valid_mask=vm, z_loss_coeff=1e-4
@@ -160,7 +167,7 @@ def run_m5_sft(
             elapsed = time.perf_counter() - t0
             print(
                 f"[M5-SFT step {step + 1:4d}/{total_steps}] loss={step_loss:.4f} lr={lr:.2e} "
-                f"gnorm={grad_norm:.2f} rb={r_burrow} elapsed={elapsed:.1f}s",
+                f"gnorm={grad_norm:.2f} depth={depth} elapsed={elapsed:.1f}s",
                 flush=True,
             )
 
@@ -181,11 +188,11 @@ def run_m5_sft(
         },
     }
     final_path = run_dir / "ckpt_final.pt"
-    save_checkpoint(final_path, model, optimizer, ckpt_cfg, total_steps, tokens_seen, 0.0, arch="trapdoor24")
+    save_checkpoint(final_path, model, optimizer, ckpt_cfg, total_steps, tokens_seen, 0.0, arch=arch_name)
     ema_path = run_dir / "ckpt_final_ema.pt"
     with ema.apply_to(model):
         save_checkpoint(
-            ema_path, model, optimizer, ckpt_cfg, total_steps, tokens_seen, 0.0, arch="trapdoor24", extra_payload={"is_ema": True}
+            ema_path, model, optimizer, ckpt_cfg, total_steps, tokens_seen, 0.0, arch=arch_name, extra_payload={"is_ema": True}
         )
     print(f"Saved M5-SFT checkpoints -> {final_path} and {ema_path} ({time.perf_counter() - t0:.1f}s)", flush=True)
     return ema_path

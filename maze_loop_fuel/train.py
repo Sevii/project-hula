@@ -31,18 +31,26 @@ from shared.optim import (
     weighted_cross_entropy_sum_and_z_loss,
 )
 
-from . import PATH_A_SHA, TOKENIZER, TOKENIZER_SHA
+from pathlib import Path
+
+from . import PATH_A, PATH_A_SHA, TOKENIZER, TOKENIZER_SHA
 from .corpus import load
 from .schedule import DROP_END, FULL_END, SEED, STEPS, direct, schedule, widths
 
 
-def initialize(ckpt, device):
-    check(
-        digest(ckpt) == PATH_A_SHA and digest(TOKENIZER) == TOKENIZER_SHA,
-        "expected original Path A EMA and tokenizer",
-    )
+def _is_mantis(model):
+    return getattr(model, "ARCH", "") == "mantis_turbo"
+
+
+def initialize(ckpt, device, *, kernels="torch", expected_sha=None):
+    ckpt = Path(ckpt)
+    check(digest(TOKENIZER) == TOKENIZER_SHA, "wrong tokenizer")
+    if expected_sha is not None:
+        check(digest(ckpt) == expected_sha, "checkpoint sha256 mismatch")
+    elif ckpt.resolve() == PATH_A.resolve():
+        check(digest(ckpt) == PATH_A_SHA, "expected original Path A EMA")
     torch.manual_seed(SEED)
-    model, _ = load_model_from_ckpt(ckpt, device)
+    model, _ = load_model_from_ckpt(ckpt, device, kernel_backend=kernels)
     model.train()
     tok = Tokenizer.from_file(str(TOKENIZER))
     opt = MuonAdamW(
@@ -80,11 +88,16 @@ def update(model, opt, step, r, batches):
     opt.set_lrs(adam_lr=lr * 1e-4, muon_lr=lr * 6e-4)
     model.reset_load_stats()
     opt.zero_grad(set_to_none=True)
+    is_mantis = _is_mantis(model)
+    depth_kw = {"cycles": r} if is_mantis else {"r_burrow": r}
     loss = 0.0
     for x, y, w, v, intra, _ in batches:
-        # Split a 1024-wide batch without changing its total weight relative
-        # to the other two logical batches and the single replay batch.
-        width = 10 if x.shape[1] > 512 else 20
+        # Split wide batches without changing their total weight relative
+        # to the other logical batches and the replay batch.
+        if is_mantis:
+            width = max(1, min(len(x), 8192 // max(1, int(x.shape[1]))))
+        else:
+            width = 10 if x.shape[1] > 512 else 20
         w_sum, n = w.sum(), v.sum()
         check(w_sum.item() > 0 and n.item() > 0, "empty batch")
         for start in range(0, len(x), width):
@@ -93,10 +106,10 @@ def update(model, opt, step, r, batches):
                 logits, _, _ = model(
                     x[s],
                     targets=None,
-                    r_burrow=r,
                     track_load=True,
                     intra_doc_mask=intra,
                     use_flex_mask=intra,
+                    **depth_kw,
                 )
             ce, _, _, z = weighted_cross_entropy_sum_and_z_loss(
                 logits, y[s], w[s], valid_mask=v[s]
@@ -121,8 +134,13 @@ def smoke(folder, ckpt):
     items = [(s["prompt"], s["trace"], s["answer"], 0) for s in sides(twin)]
     model, tok, opt = initialize(ckpt, device)
     before = model.tok_emb.weight.detach().clone()
+    smoke_depth = 6 if _is_mantis(model) else 8
     result = update(
-        model, opt, 0, 8, [batch(tok, items, device), batch(tok, direct(items), device)]
+        model,
+        opt,
+        0,
+        smoke_depth,
+        [batch(tok, items, device), batch(tok, direct(items), device)],
     )
     delta = (before - model.tok_emb.weight.detach()).norm().item()
     check(delta > 0 and math.isfinite(delta), "no parameter change")
@@ -189,20 +207,34 @@ def logical_batches(source, step, arm):
         yield rows
 
 
-def train(folder, arm, ckpt, root, shards):
+def train(folder, arm, ckpt, root, shards, *, out_dir=None, kernels="torch"):
     check(torch.cuda.is_available(), "full pilot needs a CUDA host")
     device = torch.device("cuda")
-    model, tok, opt = initialize(ckpt, device)
+    torch.cuda.reset_peak_memory_stats(device)
+    ckpt = Path(ckpt)
+    initial_sha = digest(ckpt)
+    model, tok, opt = initialize(ckpt, device, kernels=kernels)
+    is_mantis = _is_mantis(model)
+    arch = getattr(model, "ARCH", "trapdoor24")
     source, replay = inputs(root, shards, tok)
-    out = folder / "runs" / f"{arm}_{time.time_ns()}"
-    out.mkdir(parents=True, exist_ok=False)
+    if out_dir is not None:
+        out = Path(out_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        log_mode = "w"
+    else:
+        out = folder / "runs" / f"{arm}_{time.time_ns()}"
+        out.mkdir(parents=True, exist_ok=False)
+        log_mode = "x"
     cfg = {
         "model": model.cfg.to_dict(),
         "train": {
+            "arch": arch,
+            "kernels": kernels,
             "arm": arm,
             "seed": SEED,
             "tokenizer_sha256": TOKENIZER_SHA,
-            "initial": PATH_A_SHA,
+            "initial_ckpt": str(ckpt),
+            "initial": initial_sha,
             "corpus": digest(folder / "manifest.json"),
             "release": digest(root / "manifest.json"),
             "replay": str(shards),
@@ -213,8 +245,8 @@ def train(folder, arm, ckpt, root, shards):
     ema = None
     total = Counter()
     start = time.monotonic()
-    with (out / "updates.jsonl").open("x") as log:
-        for step in schedule(folder, tok):
+    with (out / "updates.jsonl").open(log_mode) as log:
+        for step in schedule(folder, tok, is_mantis=is_mantis):
             if step.index == DROP_END:
                 ema = ModelEMA(model)
             rows = list(logical_batches(source, step, arm))
@@ -226,11 +258,12 @@ def train(folder, arm, ckpt, root, shards):
             metrics = update(model, opt, step.index, step.r, batches)
             if ema:
                 ema.update(model)
+            flops_kw = {"cycles": step.r} if is_mantis else {"r_burrow": step.r}
             total.update(
                 inputs=sum(b[-1] for b in batches),
                 padded=sum(b[0].numel() for b in batches),
                 flops=sum(
-                    model.cfg.training_flops_per_token(b[0].shape[1], r_burrow=step.r)
+                    model.cfg.training_flops_per_token(b[0].shape[1], **flops_kw)
                     * b[0].numel()
                     for b in batches
                 ),
@@ -263,7 +296,8 @@ def train(folder, arm, ckpt, root, shards):
                     count,
                     total["padded"],
                     total["flops"],
-                    arch="trapdoor24",
+                    arch=arch,
+                    extra_payload={"tokenizer_sha256": TOKENIZER_SHA},
                 )
     with ema.apply_to(model):
         save_checkpoint(
@@ -274,11 +308,18 @@ def train(folder, arm, ckpt, root, shards):
             STEPS,
             total["padded"],
             total["flops"],
-            arch="trapdoor24",
-            extra_payload={"is_ema": True},
+            arch=arch,
+            extra_payload={"is_ema": True, "tokenizer_sha256": TOKENIZER_SHA},
         )
-    return {
+    summary = {
         "run": str(out),
+        "arch": arch,
+        "arm": arm,
+        "kernels": kernels,
         "seconds": time.monotonic() - start,
         "tokens": total["inputs"],
+        "peak_vram_bytes": int(torch.cuda.max_memory_allocated(device)),
+        "final_ema_ckpt": str(out / "ckpt_final_ema.pt"),
     }
+    (out / "train_summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    return summary

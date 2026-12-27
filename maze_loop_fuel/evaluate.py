@@ -23,9 +23,21 @@ from .corpus import load
 from .layouts import layout_id, pack, reserved
 from .observations import COMPASS, parse
 
+CAUSAL_INTERVENTIONS = (
+    ("baseline", {"gear": "compare", "collapse_lanes": False, "freeze_burrow1_routing": False}),
+    ("skip_gear_b", {"gear": "skip", "collapse_lanes": False, "freeze_burrow1_routing": False}),
+    ("flip_diff", {"gear": "flip_diff", "collapse_lanes": False, "freeze_burrow1_routing": False}),
+    ("zero_diff", {"gear": "zero_diff", "collapse_lanes": False, "freeze_burrow1_routing": False}),
+    ("uniform_peers", {"gear": "uniform", "collapse_lanes": False, "freeze_burrow1_routing": False}),
+    ("collapse_lanes", {"gear": "compare", "collapse_lanes": True, "freeze_burrow1_routing": False}),
+    ("freeze_burrow1_routing", {"gear": "compare", "collapse_lanes": False, "freeze_burrow1_routing": True}),
+)
+
 
 def wilson(success, n):
     """95% Wilson interval on complete independent layout pairs."""
+    if n <= 0:
+        return [0.0, 0.0]
     z = 1.96
     p, scale = success / n, 1 + z * z / n
     middle = p + z * z / (2 * n)
@@ -34,20 +46,36 @@ def wilson(success, n):
 
 
 class Policy:
-    def __init__(self, ckpt, depths, device):
-        self.depths = depths
+    def __init__(self, ckpt, depths=None, device="cpu", *, kernels="torch", eval_depth=None):
         self.device = torch.device(device)
+        self.kernels = kernels
         self.tokenizer = tok = Tokenizer.from_file(str(TOKENIZER))
         self.checksum = digest(ckpt)
-        self.model, state = load_model_from_ckpt(Path(ckpt), self.device)
+        self.model, state = load_model_from_ckpt(
+            Path(ckpt), self.device, kernel_backend=kernels
+        )
+        arch = getattr(self.model, "ARCH", "")
+        self.is_mantis = arch == "mantis_turbo"
         check(
-            self.model.ARCH == "trapdoor24" and self.model.cfg.mode == "trapdoor24",
-            "requires Trapdoor24",
+            (arch == "trapdoor24" and self.model.cfg.mode == "trapdoor24")
+            or (
+                arch == "mantis_turbo"
+                and self.model.cfg.mode in ("mantis_turbo", "mantis_turbo_context_only")
+            ),
+            f"requires Trapdoor24 or Mantis-Turbo, got {arch!r}/{self.model.cfg.mode!r}",
         )
         check(digest(TOKENIZER) == TOKENIZER_SHA, "wrong tokenizer")
         verified = check_tokenizer(self.model.cfg, state, TOKENIZER_SHA, tok)
         check(verified or self.checksum == PATH_A_SHA, "unidentified legacy tokenizer")
         self.model.eval()
+        if depths is None:
+            depths = (0, 3, 6, 9, 12, 15) if self.is_mantis else (0, 4, 8, 12, 16)
+        self.depths = tuple(depths)
+        self.eval_depth = (
+            int(eval_depth)
+            if eval_depth is not None
+            else (9 if self.is_mantis else 12)
+        )
         self.score = lru_cache(maxsize=2048)(self._score)
         self.letters = [tok.token_to_id(d) for d in COMPASS]
         check(
@@ -58,28 +86,44 @@ class Policy:
             "direction tokens",
         )
 
+    def _prefill_cache(self, x):
+        cuda = self.device.type == "cuda"
+        cache = self.model.make_cache(
+            max_seq_len=x.shape[1],
+            device=self.device,
+            dtype=torch.bfloat16 if cuda else torch.float32,
+        )
+        if x.shape[1] > 1:
+            if self.is_mantis:
+                self.model.forward_hidden(
+                    x[:, :-1],
+                    cycles=0,
+                    cache=cache,
+                    prefix_only=True,
+                    intra_doc_mask=False,
+                )
+            else:
+                final_hidden(
+                    self.model, x[:, :-1], r_burrow=0, cache=cache, intra_doc_mask=False
+                )
+        return cache
+
     @torch.inference_mode()
     def _score(self, text, depths):
         # Native asymmetric decoding: only the last prompt token needs the
-        # Burrow. Reuse prefill KV, replacing its last position for each depth.
+        # Burrow / Two-Gear cycles. Reuse prefill KV, replacing its last position for each depth.
         ids = self.tokenizer.encode(text, add_special_tokens=False).ids
         check(len(ids) + 1 <= self.model.cfg.max_seq_len, "context exceeded")
         x = torch.tensor([ids], device=self.device)
         cuda = self.device.type == "cuda"
-        cache = self.model.make_cache(
-            max_seq_len=len(ids),
-            device=self.device,
-            dtype=torch.bfloat16 if cuda else torch.float32,
-        )
         result = {}
         with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=cuda):
-            final_hidden(
-                self.model, x[:, :-1], r_burrow=0, cache=cache, intra_doc_mask=False
-            )
+            cache = self._prefill_cache(x)
             for r in depths:
                 cache.seq_len = len(ids) - 1
+                depth_kw = {"cycles": r} if self.is_mantis else {"r_burrow": r}
                 h, _ = final_hidden(
-                    self.model, x[:, -1:], r_burrow=r, cache=cache, intra_doc_mask=False
+                    self.model, x[:, -1:], cache=cache, intra_doc_mask=False, **depth_kw
                 )
                 logits = torch.nn.functional.linear(h[0, -1], self.model.tok_emb.weight)
                 check(torch.isfinite(logits).all().item(), "nonfinite logits")
@@ -89,16 +133,47 @@ class Policy:
                 )
         return result
 
+    @torch.inference_mode()
+    def score_interventions(self, text, depth=None):
+        """Run all Mantis-Turbo Gear B & 4-lane causal interventions sharing one KV prefill."""
+        check(self.is_mantis, "Gear B causal probe requires Mantis-Turbo")
+        c = self.eval_depth if depth is None else int(depth)
+        ids = self.tokenizer.encode(text, add_special_tokens=False).ids
+        check(len(ids) + 1 <= self.model.cfg.max_seq_len, "context exceeded")
+        x = torch.tensor([ids], device=self.device)
+        cuda = self.device.type == "cuda"
+        result = {}
+        with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=cuda):
+            cache = self._prefill_cache(x)
+            for name, kwargs in CAUSAL_INTERVENTIONS:
+                cache.seq_len = len(ids) - 1
+                h, _ = final_hidden(
+                    self.model,
+                    x[:, -1:],
+                    cycles=c,
+                    cache=cache,
+                    intra_doc_mask=False,
+                    **kwargs,
+                )
+                logits = torch.nn.functional.linear(h[0, -1], self.model.tok_emb.weight)
+                check(torch.isfinite(logits).all().item(), "nonfinite intervention logits")
+                result[name] = (
+                    logits[self.letters].float().tolist(),
+                    int(logits.argmax()) in self.letters,
+                )
+        return result
+
     def parity(self, text):
         ids = self.tokenizer.encode(text, add_special_tokens=False).ids
         x = torch.tensor([ids], device=self.device)
         for r, (scores, _) in self.score(text, self.depths).items():
+            depth_kw = {"cycles": r} if self.is_mantis else {"r_burrow": r}
             with torch.autocast(
                 self.device.type,
                 dtype=torch.bfloat16,
                 enabled=self.device.type == "cuda",
             ):
-                h, _ = final_hidden(self.model, x, r_burrow=r, intra_doc_mask=False)
+                h, _ = final_hidden(self.model, x, intra_doc_mask=False, **depth_kw)
                 logits = torch.nn.functional.linear(h[0, -1], self.model.tok_emb.weight)
             check(
                 int(logits[self.letters].argmax()) == scores.index(max(scores)),
@@ -106,7 +181,8 @@ class Policy:
             )
 
     def __call__(self, goal, history, choices):
-        scores, _ = self.score(prompt(goal, history), (12,))[12]
+        d = self.eval_depth
+        scores, _ = self.score(prompt(goal, history), (d,))[d]
         return choose(scores, choices)
 
     def trace(self, row):
@@ -120,10 +196,15 @@ class Policy:
             tok.token_to_id("<|eos|>"),
         ]
         x = torch.tensor([ids + target[:-1]], device=self.device)
+        depth_kw = (
+            {"cycles": self.eval_depth}
+            if self.is_mantis
+            else {"r_burrow": self.eval_depth}
+        )
         with torch.autocast(
             self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda"
         ):
-            h, _ = final_hidden(self.model, x, r_burrow=12, intra_doc_mask=False)
+            h, _ = final_hidden(self.model, x, intra_doc_mask=False, **depth_kw)
             logits = torch.nn.functional.linear(
                 h[0, len(ids) - 1 :], self.model.tok_emb.weight
             )
@@ -173,8 +254,100 @@ def summarize(c):
     return {**c, "both_95": wilson(c["both"], c["pairs"])}
 
 
+def _run_causal_probe(policy, items, out, log_mode):
+    probe_report = {"depth": policy.eval_depth, "splits": {}}
+    with (out / "causal_probe.jsonl").open(log_mode) as file:
+        for split in ("val", "long"):
+            groups = items[split]
+            stats = defaultdict(Counter)
+            for item in groups:
+                rows = sides(item)
+                kind = rows[0]["template_id"]
+                gold = [r["answer"] for r in rows]
+                pair_choices = [d for d in COMPASS if d in gold]
+                res_sides = [
+                    policy.score_interventions(r["prompt"], policy.eval_depth)
+                    for r in rows
+                ]
+                base_scores = [s["baseline"][0] for s in res_sides]
+                base_both = int([choose(s) for s in base_scores] == gold)
+                for name, _ in CAUSAL_INTERVENTIONS:
+                    scores = [s[name][0] for s in res_sides]
+                    picks = [choose(s) for s in scores]
+                    valid = sum(s[name][1] for s in res_sides)
+                    both = int(picks == gold)
+                    assisted = (
+                        [choose(s, pair_choices) for s in scores]
+                        if kind in ("memory", "chain", "nested")
+                        else None
+                    )
+                    print(
+                        json.dumps(
+                            {
+                                "pair_id": item["pair_id"],
+                                "split": split,
+                                "kind": kind,
+                                "depth": item["depth"],
+                                "intervention": name,
+                                "r": policy.eval_depth,
+                                "gold": gold,
+                                "picks": picks,
+                                "scores_nesw": scores,
+                                "two": assisted,
+                                "valid_argmax": valid,
+                            }
+                        ),
+                        file=file,
+                    )
+                    for label in ("all", kind, f"{kind}_{item['depth']}"):
+                        c = stats[f"{name}/{label}"]
+                        c.update(
+                            pairs=1,
+                            correct=sum(
+                                x == y for x, y in zip(picks, gold, strict=True)
+                            ),
+                            both=both,
+                            changed=int(picks[0] != picks[1]),
+                            valid_argmax=valid,
+                            delta_both=both - base_both,
+                            wins_vs_base=int(both > base_both),
+                            losses_vs_base=int(both < base_both),
+                        )
+                        if assisted:
+                            c.update(
+                                two_both=int(assisted == gold),
+                                two_correct=sum(
+                                    x == y for x, y in zip(assisted, gold, strict=True)
+                                ),
+                            )
+            probe_report["splits"][split] = {
+                k: summarize(v) for k, v in sorted(stats.items())
+            }
+            print("causal_probe", split, len(groups), "pairs", flush=True)
+            file.flush()
+    return probe_report
+
+
 @torch.inference_mode()
-def evaluate(folder, ckpt, device, depths, episodes, trace_pairs=0):
+def evaluate(
+    folder,
+    ckpt,
+    device,
+    depths=None,
+    episodes=36,
+    trace_pairs=10,
+    *,
+    kernels="torch",
+    eval_depth=None,
+    out_dir=None,
+    causal_probe=False,
+):
+    start = time.monotonic()
+    if device == "cuda" and torch.cuda.is_available():
+        torch.cuda.reset_peak_memory_stats(torch.device("cuda"))
+    items = {split: load(folder, split) for split in ("val", "long", "control")}
+    policy = Policy(ckpt, depths, device, kernels=kernels, eval_depth=eval_depth)
+    depths = policy.depths
     check(
         episodes >= 0
         and trace_pairs >= 0
@@ -182,23 +355,29 @@ def evaluate(folder, ckpt, device, depths, episodes, trace_pairs=0):
         and len(set(depths)) == len(depths),
         "invalid eval settings",
     )
-    start = time.monotonic()
-    items = {split: load(folder, split) for split in ("val", "long", "control")}
-    policy = Policy(ckpt, depths, device)
     policy.parity(items["val"][0]["a"]["prompt"])
-    out = folder / "scores" / str(time.time_ns())
-    out.mkdir(parents=True, exist_ok=False)
+    if out_dir is not None:
+        out = Path(out_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        log_mode = "w"
+    else:
+        out = folder / "scores" / str(time.time_ns())
+        out.mkdir(parents=True, exist_ok=False)
+        log_mode = "x"
     report = {
         "checkpoint": str(ckpt),
+        "arch": policy.model.ARCH,
+        "kernels": kernels,
         "sha256": policy.checksum,
         "tokenizer": TOKENIZER_SHA,
         "manifest": digest(folder / "manifest.json"),
-        "depths": depths,
+        "depths": list(depths),
+        "eval_depth": policy.eval_depth,
         "device": device,
         "torch": torch.__version__,
         "decisions": {},
     }
-    with (out / "decisions.jsonl").open("x") as file:
+    with (out / "decisions.jsonl").open(log_mode) as file:
         for split, groups in items.items():
             stats = defaultdict(Counter)
             for item in groups:
@@ -266,10 +445,13 @@ def evaluate(folder, ckpt, device, depths, episodes, trace_pairs=0):
             }
             print(split, len(groups), "pairs", flush=True)
             file.flush()
+    if causal_probe and policy.is_mantis:
+        report["causal_probe"] = _run_causal_probe(policy, items, out, log_mode)
     if episodes:
         boards = fresh(folder, episodes)
-        report["episodes_r12"] = {}
-        with (out / "episodes.jsonl").open("x") as file:
+        ep_key = f"episodes_r{policy.eval_depth}"
+        report[ep_key] = {}
+        with (out / "episodes.jsonl").open(log_mode) as file:
             for label, fn in (
                 ("one_move", one_move),
                 ("dfs", maze.explore),
@@ -282,7 +464,7 @@ def evaluate(folder, ckpt, device, depths, episodes, trace_pairs=0):
                 # These are independent layouts, not the fixed suite's twins.
                 del stats["pairs"], stats["pairs_solved"]
                 stats["solve_95"] = wilson(stats["solved"], len(runs))
-                report["episodes_r12"][label] = stats
+                report[ep_key][label] = stats
     if trace_pairs:
         traces = defaultdict(Counter)
         for item in items["val"]:
@@ -290,7 +472,9 @@ def evaluate(folder, ckpt, device, depths, episodes, trace_pairs=0):
             if traces[kind]["rows"] < 2 * trace_pairs:
                 for row in sides(item):
                     traces[kind].update(policy.trace(row))
-        report["traces_r12"] = dict(traces)
+        report[f"traces_r{policy.eval_depth}"] = dict(traces)
+    if device == "cuda" and torch.cuda.is_available():
+        report["peak_vram_bytes"] = int(torch.cuda.max_memory_allocated(torch.device("cuda")))
     report["seconds"] = time.monotonic() - start
     (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
-    return {"scores": str(out), "seconds": report["seconds"]}
+    return {"scores": str(out), "report": str(out / "report.json"), "seconds": report["seconds"]}

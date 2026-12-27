@@ -45,7 +45,7 @@ def widths(tok, items):
     ]
 
 
-def schedule(folder, tok):
+def schedule(folder, tok, *, is_mantis=False):
     groups = load(folder, "train")
     check(
         len(groups) == 6000 and all(len(sides(g)) == 2 for g in groups),
@@ -61,7 +61,9 @@ def schedule(folder, tok):
     anchors = set(Random(SEED + 122).sample(range(1500), 150))
     tail = 0
     for step in range(STEPS):
-        r = _sample_r_burrow(step, FULL_END, DROP_END, depths, allow_r20=True)
+        r = _sample_r_burrow(
+            step, FULL_END, DROP_END, depths, allow_r20=True, is_mantis=is_mantis
+        )
         # One of every five logical batches is the intervention. It rotates
         # between slots so the position cannot identify the arm.
         slot = next((j for j in range(3) if (step * 3 + j) % 5 == 2), None)

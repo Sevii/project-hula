@@ -123,4 +123,25 @@ def load_model_from_ckpt(
         model.eval()
         return model, ckpt
 
+    if arch == "kestrel25":
+        from models.kestrel25.config import Kestrel25ModelConfig
+        from models.kestrel25.model import Kestrel25Transformer
+
+        if kernel_backend == "custom":
+            kernels = KernelConfig(
+                default="torch",
+                overrides={
+                    "trapdoor_sinkhorn": "custom",
+                    "trapdoor_mhc_scatter_combine": "custom",
+                    "trapdoor_mhc_mix_writeback": "custom",
+                    "kestrel_film_swiglu": "custom",
+                },
+            )
+        mcfg_dict = {k: v for k, v in ckpt["model_config"].items() if k != "arch"}
+        mcfg = Kestrel25ModelConfig(**mcfg_dict)
+        model = Kestrel25Transformer(mcfg, kernels).to(device)
+        model.load_state_dict(ckpt["model_state_dict"], strict=True)
+        model.eval()
+        return model, ckpt
+
     raise ValueError(f"Unknown model architecture in checkpoint {ckpt_path}: {arch}")

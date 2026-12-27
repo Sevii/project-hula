@@ -1,0 +1,19 @@
+# Kestrel-25M Step 0 Go/No-Go Profile on RTX 5070 Ti (docs/model_concepts/kestrel25_concept.md)
+batch: kestrel25_step0_profile
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 15
+
+jobs:
+  - name: kestrel25_step0_profile
+    group: gpu
+    est_min: 3
+    description: "Kestrel-25M Step 0 Go/No-Go profile — Trapdoor-24M MoE dispatch share + isolated Kestrel-25M FFN train & CUDA-graphed B=1 decode bench"
+    run_dir: "runs/kestrel25/step0_profile"
+    artifact: "runs/kestrel25/step0_profile/summary.json"
+    cmd:
+      - python
+      - scripts/profile_kestrel_step0.py
+      - --out-json
+      - runs/kestrel25/step0_profile/summary.json

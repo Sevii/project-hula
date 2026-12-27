@@ -10,6 +10,7 @@ import torch.nn.functional as F
 from tokenizers import Tokenizer
 
 from models import load_model_from_ckpt
+from shared.benchmarks import resolve_depth_kwargs
 from shared.model_api import evaluation_kwargs, final_hidden
 from shared.posttrain.format import render_prefix
 
@@ -45,7 +46,7 @@ def prompt(goal, history):
     return render_prefix([{"role": "user", "content": "\n".join(lines)}])
 
 
-def model_policy(model, tokenizer, device):
+def model_policy(model, tokenizer, device, *, settings=None):
     """Score all four letters at the final exit, masking only in the assisted run."""
     tokenizer.no_padding()
     tokenizer.no_truncation()
@@ -55,7 +56,7 @@ def model_policy(model, tokenizer, device):
         if len(ids) != 1 or tokenizer.decode(ids) != d:
             raise ValueError(f"Direction {d} must be one ordinary token")
         token_ids[d] = ids[0]
-    settings = evaluation_kwargs(model)
+    settings = evaluation_kwargs(model) if settings is None else dict(settings)
 
     def choose(goal, history, choices):
         text = prompt(goal, history)
@@ -83,7 +84,12 @@ def run(args):
     checksum = digest(args.tokenizer)
     if args.tokenizer_sha256 and args.tokenizer_sha256 != checksum:
         raise ValueError("Wrong tokenizer digest")
-    model, state = load_model_from_ckpt(args.ckpt, device)
+    kernels = getattr(args, "kernels", "torch")
+    depth = getattr(args, "depth", None)
+    model, state = load_model_from_ckpt(
+        args.ckpt, device, kernel_backend=kernels if device.type == "cuda" else "torch"
+    )
+    settings = resolve_depth_kwargs(model, depth)
     verified = check_tokenizer(model.cfg, state, checksum, tokenizer)
     if not verified and not args.tokenizer_sha256:
         raise ValueError("Legacy checkpoint: specify the original --tokenizer-sha256")
@@ -97,7 +103,8 @@ def run(args):
         "step": step,
         "arch": getattr(model, "ARCH", "loop30"),
         "mode": model.cfg.mode,
-        "inference": evaluation_kwargs(model),
+        "inference": settings,
+        "kernels": kernels,
         "device": str(device),
         "context_length": model.cfg.max_seq_len,
         "torch_version": torch.__version__,
@@ -109,7 +116,7 @@ def run(args):
         "code_hash": fingerprint({p.name: digest(p) for p in Path(__file__).parent.glob("*.py")}),
         "baselines": baselines(mazes),
     }
-    policy = model_policy(model, tokenizer, device)
+    policy = model_policy(model, tokenizer, device, settings=settings)
     out.mkdir(parents=True, exist_ok=False)
     with (
         torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"),
