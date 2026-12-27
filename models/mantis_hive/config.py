@@ -1,11 +1,9 @@
 """Model dimensions and cost accounting for Mantis-Hive."""
 
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 
-from models.kestrel25.recovery import load_checkpoint
 from models.mantis50.model import Mantis50ModelConfig
 from models.mantis50.training import Mantis50TrainConfig
-from shared.kernels.registry import KernelConfig
 
 HIVE_ARCH = "mantis_hive"
 MANTIS_HIVE_EXACT_PARAMS = 50_331_312
@@ -45,12 +43,4 @@ class MantisHiveTrainConfig(Mantis50TrainConfig):
 
     @classmethod
     def resume(cls, path, name):
-        state = load_checkpoint(path, arch=HIVE_ARCH)
-        saved = state["train_config"]
-        kwargs = {f.name: saved[f.name] for f in fields(cls) if f.init}
-        kwargs["model"] = MantisHiveModelConfig(
-            **{k: v for k, v in saved["model"].items() if k != "arch"}
-        )
-        kwargs["kernels"] = KernelConfig(**saved["kernels"])
-        kwargs.update(run_name=name, resume_from=str(path))
-        return cls(**kwargs)
+        return cls._resume(path, name, HIVE_ARCH, MantisHiveModelConfig)

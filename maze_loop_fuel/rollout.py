@@ -24,7 +24,7 @@ from scripts.loop_fuel.schema import check, digest, sides
 from shared.evaluation import maze
 from shared.evaluation.maze import DIRECTIONS, VISIT_LIMIT, move
 from shared.evaluation.maze.runner import prompt
-from shared.optim import ModelEMA, save_checkpoint
+from shared.optim import ModelEMA, cosine_lr_at_step, save_checkpoint
 
 from . import TOKENIZER, TOKENIZER_SHA
 from .corpus import load
@@ -32,7 +32,7 @@ from .evaluate import fresh
 from .layouts import layout_id, pack, reserved
 from .observations import direction
 from .schedule import SEED, direct
-from .train import _is_mantis, batch, draw, initialize, inputs, update
+from .train import _is_mantis, _update_at_lr, batch, draw, initialize, inputs
 
 ROLLOUT_SEED = 20261227
 
@@ -587,41 +587,9 @@ def train_rollout(
 
 
 def _update_scaled(model, opt, step: int, total_steps: int, r: int, batches, *, lr_scale: float):
-    import math
-    from shared.optim import cosine_lr_at_step, weighted_cross_entropy_sum_and_z_loss
-
-    lr = cosine_lr_at_step(step, min(50, max(1, total_steps // 10)), total_steps, 1.0, 0.05) * lr_scale
-    opt.set_lrs(adam_lr=lr * 1e-4, muon_lr=lr * 6e-4)
-    model.reset_load_stats()
-    opt.zero_grad(set_to_none=True)
-    is_mantis = _is_mantis(model)
-    depth_kw = {"cycles": r} if is_mantis else {"r_burrow": r}
-    loss = 0.0
-    for x, y, w, v, intra, _ in batches:
-        width = max(1, min(len(x), 8192 // max(1, int(x.shape[1])))) if is_mantis else (10 if x.shape[1] > 512 else 20)
-        w_sum, n = w.sum(), v.sum()
-        check(w_sum.item() > 0 and n.item() > 0, "empty batch")
-        for start in range(0, len(x), width):
-            s = slice(start, start + width)
-            with torch.autocast(x.device.type, dtype=torch.bfloat16, enabled=x.is_cuda):
-                logits, _, _ = model(
-                    x[s],
-                    targets=None,
-                    track_load=True,
-                    intra_doc_mask=intra,
-                    use_flex_mask=intra,
-                    **depth_kw,
-                )
-            ce, _, _, z = weighted_cross_entropy_sum_and_z_loss(logits, y[s], w[s], valid_mask=v[s])
-            part = (ce / w_sum + z / n) / len(batches)
-            part.backward()
-            loss += part.detach().item()
-            del logits, part, ce, z
-    grad = float(torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0))
-    check(math.isfinite(grad) and math.isfinite(loss), "nonfinite update")
-    opt.step()
-    model.update_load_balance_biases(5e-4)
-    return {"loss": loss, "grad_norm": grad, "lr_mult": lr}
+    warmup = min(50, max(1, total_steps // 10))
+    lr = cosine_lr_at_step(step, warmup, total_steps, 1.0, 0.05) * lr_scale
+    return {**_update_at_lr(model, opt, r, batches, lr), "lr_mult": lr}
 
 
 def main() -> None:

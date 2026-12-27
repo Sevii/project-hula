@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from shared.model_api import evaluation_kwargs
+from shared.model_api import MANTIS_ARCHES, evaluation_kwargs
 
 BENCHMARK_CATALOG: list[dict[str, Any]] = [
     {
@@ -69,7 +69,7 @@ def resolve_depth_kwargs(model: Any, depth: int | None = None) -> dict[str, Any]
     if depth is None:
         return base
     arch = getattr(model, "ARCH", "loop30")
-    if arch in ("mantis_turbo", "mantis_hive"):
+    if arch in MANTIS_ARCHES:
         return {**base, "cycles": int(depth)}
     if arch == "trapdoor24":
         if getattr(model.cfg, "mode", "") == "ctrl_dense_1pass" and depth != 0:

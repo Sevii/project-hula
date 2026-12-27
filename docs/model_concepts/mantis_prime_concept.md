@@ -2,9 +2,9 @@
 
 **Can a stronger representation of the prompt make the same nine reasoning cycles more useful?**
 
-Prime is the first model to build in the [Mantis-50M program](../../MANTIS50_TRAINING_PLAN.md). It gives each of four Sync layers its own weights, widens the dense feed-forward networks and lets Gear A choose from 64 experts. Every cycle still runs two routed experts and one shared expert. [Raptor](mantis_raptor_concept.md) tests where to spend the expert budget. [Hive](mantis_hive_concept.md) tests what information the loop can read.
+Prime is the single-memory baseline for the [Mantis-50M program](../../MANTIS50_TRAINING_PLAN.md). It gives each of four Sync layers its own weights, widens the dense feed-forward networks and lets Gear A choose from 64 experts. Every cycle still runs two routed experts and one shared expert. [Raptor](mantis_raptor_concept.md) tests where to spend the expert budget. [Hive](mantis_hive_concept.md) tests what information the loop can read.
 
-**Status** — Proposed architecture. The parameter budget uses the shapes of the existing modules. The data schedules have passed CPU replay. Accuracy, GPU memory and throughput remain unmeasured.
+**Status** — The [model and trainer](../../models/mantis_prime/README.md) are implemented. [GPU checks](../audits/mantis_prime_preflight_v1.json) covered the default top-2 model and the top-4 control for Raptor. Accuracy and transfer still require trained checkpoints.
 
 | Design quantity | Prime |
 | --- | ---: |
@@ -103,7 +103,7 @@ The [Turbo estimator](../../models/mantis_turbo/config.py) counts four Sync exec
 
 The [pilot schedule](../audits/mantis50_pilot_v1.json) averages 342.19 MFLOPs per position, or about 34.22 PFLOPs. These estimates omit dispatch, memory traffic and activation recomputation. Each expert sees fewer routed examples on average than in Turbo if selections remain balanced. Log assignment counts and update norms by depth.
 
-## Build and verify
+## Verification criteria
 
 - Replace the single Sync module with four independently initialized modules. Test that every block has distinct storage and gradients. Copying one block into all four should reproduce the tied control's logits before training.
 - Start with Turbo's residual initialization and optimizer groups. Use Muon for hidden projections and expert matrices, AdamW for routers, control parameters, norms and the tied embedding. Explicitly include all four Sync layers in the core learning-rate group. Verify that each parameter appears exactly once.
@@ -121,6 +121,6 @@ Train the [shared recipe](../../models/mantis50/data.py) from scratch with seed 
 | Prime with 32 routed experts, 37,452,912 parameters | Extra expert capacity at fixed top-2 routing |
 | Prime with both changes reverted, 28,012,272 parameters | Wider Prelude, Sync and Coda relative to Turbo |
 
-Build Prime and the two siblings first. Use the smaller controls to explain an observed gain. Compare paired Lua execution, held-out rule wording, code and prose loss, then measure the [Math/Lua pilot](../math_lua_model_comparison.md) after identical alignment. Report valid syntax separately from unit-test passes. Repeat close outcomes with a second seed.
+Run all three pilots first. Use the smaller controls to explain an observed gain. Compare paired Lua execution, held-out rule wording, code and prose loss, then measure the [Math/Lua pilot](../math_lua_model_comparison.md) after identical alignment. Report valid syntax separately from unit-test passes. Repeat close outcomes with a second seed.
 
 **Decision.** Favor Prime for a fresh 2B run if better held-out execution and rule following survive matched training time without a material prose regression. If the tied control performs equally well, reconsider the extra Sync storage. If familiar loss improves alone, test Raptor's local computation and Hive's cross-position memory before attributing the gap to model size.

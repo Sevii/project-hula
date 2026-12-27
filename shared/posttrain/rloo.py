@@ -42,7 +42,7 @@ from shared.evaluation.instructions import (
 )
 from shared.evaluation.lua_exec import check_lua_exec
 from shared.evaluation.runner import check_tokenizer
-from shared.model_api import evaluation_kwargs, final_hidden
+from shared.model_api import ZERO_PREFIX_MANTIS_ARCHES, evaluation_kwargs, final_hidden
 from shared.optim import cosine_lr_at_step, save_checkpoint
 from shared.posttrain.contracts import (
     _read_jsonl_verified,
@@ -520,8 +520,10 @@ def sample_group_batched(
     cap = prompt.max_new_tokens
 
     # Prefill B=1
+    arch = getattr(model, "ARCH", None)
+    trapdoor_cache = arch == "trapdoor24" or arch in ZERO_PREFIX_MANTIS_ARCHES
     x0 = torch.tensor([prompt.prompt_ids], dtype=torch.long, device=device)
-    if getattr(model, "ARCH", None) in ("trapdoor24", "mantis_turbo"):
+    if trapdoor_cache:
         cache_1 = model.make_cache(batch_size=1, max_seq_len=prompt_len + cap, dtype=cache_dtype, device=device)
         with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
             h0, _ = final_hidden(model, x0, cache=cache_1, use_flex_mask=False, **eval_kw)
@@ -558,7 +560,7 @@ def sample_group_batched(
         # Feed next tokens (finished lanes feed eos_id harmlessly)
         next_x = torch.where(finished, torch.full_like(tok, eos_id), tok).unsqueeze(1)
         with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
-            if getattr(model, "ARCH", None) in ("trapdoor24", "mantis_turbo"):
+            if trapdoor_cache:
                 h_next, _ = final_hidden(model, next_x, cache=cache_g, use_flex_mask=False, **eval_kw)
             else:
                 h_next, _ = final_hidden(model, next_x, cache=cache_g, **eval_kw)

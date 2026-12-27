@@ -1,0 +1,14 @@
+batch: mantis_prime_warmup_check
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 3
+jobs:
+  - name: mantis_prime_warmup_check
+    description: "Prime router check through first peak-rate update, 93 steps, metrics only"
+    est_min: 5
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    artifact: runs/mantis_prime/warmup_check_v1.json
+    cmd: [python, -m, models.mantis_prime.warmup_check, --output, runs/mantis_prime/warmup_check_v1.json]

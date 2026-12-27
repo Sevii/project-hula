@@ -8,6 +8,7 @@ from typing import Any
 import torch
 
 from shared.kernels.registry import KernelConfig
+from shared.model_api import MANTIS_ARCHES
 
 
 def detect_arch(ckpt: dict[str, Any]) -> str:
@@ -27,7 +28,7 @@ def load_model_from_ckpt(
     device: torch.device | str,
     kernel_backend: str = "torch",
 ) -> tuple[Any, dict[str, Any]]:
-    """Load any Project Hula checkpoint (Loop30, ProbeLoop-50M, Gecko-50M, or Shrew-16M)."""
+    """Load a trusted Hula checkpoint using its saved architecture and configuration."""
     ckpt = torch.load(Path(ckpt_path), map_location="cpu", weights_only=False)
     arch = detect_arch(ckpt)
     kernels = KernelConfig(default=kernel_backend)  # type: ignore[arg-type]
@@ -99,25 +100,30 @@ def load_model_from_ckpt(
         model.eval()
         return model, ckpt
 
-    if arch in ("mantis_turbo", "mantis_hive"):
+    if arch in MANTIS_ARCHES:
         from models.mantis_turbo.config import MantisTurboModelConfig
         from models.mantis_turbo.model import MantisTurboTransformer
 
         if kernel_backend == "custom":
-            kernels = KernelConfig(
-                default="torch",
-                overrides={
-                    "trapdoor_sinkhorn": "custom",
-                    "trapdoor_mhc_scatter_combine": "custom",
-                    "trapdoor_mhc_mix_writeback": "custom",
-                    "trapdoor_moe_decode": "custom",
-                    "mantis_compare_prep": "custom",
-                    "mantis_compare_writeback": "custom",
-                    "mantis_compare_decode": "custom",
-                },
-            )
+            from models.mantis50.cli import custom_kernels
+
+            kernels = custom_kernels(dense_decode=arch != "mantis_raptor")
         mcfg_dict = {k: v for k, v in ckpt["model_config"].items() if k != "arch"}
-        if arch == "mantis_hive":
+        if arch == "mantis_prime":
+            from models.mantis_prime import (
+                MantisPrimeModelConfig,
+                MantisPrimeTransformer,
+            )
+
+            model = MantisPrimeTransformer(MantisPrimeModelConfig(**mcfg_dict), kernels).to(device)
+        elif arch == "mantis_raptor":
+            from models.mantis_raptor import (
+                MantisRaptorModelConfig,
+                MantisRaptorTransformer,
+            )
+
+            model = MantisRaptorTransformer(MantisRaptorModelConfig(**mcfg_dict), kernels).to(device)
+        elif arch == "mantis_hive":
             from models.mantis_hive.config import MantisHiveModelConfig
             from models.mantis_hive.model import MantisHiveTransformer
 

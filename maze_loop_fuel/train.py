@@ -4,6 +4,8 @@ import json
 import math
 import time
 from collections import Counter
+from functools import cache
+from pathlib import Path
 
 import torch
 from tokenizers import Tokenizer
@@ -23,6 +25,7 @@ from scripts.loop_fuel.schema import (
     fingerprint,
     sides,
 )
+from shared.model_api import MANTIS_ARCHES
 from shared.muon import MuonAdamW
 from shared.optim import (
     ModelEMA,
@@ -31,15 +34,21 @@ from shared.optim import (
     weighted_cross_entropy_sum_and_z_loss,
 )
 
-from pathlib import Path
-
 from . import PATH_A, PATH_A_SHA, TOKENIZER, TOKENIZER_SHA
 from .corpus import load
 from .schedule import DROP_END, FULL_END, SEED, STEPS, direct, schedule, widths
 
 
 def _is_mantis(model):
-    return getattr(model, "ARCH", "") == "mantis_turbo"
+    return getattr(model, "ARCH", "") in MANTIS_ARCHES
+
+
+@cache
+def _pad_id():
+    # Maze examples and the replay stream share the pinned tokenizer.
+    pad = Tokenizer.from_file(str(TOKENIZER)).token_to_id("<|pad|>")
+    check(pad is not None, "maze tokenizer is missing its pad token")
+    return pad
 
 
 def initialize(ckpt, device, *, kernels="torch", expected_sha=None):
@@ -85,6 +94,10 @@ def batch(tok, items, device):
 
 def update(model, opt, step, r, batches):
     lr = cosine_lr_at_step(step, 50, STEPS, 1.0, 0.05)
+    return _update_at_lr(model, opt, r, batches, lr)
+
+
+def _update_at_lr(model, opt, r, batches, lr):
     opt.set_lrs(adam_lr=lr * 1e-4, muon_lr=lr * 6e-4)
     model.reset_load_stats()
     opt.zero_grad(set_to_none=True)
@@ -102,6 +115,8 @@ def update(model, opt, step, r, batches):
         check(w_sum.item() > 0 and n.item() > 0, "empty batch")
         for start in range(0, len(x), width):
             s = slice(start, start + width)
+            # The loss mask also excludes prompt tokens, which still use the routers.
+            load_kw = {"active_mask": x[s].ne(_pad_id())} if is_mantis else {}
             with torch.autocast(x.device.type, dtype=torch.bfloat16, enabled=x.is_cuda):
                 logits, _, _ = model(
                     x[s],
@@ -110,6 +125,7 @@ def update(model, opt, step, r, batches):
                     intra_doc_mask=intra,
                     use_flex_mask=intra,
                     **depth_kw,
+                    **load_kw,
                 )
             ce, _, _, z = weighted_cross_entropy_sum_and_z_loss(
                 logits, y[s], w[s], valid_mask=v[s]

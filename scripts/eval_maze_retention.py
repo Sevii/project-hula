@@ -1,5 +1,5 @@
 """Evaluate Tiny MazeEval (20 boards + 16 recovery + compass shortcut + 12 demo pairs)
-AND Stage 2 `lua_exec` ID/OOD retention on one or more Mantis-Turbo / Trapdoor24 checkpoints.
+AND Stage 2 `lua_exec` ID/OOD retention on one or more Mantis / Trapdoor24 checkpoints.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from shared.evaluation.maze import (
     summarize,
 )
 from shared.evaluation.maze.runner import model_policy
+from shared.model_api import MANTIS_ARCHES
 
 
 @torch.inference_mode()
@@ -84,7 +85,7 @@ def evaluate_checkpoint(
         )
 
     lua_res: dict[str, Any] = {}
-    if getattr(model, "ARCH", "") == "mantis_turbo":
+    if getattr(model, "ARCH", "") in MANTIS_ARCHES:
         if lua_id and lua_id.is_file():
             lua_res["val_id"] = eval_lua_exec_mantis(
                 model, tokenizer, lua_id, cycles=eval_depth, max_items=max_lua_items, device=device

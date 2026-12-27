@@ -20,7 +20,7 @@ from tokenizers import Tokenizer
 
 from models import detect_arch, load_model_from_ckpt
 from shared.evaluation.runner import check_tokenizer
-from shared.model_api import evaluation_kwargs, final_hidden
+from shared.model_api import ZERO_PREFIX_MANTIS_ARCHES, evaluation_kwargs, final_hidden
 from shared.optim import cosine_lr_at_step, save_checkpoint
 from shared.posttrain.contracts import prepare_run_dir, sha256_file
 from shared.posttrain.datasets import (
@@ -132,7 +132,7 @@ def _train_forward_kwargs(model: torch.nn.Module) -> dict[str, Any]:
             "intra_doc_mask": False,
             "use_flex_mask": False,
         }
-    if arch == "mantis_turbo":
+    if arch in ZERO_PREFIX_MANTIS_ARCHES:
         return {
             "cycles": model.cfg.default_eval_cycles,
             "cache": None,
@@ -217,7 +217,7 @@ def measure_expert_usage_unpadded(
 ) -> dict[str, float]:
     """Measure MoE routing entropy/load on fixed unpadded prompts (batch_size=1, no padding)."""
     arch = getattr(model, "ARCH", None)
-    if arch in ("trapdoor24", "mantis_turbo"):
+    if arch == "trapdoor24" or arch in ZERO_PREFIX_MANTIS_ARCHES:
         burrow_core = getattr(model, "burrow_core", None) or getattr(getattr(model, "base", None), "burrow_core", None)
         if burrow_core is None:
             return {}
@@ -253,6 +253,8 @@ def measure_expert_usage_unpadded(
         if was_training:
             model.train()
         out: dict[str, float] = {}
+        if arch == "mantis_raptor":
+            out.update({f"probe_{key}": float(value) for key, value in lb_stats.items() if key.startswith(("a_", "b_"))})
         if "load_entropy" in lb_stats:
             out["probe_expert_entropy_norm"] = float(lb_stats["load_entropy"])
         if "load_min" in lb_stats:

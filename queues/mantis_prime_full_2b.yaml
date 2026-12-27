@@ -1,0 +1,28 @@
+batch: mantis_prime_full_2b_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 25
+
+jobs:
+  - name: mantis_prime_full_2b_v1
+    description: "Fresh 2B Prime full on mantis50_v1, BF16 Muon, C6 then C12 and shuffled C6/9/12 cooldown"
+    est_min: 800
+    run_dir: runs/mantis_prime/mantis_prime_full_2b_v1
+    artifact: runs/mantis_prime/mantis_prime_full_2b_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.mantis_prime.train
+      - --stage
+      - full
+      - --run-name
+      - mantis_prime_full_2b_v1
+      - --micro-batch-size
+      - "4"
+      - --no-grad-ckpt
+      - --kernels
+      - custom

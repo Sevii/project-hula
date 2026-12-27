@@ -4,6 +4,11 @@ from typing import Any
 
 import torch
 
+# Only these variants can skip the entire loop on prompt prefixes. Hive
+# needs three cycles to populate its snapshot before decoding the suffix.
+ZERO_PREFIX_MANTIS_ARCHES = ("mantis_turbo", "mantis_raptor", "mantis_prime")
+MANTIS_ARCHES = (*ZERO_PREFIX_MANTIS_ARCHES, "mantis_hive")
+
 
 def evaluation_kwargs(model: Any) -> dict[str, Any]:
     """Use the canonical depth and KV layout for each native Hula model in the frozen suite."""
@@ -15,7 +20,7 @@ def evaluation_kwargs(model: Any) -> dict[str, Any]:
         if model.cfg.mode == "ctrl_dense_1pass":
             return {"r_burrow": 0, "intra_doc_mask": False}
         return {"r_burrow": model.cfg.default_eval_burrow, "intra_doc_mask": False}
-    if arch in ("mantis_turbo", "mantis_hive"):
+    if arch in MANTIS_ARCHES:
         return {"cycles": model.cfg.default_eval_cycles, "intra_doc_mask": False}
     if arch == "kestrel25":
         return {"r_burrow": model.cfg.default_eval_burrow, "intra_doc_mask": False}

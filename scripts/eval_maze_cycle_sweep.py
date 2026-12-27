@@ -1,4 +1,4 @@
-"""Sweep Mantis-Turbo cycle depths (C=6,9,12,15) and causal ablations on Tiny MazeEval (20) & fresh() (36),
+"""Sweep Mantis cycle depths (C=6,9,12,15) and causal ablations on Tiny MazeEval (20) & fresh() (36),
 dumping exact step-by-step trajectories for every failing episode."""
 
 from __future__ import annotations
@@ -25,14 +25,14 @@ from shared.evaluation.maze import (
     summarize,
 )
 from shared.evaluation.maze.runner import prompt
-from shared.model_api import final_hidden
+from shared.model_api import MANTIS_ARCHES, final_hidden
 
 
 def make_policy(model, tokenizer, device, *, cycles: int, gear: str = "compare", collapse_lanes: bool = False):
     tokenizer.no_padding()
     tokenizer.no_truncation()
     token_ids = {d: tokenizer.encode(d, add_special_tokens=False).ids[0] for d in DIRECTIONS}
-    is_mantis = getattr(model, "ARCH", "") == "mantis_turbo"
+    is_mantis = getattr(model, "ARCH", "") in MANTIS_ARCHES
 
     def choose(goal, history, choices):
         text = prompt(goal, history)
@@ -122,7 +122,7 @@ def main() -> None:
             )
 
         # Quick episode-level causal check at C=9 on Tiny MazeEval (20) + fresh (36)
-        if getattr(model, "ARCH", "") == "mantis_turbo":
+        if getattr(model, "ARCH", "") in MANTIS_ARCHES:
             for label, kw in (
                 ("skip_gear_b", {"gear": "skip", "collapse_lanes": False}),
                 ("flip_diff", {"gear": "flip_diff", "collapse_lanes": False}),

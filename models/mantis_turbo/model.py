@@ -229,19 +229,37 @@ class CompareLanes(nn.Module):
                 }
         return lanes_next, stats
 
+    def step(self, lanes, *, cycle, first_ids, options, track_load, active_mask, checkpointed, **kwargs):
+        """Run Gear B and optionally return this cycle's expert IDs to the outer loop."""
+        if options is not None:
+            raise ValueError("Routed comparison controls require Mantis-Raptor")
+        if checkpointed:
+            out, stats = checkpoint(self, lanes, use_reentrant=False, **kwargs)
+        else:
+            out, stats = self(lanes, **kwargs)
+        return out, stats, None
+
+
+def _switch_rate(previous, current, active_mask):
+    changed = (current.sort(dim=-1).values != previous.sort(dim=-1).values).any(dim=-1)
+    if active_mask is not None:
+        changed = changed[active_mask.bool()]
+    return float(changed.float().mean().item()) if changed.numel() else 0.0
+
 
 class MantisTurboTransformer(nn.Module):
     """Production Mantis-Turbo (`25,652,976` params) alternating Gear A / Gear B looped transformer."""
 
     ARCH = "mantis_turbo"
     prefix_cycles = 0
+    compare_cls = CompareLanes
 
     def __init__(self, cfg: MantisTurboModelConfig, kernels: KernelConfig | None = None) -> None:
         super().__init__()
         self.cfg = cfg
         self.kernels = kernels or KernelConfig()
         self.base = Trapdoor24Transformer(cfg.to_trapdoor_config(), self.kernels)
-        self.compare = CompareLanes(cfg)
+        self.compare = self.compare_cls(cfg)
 
     @property
     def tok_emb(self) -> nn.Embedding:
@@ -328,17 +346,6 @@ class MantisTurboTransformer(nn.Module):
         w_out = F.softmax(scores, dim=-1)
         return (lanes.float() * w_out.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
 
-    def _record_load_counts(self, idx: torch.Tensor, active_mask: torch.Tensor | None) -> None:
-        assert self.base.burrow_core is not None
-        moe = self.base.burrow_core.moe
-        with torch.no_grad():
-            if active_mask is None:
-                votes = torch.ones_like(idx, dtype=moe._load_counts.dtype)
-            else:
-                votes = active_mask.to(moe._load_counts.dtype).unsqueeze(-1).expand_as(idx)
-            moe._load_counts.scatter_add_(0, idx.reshape(-1), votes.reshape(-1))
-            moe._load_total.add_(votes.sum())
-
     def forward_hidden(
         self,
         input_ids: torch.Tensor,
@@ -352,6 +359,7 @@ class MantisTurboTransformer(nn.Module):
         return_diagnostics: bool = False,
         collapse_lanes: bool = False,
         freeze_burrow1_routing: bool = False,
+        compare_options: Any = None,
         track_load: bool = False,
         active_mask: torch.Tensor | None = None,
         intra_doc_mask: bool | None = None,
@@ -449,7 +457,9 @@ class MantisTurboTransformer(nn.Module):
 
         first_idx: torch.Tensor | None = None
         prev_idx: torch.Tensor | None = None
+        first_b_ids = prev_b_ids = None
         switch_rates: list[float] = []
+        b_switch_rates: list[float] = []
         rel_deltas: list[float] = []
         b_stats_list: list[dict[str, float]] = []
 
@@ -488,36 +498,27 @@ class MantisTurboTransformer(nn.Module):
             else:
                 lanes, idx = _run_gear_a(*args)
             if track_load:
-                self._record_load_counts(idx, active_mask)
+                m.burrow_core.moe.record_load(idx, active_mask)
 
             run_b = not (gear == "skip" or (gear == "skip_last" and cyc == c_req))
             if run_b:
-                if use_ckpt_b and not return_diagnostics:
-                    def _run_gear_b(st: torch.Tensor) -> torch.Tensor:
-                        out_b, _ = self.compare(
-                            st,
-                            mode=gear,
-                            swiglu_backend=swiglu_b,
-                            prep_backend=cmp_prep_b,
-                            writeback_backend=cmp_wb_b,
-                            decode_backend=cmp_dec_b,
-                            return_stats=False,
-                        )
-                        return out_b
-
-                    lanes = checkpoint(_run_gear_b, lanes, use_reentrant=False)
-                else:
-                    lanes, b_stats = self.compare(
-                        lanes,
-                        mode=gear,
-                        swiglu_backend=swiglu_b,
-                        prep_backend=cmp_prep_b,
-                        writeback_backend=cmp_wb_b,
-                        decode_backend=cmp_dec_b,
-                        return_stats=return_diagnostics,
-                    )
-                    if b_stats is not None:
-                        b_stats_list.append(b_stats)
+                lanes, b_stats, b_ids = self.compare.step(
+                    lanes, cycle=cyc, first_ids=first_b_ids, options=compare_options,
+                    track_load=track_load, active_mask=active_mask,
+                    checkpointed=use_ckpt_b and not return_diagnostics,
+                    mode=gear, swiglu_backend=swiglu_b, prep_backend=cmp_prep_b,
+                    writeback_backend=cmp_wb_b, decode_backend=cmp_dec_b,
+                    return_stats=return_diagnostics,
+                )
+                if b_ids is not None:
+                    if cyc == 1:
+                        first_b_ids = b_ids.detach()
+                    if return_diagnostics:
+                        if prev_b_ids is not None:
+                            b_switch_rates.append(_switch_rate(prev_b_ids, b_ids, active_mask))
+                        prev_b_ids = b_ids.detach()
+                if b_stats is not None:
+                    b_stats_list.append(b_stats)
 
             if cyc == self.prefix_cycles:
                 snapshot = self._publish_snapshot(lanes, h_sync, cos, sin, rmsnorm_b, cache, start_pos)
@@ -533,8 +534,7 @@ class MantisTurboTransformer(nn.Module):
                     cur_rms = cur_bar.float().pow(2).mean().sqrt().clamp_min(1e-6)
                     rel_deltas.append(float((delta_rms / cur_rms).item()))
                     if prev_idx is not None:
-                        changed = (idx.sort(dim=-1).values != prev_idx.sort(dim=-1).values).any(dim=-1)
-                        switch_rates.append(float(changed.float().mean().item()))
+                        switch_rates.append(_switch_rate(prev_idx, idx, active_mask))
                     prev_idx = idx.detach()
 
         # 5. Weighted Lane Collapse + Normalized Exit Boundary + Token-Wise Coda SwiGLU
@@ -569,6 +569,10 @@ class MantisTurboTransformer(nn.Module):
                     "h_sync_rms": float(h_sync.detach().float().pow(2).mean().sqrt().item()),
                     "pooled_rms": float(pooled.detach().float().pow(2).mean().sqrt().item()),
                 }
+                if first_b_ids is not None:
+                    diag["a_switch_rates"] = switch_rates
+                    diag["b_switch_rates"] = b_switch_rates
+                    diag["compare_by_cycle"] = b_stats_list
                 if b_stats_list:
                     for key in b_stats_list[0]:
                         diag[key] = sum(d[key] for d in b_stats_list) / len(b_stats_list)
@@ -589,6 +593,7 @@ class MantisTurboTransformer(nn.Module):
         return_diagnostics: bool = False,
         collapse_lanes: bool = False,
         freeze_burrow1_routing: bool = False,
+        compare_options: Any = None,
         track_load: bool = False,
         active_mask: torch.Tensor | None = None,
         intra_doc_mask: bool | None = None,
@@ -605,6 +610,7 @@ class MantisTurboTransformer(nn.Module):
             return_diagnostics=return_diagnostics,
             collapse_lanes=collapse_lanes,
             freeze_burrow1_routing=freeze_burrow1_routing,
+            compare_options=compare_options,
             track_load=track_load,
             active_mask=active_mask,
             intra_doc_mask=intra_doc_mask,

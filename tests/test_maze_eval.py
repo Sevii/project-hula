@@ -86,6 +86,7 @@ def test_controls():
     ("arch", "expected"),
     [
         ("shrew16", {"n_passes": 6, "kv_policy": "per_loop"}),
+        ("mantis_prime", {"cycles": 9, "intra_doc_mask": False}),
         ("mantis_hive", {"cycles": 9, "intra_doc_mask": False}),
     ],
 )

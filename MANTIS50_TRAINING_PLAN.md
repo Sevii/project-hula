@@ -1,12 +1,12 @@
 # Mantis-50M build plan and training data
 
-**Build Prime, Raptor and Hive.** Give each design the same 100M-position pilot and compare them after the same short reasoning curriculum. The [shared recipe](models/mantis50/data.py) also supports a fresh 2B run per design. Both data schedules passed CPU replay on `popos`. [Hive](models/mantis_hive/README.md) now has a working model, trainer and GPU preflight. Its pilot and full runs have separate launch files. Prime and Raptor remain planned experiments.
+**All three models are ready for pilot runs.** [Prime](models/mantis_prime/README.md), [Raptor](models/mantis_raptor/README.md) and [Hive](models/mantis_hive/README.md) share a [data recipe](models/mantis50/data.py) and [trainer](models/mantis50/training.py). Each has separate launch files for a 100M-position pilot and a fresh 2B run. Both schedules passed CPU replay on `popos`. Compare the pilots before and after the same short reasoning curriculum.
 
 ## Build and compare all three
 
 Use width 512, four lanes, eight query heads, four KV heads, 64 channels per head and the current 8,192-token vocabulary. Give the four Sync passes independent block weights and share the anchor. Use 1,536-wide Prelude and Sync FFNs and a 1,792-wide Coda. Keep the shared Gear A expert, width-256 routed experts, signed rank-32 lane comparison and tied output head.
 
-| Build order and concept | Parameters | MFLOPs at 9 cycles | What changes | Main experiment |
+| Concept | Parameters | MFLOPs at 9 cycles | What changes | Main experiment |
 | --- | ---: | ---: | --- | --- |
 | [Prime](docs/model_concepts/mantis_prime_concept.md) | 50,068,592 | 376.33 | Gear A selects two of 64 experts each cycle. Keep the original dense Gear B. | Separate the effects of independent Sync layers, wider FFNs and the larger expert pool. |
 | [Raptor](docs/model_concepts/mantis_raptor_concept.md) | 50,068,592 | 418.80 | Split the bank into 32 experts per gear. Each selects two. Gear B routes on lane context and signed difference. | Compare against a Prime control selecting four experts in A to match expert arithmetic. |
@@ -14,9 +14,20 @@ Use width 512, four lanes, eight query heads, four KV heads, 64 channels per hea
 
 The estimates count training arithmetic per position at context 2,048. The linked concepts break down parameter counts, cache costs and experiments for each design.
 
-Build the common blocks, optimizer and checkpoint format once. Verify parameter counts, gradients, packed-document isolation, cached vs full logits and deterministic recovery on CPU. For Hive, run three cycles on prompt tokens to populate the second bank. Its estimated BF16 cache at batch one and length 2,048 is 14 MiB, versus 12 MiB for Prime and Raptor. Check that changing a later token cannot affect earlier predictions through either bank.
+## GPU checks
 
-Profile all three at 12 cycles on the 16 GB RTX 5070 Ti. Use the same microbatch for all pilots, starting at four sequences and trying two if needed. Measure peak memory, positions per second, prompt prefill and single-token decode separately. Compare quality at equal positions and again at equal elapsed time. Raptor runs twice as many routed expert evaluations per cycle, and Hive pays for prompt processing.
+All three pilots use microbatches of four 2,048-position rows with activation checkpointing off. The measurements below come from individual BF16 updates on the 16 GB RTX 5070 Ti at 32,768 positions per step with the optimizer and EMA resident. They exclude data loading, validation and checkpoint writes. The measurements establish that each configuration fits. Compare quality at equal positions and again at equal elapsed time after training.
+
+| Model and measurements | C6 positions/s | C9 positions/s | C12 positions/s | C12 reserved MiB |
+| --- | ---: | ---: | ---: | ---: |
+| [Prime](docs/audits/mantis_prime_preflight_v1.json) | 56,625 | 44,698 | 36,130 | 12,598 |
+| [Prime top-4 control](queues/mantis_prime_top4_pilot_100m.yaml) | 53,186 | 41,303 | 33,187 | 13,946 |
+| [Raptor](docs/audits/mantis_raptor_preflight_v1.json) | 51,647 | 39,523 | 31,561 | 14,340 |
+| [Hive](docs/audits/mantis_hive_preflight_fused_v1.json) | 55,129 | 43,432 | 35,303 | 12,818 |
+
+Prime and Raptor prefill the prefix at zero cycles and use 12 MiB of BF16 KV cache at batch one and length 2,048. Hive runs three cycles on the prefix to populate its second memory bank and uses 14 MiB. Prime top-4 matches Raptor's stored parameters and estimated active arithmetic at each depth. It makes all four selections in Gear A.
+
+**Monitor expert use in the pilots.** In Prime's separate [93-update warmup check](docs/audits/mantis_prime_warmup_check_v1.json), the busiest expert averaged 26.7% of routed assignments across the final ten updates. Recheck each design after warmup and when the depth increases. The short throughput checks above applied peak learning rates from the start.
 
 ## Why change the training mix?
 

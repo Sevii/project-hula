@@ -16,7 +16,7 @@ from scripts.prepare_icot_data import render_icot_target
 from shared.evaluation import maze
 from shared.evaluation.maze.runner import prompt
 from shared.evaluation.runner import check_tokenizer
-from shared.model_api import final_hidden
+from shared.model_api import MANTIS_ARCHES, final_hidden
 
 from . import PATH_A_SHA, TOKENIZER, TOKENIZER_SHA
 from .corpus import load
@@ -32,6 +32,22 @@ CAUSAL_INTERVENTIONS = (
     ("collapse_lanes", {"gear": "compare", "collapse_lanes": True, "freeze_burrow1_routing": False}),
     ("freeze_burrow1_routing", {"gear": "compare", "collapse_lanes": False, "freeze_burrow1_routing": True}),
 )
+
+
+def _interventions(model):
+    if getattr(model, "ARCH", None) != "mantis_raptor":
+        yield from CAUSAL_INTERVENTIONS
+        return
+
+    from models.mantis_raptor import RaptorRouting
+
+    # The baseline populates this prompt's trace before the fixed-route flip runs.
+    trace = []
+    yield "baseline", {"compare_options": RaptorRouting(capture=trace)}
+    yield from CAUSAL_INTERVENTIONS[1:]
+    yield "disable_routed_b", {"compare_options": RaptorRouting(disable_routed=True)}
+    yield "freeze_first_b", {"compare_options": RaptorRouting(freeze_first=True)}
+    yield "flip_diff_fixed_b", {"gear": "flip_diff", "compare_options": RaptorRouting(replay=tuple(trace))}
 
 
 def wilson(success, n):
@@ -55,11 +71,11 @@ class Policy:
             Path(ckpt), self.device, kernel_backend=kernels
         )
         arch = getattr(self.model, "ARCH", "")
-        self.is_mantis = arch in ("mantis_turbo", "mantis_hive")
+        self.is_mantis = arch in MANTIS_ARCHES
         self.prefix_cycles = getattr(self.model, "prefix_cycles", 0)
         check(
             (arch == "trapdoor24" and self.model.cfg.mode == "trapdoor24")
-            or arch == "mantis_hive"
+            or (arch in MANTIS_ARCHES and arch != "mantis_turbo")
             or (
                 arch == "mantis_turbo"
                 and self.model.cfg.mode in ("mantis_turbo", "mantis_turbo_context_only")
@@ -149,7 +165,7 @@ class Policy:
         result = {}
         with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=cuda):
             cache = None if self.prefix_cycles else self._prefill_cache(x)
-            for name, kwargs in CAUSAL_INTERVENTIONS:
+            for name, kwargs in _interventions(self.model):
                 if self.prefix_cycles and c >= self.prefix_cycles:
                     cache = self._prefill_cache(x, **kwargs)
                 if cache is not None:
@@ -278,7 +294,7 @@ def _run_causal_probe(policy, items, out, log_mode):
                 ]
                 base_scores = [s["baseline"][0] for s in res_sides]
                 base_both = int([choose(s) for s in base_scores] == gold)
-                for name, _ in CAUSAL_INTERVENTIONS:
+                for name in res_sides[0]:
                     scores = [s[name][0] for s in res_sides]
                     picks = [choose(s) for s in scores]
                     valid = sum(s[name][1] for s in res_sides)

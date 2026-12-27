@@ -4,7 +4,7 @@
 
 Raptor splits [Prime's](mantis_prime_concept.md) 64 experts into two banks of 32. Gear A selects two experts after reading the prompt. Gear B selects two more after seeing the updated lanes. A second decision can depend on what the first one just produced.
 
-**Status** — Proposed architecture. Prime and Raptor have the same parameter budget. Raptor executes more expert work. Its quality, routing behavior and GPU cost have yet to be measured.
+**Status** — The [model and trainer](../../models/mantis_raptor/README.md) are implemented. [GPU readiness checks](../audits/mantis_raptor_preflight_v1.json) verified both routers, the two-input dispatch and the cache. Comparing quality and transfer still requires trained checkpoints.
 
 | Design quantity | Raptor |
 | --- | ---: |

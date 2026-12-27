@@ -22,7 +22,7 @@ class Mantis50ModelConfig(MantisTurboModelConfig):
     def __post_init__(self):
         super().__post_init__()
         if self.r_sync != 4:
-            raise ValueError("Mantis-50M requires four independent Sync blocks")
+            raise ValueError("Mantis-50M requires four Sync passes")
 
     @property
     def arch(self):
@@ -32,11 +32,15 @@ class Mantis50ModelConfig(MantisTurboModelConfig):
     def mode(self):
         return self.arch
 
+    @property
+    def sync_blocks(self):
+        return self.r_sync
+
     def expected_param_count(self):
         d = self.d_model
         attention = 2 * d * (d + self.kv_dim) + 2 * self.head_dim
         sync = attention + 3 * d * self.d_ff_sync + 2 * d
-        return super().expected_param_count() + (self.r_sync - 1) * sync
+        return super().expected_param_count() + (self.sync_blocks - 1) * sync
 
 
 class Mantis50Transformer(MantisTurboTransformer):
@@ -46,7 +50,7 @@ class Mantis50Transformer(MantisTurboTransformer):
         super().__init__(cfg, kernels)
         # Keep the sync_core namespace for the core Muon learning-rate multiplier.
         blocks = nn.ModuleList([self.base.sync_core])
-        for _ in range(1, cfg.r_sync):
+        for _ in range(1, cfg.sync_blocks):
             block = DensePartialRoPEBlock(self.base.cfg, cfg.d_ff_sync)
             self.base._init_dense_blk(block)
             blocks.append(block)
@@ -56,4 +60,4 @@ class Mantis50Transformer(MantisTurboTransformer):
         return CompiledFlexAttention(super()._document_mask(doc_ids))
 
     def _sync_block(self, index):
-        return self.base.sync_core[index]
+        return self.base.sync_core[0 if self.cfg.sync_blocks == 1 else index]

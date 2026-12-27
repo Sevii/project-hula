@@ -23,8 +23,17 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from models import load_model_from_ckpt
-from shared.optim import ModelEMA, cosine_lr_at_step, save_checkpoint, weighted_cross_entropy_sum_and_z_loss
-from shared.posttrain.sft import _assert_load_balance_unchanged, _snapshot_load_balance_buffers
+from shared.model_api import ZERO_PREFIX_MANTIS_ARCHES
+from shared.optim import (
+    ModelEMA,
+    cosine_lr_at_step,
+    save_checkpoint,
+    weighted_cross_entropy_sum_and_z_loss,
+)
+from shared.posttrain.sft import (
+    _assert_load_balance_unchanged,
+    _snapshot_load_balance_buffers,
+)
 
 
 def _encode_pair(tok: Tokenizer, prompt: str, completion: str, eos_id: int, max_len: int):
@@ -101,7 +110,7 @@ def run_m5_sft(
 
     model, _ = load_model_from_ckpt(init_from, device, kernel_backend=kernels)
     arch_name = getattr(model, "ARCH", "trapdoor24")
-    is_mantis = arch_name == "mantis_turbo"
+    is_mantis = arch_name in ZERO_PREFIX_MANTIS_ARCHES
     model.train()
     lb_snap = _snapshot_load_balance_buffers(model)
 

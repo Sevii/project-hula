@@ -255,8 +255,8 @@ class SubLayerLaneMHC(nn.Module):
         return m_mat, alpha_a, beta_a, alpha_m, beta_m, gamma
 
 
-class BurrowMicroMoEFFN(nn.Module):
-    """1 shared + 32 routed delta-conditioned SwiGLU micro-experts using Blackwell `F.grouped_mm`."""
+class RoutedExpertBank(nn.Module):
+    """SwiGLU experts with an optional shared branch and one sort for both projections."""
 
     def __init__(self, cfg: Trapdoor24ModelConfig) -> None:
         super().__init__()
@@ -269,9 +269,10 @@ class BurrowMicroMoEFFN(nn.Module):
         self.load_balance_clamp = cfg.load_balance_clamp
 
         self.router = nn.Linear(2 * cfg.d_model, cfg.n_routed_experts, bias=False)
-        self.shared_w_gate = nn.Linear(cfg.d_model, cfg.d_expert * cfg.n_shared_experts, bias=False)
-        self.shared_w_up = nn.Linear(cfg.d_model, cfg.d_expert * cfg.n_shared_experts, bias=False)
-        self.shared_w_down = nn.Linear(cfg.d_expert * cfg.n_shared_experts, cfg.d_model, bias=False)
+        if self.n_shared_experts:
+            self.shared_w_gate = nn.Linear(cfg.d_model, cfg.d_expert * cfg.n_shared_experts, bias=False)
+            self.shared_w_up = nn.Linear(cfg.d_model, cfg.d_expert * cfg.n_shared_experts, bias=False)
+            self.shared_w_down = nn.Linear(cfg.d_expert * cfg.n_shared_experts, cfg.d_model, bias=False)
 
         self.w_gate = nn.Parameter(torch.empty(cfg.n_routed_experts, cfg.d_expert, cfg.d_model))
         self.w_up = nn.Parameter(torch.empty(cfg.n_routed_experts, cfg.d_expert, cfg.d_model))
@@ -285,9 +286,10 @@ class BurrowMicroMoEFFN(nn.Module):
 
     def reset_parameters(self, init_std: float, resid_std: float) -> None:
         nn.init.normal_(self.router.weight, mean=0.0, std=init_std)
-        nn.init.normal_(self.shared_w_gate.weight, mean=0.0, std=init_std)
-        nn.init.normal_(self.shared_w_up.weight, mean=0.0, std=init_std)
-        nn.init.normal_(self.shared_w_down.weight, mean=0.0, std=resid_std)
+        if self.n_shared_experts:
+            nn.init.normal_(self.shared_w_gate.weight, mean=0.0, std=init_std)
+            nn.init.normal_(self.shared_w_up.weight, mean=0.0, std=init_std)
+            nn.init.normal_(self.shared_w_down.weight, mean=0.0, std=resid_std)
         nn.init.normal_(self.w_gate, mean=0.0, std=init_std)
         nn.init.normal_(self.w_up, mean=0.0, std=init_std)
         nn.init.normal_(self.w_down, mean=0.0, std=resid_std)
@@ -317,12 +319,31 @@ class BurrowMicroMoEFFN(nn.Module):
         self.reset_load_stats()
         return stats
 
+    def route(self, features: torch.Tensor, frozen_idx: torch.Tensor | None = None):
+        logits = self.router(features).float()
+        idx = frozen_idx
+        if idx is None:
+            idx = torch.topk(logits + self.load_balance_bias, k=self.top_k, dim=-1).indices
+        # Balancing affects selection only. Frozen IDs still get fresh, differentiable weights.
+        return idx, F.softmax(logits.gather(-1, idx), dim=-1)
+
+    @torch.no_grad()
+    def record_load(self, idx: torch.Tensor, active_mask: torch.Tensor | None = None) -> None:
+        if active_mask is None:
+            votes = torch.ones_like(idx, dtype=self._load_counts.dtype)
+        else:
+            votes = active_mask.to(self._load_counts.dtype).unsqueeze(-1).expand_as(idx)
+        self._load_counts.scatter_add_(0, idx.reshape(-1), votes.reshape(-1))
+        self._load_total.add_(votes.sum())
+
     def _dispatch_routed(
         self,
         z_flat: torch.Tensor,
         idx: torch.Tensor,
         weights: torch.Tensor,
         swiglu_backend: str,
+        *,
+        up_flat: torch.Tensor | None = None,
     ) -> torch.Tensor:
         n_tok, _ = z_flat.shape
         k = idx.shape[1]
@@ -332,7 +353,8 @@ class BurrowMicroMoEFFN(nn.Module):
             sel = idx[0]
             z_k = z_flat.expand(k, -1).unsqueeze(-1)
             g_k = torch.bmm(self.w_gate[sel].to(z_flat.dtype), z_k).squeeze(-1)
-            u_k = torch.bmm(self.w_up[sel].to(z_flat.dtype), z_k).squeeze(-1)
+            up_k = z_k if up_flat is None else up_flat.expand(k, -1).unsqueeze(-1)
+            u_k = torch.bmm(self.w_up[sel].to(z_flat.dtype), up_k).squeeze(-1)
             act_k = swiglu_fn(g_k, u_k)
             out_k = torch.bmm(self.w_down[sel].to(z_flat.dtype), act_k.unsqueeze(-1)).squeeze(-1)
             return (out_k * weights[0].unsqueeze(-1).to(out_k.dtype)).sum(dim=0, keepdim=True)
@@ -346,6 +368,7 @@ class BurrowMicroMoEFFN(nn.Module):
         sorted_tok = flat_tok[order]
         sorted_w = flat_w[order]
         sorted_z = z_flat.index_select(0, sorted_tok).contiguous()
+        sorted_up = sorted_z if up_flat is None else up_flat.index_select(0, sorted_tok)
         counts = torch.bincount(sorted_exp, minlength=self.n_routed_experts)
 
         use_grouped = sorted_z.is_cuda and hasattr(F, "grouped_mm")
@@ -357,11 +380,13 @@ class BurrowMicroMoEFFN(nn.Module):
         if use_grouped and mm_dtype in (torch.bfloat16, torch.float16):
             offs = torch.cumsum(counts, dim=0, dtype=torch.int32)
             z_mm = sorted_z.to(mm_dtype).contiguous()
-            # Fuse w_gate + w_up into a single grouped_mm (33% fewer cutlass expert launches!)
-            w_gu_t = torch.cat((self.w_gate, self.w_up), dim=1).to(mm_dtype).transpose(-2, -1)
             w_d_t = self.w_down.to(mm_dtype).transpose(-2, -1)
-            gu_all = F.grouped_mm(z_mm, w_gu_t, offs=offs)
-            g_all, u_all = gu_all.chunk(2, dim=-1)
+            if up_flat is None:
+                w_gu_t = torch.cat((self.w_gate, self.w_up), dim=1).to(mm_dtype).transpose(-2, -1)
+                g_all, u_all = F.grouped_mm(z_mm, w_gu_t, offs=offs).chunk(2, dim=-1)
+            else:
+                g_all = F.grouped_mm(z_mm, self.w_gate.to(mm_dtype).transpose(-2, -1), offs=offs)
+                u_all = F.grouped_mm(sorted_up.to(mm_dtype), self.w_up.to(mm_dtype).transpose(-2, -1), offs=offs)
             act_all = swiglu_fn(g_all, u_all).to(mm_dtype).contiguous()
             sorted_out = F.grouped_mm(act_all, w_d_t, offs=offs).to(z_flat.dtype)
         else:
@@ -372,7 +397,7 @@ class BurrowMicroMoEFFN(nn.Module):
                     continue
                 z_c = sorted_z[offset : offset + cnt]
                 g_c = F.linear(z_c, self.w_gate[e_id].to(z_c.dtype))
-                u_c = F.linear(z_c, self.w_up[e_id].to(z_c.dtype))
+                u_c = F.linear(sorted_up[offset : offset + cnt], self.w_up[e_id].to(z_c.dtype))
                 act_c = swiglu_fn(g_c, u_c)
                 out_chunks.append(F.linear(act_c, self.w_down[e_id].to(act_c.dtype)))
                 offset += cnt
@@ -380,6 +405,10 @@ class BurrowMicroMoEFFN(nn.Module):
 
         y_rt = torch.zeros_like(z_flat)
         return y_rt.index_add(0, sorted_tok, sorted_out * sorted_w)
+
+
+class BurrowMicroMoEFFN(RoutedExpertBank):
+    """Delta-conditioned Gear A with a shared expert and single-input routed experts."""
 
     def forward(
         self,
@@ -393,24 +422,12 @@ class BurrowMicroMoEFFN(nn.Module):
     ) -> tuple[torch.Tensor, torch.Tensor]:
         b, t, d = z_m.shape
         delta = parameter_free_rms(delta_vec, self.rmsnorm_eps)
-        logits = self.router(torch.cat((z_m, delta), dim=-1)).float()
-
-        if frozen_idx is not None:
-            idx = frozen_idx
-            sel_logits = torch.gather(logits, dim=-1, index=idx)
-        else:
-            _, idx = torch.topk(logits + self.load_balance_bias, k=self.top_k, dim=-1)
-            sel_logits = torch.gather(logits, dim=-1, index=idx)
-        weights = F.softmax(sel_logits, dim=-1)
-
+        idx, weights = self.route(torch.cat((z_m, delta), dim=-1), frozen_idx)
         if track_load:
-            with torch.no_grad():
-                flat_e = idx.reshape(-1)
-                c = torch.bincount(flat_e, minlength=self.n_routed_experts).to(self._load_counts.dtype)
-                self._load_counts.add_(c)
-                self._load_total.add_(float(flat_e.numel()))
+            self.record_load(idx)
 
-        if (b * t <= 8) and (moe_decode_backend != "torch") and (self.n_shared_experts == 1):
+        # The fused decoder reads exactly two routed IDs per token.
+        if b * t <= 8 and moe_decode_backend != "torch" and self.n_shared_experts == 1 and self.top_k == 2:
             moe_fn = get_op("trapdoor_moe_decode", moe_decode_backend)  # type: ignore[arg-type]
             y_all = moe_fn(
                 z_m.reshape(b * t, d),

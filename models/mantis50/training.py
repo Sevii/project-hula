@@ -4,7 +4,7 @@ import json
 import math
 import time
 from contextlib import closing
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 import torch
@@ -90,6 +90,18 @@ class Mantis50TrainConfig(Mantis50DataConfig):
             model=self.model.to_dict(),
         )
 
+    @classmethod
+    def _resume(cls, path, name, arch, model_config):
+        state = load_checkpoint(path, arch=arch)
+        saved = state["train_config"]
+        kwargs = {f.name: saved[f.name] for f in fields(cls) if f.init}
+        kwargs["model"] = model_config(
+            **{k: v for k, v in saved["model"].items() if k != "arch"}
+        )
+        kwargs["kernels"] = KernelConfig(**saved["kernels"])
+        kwargs.update(run_name=name, resume_from=str(path))
+        return cls(**kwargs)
+
     def learning_rates(self, seen):
         scale = wsd_lr_at_tokens(
             seen, self.warmup_tokens, self.stable_end_tokens, self.total_tokens, 1.0
@@ -119,23 +131,23 @@ def build_optimizer(cfg, model):
     )
 
 
-def train_step(cfg, model, opt, batch, seen, cycles, ema=None):
-    """One complete update. Both loss denominators span the entire global batch."""
-    adam_lr, muon_lr = cfg.learning_rates(seen)
-    opt.set_lrs(adam_lr=adam_lr, muon_lr=muon_lr)
-    model.train()
+def _gradients(cfg, model, opt, batch, cycles, *, fp32=False, diagnose=False):
+    """Accumulate one global batch without changing weights or optimizer state."""
     model.reset_load_stats()
     opt.zero_grad(set_to_none=True)
     weights, valid = batch.global_weight_sum, batch.global_valid_tokens
     if weights <= 0 or valid <= 0:
         raise ValueError("Empty pretraining batch")
     weighted_loss = loss = 0.0
-    for mb in batch.microbatches:
+    for index, mb in enumerate(batch.microbatches):
         device = mb.input_ids.device.type
-        with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
+        with torch.autocast(
+            device, dtype=torch.bfloat16, enabled=device == "cuda" and not fp32
+        ):
             logits, _, _ = model(
                 mb.input_ids,
                 cycles=cycles,
+                use_flex_mask=not fp32,
                 track_load=True,
                 active_mask=mb.valid_mask & (mb.token_weights > 0),
             )
@@ -146,18 +158,84 @@ def train_step(cfg, model, opt, batch, seen, cycles, ema=None):
             valid_mask=mb.valid_mask,
             z_loss_coeff=cfg.z_loss_coeff,
         )
-        (ce / weights + z / valid).backward()
+        objective = ce / weights + z / valid
+        if diagnose:
+            print(f"Diagnostic microbatch {index} | {mb.domains}", flush=True)
+            with torch.autograd.set_detect_anomaly(True):
+                objective.backward()
+        else:
+            objective.backward()
         weighted_loss += ce.detach().item() / weights
         loss += raw.item() / valid
         del logits, ce, z
 
-    grad_norm = float(
-        torch.nn.utils.clip_grad_norm_(
+    if not math.isfinite(weighted_loss) or not math.isfinite(loss):
+        raise FloatingPointError("Nonfinite training loss")
+    try:
+        grad_norm = torch.nn.utils.clip_grad_norm_(
             model.parameters(), cfg.grad_clip, error_if_nonfinite=True
         )
-    )
-    if not math.isfinite(weighted_loss):
-        raise FloatingPointError(f"Nonfinite training loss at {seen} positions")
+    except RuntimeError as exc:
+        if "non-finite" not in str(exc):
+            raise
+        bad = [
+            name
+            for name, p in model.named_parameters()
+            if p.grad is not None and not torch.isfinite(p.grad).all()
+        ]
+        raise FloatingPointError(
+            f"Nonfinite gradient norm, affected parameters: {bad}"
+        ) from exc
+    return weighted_loss, loss, float(grad_norm)
+
+
+def train_step(
+    cfg, model, opt, batch, seen, cycles, ema=None, *, retry_nonfinite=False
+):
+    """Advance the optimizer and routing statistics once per accepted batch."""
+    adam_lr, muon_lr = cfg.learning_rates(seen)
+    opt.set_lrs(adam_lr=adam_lr, muon_lr=muon_lr)
+    model.train()
+    rng = capture_rng_state() if retry_nonfinite else None
+    failure = None
+    try:
+        weighted_loss, loss, grad_norm = _gradients(cfg, model, opt, batch, cycles)
+    except FloatingPointError as exc:
+        if not retry_nonfinite:
+            raise
+        failure = str(exc)
+
+    if failure is not None:
+        # Leave the exception scope before replay so the failed graph is released.
+        from shared.optim import restore_rng_state
+
+        print(f"Rejected update after {seen:,} positions: {failure}", flush=True)
+        restore_rng_state(rng)
+        try:
+            _gradients(cfg, model, opt, batch, cycles, diagnose=True)
+        except (RuntimeError, FloatingPointError) as exc:
+            if not isinstance(exc, FloatingPointError) and "returned nan" not in str(
+                exc
+            ):
+                raise
+            diagnostic = str(exc)
+        else:
+            diagnostic = "Nonfinite result did not repeat"
+        print(f"Diagnostic replay: {diagnostic}. Retrying in FP32.", flush=True)
+        restore_rng_state(rng)
+        original = model.kernels
+        try:
+            model.kernels = KernelConfig()
+            weighted_loss, loss, grad_norm = _gradients(
+                cfg, model, opt, batch, cycles, fp32=True
+            )
+        finally:
+            model.kernels = original
+        print(
+            f"FP32 replay passed | loss {weighted_loss:.5f} | norm {grad_norm:.5f}",
+            flush=True,
+        )
+
     opt.step()
     load = model.update_load_balance_biases(cfg.balance_eta(seen))
     if ema is not None:
@@ -169,7 +247,12 @@ def train_step(cfg, model, opt, batch, seen, cycles, ema=None):
         lr=adam_lr,
         muon_lr=muon_lr,
         cycles=cycles,
-        valid_tokens=valid,
+        valid_tokens=batch.global_valid_tokens,
+        **(
+            {"fp32_retry": True, "diagnostic": diagnostic}
+            if failure is not None
+            else {}
+        ),
         **load,
     )
 
@@ -197,17 +280,33 @@ def validate(model, validation, kind, device):
                 result.update(metrics)
         else:
             result[f"quick_loss_c{c}"] = metrics["val_loss"]
+    if kind == "full" and hasattr(model, "routing_diagnostics"):
+        # A fixed cohort keeps per-cycle comparisons independent of the training mix.
+        domain = next(iter(batches))
+        ids, _, valid = batches[domain][0]
+        was_training = model.training
+        model.eval()
+        try:
+            with torch.autocast(
+                device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"
+            ):
+                result["routing"] = {
+                    "domain": domain,
+                    **model.routing_diagnostics(ids, valid),
+                }
+        finally:
+            model.train(was_training)
     return result
 
 
-def run_training(cfg, model_cls):
+def run_training(cfg, model_cls, *, retry_nonfinite=False):
     if cfg.model.arch != model_cls.ARCH:
         raise ValueError("Model config and training architecture disagree")
     with locked_run(cfg) as directory:
-        return _train(cfg, model_cls, directory)
+        return _train(cfg, model_cls, directory, retry_nonfinite=retry_nonfinite)
 
 
-def _train(cfg, model_cls, directory):
+def _train(cfg, model_cls, directory, *, retry_nonfinite=False):
     device = torch.device(cfg.device)
     if device.type == "cuda" and (
         not torch.cuda.is_available() or not torch.cuda.is_bf16_supported()
@@ -263,6 +362,7 @@ def _train(cfg, model_cls, directory):
         param_count=model.count_parameters(),
         row_budget=plan,
         resumed_at=start,
+        retry_nonfinite=retry_nonfinite,
         updates=len(schedule),
     )
     print(
@@ -330,14 +430,28 @@ def _train(cfg, model_cls, directory):
             tick = time.perf_counter()
             batch = next_batch(cfg, loader, seen, device)
             cycles = schedule.next_depth()
-            metrics = train_step(cfg, model, opt, batch, seen, cycles, ema)
+            metrics = train_step(
+                cfg,
+                model,
+                opt,
+                batch,
+                seen,
+                cycles,
+                ema,
+                retry_nonfinite=retry_nonfinite,
+            )
             size = cfg.current_batch_tokens(seen)
             flops_per_position = cfg.model.training_flops_per_token(cfg.seq_len, cycles)
             flops += size * flops_per_position
             seen += size
             step = i + 1
             kind = validation_kind(cfg, step, len(schedule), seen - size, seen)
-            if step <= 10 or step % cfg.log_every == 0 or kind:
+            if (
+                step <= 10
+                or step % cfg.log_every == 0
+                or kind
+                or metrics.get("fp32_retry")
+            ):
                 rate = size / (time.perf_counter() - tick)
                 last_metrics = dict(
                     step=step,
