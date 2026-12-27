@@ -1,0 +1,116 @@
+# Kestrel v2 EMA validation at matched depths, plus development benchmarks for M5.
+batch: kestrel25_v2_benchmarks
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 5
+
+jobs:
+  - name: kestrel25_v2_m5_depth
+    description: "M5 alignment EMA, v2 validation, Lua ID/OOD and R12 interventions"
+    est_min: 2
+    run_dir: runs/kestrel25/kestrel25_1B_v2_m5_align_sft
+    artifact: runs/kestrel25/kestrel25_1B_v2_m5_align_sft/eval_summary.json
+    requires_paths:
+      - runs/kestrel25/kestrel25_1B_v2_m5_align_sft/ckpt_final_ema.pt
+      - runs/kestrel25/kestrel25_1B_v2/ckpt_final_ema.pt
+      - data/lua_sft/tokenizer.json
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl
+    cmd: >-
+      python -m models.kestrel25.eval
+      --ckpt runs/kestrel25/kestrel25_1B_v2_m5_align_sft/ckpt_final_ema.pt
+      --pretrain-ckpt runs/kestrel25/kestrel25_1B_v2/ckpt_final_ema.pt
+      --mix v2_1b --depths 0,4,8,12,16 --kernels custom
+      --out-json runs/kestrel25/kestrel25_1B_v2_m5_align_sft/eval_summary.json
+
+  - name: kestrel25_v2_stage2_depth
+    description: "Stage 2 Path A EMA, v2 validation, Lua ID/OOD and R12 interventions"
+    est_min: 2
+    run_dir: runs/kestrel25/kestrel25_1B_v2_stage2_pathA_static
+    artifact: runs/kestrel25/kestrel25_1B_v2_stage2_pathA_static/eval_summary.json
+    requires_paths:
+      - runs/kestrel25/kestrel25_1B_v2_stage2_pathA_static/ckpt_final_ema.pt
+      - runs/kestrel25/kestrel25_1B_v2/ckpt_final_ema.pt
+      - data/lua_sft/tokenizer.json
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl
+    cmd: >-
+      python -m models.kestrel25.eval
+      --ckpt runs/kestrel25/kestrel25_1B_v2_stage2_pathA_static/ckpt_final_ema.pt
+      --pretrain-ckpt runs/kestrel25/kestrel25_1B_v2/ckpt_final_ema.pt
+      --mix v2_1b --depths 0,4,8,12,16 --kernels custom
+      --out-json runs/kestrel25/kestrel25_1B_v2_stage2_pathA_static/eval_summary.json
+
+  - name: kestrel25_v2_m5_maze
+    description: "Tiny MazeEval with four-way and legal-only moves, plus recovery"
+    est_min: 1
+    run_dir: runs/kestrel25/kestrel25_1B_v2_m5_align_sft
+    artifact: runs/kestrel25/kestrel25_1B_v2_m5_align_sft/maze_r12/latest_summary.json
+    requires_paths:
+      - runs/kestrel25/kestrel25_1B_v2_m5_align_sft/ckpt_final_ema.pt
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -c
+      - |
+        import json
+        from argparse import Namespace
+        from pathlib import Path
+        from shared.evaluation.maze.runner import run
+        ckpt = Path("runs/kestrel25/kestrel25_1B_v2_m5_align_sft/ckpt_final_ema.pt")
+        out = ckpt.parent / "maze_r12"
+        summary = run(Namespace(ckpt=ckpt, output=out, device="cuda", depth=12,
+                                kernels="custom", tokenizer=Path("data/lua_sft/tokenizer.json"),
+                                tokenizer_sha256=None))
+        (out / "latest_summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+
+  - name: kestrel25_v2_m5_quick
+    description: "Frozen Quick suite with 438 items and isolated Python grading"
+    est_min: 3
+    run_dir: runs/kestrel25/kestrel25_1B_v2_m5_align_sft
+    artifact: runs/kestrel25/kestrel25_1B_v2_m5_align_sft/core_quick/evals.jsonl
+    requires_paths:
+      - runs/kestrel25/kestrel25_1B_v2_m5_align_sft/ckpt_final_ema.pt
+      - data/eval/quick_mid_2048_v1.json
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m shared.benchmarks core --suite quick
+      --ckpt runs/kestrel25/kestrel25_1B_v2_m5_align_sft/ckpt_final_ema.pt
+      --manifest data/eval/quick_mid_2048_v1.json
+      --tokenizer data/lua_sft/tokenizer.json
+      --sandbox-image sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+      --output runs/kestrel25/kestrel25_1B_v2_m5_align_sft/core_quick
+
+  - name: kestrel25_v2_m5_instructions_dev
+    description: "Lua and assistant instruction development panel, 120 prompts"
+    est_min: 3
+    run_dir: runs/kestrel25/kestrel25_1B_v2_m5_align_sft
+    artifact: runs/kestrel25/kestrel25_1B_v2_m5_align_sft/instructions_dev/summary.json
+    requires_paths:
+      - runs/kestrel25/kestrel25_1B_v2_m5_align_sft/ckpt_final_ema.pt
+      - data/eval/instructions_v1/dev/manifest.json
+      - data/lua_sft/tokenizer.json
+      - data/lua_sft/lua.wasm
+    cmd: >-
+      python -m shared.benchmarks instructions run
+      --ckpt runs/kestrel25/kestrel25_1B_v2_m5_align_sft/ckpt_final_ema.pt
+      --panel data/eval/instructions_v1/dev
+      --tokenizer data/lua_sft/tokenizer.json --kernels custom
+      --out runs/kestrel25/kestrel25_1B_v2_m5_align_sft/instructions_dev
+
+  - name: kestrel25_v2_m5_math500_pilot
+    description: "MATH-500 stratified pilot, greedy R12, plain prompts"
+    est_min: 4
+    run_dir: runs/kestrel25/kestrel25_1B_v2_m5_align_sft
+    artifact: runs/kestrel25/kestrel25_1B_v2_m5_align_sft/math500_pilot_r12/summary.json
+    requires_paths:
+      - runs/kestrel25/kestrel25_1B_v2_m5_align_sft/ckpt_final_ema.pt
+      - data/eval/math500_v1/manifest.json
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m shared.benchmarks math500 run
+      --ckpt runs/kestrel25/kestrel25_1B_v2_m5_align_sft/ckpt_final_ema.pt
+      --split pilot --samples 1 --depth 12 --kernels custom
+      --tokenizer data/lua_sft/tokenizer.json
+      --output runs/kestrel25/kestrel25_1B_v2_m5_align_sft/math500_pilot_r12

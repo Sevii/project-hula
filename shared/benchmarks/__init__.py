@@ -69,7 +69,7 @@ def resolve_depth_kwargs(model: Any, depth: int | None = None) -> dict[str, Any]
     if depth is None:
         return base
     arch = getattr(model, "ARCH", "loop30")
-    if arch == "mantis_turbo":
+    if arch in ("mantis_turbo", "mantis_hive"):
         return {**base, "cycles": int(depth)}
     if arch == "trapdoor24":
         if getattr(model.cfg, "mode", "") == "ctrl_dense_1pass" and depth != 0:

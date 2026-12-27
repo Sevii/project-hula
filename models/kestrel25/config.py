@@ -17,7 +17,9 @@ from shared.optim import wsd_lr_at_tokens
 
 Kestrel25Optimizer = Literal["adamw", "muon"]
 Kestrel25ScheduleMode = Literal["ordered", "shuffled"]
-Kestrel25DataMix = Literal["v1", "v2_1b"]
+Kestrel25DataMix = Literal["v1", "v2_1b", "v3_1b"]
+V2_ROOT = "/home/nsledgianowski/Projects/hula_shards/shards_8k"
+V3_ROOT = V2_ROOT + "_kestrel_v3"
 
 KESTREL25_EXACT_PARAMS = 25_210_552
 
@@ -105,7 +107,7 @@ class Kestrel25ModelConfig:
 
     @property
     def rotary_dim(self) -> int:
-        return int(round(self.head_dim * self.rotary_pct))
+        return round(self.head_dim * self.rotary_pct)
 
     @property
     def n_groups(self) -> int:
@@ -206,9 +208,9 @@ class Kestrel25TrainConfig:
     model: Kestrel25ModelConfig = field(default_factory=Kestrel25ModelConfig)
     kernels: KernelConfig = field(default_factory=KernelConfig)
 
-    run_name: str = "kestrel25_1B"
+    run_name: str = "kestrel25_1B_v3"
     runs_dir: str = "runs/kestrel25"
-    data_dir: str = "/home/nsledgianowski/Projects/hula_shards/shards_8k"
+    data_dir: str = V3_ROOT
     init_from: str | None = None
     resume_from: str | None = None
 
@@ -254,7 +256,7 @@ class Kestrel25TrainConfig:
     trace_w_eos: float = 1.0
     mask_eos_transitions: bool = True
 
-    data_mix: Kestrel25DataMix = "v2_1b"
+    data_mix: Kestrel25DataMix = "v3_1b"
     domain_weights: dict[str, float] = field(default_factory=lambda: dict(MANTIS_V2_1B_DOMAIN_WEIGHTS))
     cooldown_domain_weights: dict[str, float] = field(default_factory=lambda: dict(MANTIS_V2_1B_COOLDOWN_WEIGHTS))
 
@@ -262,7 +264,7 @@ class Kestrel25TrainConfig:
     device: str = "cuda"
     compile_model: bool = True
     log_every: int = 20
-    val_every: int = 500
+    val_every: int | None = None  # v3 token milestones, or explicit step interval
     val_batches: int = 12
     ckpt_every: int = 2_000
 
@@ -314,16 +316,18 @@ class Kestrel25TrainConfig:
         return self.load_balance_eta * rem
 
     def apply_pilot_scale(self, scale: float) -> None:
-        self.total_tokens = max(self.batch_tokens * 4, int(round(self.total_tokens * scale)))
-        self.warmup_tokens = max(self.initial_batch_tokens * 2, int(round(self.warmup_tokens * scale)))
-        self.growth_tokens = int(round(self.growth_tokens * scale))
-        self.stable_end_tokens = int(round(self.stable_end_tokens * scale))
-        self.easy_split_end_tokens = int(round(self.easy_split_end_tokens * scale))
-        self.batch_ramp_tokens = int(round(self.batch_ramp_tokens * scale))
+        self.total_tokens = max(self.batch_tokens * 4, round(self.total_tokens * scale))
+        self.warmup_tokens = max(self.initial_batch_tokens * 2, round(self.warmup_tokens * scale))
+        self.growth_tokens = round(self.growth_tokens * scale)
+        self.stable_end_tokens = round(self.stable_end_tokens * scale)
+        self.easy_split_end_tokens = round(self.easy_split_end_tokens * scale)
+        self.batch_ramp_tokens = round(self.batch_ramp_tokens * scale)
 
     def apply_data_mix(self, mix: Kestrel25DataMix) -> None:
         self.data_mix = mix
-        if mix == "v2_1b":
+        if self.data_dir in (V2_ROOT, V3_ROOT):
+            self.data_dir = V3_ROOT if mix == "v3_1b" else V2_ROOT
+        if mix in ("v2_1b", "v3_1b"):
             self.domain_weights = dict(MANTIS_V2_1B_DOMAIN_WEIGHTS)
             self.cooldown_domain_weights = dict(MANTIS_V2_1B_COOLDOWN_WEIGHTS)
         elif mix == "v1":
@@ -349,6 +353,13 @@ class Kestrel25TrainConfig:
             }
         else:
             raise ValueError(f"Unknown data_mix {mix!r}")
+
+    @classmethod
+    def from_checkpoint(cls, state: dict[str, Any]) -> Kestrel25TrainConfig:
+        raw = dict(state["train_config"])
+        raw["model"] = Kestrel25ModelConfig(**raw["model"])
+        raw["kernels"] = KernelConfig(**raw["kernels"])
+        return cls(**raw)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

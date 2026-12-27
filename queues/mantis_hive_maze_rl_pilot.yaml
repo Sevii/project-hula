@@ -1,0 +1,103 @@
+# Starts from the 100M pilot EMA. Probe free generation before allocating any full-program run.
+batch: mantis_hive_maze_rl_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 10
+
+jobs:
+  - name: hive_maze_rl_direct_baseline
+    description: Greedy initial direction policy on the frozen games
+    est_min: 5
+    run_dir: runs/mantis_hive/maze_rl_v1/baseline
+    artifact: runs/mantis_hive/maze_rl_v1/baseline/report.json
+    requires_paths: &inputs
+      - "~/Projects/hula/runs/mantis_hive/mantis_hive_pilot_100m_v1/ckpt_final_ema.pt"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+      - "~/Projects/hula/data/lua_sft/lua.wasm"
+      - "~/Projects/hula/maze_loop_fuel/outputs/pilot/boards.jsonl"
+      - "~/Projects/hula/maze_loop_fuel/outputs/pilot/audit.json"
+    cmd: >-
+      python -m maze_loop_fuel.rl
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --device cuda eval direct
+      --ckpt runs/mantis_hive/mantis_hive_pilot_100m_v1/ckpt_final_ema.pt
+      --out runs/mantis_hive/maze_rl_v1/baseline
+
+  - name: hive_maze_rl_guided_baseline
+    description: Initial guided program on the same frozen games
+    est_min: 5
+    run_dir: runs/mantis_hive/maze_rl_v1/baseline_guided
+    artifact: runs/mantis_hive/maze_rl_v1/baseline_guided/report.json
+    requires_paths: *inputs
+    cmd: >-
+      python -m maze_loop_fuel.rl
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --device cuda eval guided
+      --ckpt runs/mantis_hive/mantis_hive_pilot_100m_v1/ckpt_final_ema.pt
+      --out runs/mantis_hive/maze_rl_v1/baseline_guided
+
+  - name: hive_maze_rl_probe_lua
+    description: Unrestricted Lua rollout validity and reward variation on training boards
+    est_min: 5
+    run_dir: runs/mantis_hive/maze_rl_v1/probe_lua
+    artifact: runs/mantis_hive/maze_rl_v1/probe_lua/summary.json
+    requires_paths: *inputs
+    cmd: >-
+      python -m maze_loop_fuel.rl
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --device cuda probe lua --steps 4 --batch-size 2
+      --ckpt runs/mantis_hive/mantis_hive_pilot_100m_v1/ckpt_final_ema.pt
+      --out runs/mantis_hive/maze_rl_v1/probe_lua
+
+  - name: hive_maze_rl_train_direct
+    description: Four-way online navigation with 30 matched training groups
+    est_min: 12
+    run_dir: runs/mantis_hive/maze_rl_v1/direct
+    artifact: runs/mantis_hive/maze_rl_v1/direct/ckpt_final.pt
+    requires_paths: *inputs
+    cmd: >-
+      python -m maze_loop_fuel.rl
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --device cuda train direct --steps 30 --batch-size 2 --microbatch 1
+      --ckpt runs/mantis_hive/mantis_hive_pilot_100m_v1/ckpt_final_ema.pt
+      --out runs/mantis_hive/maze_rl_v1/direct
+
+  - name: hive_maze_rl_train_guided
+    description: Template-constrained Lua generation on the same 30 training groups
+    est_min: 12
+    run_dir: runs/mantis_hive/maze_rl_v1/guided
+    artifact: runs/mantis_hive/maze_rl_v1/guided/ckpt_final.pt
+    requires_paths: *inputs
+    cmd: >-
+      python -m maze_loop_fuel.rl
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --device cuda train guided --steps 30 --batch-size 2 --microbatch 1
+      --ckpt runs/mantis_hive/mantis_hive_pilot_100m_v1/ckpt_final_ema.pt
+      --out runs/mantis_hive/maze_rl_v1/guided
+
+  - name: hive_maze_rl_eval_direct
+    depends_on: [hive_maze_rl_train_direct]
+    description: Evaluate the direct checkpoint on 36 fresh and 20 Tiny games
+    est_min: 5
+    run_dir: runs/mantis_hive/maze_rl_v1/direct/eval
+    artifact: runs/mantis_hive/maze_rl_v1/direct/eval/report.json
+    cmd: >-
+      python -m maze_loop_fuel.rl
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --device cuda eval direct
+      --ckpt runs/mantis_hive/maze_rl_v1/direct/ckpt_final.pt
+      --out runs/mantis_hive/maze_rl_v1/direct/eval
+
+  - name: hive_maze_rl_eval_guided
+    depends_on: [hive_maze_rl_train_guided]
+    description: One guided Lua function across 36 fresh and 20 Tiny games
+    est_min: 5
+    run_dir: runs/mantis_hive/maze_rl_v1/guided/eval
+    artifact: runs/mantis_hive/maze_rl_v1/guided/eval/report.json
+    cmd: >-
+      python -m maze_loop_fuel.rl
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --device cuda eval guided
+      --ckpt runs/mantis_hive/maze_rl_v1/guided/ckpt_final.pt
+      --out runs/mantis_hive/maze_rl_v1/guided/eval

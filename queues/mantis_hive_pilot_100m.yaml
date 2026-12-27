@@ -1,0 +1,28 @@
+batch: mantis_hive_pilot_100m_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 12
+
+jobs:
+  - name: mantis_hive_pilot_100m_v1
+    description: "Fresh 100M Hive pilot on mantis50_v1, BF16 Muon, C6 then C12 and shuffled C6/9/12 cooldown"
+    est_min: 50
+    run_dir: runs/mantis_hive/mantis_hive_pilot_100m_v1
+    artifact: runs/mantis_hive/mantis_hive_pilot_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.mantis_hive.train
+      - --stage
+      - pilot
+      - --run-name
+      - mantis_hive_pilot_100m_v1
+      - --micro-batch-size
+      - "4"
+      - --no-grad-ckpt
+      - --kernels
+      - custom

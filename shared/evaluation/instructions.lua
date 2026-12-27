@@ -85,4 +85,11 @@ if not passed then
     return "error", tostring(reason)
 end
 if mode == "test" and calls == 0 then return "no_assertions", "no assertions executed" end
+-- The maze host supplies a trusted observation call. Never parse candidate stdout.
+if mode == "maze" then
+    if type(reason) ~= "string" or not reason:match("^[NESW]$") then
+        return "invalid_action", ""
+    end
+    return "ok", reason
+end
 return "ok", ""

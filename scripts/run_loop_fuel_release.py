@@ -267,7 +267,9 @@ def main() -> None:
         action="store_true",
         help="Verify cleared audit.json + disk SHA-256 digests instead of re-running full disk replay.",
     )
-    parser.add_argument("--score-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--score-only", action="store_true")
+    mode.add_argument("--train-only", action="store_true", help="Keep training validation but skip standalone scoring.")
     parser.add_argument("--checkpoint", type=Path, default=None)
     args = parser.parse_args()
 
@@ -342,7 +344,8 @@ def main() -> None:
         del mixer
         run_icot(cfg)
 
-    score(checkpoint, args.root)
+    if not args.train_only:
+        score(checkpoint, args.root)
 
 
 if __name__ == "__main__":

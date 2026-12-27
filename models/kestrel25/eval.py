@@ -12,9 +12,8 @@ from tokenizers import Tokenizer
 
 from models import load_model_from_ckpt
 from models.kestrel25.config import Kestrel25TrainConfig
+from models.kestrel25.data import file_sha, validation_data, verify_manifest
 from models.kestrel25.model import Kestrel25Transformer
-from models.trapdoor24.train import _resolve_val_weights
-from shared.data import MultiDomainDataLoader
 from shared.evaluation.lua_exec import check_lua_exec
 from shared.optim import evaluate_val_losses
 
@@ -89,12 +88,27 @@ def eval_lua_exec(
     }
 
 
+def validation_config(state, pretrain_ckpt: Path | None):
+    """Use the base validation cohort for post-training without replacing model weights."""
+    source = state
+    if pretrain_ckpt is not None:
+        if "data_mix" in state["train_config"]:
+            raise ValueError("Pretrained checkpoints already define their validation mix")
+        source = torch.load(pretrain_ckpt, map_location="cpu", weights_only=True, mmap=True)
+        if source["arch"] != state["arch"] or source["model_config"] != state["model_config"]:
+            raise ValueError("Pretraining and evaluation model configs differ")
+    if "data_mix" not in source["train_config"]:
+        raise ValueError("Post-training evaluation requires --pretrain-ckpt with the original data mix")
+    return Kestrel25TrainConfig.from_checkpoint(source), source.get("manifest_sha256")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--ckpt", type=Path, required=True)
+    p.add_argument("--pretrain-ckpt", type=Path, help="Original base checkpoint for validation settings after post-training")
     p.add_argument("--tokenizer", type=Path, default=Path("data/lua_sft/tokenizer.json"))
-    p.add_argument("--data-dir", type=Path, default=Path("/home/nsledgianowski/Projects/hula_shards/shards_8k"))
-    p.add_argument("--mix", choices=("v1", "v2_1b"), default="v2_1b")
+    p.add_argument("--data-dir", type=Path)
+    p.add_argument("--mix", choices=("v1", "v2_1b", "v3_1b"))
     p.add_argument("--lua-exec-id", type=Path, default=Path("data/loop_fuel/lua_eval_v1/eval/val_id.jsonl"))
     p.add_argument("--lua-exec-ood", type=Path, default=Path("data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl"))
     p.add_argument("--depths", type=str, default="0,4,8,12,16")
@@ -108,33 +122,31 @@ def main() -> None:
     assert isinstance(model, Kestrel25Transformer)
     tok = Tokenizer.from_file(str(args.tokenizer))
 
-    tcfg = Kestrel25TrainConfig()
-    tcfg.apply_data_mix(args.mix)
-    val_mix_src = {d: w for d, w in tcfg.domain_weights.items() if w > 0.0}
-    val_mix = _resolve_val_weights(args.data_dir, val_mix_src, seq_len=model.cfg.max_seq_len, prefer_binpack=True)
-    val_loader = MultiDomainDataLoader(
-        args.data_dir,
-        seq_len=model.cfg.max_seq_len,
-        micro_batch_size=4,
-        global_batch_seqs=tcfg.batch_tokens // model.cfg.max_seq_len,
-        weights=val_mix,
-        seed=1729 + 99,
-        split="val",
-        mask_eos_transitions=True,
-        prefer_binpack=True,
-    )
-    val_batches = {
-        d: val_loader.domain_val_batches_masked(d, num_batches=12, batch_size=4, device=device)
-        for d in val_mix
-    }
+    tcfg, expected_digest = validation_config(state, args.pretrain_ckpt)
+    tokenizer_sha = file_sha(args.tokenizer)
+    if state["train_config"].get("tokenizer_sha256", tokenizer_sha) != tokenizer_sha:
+        raise ValueError("Tokenizer differs from the evaluation checkpoint")
+    if args.mix and args.mix != tcfg.data_mix:
+        p.error("Evaluation mix must match the checkpoint")
+    if args.data_dir:
+        tcfg.data_dir = str(args.data_dir)
+    digest = verify_manifest(tcfg, args.tokenizer)
+    if expected_digest != digest:
+        raise ValueError("Evaluation manifest differs from training")
+    val_mix, _, val_batches = validation_data(tcfg, device)
 
     depths = [int(x) for x in args.depths.split(",") if x.strip()]
     report: dict[str, Any] = {
         "ckpt": str(args.ckpt),
+        "checkpoint_sha256": file_sha(args.ckpt),
+        "pretrain_ckpt": str(args.pretrain_ckpt) if args.pretrain_ckpt else None,
+        "data_mix": tcfg.data_mix,
+        "tokenizer_sha256": tokenizer_sha,
         "step": state.get("step", 0),
         "tokens_seen": state.get("tokens_seen", 0),
         "arch": model.ARCH,
         "params": model.count_parameters(),
+        "manifest_sha256": digest,
         "depth_sweep": {},
         "interventions_r12": {},
         "diagnostics_r12": {},

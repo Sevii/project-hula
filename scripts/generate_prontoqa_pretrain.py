@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Fast, verifier-checked PrOntoQA direct-answer counterfactual pair generator for Trapdoor pretraining.
 
 Respects ALL family-level exclusion rules of `shared/posttrain/verifiers/prontoqa.py`:
@@ -16,7 +15,6 @@ from __future__ import annotations
 import argparse
 import io
 import json
-import math
 import random
 import sys
 from pathlib import Path
@@ -28,7 +26,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from shared.posttrain.verifiers.prontoqa import family_id, normalized_prompt, partition, solve
+from shared.posttrain.verifiers.prontoqa import (
+    family_id,
+    normalized_prompt,
+    partition,
+    solve,
+)
 
 CONFIG_PATH = ROOT / "data_build/prontoqa_100k.json"
 DEFAULT_SEALED_DIR = ROOT / "data/prontoqa/100k_v1/full"
@@ -182,6 +185,7 @@ def generate_pretrain_prontoqa(
     seed: int = 20261224,
     sealed_dir: Path = DEFAULT_SEALED_DIR,
     verify_sample: int = 1000,
+    reserve_easy: dict[int, int] | None = None,
 ) -> dict[str, Any]:
     config = json.loads(CONFIG_PATH.read_text())
     pools = config["source"]["concept_pools"]
@@ -253,32 +257,36 @@ def generate_pretrain_prontoqa(
             )
         pairs_by_h_out[h] = collected
 
-    # Write train_full_pairs.jsonl.zst (all unique pairs shuffled)
+    # Legacy builds sample easy pairs from full. New builds reserve a disjoint subset.
     all_full: list[dict[str, Any]] = []
+    easy_rows: list[dict[str, Any]] = []
     for h in sorted(pairs_by_h_out.keys()):
-        all_full.extend(pairs_by_h_out[h])
+        rows = pairs_by_h_out[h]
+        n = (reserve_easy or {}).get(h, 0)
+        if not 0 <= n <= len(rows):
+            raise ValueError(f"Invalid easy reserve for hop {h}")
+        easy_rows.extend(rows[:n])
+        all_full.extend(rows[n:])
     rng.shuffle(all_full)
 
     def write_zst(path: Path, rows: list[dict[str, Any]]) -> None:
         cctx = zstd.ZstdCompressor(level=3)
-        with path.open("wb") as raw_fh:
-            with cctx.stream_writer(raw_fh) as zw:
-                buf = io.BufferedWriter(zw, buffer_size=1 << 20)
-                for r in rows:
-                    buf.write((json.dumps(r, separators=(",", ":")) + "\n").encode("utf-8"))
-                buf.flush()
+        with path.open("wb") as raw_fh, cctx.stream_writer(raw_fh) as zw:
+            buf = io.BufferedWriter(zw, buffer_size=1 << 20)
+            for r in rows:
+                buf.write((json.dumps(r, separators=(",", ":")) + "\n").encode("utf-8"))
+            buf.flush()
 
     write_zst(out_dir / "train_full_pairs.jsonl.zst", all_full)
 
     # Build train_easy_pairs.jsonl.zst (50% 1-hop / 35% 2-hop / 15% 3-hop for 0-200M warmup ramp)
     n_easy = min(100_000, max(100, len(all_full) // 4))
-    easy_rows: list[dict[str, Any]] = []
-    easy_ratios = {1: 0.50, 2: 0.35, 3: 0.15}
+    easy_ratios = {1: 0.50, 2: 0.35, 3: 0.15} if reserve_easy is None else {}
     for h, ratio in easy_ratios.items():
         pool = pairs_by_h_out.get(h, [])
         if not pool:
             continue
-        need = int(round(n_easy * ratio))
+        need = round(n_easy * ratio)
         for k in range(need):
             easy_rows.append(pool[k % len(pool)])
     rng.shuffle(easy_rows)
@@ -312,8 +320,9 @@ def generate_pretrain_prontoqa(
         "seed": seed,
         "one_hop_capacity": cap_1hop,
         "pairs_by_hop": {str(h): len(v) for h, v in pairs_by_h_out.items()},
-        "total_unique_pairs": len(all_full),
-        "total_unique_prompts": len(all_full) * 2,
+        "total_unique_pairs": sum(map(len, pairs_by_h_out.values())),
+        "total_unique_prompts": len(seen_prompts),
+        "train_full_pairs": len(all_full),
         "train_easy_pairs": len(easy_rows),
         "val_pairs_exported": dev_pairs_written,
         "verified_with_solver": verified_count,

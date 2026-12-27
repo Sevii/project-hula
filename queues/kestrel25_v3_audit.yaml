@@ -1,0 +1,12 @@
+batch: kestrel25_v3_audit
+defaults:
+  group: cpu
+  snapshot: true
+  min_free_disk_gb: 1
+jobs:
+  - name: kestrel25_v3_audit
+    est_min: 2
+    artifact: runs/kestrel25/audits/v3_replay.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+    cmd: [nice, -n, "12", python, -m, scripts.audit_kestrel_pretrain, --v3, --all-pools, --output, runs/kestrel25/audits/v3_replay.json]

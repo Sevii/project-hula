@@ -15,6 +15,7 @@ Guarantees:
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -98,6 +99,36 @@ def _ensure_even_paired_counts(
                 out[idx] += 1
                 out[donor] -= 1
     return out
+
+
+def cumulative_counts(
+    weights: dict[str, float], paired: set[str], rows: int, debt: dict[str, float]
+) -> dict[str, int]:
+    """Allocate whole rows against cumulative quota. Twins are indivisible units.
+
+    For each available unit, use the largest average outstanding deficit per
+    row (the second twin has one less than the first). Keep fractional debt
+    across changes in batch size, splits and weights.
+    """
+    total = sum(weights.values())
+    if not 0 < total < math.inf or any(w < 0 for w in weights.values()):
+        raise ValueError("Expected finite nonnegative domain weights with a positive sum")
+    if rows <= 0 or (rows % 2 and not any(w and d not in paired for d, w in weights.items())):
+        raise ValueError("Cannot fill batch with the requested row units")
+    remaining = {d: debt.get(d, 0.0) + rows * w / total for d, w in weights.items()}
+    counts = dict.fromkeys(weights, 0)
+    units = [(d, 2 if d in paired else 1) for d, w in weights.items() if w > 0]
+    while rows:
+        best = -math.inf
+        for domain, unit in units:
+            score = remaining[domain] - (unit - 1) * 0.5
+            if unit <= rows and score > best:
+                chosen, cost, best = domain, unit, score
+        remaining[chosen] -= cost
+        counts[chosen] += cost
+        rows -= cost
+    debt.update(remaining)
+    return counts
 
 
 class DomainShardStream:
@@ -415,6 +446,8 @@ class MultiDomainDataLoader:
         role_weights: dict[str, RoleWeights] | None = None,
         mask_eos_transitions: bool = True,
         prefer_binpack: bool = False,
+        cumulative: bool = False,
+        single_pass: bool = False,
     ) -> None:
         self.root = Path(data_dir)
         self.seq_len = int(seq_len)
@@ -424,6 +457,15 @@ class MultiDomainDataLoader:
         self.default_split = split
         self.mask_eos_transitions = bool(mask_eos_transitions)
         self.prefer_binpack = bool(prefer_binpack)
+        self.cumulative = cumulative
+        self.single_pass = single_pass
+        self.row_debt: dict[str, float] = {}
+        self.rows_used: dict[str, int] = {}
+        if cumulative or single_pass:
+            if token_offset:
+                raise ValueError("Restore loader state instead of estimating a token offset")
+            if global_batch_seqs < micro_batch_size or global_batch_seqs % micro_batch_size:
+                raise ValueError("Expected a whole number of microbatches")
         self.role_weights: dict[str, RoleWeights] = dict(role_weights or {})
 
         init_weights = weights or {"prose": 0.60, "code": 0.30, "synth": 0.10}
@@ -460,6 +502,8 @@ class MultiDomainDataLoader:
                 f"Paired domains {sorted(self.paired_domains)} require micro_batch_size >= 2 "
                 f"(got {self.micro_batch_size})"
             )
+        if self.cumulative and self.paired_domains and self.micro_batch_size % 2:
+            raise ValueError("Cumulative paired sampling requires even microbatches")
 
         self.rng = np.random.default_rng(self.seed + 7919 + (token_offset // max(1, self.seq_len)))
         self._queue: list[str] = []
@@ -519,6 +563,24 @@ class MultiDomainDataLoader:
 
     def _refill_queue(self) -> None:
         """Refill one global batch while keeping every paired domain's Twin A/B adjacent inside a microbatch."""
+        debt = self.row_debt.copy()
+        if self.cumulative:
+            counts = cumulative_counts(self.weights, self.paired_domains, self.global_batch_seqs, debt)
+            self.counts_per_global = [counts[d] for d in self.domains]
+            self._domain_template = [d for d in self.domains for _ in range(counts[d])]
+        if self.single_pass:
+            proposed = self.rows_used.copy()
+            for d, count in zip(self.domains, self.counts_per_global, strict=True):
+                stream = self.streams[d]
+                paired = isinstance(stream, PairedDomainShardStream)
+                path = stream.paired_dir if paired else stream.domain_dir
+                key = path.relative_to(self.root).as_posix()
+                limit = stream.num_blocks * (2 if paired else 1)
+                proposed[key] = proposed.get(key, 0) + count
+                if proposed[key] > limit:
+                    raise RuntimeError(f"Repetition budget exceeded for {key}: {proposed[key]} > {limit} rows")
+            self.rows_used = proposed
+        self.row_debt = debt
         if not self.paired_domains:
             batch_doms = list(self._domain_template)
             self.rng.shuffle(batch_doms)
@@ -689,13 +751,26 @@ class MultiDomainDataLoader:
         batch_size: int,
         device: str | torch.device = "cuda",
         seed: int = 999,
+        block_ids: list[int] | None = None,
     ) -> list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
         """Unweighted validation batches with exact valid-token mask (excludes pad & EOS transitions)."""
         stream = self.streams[domain]
         mask_eos = self.mask_eos_transitions and (stream.pack_mode == "binpack")
+        parts = (stream.twin_a, stream.twin_b) if isinstance(stream, PairedDomainShardStream) else (stream,)
+        if block_ids is not None:
+            count = batch_size * num_batches
+            if (count % len(parts) or len(block_ids) * len(parts) != count
+                    or len(set(block_ids)) != len(block_ids)
+                    or any(i < 0 or i >= stream.num_blocks for i in block_ids)):
+                raise ValueError(f"Invalid validation block IDs for {domain}")
+            rows = iter(part._read_block_by_id(bid) for bid in block_ids for part in parts)
         batches = []
         for i in range(num_batches):
-            x_t, y_t = stream.sample_fixed_batch(batch_size, seed=seed + i * 31)
+            if block_ids is None:
+                x_t, y_t = stream.sample_fixed_batch(batch_size, seed=seed + i * 31)
+            else:
+                batch = [next(rows) for _ in range(batch_size)]
+                x_t, y_t = (torch.from_numpy(np.stack([row[j] for row in batch])) for j in (0, 1))
             valid = torch.ones_like(y_t, dtype=torch.bool)
             if stream.pad_id is not None:
                 valid &= y_t != stream.pad_id
@@ -707,6 +782,10 @@ class MultiDomainDataLoader:
     def state_dict(self) -> dict[str, Any]:
         """Serialize complete loader state for exact deterministic mid-run resume."""
         return {
+            "cumulative": self.cumulative,
+            "single_pass": self.single_pass,
+            "row_debt": self.row_debt.copy(),
+            "rows_used": self.rows_used.copy(),
             "weights": dict(self.weights),
             "global_batch_seqs": int(self.global_batch_seqs),
             "active_splits": dict(self.active_splits),
@@ -717,6 +796,13 @@ class MultiDomainDataLoader:
 
     def load_state_dict(self, state: dict[str, Any]) -> None:
         """Restore complete loader state across dynamic splits, weights, and batch sizes."""
+        if state.get("cumulative", False) != self.cumulative or state.get("single_pass", False) != self.single_pass:
+            raise ValueError("Checkpoint sampling policy differs from loader")
+        if self.cumulative or self.single_pass:
+            if list(state["streams"]) != self.domains:
+                raise ValueError("Checkpoint domains or their ordering changed")
+            self.row_debt = state["row_debt"].copy()
+            self.rows_used = state["rows_used"].copy()
         for d, split_name in state["active_splits"].items():
             if d in self.streams and self.active_splits.get(d) != split_name:
                 self.switch_domain_split(d, split_name)

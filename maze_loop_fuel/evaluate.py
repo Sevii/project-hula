@@ -55,14 +55,16 @@ class Policy:
             Path(ckpt), self.device, kernel_backend=kernels
         )
         arch = getattr(self.model, "ARCH", "")
-        self.is_mantis = arch == "mantis_turbo"
+        self.is_mantis = arch in ("mantis_turbo", "mantis_hive")
+        self.prefix_cycles = getattr(self.model, "prefix_cycles", 0)
         check(
             (arch == "trapdoor24" and self.model.cfg.mode == "trapdoor24")
+            or arch == "mantis_hive"
             or (
                 arch == "mantis_turbo"
                 and self.model.cfg.mode in ("mantis_turbo", "mantis_turbo_context_only")
             ),
-            f"requires Trapdoor24 or Mantis-Turbo, got {arch!r}/{self.model.cfg.mode!r}",
+            f"requires Trapdoor24 or Mantis, got {arch!r}/{self.model.cfg.mode!r}",
         )
         check(digest(TOKENIZER) == TOKENIZER_SHA, "wrong tokenizer")
         verified = check_tokenizer(self.model.cfg, state, TOKENIZER_SHA, tok)
@@ -86,7 +88,7 @@ class Policy:
             "direction tokens",
         )
 
-    def _prefill_cache(self, x):
+    def _prefill_cache(self, x, **kwargs):
         cuda = self.device.type == "cuda"
         cache = self.model.make_cache(
             max_seq_len=x.shape[1],
@@ -97,7 +99,8 @@ class Policy:
             if self.is_mantis:
                 self.model.forward_hidden(
                     x[:, :-1],
-                    cycles=0,
+                    cycles=self.prefix_cycles,
+                    **kwargs,
                     cache=cache,
                     prefix_only=True,
                     intra_doc_mask=False,
@@ -110,20 +113,21 @@ class Policy:
 
     @torch.inference_mode()
     def _score(self, text, depths):
-        # Native asymmetric decoding: only the last prompt token needs the
-        # Burrow / Two-Gear cycles. Reuse prefill KV, replacing its last position for each depth.
+        # Reuse the committed prefix at all depths that populate every bank.
         ids = self.tokenizer.encode(text, add_special_tokens=False).ids
         check(len(ids) + 1 <= self.model.cfg.max_seq_len, "context exceeded")
         x = torch.tensor([ids], device=self.device)
         cuda = self.device.type == "cuda"
         result = {}
         with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=cuda):
-            cache = self._prefill_cache(x)
+            prefix = self._prefill_cache(x) if any(r >= self.prefix_cycles for r in depths) else None
             for r in depths:
-                cache.seq_len = len(ids) - 1
+                cache = prefix if r >= self.prefix_cycles else None
+                if cache is not None:
+                    cache.seq_len = len(ids) - 1
                 depth_kw = {"cycles": r} if self.is_mantis else {"r_burrow": r}
                 h, _ = final_hidden(
-                    self.model, x[:, -1:], cache=cache, intra_doc_mask=False, **depth_kw
+                    self.model, x[:, -1:] if cache else x, cache=cache, intra_doc_mask=False, **depth_kw
                 )
                 logits = torch.nn.functional.linear(h[0, -1], self.model.tok_emb.weight)
                 check(torch.isfinite(logits).all().item(), "nonfinite logits")
@@ -135,8 +139,8 @@ class Policy:
 
     @torch.inference_mode()
     def score_interventions(self, text, depth=None):
-        """Run all Mantis-Turbo Gear B & 4-lane causal interventions sharing one KV prefill."""
-        check(self.is_mantis, "Gear B causal probe requires Mantis-Turbo")
+        """Rebuild a Hive prefix when the intervention changes its snapshots."""
+        check(self.is_mantis, "Gear B causal probe requires Mantis")
         c = self.eval_depth if depth is None else int(depth)
         ids = self.tokenizer.encode(text, add_special_tokens=False).ids
         check(len(ids) + 1 <= self.model.cfg.max_seq_len, "context exceeded")
@@ -144,12 +148,15 @@ class Policy:
         cuda = self.device.type == "cuda"
         result = {}
         with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=cuda):
-            cache = self._prefill_cache(x)
+            cache = None if self.prefix_cycles else self._prefill_cache(x)
             for name, kwargs in CAUSAL_INTERVENTIONS:
-                cache.seq_len = len(ids) - 1
+                if self.prefix_cycles and c >= self.prefix_cycles:
+                    cache = self._prefill_cache(x, **kwargs)
+                if cache is not None:
+                    cache.seq_len = len(ids) - 1
                 h, _ = final_hidden(
                     self.model,
-                    x[:, -1:],
+                    x[:, -1:] if cache else x,
                     cycles=c,
                     cache=cache,
                     intra_doc_mask=False,

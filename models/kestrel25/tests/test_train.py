@@ -22,6 +22,7 @@ def test_schedule_checkpoint_and_metrics(tmp_path):
         )
     cfg = Kestrel25TrainConfig(
         model=_tiny_cfg(),
+        data_mix="v2_1b",
         runs_dir=str(tmp_path),
         data_dir=str(tmp_path),
         device="cpu",

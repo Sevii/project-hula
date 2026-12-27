@@ -1,4 +1,4 @@
-"""Replay a Kestrel v2 data schedule on CPU and report exposure, without executing the model.
+"""Replay a Kestrel data schedule on CPU and report exposure, without executing the model.
 
 Run from the matching training snapshot with python -m scripts.audit_kestrel_pretrain.
 Reports projections over the configured run, including any steps not yet trained.
@@ -14,12 +14,17 @@ from pathlib import Path
 import numpy as np
 
 from models.kestrel25.config import Kestrel25ModelConfig, Kestrel25TrainConfig
+from models.kestrel25.data import (
+    budget_plan,
+    training_loader,
+    validation_data,
+    validation_kind,
+    verify_manifest,
+)
 from models.kestrel25.train import _build_role_weights
-from models.trapdoor24.train import _resolve_val_weights
 from shared.data import (
     ROLE_ANSWER,
     DomainShardStream,
-    MultiDomainDataLoader,
     PairedDomainShardStream,
     resolve_domain_dir,
 )
@@ -50,28 +55,13 @@ def _row(x, y):
 
 
 def validation_sample(cfg, root):
-    mix = _resolve_val_weights(
-        root, {d: w for d, w in cfg.domain_weights.items() if w}, cfg.seq_len
-    )
-    loader = MultiDomainDataLoader(
-        root,
-        cfg.seq_len,
-        cfg.micro_batch_size,
-        cfg.batch_tokens // cfg.seq_len,
-        weights=mix,
-        seed=cfg.seed + 99,
-        split="val",
-        mask_eos_transitions=cfg.mask_eos_transitions,
-        prefer_binpack=True,
-    )
+    mix, loader, fixed = validation_data(cfg, "cpu")
     report = {}
     rows_by_domain = {}
     docs_by_domain = {}
     for name, stream in loader.streams.items():
         check_pool(stream, cfg)
-        batches = loader.domain_val_batches_masked(
-            name, cfg.val_batches, cfg.micro_batch_size, device="cpu"
-        )
+        batches = fixed[name]
         rows = [
             _row(a.numpy(), b.numpy())
             for xs, ys, _ in batches
@@ -90,15 +80,42 @@ def validation_sample(cfg, root):
     return report, rows_by_domain, docs_by_domain
 
 
-def _pool_docs(stream):
+def _pool_docs(stream, minimum=16):
     """Yield exact pre-EOS bytes and inclusive token offsets, joining stream shard edges."""
+    if stream.manifest.get("continuations"):
+        # Long traces share one context token across consecutive packed rows.
+        pending = b""
+        first = 0
+        for i in range(stream.num_blocks):
+            row = stream._read_slice(
+                i * stream.block_stride, stream.block_stride
+            ).astype(np.uint16)
+            start = int(bool(pending))
+            if pending and row[0].tobytes() != pending[-2:]:
+                raise ValueError("Broken trace continuation")
+            for end in np.flatnonzero(row == stream.eos_id):
+                doc = pending + row[start:end].tobytes()
+                if len(doc) >= 2 * minimum:
+                    yield (
+                        doc,
+                        first if pending else i * stream.block_stride + start,
+                        i * stream.block_stride + end - 1,
+                    )
+                start, pending = end + 1, b""
+            if start < len(row) and row[start] != stream.pad_id:
+                if not pending:
+                    first = i * stream.block_stride + start
+                pending += row[start:].tobytes()
+        if pending:
+            raise ValueError("Truncated trace")
+        return
     start = 0
     for offset, shard in zip(stream.cum_lengths[:-1], stream.shards, strict=True):
         for stop in np.flatnonzero(shard == stream.eos_id).tolist():
             end = offset + stop
             if stream.pack_mode == "binpack":
                 start = max(start, end - end % stream.block_stride)
-            if end - start >= 16:
+            if end - start >= minimum:
                 if start < offset:
                     doc = (
                         stream._read_slice(start, end - start)
@@ -229,18 +246,9 @@ def replay(cfg):
     if any(x % (micro * t) for x in (cfg.initial_batch_tokens, cfg.batch_tokens)):
         raise ValueError("Batch sizes must be divisible by a microbatch")
     easy = cfg.easy_split_end_tokens > 0
-    loader = MultiDomainDataLoader(
-        root,
-        t,
-        micro,
-        cfg.current_batch_tokens(0) // t,
-        weights=cfg.domain_weights,
-        seed=cfg.seed,
-        split="train_easy" if easy else "train",
-        prefer_binpack=True,
-        role_weights=_build_role_weights(cfg),
-        mask_eos_transitions=cfg.mask_eos_transitions,
-    )
+    loader = training_loader(cfg, _build_role_weights(cfg))
+    plan = budget_plan(cfg)
+    validation_steps = {}
     schedule = cfg.build_depth_schedule()
     validation, val_rows, val_docs = validation_sample(cfg, root)
     row_index = set().union(*val_rows.values())
@@ -293,6 +301,9 @@ def replay(cfg):
                     ),
                 }
             )
+            if loader.cumulative:
+                phases[-1].pop("rows")
+                phases[-1]["total_rows"] = Counter()
         phase = phases[-1]
         batch = loader.next_step_batch(device="cpu")
         drawn = Counter()
@@ -336,7 +347,10 @@ def replay(cfg):
                 stat["answer_ce_share"] += (
                     float(answers[i]) / batch.global_weight_sum / len(schedule)
                 )
-        if drawn != Counter(phase["rows"]) or loader.state_dict()["queue"]:
+        if loader.cumulative:
+            phase["total_rows"].update(drawn)
+        expected = dict(zip(loader.domains, loader.counts_per_global, strict=True))
+        if drawn != Counter(expected) or loader.state_dict()["queue"]:
             raise ValueError(f"Unexpected global batch at update {update}")
         for d, stream in loader.streams.items():
             paired = isinstance(stream, PairedDomainShardStream)
@@ -350,6 +364,9 @@ def replay(cfg):
                 {"rows": 0, "capacity_rows": stream.num_blocks * (2 if paired else 1)},
             )
             pool["rows"] += drawn[d]
+        kind = validation_kind(cfg, update, len(schedule), seen, seen + size)
+        if kind:
+            validation_steps[update] = kind
         seen += size
         phase.update(last_step=update, end_slots=seen)
         if cfg.ckpt_every and update % cfg.ckpt_every == 0:
@@ -359,6 +376,8 @@ def replay(cfg):
                 ).block_cursor
                 for d, s in loader.streams.items()
             }
+    if plan and plan != exposure:
+        raise ValueError("Draws diverged from the preflight budget")
     for d, res in validation.items():
         res["rows_seen_in_training"] = len(val_rows[d] & shared_rows)
         res["complete_docs_16plus_seen_in_training"] = len(val_docs[d] & shared_docs)
@@ -370,6 +389,7 @@ def replay(cfg):
         )
     return {
         "configured_tokens": cfg.total_tokens,
+        "validation_steps": validation_steps,
         "scheduled_slots": seen,
         "updates": len(schedule),
         "max_target_id": max_target,
@@ -385,22 +405,42 @@ def replay(cfg):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("config", type=Path)
+    p.add_argument("config", type=Path, nargs="?")
+    p.add_argument("--v3", action="store_true")
+    p.add_argument("--output", type=Path)
     p.add_argument(
         "--all-pools",
         action="store_true",
         help="Also scan entire training and validation pools for exact document overlap",
     )
     args = p.parse_args()
-    cfg = load_config(args.config)
+    if bool(args.config) == args.v3:
+        p.error("Specify one run config or --v3")
+    cfg = Kestrel25TrainConfig() if args.v3 else load_config(args.config)
+    digest = verify_manifest(cfg)
     report = replay(cfg)
     if args.all_pools:
         report["pool_overlap"] = pool_overlap(cfg, report["pools"])
-    report["config_sha256"] = hashlib.sha256(args.config.read_bytes()).hexdigest()
+    if digest:
+        report["manifest_sha256"] = digest
+    if args.config:
+        report["config_sha256"] = hashlib.sha256(args.config.read_bytes()).hexdigest()
     report["loader_sha256"] = hashlib.sha256(
         Path("shared/data.py").read_bytes()
     ).hexdigest()
-    print(json.dumps(report, indent=2, allow_nan=False))
+    result = json.dumps(report, indent=2, allow_nan=False)
+    if args.output:
+        if (
+            cfg.data_mix == "v3_1b"
+            and args.all_pools
+            and report["pool_overlap"]["matches"]
+        ):
+            raise ValueError("Remaining train/validation matches")
+        args.output.parent.mkdir(exist_ok=True, parents=True)
+        with args.output.open("x") as dest:
+            print(result, file=dest)
+    else:
+        print(result)
 
 
 if __name__ == "__main__":

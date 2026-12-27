@@ -1,5 +1,5 @@
 """Stage 2 Internalized CoT (iCoT / Progressive Step-Dropping) + Burrow-to-Strike Distillation
-trainer for Trapdoor Spider (`trapdoor24`).
+trainer for Trapdoor Spider, Mantis-Turbo and Kestrel-25M.
 
 3-Phase Curriculum (starting from pretrained `trapdoor24_1B/ckpt_final.pt`):
   - Phase 2A (0% -> phase2a_frac): Explicit compact hop traces (`d=0`) breaking the 50/50 binary
@@ -39,10 +39,13 @@ from rich.progress import (
 from tokenizers import Tokenizer
 
 from models import load_model_from_ckpt
+from models.kestrel25.model import Kestrel25Transformer
 from models.mantis_turbo.eval import eval_lua_exec as eval_lua_exec_mantis
 from models.mantis_turbo.model import MantisTurboTransformer
 from models.trapdoor24.eval import eval_lua_exec
 from models.trapdoor24.model import Trapdoor24Transformer
+
+ICoTModel = Trapdoor24Transformer | MantisTurboTransformer | Kestrel25Transformer
 
 
 def _is_mantis(model: Any) -> bool:
@@ -766,7 +769,7 @@ def load_loop_fuel_val(path: Path, train: list[dict[str, Any]]) -> dict[str, lis
 
 @torch.no_grad()
 def eval_loop_fuel_families(
-    model: Trapdoor24Transformer | MantisTurboTransformer,
+    model: ICoTModel,
     tok: Tokenizer,
     val_by_fam: dict[str, list[dict[str, Any]]],
     *,
@@ -832,7 +835,7 @@ def _parse_final_answer_token(text: str) -> str:
 
 @torch.no_grad()
 def eval_prontoqa_icot(
-    model: Trapdoor24Transformer | MantisTurboTransformer,
+    model: ICoTModel,
     tok: Tokenizer,
     pairs: list[dict[str, Any]],
     *,
@@ -881,7 +884,7 @@ def eval_prontoqa_icot(
 
 @torch.no_grad()
 def eval_pointer_icot(
-    model: Trapdoor24Transformer | MantisTurboTransformer,
+    model: ICoTModel,
     tok: Tokenizer,
     rows: list[dict[str, Any]],
     *,
@@ -913,7 +916,7 @@ def _compute_teacher_kl(
     student_logits: torch.Tensor,
     student_starts: list[int],
     student_lens: list[int],
-    teacher_model: Trapdoor24Transformer,
+    teacher_model: ICoTModel,
     t_xs: torch.Tensor,
     teacher_starts: list[int],
     teacher_lens: list[int],
@@ -967,7 +970,8 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
     assert eos_id is not None and pad_id is not None, "Tokenizer must define <|eos|> and <|pad|>"
 
     raw_model, _init_ckpt = load_model_from_ckpt(Path(cfg.init_from), device, kernel_backend=cfg.kernels)
-    assert isinstance(raw_model, (Trapdoor24Transformer, MantisTurboTransformer))
+    if not isinstance(raw_model, ICoTModel):
+        raise TypeError(f"Unsupported iCoT model: {type(raw_model).__name__}")
     arch_name = getattr(raw_model, "ARCH", "trapdoor24")
     is_mantis = _is_mantis(raw_model)
     if cfg.kernels == "custom":
@@ -1060,8 +1064,12 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
         )
 
     if cfg.compile_model and device.type == "cuda":
-        torch._dynamo.config.cache_size_limit = 32
-        compiled_model: Any = torch.compile(raw_model)
+        # Alternating short Loop Fuel buckets and 2048-token replay makes Inductor
+        # generalize the FlexAttention block grid. Kestrel needs a static grid per
+        # shape to avoid CantSplit during code generation on the replay batches.
+        static_buckets = arch_name == "kestrel25" and use_loop_fuel
+        torch._dynamo.config.cache_size_limit = 64 if static_buckets else 32
+        compiled_model: Any = torch.compile(raw_model, dynamic=False if static_buckets else None)
     else:
         compiled_model = raw_model
 
@@ -1093,12 +1101,12 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
     )
 
     console.print(
-        f"[cyan]Trapdoor Stage 2 iCoT `{cfg.run_name}` | init={cfg.init_from} | "
+        f"[cyan]{arch_name} Stage 2 iCoT `{cfg.run_name}` | init={cfg.init_from} | "
         f"steps={run_steps} (2A:{p2a_end}, 2B:{p2b_end}, 2C:{cfg.total_steps}) | "
         f"kl={cfg.kl_coeff} | replay={replay is not None}[/cyan]"
     )
 
-    teacher_model: Trapdoor24Transformer | MantisTurboTransformer | None = None
+    teacher_model: ICoTModel | None = None
     ema: ModelEMA | None = None
     pq_cursor = 0
     ptr_cursor = 0
@@ -1398,6 +1406,8 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             for mb_index, (xs, ys, ws, vm, use_intra, ss, sl, t_pack) in enumerate(mbs):
                 w_sum = max(float(ws.sum().item()), 1e-6)
                 v_cnt = max(int(vm.sum().item()), 1)
+                # Count real prompt and target inputs, excluding right padding from router stats.
+                load_kw = {"active_mask": xs.ne(pad_id)} if arch_name == "kestrel25" else {}
                 with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
                     logits, _, _ = compiled_model(
                         xs,
@@ -1406,6 +1416,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                         intra_doc_mask=use_intra,
                         use_flex_mask=use_intra,
                         track_load=True,
+                        **load_kw,
                     )
                 ce_sum, unwt_sum, _, z_sum = weighted_cross_entropy_sum_and_z_loss(
                     logits, ys, ws, valid_mask=vm, z_loss_coeff=cfg.z_loss_coeff
@@ -1446,7 +1457,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             progress.update(ptask, advance=1)
 
             log_shares = lf_sampler is not None and ((step + 1) % 200 == 0 or step + 1 == run_steps)
-            if (step + 1) % cfg.log_every == 0 or (step + 1) == run_steps or log_shares:
+            if step == 0 or (step + 1) % cfg.log_every == 0 or (step + 1) == run_steps or log_shares:
                 lf_metrics = {}
                 if log_shares and lf_sampler is not None:
                     lf_metrics = lf_sampler.window_metrics()

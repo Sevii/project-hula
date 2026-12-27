@@ -7,6 +7,10 @@ import pytest
 
 from models.kestrel25.config import Kestrel25TrainConfig
 from scripts.audit_kestrel_pretrain import _pool_docs, pool_overlap, replay
+from scripts.clean_kestrel_validation import write_split
+from scripts.generate_prontoqa_pretrain import generate_pretrain_prontoqa
+from scripts.prepare_kestrel_data import lua_code, trace_windows
+from scripts.prepare_trapdoor_data import _iter_jsonl
 from shared.data import DomainShardStream
 
 
@@ -32,7 +36,10 @@ def test_exact_overlap_includes_shard_edges_and_excludes_partial_docs(tmp_path):
     write_pool(path / "train", [[7] * 11, [7] * 9 + [1] + [8] * 28])
     write_pool(path / "val", [[7] * 20 + [1] + [8] * 28 + [1]])
     cfg = Kestrel25TrainConfig(
-        data_dir=str(tmp_path), seq_len=16, domain_weights={"prose": 1}
+        data_dir=str(tmp_path),
+        data_mix="v2_1b",
+        seq_len=16,
+        domain_weights={"prose": 1},
     )
     for n in (0, 3):
         res = pool_overlap(cfg, {"prose/train": {"rows": n, "capacity_rows": 3}})
@@ -53,12 +60,59 @@ def test_binpack_does_not_include_padding_or_short_docs(tmp_path):
     ]
 
 
+def test_whole_doc_cleanup_with_cross_shard_duplicate(tmp_path):
+    source, dest = tmp_path / "old", tmp_path / "clean"
+    keep = [3] * 2400
+    write_pool(
+        source, [[4] * 900, [4] * 1280 + [1] + keep + [1] + keep + [1] + [5] * 256]
+    )
+    excluded = {np.full(2180, 4, dtype=np.uint16).tobytes()}
+    assert write_split(source, dest, excluded, set()) == 2
+    assert np.fromfile(dest / "tokens.bin", dtype=np.uint16).tolist() == keep + [1]
+
+
+def test_long_trace_windows_keep_every_target_and_one_eos(tmp_path):
+    ids = list(range(3, 43)) + [1]
+    roles = [1] * 8 + [2] * 32 + [3]
+    windows = list(trace_windows(ids, roles, width=16))
+    write_pool(
+        tmp_path / "trace",
+        [[v for x, _ in windows for v in x]],
+        pack_mode="binpack",
+        pad_id=2,
+        continuations=True,
+    )
+    stream = DomainShardStream(tmp_path / "trace", seq_len=16)
+    assert [d for d, _, _ in _pool_docs(stream)] == [
+        np.asarray(ids[:-1], dtype=np.uint16).tobytes()
+    ]
+    assert [
+        (v, r) for x, y in windows for v, r in zip(x[1:], y[1:], strict=True) if r
+    ] == list(zip(ids[1:], roles[1:], strict=True))
+
+
+def test_disjoint_easy_and_full_pairs(tmp_path):
+    generate_pretrain_prontoqa(
+        tmp_path,
+        {1: 12, 2: 16},
+        reserve_easy={1: 8, 2: 2},
+        sealed_dir=tmp_path / "empty",
+    )
+    easy, full = [
+        {p["pair_id"] for p in _iter_jsonl(tmp_path / f"train_{s}_pairs.jsonl.zst")}
+        for s in ("easy", "full")
+    ]
+    assert len(easy) == 10 and len(full) == 18 and easy.isdisjoint(full)
+    assert lua_code("Lua:\nreturn 5\nResult:") == lua_code("return 5\nOutput:")
+
+
 def test_replay_ramp_cooldown_and_starvation(tmp_path):
     for domain in ("prose", "code"):
         for split in ("train", "val"):
             write_pool(tmp_path / domain / split, [[5] * 16 + [1] + [6] * 16])
     cfg = Kestrel25TrainConfig(
         data_dir=str(tmp_path),
+        data_mix="v2_1b",
         seq_len=16,
         micro_batch_size=2,
         initial_batch_tokens=32,

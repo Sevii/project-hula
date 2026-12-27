@@ -909,29 +909,30 @@ class Trapdoor24Transformer(nn.Module):
 
         self._init_weights()
 
+    def _init_dense_blk(self, blk: DensePartialRoPEBlock) -> None:
+        s, rs = self.cfg.init_std, self.cfg.residual_init_std
+        nn.init.normal_(blk.wq.weight, mean=0.0, std=s)
+        nn.init.normal_(blk.wk.weight, mean=0.0, std=s)
+        nn.init.normal_(blk.wv.weight, mean=0.0, std=s)
+        nn.init.normal_(blk.wo.weight, mean=0.0, std=rs)
+        nn.init.normal_(blk.w_gate.weight, mean=0.0, std=s)
+        nn.init.normal_(blk.w_up.weight, mean=0.0, std=s)
+        nn.init.normal_(blk.w_down.weight, mean=0.0, std=rs)
+
     def _init_weights(self) -> None:
         s = self.cfg.init_std
         rs = self.cfg.residual_init_std
         nn.init.normal_(self.tok_emb.weight, mean=0.0, std=s)
 
-        def _init_dense_blk(blk: DensePartialRoPEBlock) -> None:
-            nn.init.normal_(blk.wq.weight, mean=0.0, std=s)
-            nn.init.normal_(blk.wk.weight, mean=0.0, std=s)
-            nn.init.normal_(blk.wv.weight, mean=0.0, std=s)
-            nn.init.normal_(blk.wo.weight, mean=0.0, std=rs)
-            nn.init.normal_(blk.w_gate.weight, mean=0.0, std=s)
-            nn.init.normal_(blk.w_up.weight, mean=0.0, std=s)
-            nn.init.normal_(blk.w_down.weight, mean=0.0, std=rs)
-
         if self.blocks is not None:
             for blk in self.blocks:
-                _init_dense_blk(blk)
+                self._init_dense_blk(blk)
             return
 
         assert self.prelude is not None and self.sync_core is not None
         assert self.latch is not None and self.burrow_core is not None and self.coda is not None
-        _init_dense_blk(self.prelude)
-        _init_dense_blk(self.sync_core)
+        self._init_dense_blk(self.prelude)
+        self._init_dense_blk(self.sync_core)
         nn.init.normal_(self.latch.wk.weight, mean=0.0, std=s)
         nn.init.normal_(self.latch.wv.weight, mean=0.0, std=s)
         nn.init.normal_(self.burrow_core.wq.weight, mean=0.0, std=s)

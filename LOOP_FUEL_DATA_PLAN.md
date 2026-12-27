@@ -1,5 +1,7 @@
 # Project Hula — Loop-Fuel Dataset Plan (`hula_loop_fuel_v1`)
 
+See the [Loop-Fuel v2 dataset expansion plan](LOOP_FUEL_EXPANSION_PLAN.md) for harder Lua tasks, Maze Loop Fuel and Maze Reuse v1 integration.
+
 > **Status** v0.5 (25 Dec 2026) · [10,000-row pilot v2](#61-five-family-pilot) passed [independent review](docs/loop_fuel_pilot_review.md) AND **strict `popos` Quick/Mid audit (`overlaps: 0`, `training_cleared: true`)** · Stage 2 trainer generalized for Loop-Fuel pilot
 >
 > **Target Models:** `trapdoor24` (`TrapdoorSpider-24M`) and future deep-burrow looped models  

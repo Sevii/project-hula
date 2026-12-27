@@ -1,0 +1,171 @@
+{
+  "batch_id": "20261227_101629_mantis_hive_preflight",
+  "pueue_id": 79,
+  "gpu": "NVIDIA GeForce RTX 5070 Ti",
+  "torch": "2.14.1+cu130",
+  "manifest_sha256": "2f623c4b590c17b8656b3f6cccf2d336e96b12e90d7a77c3a6449ac9d0a8832d",
+  "parameters": 50331312,
+  "recipe": "mantis50_v1",
+  "trials": [
+    {
+      "micro_batch_size": 4,
+      "checkpoint": true,
+      "steps": [
+        {
+          "train_loss": 9.06016707569054,
+          "loss_weighted": 9.060147337234461,
+          "grad_norm": 10.214357376098633,
+          "lr": 0.0004,
+          "muon_lr": 0.003,
+          "cycles": 6,
+          "valid_tokens": 32547,
+          "load_entropy": 0.9031738251578514,
+          "load_min": 0.00043014719267375767,
+          "load_max": 0.08533556759357452,
+          "positions_s": 402.88330054652215,
+          "allocated_mib": 6723.36572265625,
+          "reserved_mib": 6940
+        },
+        {
+          "train_loss": 8.62703391822329,
+          "loss_weighted": 8.626698256513539,
+          "grad_norm": 8.993471145629883,
+          "lr": 0.0004,
+          "muon_lr": 0.003,
+          "cycles": 9,
+          "valid_tokens": 32442,
+          "load_entropy": 0.7056353555053366,
+          "load_min": 0.0001335717097390443,
+          "load_max": 0.2092691957950592,
+          "positions_s": 9303.398220450605,
+          "allocated_mib": 7125.24951171875,
+          "reserved_mib": 7478
+        },
+        {
+          "train_loss": 8.223053181042998,
+          "loss_weighted": 8.232628672422146,
+          "grad_norm": 7.407136917114258,
+          "lr": 0.0004,
+          "muon_lr": 0.003,
+          "cycles": 12,
+          "valid_tokens": 32397,
+          "load_entropy": 0.5269391330469249,
+          "load_min": 0.000001286127371713519,
+          "load_max": 0.26971635222435,
+          "positions_s": 7555.40539396216,
+          "allocated_mib": 7318.87451171875,
+          "reserved_mib": 7478
+        }
+      ],
+      "validation": {
+        "val_loss": 8.01797723282623,
+        "val_loss_prose_dclm": 8.214330673217773,
+        "val_loss_prose": 8.352432250976562,
+        "val_loss_finemath": 8.062742233276367,
+        "val_loss_science": 8.0702543258667,
+        "val_loss_code": 8.427677154541016,
+        "val_loss_lua_starcoder": 8.524335861206055,
+        "val_loss_lua_oss": 8.333978652954102,
+        "val_loss_prontoqa": 7.619464157919848,
+        "val_loss_synth": 6.321697727947728,
+        "val_loss_lua_exec": 7.428777961362481,
+        "val_loss_loop_fuel": 7.433821989218414,
+        "val_loss_openfrontier": 8.251967767805652
+      },
+      "decode": [
+        {
+          "prompt": 512,
+          "prefix_ms": 10.716308024711907,
+          "first_token_ms": 20.850446016993374,
+          "decode_tok_s": 157.45419000429567,
+          "cached_full_mae": 0.005979892797768116,
+          "cached_full_max": 0.03125,
+          "cache_bytes": 14680064
+        },
+        {
+          "prompt": 1920,
+          "prefix_ms": 7.94354296522215,
+          "first_token_ms": 14.532382949255407,
+          "decode_tok_s": 157.78579761009073,
+          "cached_full_mae": 0.001743103377521038,
+          "cached_full_max": 0.015625,
+          "cache_bytes": 14680064
+        }
+      ]
+    },
+    {
+      "micro_batch_size": 2,
+      "checkpoint": true,
+      "steps": [
+        {
+          "train_loss": 9.060168395896703,
+          "loss_weighted": 9.060148233633294,
+          "grad_norm": 10.214296340942383,
+          "lr": 0.0004,
+          "muon_lr": 0.003,
+          "cycles": 6,
+          "valid_tokens": 32547,
+          "load_entropy": 0.9031735385201007,
+          "load_min": 0.00043014719267375767,
+          "load_max": 0.08533556759357452,
+          "positions_s": 11208.602084859012,
+          "allocated_mib": 3765.48291015625,
+          "reserved_mib": 3932
+        },
+        {
+          "train_loss": 8.627005983755623,
+          "loss_weighted": 8.626687322387118,
+          "grad_norm": 8.99402141571045,
+          "lr": 0.0004,
+          "muon_lr": 0.003,
+          "cycles": 9,
+          "valid_tokens": 32442,
+          "load_entropy": 0.7062690542444745,
+          "load_min": 0.00012672187585849315,
+          "load_max": 0.20962195098400116,
+          "positions_s": 8234.58329267278,
+          "allocated_mib": 4072.49169921875,
+          "reserved_mib": 4336
+        },
+        {
+          "train_loss": 8.222989095730314,
+          "loss_weighted": 8.232540440690657,
+          "grad_norm": 7.400109767913818,
+          "lr": 0.0004,
+          "muon_lr": 0.003,
+          "cycles": 12,
+          "valid_tokens": 32397,
+          "load_entropy": 0.5269710071647972,
+          "load_min": 0,
+          "load_max": 0.27086228132247925,
+          "positions_s": 6800.17219279328,
+          "allocated_mib": 4170.49169921875,
+          "reserved_mib": 4336
+        }
+      ],
+      "validation": {
+        "val_loss": 8.018023557132533,
+        "val_loss_prose_dclm": 8.214481353759766,
+        "val_loss_prose": 8.352614402770996,
+        "val_loss_finemath": 8.063119888305664,
+        "val_loss_science": 8.071113586425781,
+        "val_loss_code": 8.427576065063477,
+        "val_loss_lua_starcoder": 8.524393081665039,
+        "val_loss_lua_oss": 8.334346771240234,
+        "val_loss_prontoqa": 7.61973998091603,
+        "val_loss_synth": 6.3209529068904065,
+        "val_loss_lua_exec": 7.427870905090239,
+        "val_loss_loop_fuel": 7.433015247565448,
+        "val_loss_openfrontier": 8.25229047271482
+      }
+    }
+  ],
+  "pilot": {
+    "updates": 1984,
+    "slots": 100007936
+  },
+  "full": {
+    "updates": 39674,
+    "slots": 2000027648
+  }
+}

@@ -121,6 +121,7 @@ All Hula evaluations—including the bundled original Quick/Mid suite (`core`), 
 
 ## Models & training plans
 
+- **Mantis-50M** will compare [Prime](docs/model_concepts/mantis_prime_concept.md), [Raptor](docs/model_concepts/mantis_raptor_concept.md) and [Hive](docs/model_concepts/mantis_hive_concept.md) on a shared 100M pilot and 2B pretraining recipe. [Hive pretraining guide](models/mantis_hive/README.md) · [Build plan and data review](MANTIS50_TRAINING_PLAN.md) · [Data configuration](models/mantis50/data.py) · [2B CPU replay](docs/audits/mantis50_full_v1.json)
 - **Kestrel-Mantis (26.03M, design concept)** combines Kestrel’s once-per-token FiLM specialists with Mantis’s four-lane comparison. [Design and pilot plan](docs/model_concepts/kestrel_mantis_concept.md) · [CPU reference](scripts/check_kestrel_mantis.py)
 - **Mantis-Turbo (`mantis_turbo`, `25.65M` Two-Gear alternating Micro-MoE + signed 4-lane comparison):** [Technical Report](docs/mantis_turbo_technical_report.md) · [Maze Results](docs/mantis_turbo_maze_results.md) · [21-Model Scorecard](docs/math_lua_model_comparison.md) · [Package](models/mantis_turbo/)
 - **Trapdoor-24M (`trapdoor24`, `24.8M` Burrow Micro-MoE + 4-lane mHC + Causal KV Latch):** [Exp 6A Results](docs/loop_fuel_release_v1_exp6a_results.md) · [M5 & Exp 6B Results](docs/m5_and_exp6b_results.md) · [Slot Ablation](docs/trapdoor24_slot_ablation_results.md) · [Package](models/trapdoor24/)

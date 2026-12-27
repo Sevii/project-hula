@@ -97,7 +97,7 @@ def _snapshot_load_balance_buffers(model: torch.nn.Module) -> dict[str, torch.Te
     return {
         name: buf.detach().clone()
         for name, buf in model.named_buffers()
-        if "load_balance_bias" in name
+        if "load_balance_bias" in name or name == "kestrel_ffn.balance_bias"
     }
 
 

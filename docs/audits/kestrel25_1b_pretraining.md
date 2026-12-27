@@ -1,5 +1,7 @@
 # Kestrel-25M pretraining review
 
+This report describes the original v2 snapshot. The [v3 changes and verification](../../models/kestrel25/README.md#v3-pretraining) apply to subsequent runs.
+
 **Decision — let the current run finish as a matched v2 baseline.** Preserve the loader and the validation sample for this run. Flag the actual mix in any results. Before training another model on this recipe, correct the allocation and capacity problems, protect restarts and freeze a clean evaluation cohort. Correcting only the remaining steps would change the experiment mid-run.
 
 The [queue](../../queues/kestrel25_1b_v2.yaml) trains 25,210,552 parameters from scratch toward **one billion token positions**. This review uses job 68 on popos, snapshot `20261226_234113_kestrel25_1b_v2`. Observations stop at step 10,000, or 355,336,192 positions. The [CPU replay](kestrel25_1b_replay.json) follows all 19,837 updates using the saved config and actual shards. Future exposures are projections assuming unchanged files and schedule. No live settings, artifacts or jobs were changed.
@@ -82,7 +84,7 @@ Coverage means all pre-EOS positions occur in selected blocks, possibly on separ
 
 Of 501 logged gradient norms, 54 exceeded the clip threshold of 1, including 46 of the first 51. Only one exceeded it after step 1,140. Post-ramp median routing entropy was 0.998 on a normalized scale. This indicates balanced expert usage. Specialization still needs the intervention results. A two-document CPU perturbation probe on the saved model had zero logits change from future tokens or earlier documents at R0/8/12/16. Removing document masking gave a nonzero control. This tests the dense path. The [CUDA training mask](../../models/kestrel25/model.py#L466) should also be compared against dense attention on real packed rows when the GPU is free.
 
-The [schedule](../../models/kestrel25/config.py#L215) warms up over 30M positions, trains R8 through 650,051,584, then R16 until 800,063,488. The final phase shuffles depths, decays learning rates toward 1% of peak and uses [EMA](../../shared/optim.py#L121) with a ramp to 0.995, including floating buffers such as the router bias. Total replay exposure is 710.02M at R8, 80.02M at R12 and 209.98M at R16. R12 only trains during cooldown. [Depth planning](../../models/mantis_turbo/config.py#L267) expands the ramp into pairs of half-steps while the trainer checks elapsed positions. These agree at 1B. The 100M pilot plan assumes one more half-size step than the trainer takes. Generate both from one schedule and test boundary rounding.
+The [schedule](../../models/kestrel25/config.py#L215) warms up over 30M positions, trains R8 through 650,051,584, then R16 until 800,063,488. The final phase shuffles depths, decays learning rates toward 1% of peak and uses [EMA](../../shared/optim.py#L121) with a ramp to 0.995, including floating buffers such as the router bias. Total replay exposure is 710.02M at R8, 80.02M at R12 and 209.98M at R16. R12 only trains during cooldown. [Depth planning](../../models/mantis_turbo/config.py#L267) expands the ramp into pairs of half-steps while the trainer checks elapsed positions. Both methods agree at 1B and 100M. The 100M pilot has 916 small updates and finishes at 100,007,936 positions.
 
 ### Paired losses at step 10,000
 

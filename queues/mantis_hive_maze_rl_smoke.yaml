@@ -1,0 +1,31 @@
+# No trained checkpoint needed. Both jobs discard their optimizers and weights.
+batch: mantis_hive_maze_rl_smoke_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 3
+
+jobs:
+  - name: hive_maze_rl_smoke
+    description: Verify BF16 navigation, guided Lua updates and unrestricted decoding
+    est_min: 3
+    artifact: runs/mantis_hive/maze_rl_smoke_v1/hive_cuda.json
+    requires_paths: &inputs
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+      - "~/Projects/hula/data/lua_sft/lua.wasm"
+      - "~/Projects/hula/maze_loop_fuel/outputs/pilot/boards.jsonl"
+    cmd: >-
+      python -m maze_loop_fuel.rl
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --device cuda smoke --output runs/mantis_hive/maze_rl_smoke_v1/hive_cuda.json
+
+  - name: hive_maze_rl_program_smoke
+    description: Verify a sampled unrestricted Lua update after fitting two example programs
+    est_min: 3
+    artifact: runs/mantis_hive/maze_rl_smoke_v1/hive_warm_lua_cuda.json
+    requires_paths: *inputs
+    cmd: >-
+      python -m maze_loop_fuel.rl
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --device cuda smoke --warm-lua
+      --output runs/mantis_hive/maze_rl_smoke_v1/hive_warm_lua_cuda.json

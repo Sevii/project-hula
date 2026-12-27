@@ -119,8 +119,9 @@ def run_m5_sft(
         rng.shuffle(idx)
         order.extend(idx)
 
-    total_steps = max(1, len(order) // batch_size)
-    accum = max(1, batch_size // micro_batch_size)
+    if not order:
+        raise ValueError("No SFT training examples to process")
+    total_steps = math.ceil(len(order) / batch_size)
     t0 = time.perf_counter()
     tokens_seen = 0
 
@@ -130,6 +131,7 @@ def run_m5_sft(
             pg["lr"] = lr
 
         batch_idx = order[step * batch_size : (step + 1) * batch_size]
+        accum = math.ceil(len(batch_idx) / micro_batch_size)
         if is_mantis:
             depth = 9 if rng.random() < 0.7 else 12
             depth_kw = {"cycles": depth}

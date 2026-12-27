@@ -82,7 +82,14 @@ def test_controls():
     assert controls["random_four"]["overall"]["wall_rate"] > 0
 
 
-def test_checkpoint_runner(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("arch", "expected"),
+    [
+        ("shrew16", {"n_passes": 6, "kv_policy": "per_loop"}),
+        ("mantis_hive", {"cycles": 9, "intra_doc_mask": False}),
+    ],
+)
+def test_checkpoint_runner(tmp_path, monkeypatch, arch, expected):
     vocab = {s: i for i, s in enumerate(sorted(pre_tokenizers.ByteLevel.alphabet()))}
     tok = Tokenizer(models.BPE(vocab=vocab, merges=[]))
     tok.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
@@ -98,7 +105,7 @@ def test_checkpoint_runner(tmp_path, monkeypatch):
     args.ckpt.touch()
 
     def forward(ids, **kwargs):
-        assert kwargs == {"n_passes": 6, "kv_policy": "per_loop"}
+        assert kwargs == expected
         return torch.ones(*ids.shape, 1), None
 
     # A higher-scoring non-action must be ignored. North beats other directions.
@@ -106,13 +113,18 @@ def test_checkpoint_runner(tmp_path, monkeypatch):
     weight[vocab["Z"]] = 3
     weight[vocab["N"]] = 2
     model = SimpleNamespace(
-        ARCH="shrew16",
-        cfg=SimpleNamespace(vocab_size=len(vocab), max_seq_len=2048, mode="shrew16"),
+        ARCH=arch,
+        cfg=SimpleNamespace(vocab_size=len(vocab), max_seq_len=2048, mode=arch, default_eval_cycles=9),
         forward_hidden=forward,
         tok_emb=SimpleNamespace(weight=weight),
     )
     state = {"tokenizer_sha256": runner.digest(args.tokenizer)}
-    monkeypatch.setattr(runner, "load_model_from_ckpt", lambda *args: (model, state))
+
+    def load(path, device, *, kernel_backend):
+        assert path == args.ckpt and device.type == "cpu" and kernel_backend == "torch"
+        return model, state
+
+    monkeypatch.setattr(runner, "load_model_from_ckpt", load)
     result = runner.run(args)
     assert result["maze_hash"] == "e7cb7fee35f4b33c10515813e3856746abdad80a521538fe1151bd06d3167cbb"
     assert result["four"]["actions"] == {"N": 71}

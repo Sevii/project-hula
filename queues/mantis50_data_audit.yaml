@@ -1,0 +1,24 @@
+batch: mantis50_data_audit
+defaults:
+  group: cpu
+  snapshot: true
+  min_free_disk_gb: 1
+  env:
+    OMP_NUM_THREADS: "1"
+    OPENBLAS_NUM_THREADS: "1"
+jobs:
+  - name: mantis50_pilot_data_v1
+    description: "Replay 100M pretraining positions on CPU for Prime, Raptor and Hive"
+    est_min: 1
+    requires_paths: &inputs
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    artifact: runs/mantis50/audits/pilot_v1.json
+    cmd: [nice, -n, "15", python, -m, models.mantis50.data, --stage, pilot, --output, runs/mantis50/audits/pilot_v1.json]
+  - name: mantis50_full_data_v1
+    description: "Replay 2B pretraining positions on CPU for Prime, Raptor and Hive"
+    depends_on: [mantis50_pilot_data_v1]
+    est_min: 3
+    requires_paths: *inputs
+    artifact: runs/mantis50/audits/full_v1.json
+    cmd: [nice, -n, "15", python, -m, models.mantis50.data, --stage, full, --output, runs/mantis50/audits/full_v1.json]

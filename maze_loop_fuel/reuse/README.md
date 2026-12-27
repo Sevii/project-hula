@@ -1,5 +1,7 @@
 # Reusing a maze for Loop Fuel
 
+The [maze RL pilot](../rl/README.md) uses these 600 training pairs for direct navigation and Lua policy learning. It also generates full games on separate layouts. The results below describe the original supervised build and offline reward checks.
+
 **Pilot question.** If a small model learns to inspect, implement and repair rules over the same histories, does it navigate new mazes better with the same training budget?
 
 The [local build](../outputs/reuse_v1/manifest.json) reuses 600 training pairs from the [maze pilot](../README.md). A pair contains two histories with a controlled difference. Keep both together when sampling or scoring. The six supervised tasks give 5,018 examples from 1,200 positions. A seventh use scores a Lua policy on those positions in the game. All generated files stay in the ignored `maze_loop_fuel/outputs/` tree.

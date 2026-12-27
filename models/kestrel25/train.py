@@ -12,10 +12,23 @@ from typing import Any
 import torch
 
 from models.kestrel25.config import Kestrel25TrainConfig
+from models.kestrel25.data import (
+    EASY_DOMAINS,
+    budget_plan,
+    training_loader,
+    validation_data,
+    validation_kind,
+    verify_manifest,
+)
 from models.kestrel25.model import Kestrel25Transformer
+from models.kestrel25.recovery import (
+    continue_logs,
+    load_checkpoint,
+    locked_run,
+    restore,
+)
 from models.mantis_turbo.train import MANTIS_REASONING_DOMAINS, MANTIS_TRACE_DOMAINS
-from models.trapdoor24.train import _resolve_val_weights
-from shared.data import DEFAULT_UNIFORM_WEIGHTS, MultiDomainDataLoader, RoleWeights
+from shared.data import DEFAULT_UNIFORM_WEIGHTS, RoleWeights
 from shared.kernels.registry import KernelConfig
 from shared.muon import MuonAdamW
 from shared.optim import (
@@ -54,7 +67,12 @@ def _eval_exits(
     out: dict[str, float] = {}
     for rb in (8, 12, 16):
         v = evaluate_val_losses(
-            raw_model, val_batches, mix, use_bf16, device_type, forward_kwargs={"r_burrow": rb, "use_flex_mask": False}
+            raw_model,
+            val_batches,
+            mix,
+            use_bf16,
+            device_type,
+            forward_kwargs={"r_burrow": rb, "use_flex_mask": False},
         )
         out[f"val_loss_rb{rb}"] = v["val_loss"]
         if rb == 12:
@@ -73,7 +91,12 @@ def _eval_exits(
             ("collapse_lanes", {"collapse_lanes": True}),
         ):
             vi = evaluate_val_losses(
-                raw_model, val_batches, mix, use_bf16, device_type, forward_kwargs={"r_burrow": 12, "use_flex_mask": False, **kw}
+                raw_model,
+                val_batches,
+                mix,
+                use_bf16,
+                device_type,
+                forward_kwargs={"r_burrow": 12, "use_flex_mask": False, **kw},
             )
             out[f"val_loss_rb12_{name}"] = vi["val_loss"]
             out[f"val_delta_rb12_{name}"] = vi["val_loss"] - out["val_loss_rb12"]
@@ -81,6 +104,16 @@ def _eval_exits(
 
 
 def run_training(cfg: Kestrel25TrainConfig) -> Path:
+    if cfg.init_from:
+        raise ValueError("Weights-only initialization is unsupported. Use resume_from for a training checkpoint.")
+    with locked_run(cfg) as run_dir:
+        return _train(cfg, run_dir)
+
+
+def _train(cfg: Kestrel25TrainConfig, run_dir: Path) -> Path:
+    manifest_sha = verify_manifest(cfg)
+    state = load_checkpoint(cfg.resume_from) if cfg.resume_from else None
+    plan = budget_plan(cfg, state)
     torch.manual_seed(cfg.seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(cfg.seed)
@@ -90,13 +123,11 @@ def run_training(cfg: Kestrel25TrainConfig) -> Path:
     device = torch.device(cfg.device if torch.cuda.is_available() else "cpu")
     use_bf16 = device.type == "cuda"
 
-    run_dir = Path(cfg.runs_dir) / cfg.run_name
-    run_dir.mkdir(parents=True, exist_ok=True)
-    data_root = Path(cfg.data_dir)
-
     raw_model = Kestrel25Transformer(cfg.model, cfg.kernels).to(device)
     n_params = raw_model.count_parameters()
-    assert n_params == cfg.model.expected_param_count(), f"Param mismatch: {n_params} != {cfg.model.expected_param_count()}"
+    assert n_params == cfg.model.expected_param_count(), (
+        f"Param mismatch: {n_params} != {cfg.model.expected_param_count()}"
+    )
 
     model: torch.nn.Module = (
         torch.compile(raw_model) if (cfg.compile_model and device.type == "cuda") else raw_model
@@ -126,57 +157,51 @@ def run_training(cfg: Kestrel25TrainConfig) -> Path:
             fused=(device.type == "cuda"),
         )
 
-    role_weights = _build_role_weights(cfg)
-    init_global_seqs = cfg.current_batch_tokens(0) // cfg.seq_len
-    init_split = "train_easy" if cfg.easy_split_end_tokens > 0 else "train"
-
-    train_loader = MultiDomainDataLoader(
-        data_root,
-        seq_len=cfg.seq_len,
-        micro_batch_size=cfg.micro_batch_size,
-        global_batch_seqs=init_global_seqs,
-        weights=cfg.domain_weights,
-        seed=cfg.seed,
-        split=init_split,
-        role_weights=role_weights,
-        mask_eos_transitions=cfg.mask_eos_transitions,
-        prefer_binpack=True,
-    )
-    val_mix_src = {d: w for d, w in cfg.domain_weights.items() if w > 0.0}
-    val_weights = _resolve_val_weights(data_root, val_mix_src, seq_len=cfg.seq_len, prefer_binpack=True)
-    val_loader = MultiDomainDataLoader(
-        data_root,
-        seq_len=cfg.seq_len,
-        micro_batch_size=cfg.micro_batch_size,
-        global_batch_seqs=cfg.batch_tokens // cfg.seq_len,
-        weights=val_weights,
-        seed=cfg.seed + 99,
-        split="val",
-        mask_eos_transitions=cfg.mask_eos_transitions,
-        prefer_binpack=True,
-    )
-    val_batches = {
-        d: val_loader.domain_val_batches_masked(
-            d, num_batches=cfg.val_batches, batch_size=cfg.micro_batch_size, device=device
-        )
-        for d in val_weights
-    }
-
+    train_loader = training_loader(cfg, _build_role_weights(cfg))
+    val_weights, _, val_batches = validation_data(cfg, device)
     depth_sched = cfg.build_depth_schedule()
     total_updates = len(depth_sched)
+    start_step = tokens_seen = 0
+    elapsed_before = cum_flops = 0.0
+    flags = {"full": cfg.easy_split_end_tokens <= 0, "ramped": cfg.batch_ramp_tokens <= 0, "cooldown": False}
     ema: ModelEMA | None = None
+    last_metrics = None
+    if state is not None:
+        flags, ema = restore(cfg, state, manifest_sha, raw_model, opt, train_loader, depth_sched, device)
+        start_step = state["step"]
+        tokens_seen = state["tokens_seen"]
+        cum_flops = state["cumulative_flops"]
+        elapsed_before = state.get("elapsed_s", 0.0)
+        last_metrics = state.get("last_metrics")
+        if start_step == total_updates and not last_metrics:
+            raise ValueError("Final checkpoint missing step metrics")
+        if cfg.resume_from and Path(cfg.resume_from).resolve().parent == run_dir.resolve():
+            continue_logs(run_dir, start_step, start_step == total_updates)
+        del state
 
-    logger = TelemetryLogger(run_dir, {
-        **cfg.to_dict(),
-        "arch": raw_model.ARCH,
-        "mode": cfg.model.mode,
-        "param_count": n_params,
-        "total_steps": total_updates,
-        "resolved_kernels": cfg.kernels.resolved_map((
-            "rmsnorm", "swiglu", "trapdoor_sinkhorn", "trapdoor_mhc_scatter_combine",
-            "trapdoor_mhc_mix_writeback", "kestrel_film_swiglu",
-        )),
-    })
+    logger = TelemetryLogger(
+        run_dir,
+        {
+            **cfg.to_dict(),
+            "arch": raw_model.ARCH,
+            "mode": cfg.model.mode,
+            "param_count": n_params,
+            "manifest_sha256": manifest_sha,
+            "row_budget": plan,
+            "resumed_at": start_step,
+            "total_steps": total_updates,
+            "resolved_kernels": cfg.kernels.resolved_map(
+                (
+                    "rmsnorm",
+                    "swiglu",
+                    "trapdoor_sinkhorn",
+                    "trapdoor_mhc_scatter_combine",
+                    "trapdoor_mhc_mix_writeback",
+                    "kestrel_film_swiglu",
+                )
+            ),
+        },
+    )
     gpu_mon = GpuMonitor()
 
     print(
@@ -186,50 +211,56 @@ def run_training(cfg: Kestrel25TrainConfig) -> Path:
         flush=True,
     )
 
-    tokens_seen = 0
-    cum_flops = 0.0
-    t_start = time.perf_counter()
-    switched_full_split = (init_split == "train")
-    ramped_batch = (cfg.batch_ramp_tokens <= 0)
-    entered_cooldown = False
+    t_start = time.perf_counter() - elapsed_before
+
+    def checkpoint(name, completed, metrics=None):
+        if device.type == "cuda":
+            torch.cuda.synchronize()
+        save_checkpoint(
+            run_dir / name,
+            raw_model,
+            opt,
+            cfg,
+            completed,
+            tokens_seen,
+            cum_flops,
+            arch="kestrel25",
+            loader_state=train_loader.state_dict(),
+            rng_state=capture_rng_state(),
+            ema_state=ema.state_dict() if ema is not None else None,
+            curriculum_state=flags.copy(),
+            extra_payload={
+                "schedule_state": depth_sched.state_dict(),
+                "elapsed_s": time.perf_counter() - t_start,
+                "manifest_sha256": manifest_sha,
+                "last_metrics": metrics,
+            },
+        )
 
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
 
-    for step in range(total_updates):
-        if (not switched_full_split) and tokens_seen >= cfg.easy_split_end_tokens:
-            for dom in ("prontoqa", "lua_exec", "lua_exec_pairs"):
+    for step in range(start_step, total_updates):
+        if not flags["cooldown"] and tokens_seen >= cfg.stable_end_tokens:
+            checkpoint("ckpt_stable.pt", step)
+        if (not flags["full"]) and tokens_seen >= cfg.easy_split_end_tokens:
+            for dom in EASY_DOMAINS:
                 if dom in train_loader.streams:
                     train_loader.switch_domain_split(dom, "train")
-            switched_full_split = True
-            print(f"[{tokens_seen/1e6:.1f}M] Switched reasoning domains train_easy -> train", flush=True)
+            flags["full"] = True
+            print(f"[{tokens_seen / 1e6:.1f}M] Switched reasoning domains train_easy -> train", flush=True)
 
-        if (not ramped_batch) and tokens_seen >= cfg.batch_ramp_tokens:
+        if (not flags["ramped"]) and tokens_seen >= cfg.batch_ramp_tokens:
             train_loader.set_global_batch_seqs(cfg.batch_tokens // cfg.seq_len, clear_queue=True)
-            ramped_batch = True
-            print(f"[{tokens_seen/1e6:.1f}M] Ramped batch_tokens -> {cfg.batch_tokens:,}", flush=True)
+            flags["ramped"] = True
+            print(f"[{tokens_seen / 1e6:.1f}M] Ramped batch_tokens -> {cfg.batch_tokens:,}", flush=True)
 
-        if (not entered_cooldown) and tokens_seen >= cfg.stable_end_tokens:
-            if device.type == "cuda":
-                torch.cuda.synchronize()
-            save_checkpoint(
-                run_dir / "ckpt_stable.pt",
-                raw_model,
-                opt,
-                cfg,
-                step,
-                tokens_seen,
-                cum_flops,
-                arch="kestrel25",
-                loader_state=train_loader.state_dict(),
-                rng_state=capture_rng_state(),
-                extra_payload={"schedule_state": depth_sched.state_dict()},
-            )
+        if (not flags["cooldown"]) and tokens_seen >= cfg.stable_end_tokens:
             train_loader.set_domain_weights(cfg.cooldown_domain_weights, clear_queue=True)
             if cfg.use_ema and ema is None:
                 ema = ModelEMA(raw_model, decay=cfg.ema_decay)
-            entered_cooldown = True
-            print(f"[{tokens_seen/1e6:.1f}M] Saved ckpt_stable.pt & entered WSD cooldown + EMA", flush=True)
+            flags["cooldown"] = True
+            print(f"[{tokens_seen / 1e6:.1f}M] Saved ckpt_stable.pt & entered WSD cooldown + EMA", flush=True)
 
         r_burrow = depth_sched.next_depth()
         cur_batch_tokens = train_loader.global_batch_seqs * cfg.seq_len
@@ -249,7 +280,8 @@ def run_training(cfg: Kestrel25TrainConfig) -> Path:
         g_v = max(int(step_batch.global_valid_tokens), 1)
         step_loss = 0.0
         count = step + 1
-        should_validate = (cfg.val_every > 0 and count % cfg.val_every == 0) or count == total_updates
+        val_kind = validation_kind(cfg, count, total_updates, tokens_seen, tokens_seen + cur_batch_tokens)
+        should_validate = val_kind is not None
         should_log = count % cfg.log_every == 0 or count == 1 or should_validate
         unweighted_loss = 0.0
         t0_step = time.perf_counter()
@@ -272,7 +304,7 @@ def run_training(cfg: Kestrel25TrainConfig) -> Path:
 
         grad_norm = float(torch.nn.utils.clip_grad_norm_(raw_model.parameters(), cfg.grad_clip))
         if not (math.isfinite(grad_norm) and math.isfinite(step_loss)):
-            raise RuntimeError(f"Non-finite step {step+1}: loss={step_loss}, grad={grad_norm}")
+            raise RuntimeError(f"Non-finite step {step + 1}: loss={step_loss}, grad={grad_norm}")
         opt.step()
         lb_stats = raw_model.update_load_balance_biases(cfg.load_balance_eta_at_tokens(tokens_seen))
         if ema is not None:
@@ -306,68 +338,60 @@ def run_training(cfg: Kestrel25TrainConfig) -> Path:
             }
             rec.update(gpu_mon.sample())
             print(
-                f"step {count:5d}/{total_updates} | tok={tokens_seen/1e6:6.2f}M | R={r_burrow:2d} | "
-                f"loss={step_loss:.4f} | grad={grad_norm:.2f} | {tok_s/1e3:5.1f}k tok/s | "
+                f"step {count:5d}/{total_updates} | tok={tokens_seen / 1e6:6.2f}M | R={r_burrow:2d} | "
+                f"loss={step_loss:.4f} | grad={grad_norm:.2f} | {tok_s / 1e3:5.1f}k tok/s | "
                 f"H={lb_stats['load_entropy']:.3f} | g_sh={rec['gain_shift_abs']:.3f} g_sc={rec['gain_scale_abs']:.3f}",
                 flush=True,
             )
 
-        if should_validate:
-            if device.type == "cuda":
-                torch.cuda.synchronize()
-            raw_model.eval()
+        if count == total_updates:
+            # Allow retrying final evaluation without repeating training.
+            last_metrics = rec
+            break
+        if val_kind == "full":
             val_res = _eval_exits(
-                raw_model, val_batches, val_weights, use_bf16, device.type, include_interventions=(count == total_updates)
+                raw_model, val_batches, val_weights, use_bf16, device.type, include_interventions=False
             )
-            raw_model.train()
-            if device.type == "cuda":
-                torch.cuda.synchronize()
-            logger.log_eval({"step": count, "tokens_seen": tokens_seen, **val_res})
+            logger.log_eval({"step": count, "tokens_seen": tokens_seen, "validation": "full", **val_res})
             rec.update(val_res)
-            print(
-                f"  [VAL step {count}] rb0={val_res['val_loss_rb0']:.4f} rb8={val_res['val_loss_rb8']:.4f} "
-                f"rb12={val_res['val_loss_rb12']:.4f} rb16={val_res['val_loss_rb16']:.4f} "
-                f"(8->16 gain={val_res['val_gain_rb8_to_rb16']:+.4f})",
-                flush=True,
-            )
+            print(f"  [VAL step {count}] rb12={val_res['val_loss']:.4f}", flush=True)
+        elif val_kind:
+            # Keep quick checks out of the primary full-cohort loss series.
+            subset = {name: batches[:2] for name, batches in val_batches.items()}
+            quick = {}
+            for depth in (8, 16) if val_kind == "growth" else (12,):
+                result = evaluate_val_losses(
+                    raw_model,
+                    subset,
+                    val_weights,
+                    use_bf16,
+                    device.type,
+                    forward_kwargs={"r_burrow": depth, "use_flex_mask": False},
+                )
+                quick[f"quick_loss_rb{depth}"] = result["val_loss"]
+            logger.log_eval({"step": count, "tokens_seen": tokens_seen, "validation": val_kind, **quick})
+            rec.update(quick)
 
         if should_log:
             logger.log_step(rec)
+        if cfg.ckpt_every > 0 and count % cfg.ckpt_every == 0:
+            checkpoint(f"ckpt_step_{count}.pt", count)
 
-        if cfg.ckpt_every > 0 and count % cfg.ckpt_every == 0 and count < total_updates:
-            if device.type == "cuda":
-                torch.cuda.synchronize()
-            save_checkpoint(
-                run_dir / f"ckpt_step_{count}.pt",
-                raw_model,
-                opt,
-                cfg,
-                count,
-                tokens_seen,
-                cum_flops,
-                arch="kestrel25",
-                loader_state=train_loader.state_dict(),
-                rng_state=capture_rng_state(),
-                ema_state=ema.state_dict() if ema is not None else None,
-                extra_payload={"schedule_state": depth_sched.state_dict()},
-            )
-
-    save_checkpoint(
-        run_dir / "ckpt_final.pt",
-        raw_model,
-        opt,
-        cfg,
-        total_updates,
-        tokens_seen,
-        cum_flops,
-        arch="kestrel25",
-    )
+    if plan and train_loader.rows_used != {k: v["rows"] for k, v in plan.items()}:
+        raise ValueError("Final training rows differ from the preflight plan")
+    if not (run_dir / "ckpt_final.pt").exists():
+        checkpoint("ckpt_final.pt", total_updates, last_metrics)
+    final_val = _eval_exits(raw_model, val_batches, val_weights, use_bf16, device.type)
+    logger.log_eval({"step": total_updates, "tokens_seen": tokens_seen, "validation": "full", **final_val})
+    logger.log_step({**last_metrics, **final_val})
 
     ema_val = None
     if ema is not None:
         with ema.apply_to(raw_model):
             raw_model.eval()
-            ema_val = _eval_exits(raw_model, val_batches, val_weights, use_bf16, device.type, include_interventions=True)
+            ema_val = _eval_exits(
+                raw_model, val_batches, val_weights, use_bf16, device.type, include_interventions=True
+            )
             save_checkpoint(
                 run_dir / "ckpt_final_ema.pt",
                 raw_model,
@@ -377,7 +401,7 @@ def run_training(cfg: Kestrel25TrainConfig) -> Path:
                 tokens_seen,
                 cum_flops,
                 arch="kestrel25",
-                extra_payload={"is_ema": True},
+                extra_payload={"is_ema": True, "manifest_sha256": manifest_sha},
             )
             logger.log_eval({"step": total_updates, "tokens_seen": tokens_seen, "is_ema": True, **ema_val})
             print(
@@ -401,8 +425,12 @@ def run_training(cfg: Kestrel25TrainConfig) -> Path:
         "minutes": round(total_min, 2),
         "peak_alloc_gib": round(peak_gib, 2),
         "ema_final_val": ema_val,
+        "manifest_sha256": manifest_sha,
+        "rows_by_pool": train_loader.rows_used,
     }
-    (run_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    tmp = run_dir / "summary.json.tmp"
+    tmp.write_text(json.dumps(summary, indent=2) + "\n")
+    tmp.replace(run_dir / "summary.json")
     logger.close()
     print(f"[kestrel25.train] DONE in {total_min:.2f} min (peak {peak_gib:.2f} GiB) -> {run_dir}", flush=True)
     return run_dir
@@ -410,40 +438,65 @@ def run_training(cfg: Kestrel25TrainConfig) -> Path:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--run-name", type=str, default="pilot_kestrel25_100M_v2")
-    p.add_argument("--runs-dir", type=str, default="runs/kestrel25")
-    p.add_argument("--data-dir", type=str, default="/home/nsledgianowski/Projects/hula_shards/shards_8k")
-    p.add_argument("--pilot-scale", type=float, default=0.1)
-    p.add_argument("--mix", choices=("v1", "v2_1b"), default="v2_1b")
-    p.add_argument("--optimizer", choices=("muon", "adamw"), default="muon")
-    p.add_argument("--kernels", choices=("torch", "custom"), default="custom")
-    p.add_argument("--micro-batch-size", type=int, default=4)
-    p.add_argument("--n-experts", type=int, default=32)
-    p.add_argument("--mid-refresh", action="store_true")
-    p.add_argument("--grad-ckpt", action="store_true")
-    p.add_argument("--no-compile", action="store_true")
-    p.add_argument("--seed", type=int, default=1729)
+    p.add_argument("--run-name")
+    p.add_argument("--resume-from", type=Path, help="Trusted raw checkpoint. Use a fresh --run-name to branch.")
+    p.add_argument("--runs-dir")
+    p.add_argument("--data-dir")
+    p.add_argument("--pilot-scale", type=float)
+    p.add_argument("--mix", choices=("v1", "v2_1b", "v3_1b"))
+    p.add_argument("--optimizer", choices=("muon", "adamw"))
+    p.add_argument("--kernels", choices=("torch", "custom"))
+    p.add_argument("--micro-batch-size", type=int)
+    p.add_argument("--n-experts", type=int)
+    p.add_argument("--mid-refresh", action="store_true", default=None)
+    p.add_argument("--grad-ckpt", action="store_true", default=None)
+    p.add_argument("--no-compile", action="store_true", default=None)
+    p.add_argument("--seed", type=int)
     args = p.parse_args()
 
+    if args.resume_from:
+        changed = [
+            name
+            for name, value in vars(args).items()
+            if value is not None and name not in ("run_name", "runs_dir", "resume_from", "data_dir")
+        ]
+        if changed:
+            p.error(f"Resume restores training settings. Remove extra overrides: {changed}")
+        cfg = Kestrel25TrainConfig.from_checkpoint(load_checkpoint(args.resume_from))
+        cfg.resume_from = str(args.resume_from)
+        cfg.run_name = args.run_name or cfg.run_name
+        cfg.runs_dir = args.runs_dir or cfg.runs_dir
+        if args.data_dir and args.data_dir != cfg.data_dir:
+            p.error("Resuming requires the original --data-dir")
+        run_training(cfg)
+        return
+
+    scale = args.pilot_scale if args.pilot_scale is not None else 0.1
+    mix = args.mix or "v3_1b"
+    name = f"kestrel25_{round(scale * 1000)}M" if scale != 1.0 else "kestrel25_1B"
+    if scale == 0.1:
+        name = "pilot_" + name
     cfg = Kestrel25TrainConfig(
-        run_name=args.run_name,
-        runs_dir=args.runs_dir,
-        data_dir=args.data_dir,
-        optimizer=args.optimizer,
-        micro_batch_size=args.micro_batch_size,
+        run_name=args.run_name or f"{name}_{mix.split('_')[0]}",
+        runs_dir=args.runs_dir or "runs/kestrel25",
+        optimizer=args.optimizer or "muon",
+        micro_batch_size=args.micro_batch_size if args.micro_batch_size is not None else 4,
         compile_model=not args.no_compile,
-        seed=args.seed,
+        seed=args.seed if args.seed is not None else 1729,
     )
-    cfg.model.n_experts = args.n_experts
-    cfg.model.mid_refresh = args.mid_refresh
-    cfg.model.grad_checkpoint_burrow = args.grad_ckpt
-    cfg.apply_data_mix(args.mix)
-    if args.pilot_scale != 1.0:
-        cfg.apply_pilot_scale(args.pilot_scale)
+    cfg.model.n_experts = args.n_experts if args.n_experts is not None else 32
+    cfg.model.mid_refresh = bool(args.mid_refresh)
+    cfg.model.grad_checkpoint_burrow = bool(args.grad_ckpt)
+    cfg.apply_data_mix(mix)
+    if args.data_dir:
+        cfg.data_dir = args.data_dir
+    if scale != 1.0:
+        cfg.apply_pilot_scale(scale)
         cfg.log_every = 20
-        cfg.val_every = 250
+        if mix != "v3_1b":
+            cfg.val_every = 250
         cfg.ckpt_every = 1000
-    if args.kernels == "custom":
+    if args.kernels != "torch":
         cfg.kernels = KernelConfig(
             default="torch",
             overrides={

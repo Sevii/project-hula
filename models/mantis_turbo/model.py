@@ -234,6 +234,7 @@ class MantisTurboTransformer(nn.Module):
     """Production Mantis-Turbo (`25,652,976` params) alternating Gear A / Gear B looped transformer."""
 
     ARCH = "mantis_turbo"
+    prefix_cycles = 0
 
     def __init__(self, cfg: MantisTurboModelConfig, kernels: KernelConfig | None = None) -> None:
         super().__init__()
@@ -302,14 +303,41 @@ class MantisTurboTransformer(nn.Module):
                 )
         return groups
 
-    def _record_load_counts(self, idx: torch.Tensor) -> None:
+    def _document_mask(self, doc_ids: torch.Tensor):
+        return build_intra_doc_block_mask(doc_ids)
+
+    def _sync_block(self, index: int):
+        return self.base.sync_core
+
+    def _validate_cache(self, cache: Trapdoor24KVCache, batch_size: int, cycles: int) -> None:
+        if cache.batch_size != batch_size:
+            raise ValueError("Cache batch size does not match the input")
+
+    def _publish_snapshot(self, lanes, h_sync, cos, sin, backend, cache, start_pos):
+        """Variants with a nonzero prefix depth publish their additional KV here."""
+        raise NotImplementedError("This model has only the Sync memory")
+
+    def _cycle_memory(self, cycle, original, snapshot):
+        # A single-memory model always uses the usual causal attention mask.
+        return original[0], original[1], False
+
+    def _pool_lanes(self, lanes: torch.Tensor) -> torch.Tensor:
+        coda = self.base.coda
+        normed_lanes = parameter_free_rms(lanes, self.cfg.rmsnorm_eps).float()
+        scores = torch.einsum("btkd,kd->btk", normed_lanes, coda.w_ro.float()) + coda.b_ro.float()
+        w_out = F.softmax(scores, dim=-1)
+        return (lanes.float() * w_out.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
+
+    def _record_load_counts(self, idx: torch.Tensor, active_mask: torch.Tensor | None) -> None:
         assert self.base.burrow_core is not None
         moe = self.base.burrow_core.moe
         with torch.no_grad():
-            flat_e = idx.reshape(-1)
-            c = torch.bincount(flat_e, minlength=moe.n_routed_experts).to(moe._load_counts.dtype)
-            moe._load_counts.add_(c)
-            moe._load_total.add_(float(flat_e.numel()))
+            if active_mask is None:
+                votes = torch.ones_like(idx, dtype=moe._load_counts.dtype)
+            else:
+                votes = active_mask.to(moe._load_counts.dtype).unsqueeze(-1).expand_as(idx)
+            moe._load_counts.scatter_add_(0, idx.reshape(-1), votes.reshape(-1))
+            moe._load_total.add_(votes.sum())
 
     def forward_hidden(
         self,
@@ -325,6 +353,7 @@ class MantisTurboTransformer(nn.Module):
         collapse_lanes: bool = False,
         freeze_burrow1_routing: bool = False,
         track_load: bool = False,
+        active_mask: torch.Tensor | None = None,
         intra_doc_mask: bool | None = None,
         use_flex_mask: bool = True,
     ) -> tuple[torch.Tensor | None, None, dict[str, Any] | None]:
@@ -341,8 +370,10 @@ class MantisTurboTransformer(nn.Module):
 
         if c_req < 0 or end_pos > self.cfg.max_seq_len or (cache is not None and end_pos > cache.max_seq_len):
             raise ValueError(f"Invalid cycles={c_req} or end_pos={end_pos} (max_seq_len={self.cfg.max_seq_len})")
-        if prefix_only and (cache is None or c_req != 0):
-            raise ValueError("prefix_only=True requires a KV cache and cycles=0")
+        if prefix_only and (cache is None or c_req != self.prefix_cycles):
+            raise ValueError(f"prefix_only=True requires a KV cache and cycles={self.prefix_cycles}")
+        if cache is not None:
+            self._validate_cache(cache, b, c_req)
 
         m = self.base
         assert m.prelude is not None and m.sync_core is not None and m.sync_anchor is not None
@@ -367,7 +398,7 @@ class MantisTurboTransformer(nn.Module):
         if cache is None and use_intra:
             doc_ids = compute_doc_ids(input_ids, eos_id=self.cfg.eos_id)
             if input_ids.is_cuda and t >= 128 and use_flex_mask:
-                block_mask = build_intra_doc_block_mask(doc_ids)
+                block_mask = self._document_mask(doc_ids)
             else:
                 dense_mask = build_intra_doc_dense_mask(doc_ids)
 
@@ -388,7 +419,7 @@ class MantisTurboTransformer(nn.Module):
         for r in range(self.cfg.r_sync):
             if r > 0:
                 h_sync, _ = m.sync_anchor(h_sync, e)
-            h_sync = m.sync_core(
+            h_sync = self._sync_block(r)(
                 h_sync,
                 cos,
                 sin,
@@ -405,11 +436,12 @@ class MantisTurboTransformer(nn.Module):
         k_mem, v_mem = m.latch(h_sync, cos, sin, rmsnorm_backend=rmsnorm_b)
         if cache is not None:
             k_mem_full, v_mem_full = cache.update(cache.latch_bank_idx, k_mem, v_mem, start_pos)
-            cache.seq_len = end_pos
+            if not self.prefix_cycles:
+                cache.seq_len = end_pos
         else:
             k_mem_full, v_mem_full = k_mem, v_mem
 
-        if prefix_only:
+        if prefix_only and not self.prefix_cycles:
             return None, None, None
 
         # 4. Alternating Two-Gear Burrow: (Gear A -> Gear B) x cycles
@@ -428,40 +460,35 @@ class MantisTurboTransformer(nn.Module):
             and torch.is_grad_enabled()
         )
 
+        snapshot = None
         for cyc in range(1, c_req + 1):
             prev_bar = lanes.mean(dim=-2) if return_diagnostics else None
             frozen_for_step = first_idx if (freeze_burrow1_routing and cyc > 1) else None
 
-            if use_ckpt_a:
-                def _run_gear_a(
-                    st: torch.Tensor, hs: torch.Tensor, km: torch.Tensor, vm: torch.Tensor
-                ) -> tuple[torch.Tensor, torch.Tensor]:
-                    ln, ix, _ = m.burrow_core.step_mhc(
-                        st, hs, km, vm, cos, sin,
-                        rmsnorm_backend=rmsnorm_b, swiglu_backend=swiglu_b,
-                        sinkhorn_backend=sinkhorn_b, mhc_scatter_backend=mhc_sc_b,
-                        mhc_mix_backend=mhc_mw_b, moe_decode_backend=moe_dec_b,
-                        block_mask=block_mask, dense_mask=dense_mask,
-                        is_cached=(cache is not None), start_pos=start_pos,
-                        collapse_lanes=collapse_lanes, frozen_idx=frozen_for_step,
-                        track_load=False,
-                    )
-                    return ln, ix
+            km, vm, local_only = self._cycle_memory(cyc, (k_mem_full, v_mem_full), snapshot)
 
-                lanes, idx = checkpoint(_run_gear_a, lanes, h_sync, k_mem_full, v_mem_full, use_reentrant=False)
-                if track_load:
-                    self._record_load_counts(idx)
-            else:
-                lanes, idx, _ = m.burrow_core.step_mhc(
-                    lanes, h_sync, k_mem_full, v_mem_full, cos, sin,
+            # Bind changing inputs explicitly so checkpoint replay reads the same bank and mask.
+            def _run_gear_a(st, hs, keys, values, frozen, diagonal):
+                ln, ix, _ = m.burrow_core.step_mhc(
+                    st, hs, keys, values, cos, sin,
                     rmsnorm_backend=rmsnorm_b, swiglu_backend=swiglu_b,
                     sinkhorn_backend=sinkhorn_b, mhc_scatter_backend=mhc_sc_b,
                     mhc_mix_backend=mhc_mw_b, moe_decode_backend=moe_dec_b,
-                    block_mask=block_mask, dense_mask=dense_mask,
-                    is_cached=(cache is not None), start_pos=start_pos,
-                    collapse_lanes=collapse_lanes, frozen_idx=frozen_for_step,
-                    track_load=track_load,
+                    block_mask=None if diagonal else block_mask,
+                    dense_mask=torch.eye(t, dtype=torch.bool, device=st.device)[None, None] if diagonal else dense_mask,
+                    is_cached=cache is not None and not diagonal, start_pos=start_pos,
+                    collapse_lanes=collapse_lanes, frozen_idx=frozen,
+                    track_load=False,
                 )
+                return ln, ix
+
+            args = (lanes, h_sync, km, vm, frozen_for_step, local_only)
+            if use_ckpt_a:
+                lanes, idx = checkpoint(_run_gear_a, *args, use_reentrant=False)
+            else:
+                lanes, idx = _run_gear_a(*args)
+            if track_load:
+                self._record_load_counts(idx, active_mask)
 
             run_b = not (gear == "skip" or (gear == "skip_last" and cyc == c_req))
             if run_b:
@@ -492,6 +519,11 @@ class MantisTurboTransformer(nn.Module):
                     if b_stats is not None:
                         b_stats_list.append(b_stats)
 
+            if cyc == self.prefix_cycles:
+                snapshot = self._publish_snapshot(lanes, h_sync, cos, sin, rmsnorm_b, cache, start_pos)
+                if prefix_only:
+                    return None, None, None
+
             if cyc == 1:
                 first_idx = idx.detach()
             if return_diagnostics and prev_bar is not None:
@@ -507,10 +539,7 @@ class MantisTurboTransformer(nn.Module):
 
         # 5. Weighted Lane Collapse + Normalized Exit Boundary + Token-Wise Coda SwiGLU
         coda = m.coda
-        normed_lanes = parameter_free_rms(lanes, self.cfg.rmsnorm_eps).float()
-        scores = torch.einsum("btkd,kd->btk", normed_lanes, coda.w_ro.float()) + coda.b_ro.float()
-        w_out = F.softmax(scores, dim=-1)
-        pooled = (lanes.float() * w_out.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
+        pooled = self._pool_lanes(lanes)
 
         eff_norm = self.cfg.exit_normalize if normalize is None else bool(normalize)
         eff_alpha = self.cfg.exit_sync_alpha if alpha is None else float(alpha)
@@ -561,6 +590,7 @@ class MantisTurboTransformer(nn.Module):
         collapse_lanes: bool = False,
         freeze_burrow1_routing: bool = False,
         track_load: bool = False,
+        active_mask: torch.Tensor | None = None,
         intra_doc_mask: bool | None = None,
         use_flex_mask: bool = True,
     ) -> tuple[torch.Tensor | None, torch.Tensor | None, dict[str, Any] | None]:
@@ -576,6 +606,7 @@ class MantisTurboTransformer(nn.Module):
             collapse_lanes=collapse_lanes,
             freeze_burrow1_routing=freeze_burrow1_routing,
             track_load=track_load,
+            active_mask=active_mask,
             intra_doc_mask=intra_doc_mask,
             use_flex_mask=use_flex_mask,
         )
@@ -598,9 +629,12 @@ class MantisTurboTransformer(nn.Module):
         eos_id: int | None = None,
         gear: GearMode = "compare",
     ) -> torch.Tensor:
-        """Asymmetric Mantis-Turbo decoding: prompt prefix runs `cycles=0, prefix_only=True`
-        (skipping Gear A/B, Coda, and logits!), answer trigger + generated tokens run `cycles_answer`."""
+        """Run only the cycles needed to populate all memory banks on the prompt prefix."""
         b, p_len = prompt_ids.shape
+        if not p_len or max_new_tokens < 0:
+            raise ValueError("Expected a nonempty prompt and nonnegative generation length")
+        if max_new_tokens == 0:
+            return prompt_ids[:, :0]
         device = prompt_ids.device
         param_dtype = next(self.parameters()).dtype
         use_cuda_bf16 = device.type == "cuda" and param_dtype == torch.float32
@@ -610,7 +644,10 @@ class MantisTurboTransformer(nn.Module):
 
         with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_cuda_bf16):
             if p_len > 1:
-                self.forward(prompt_ids[:, :-1], cycles=0, cache=cache, prefix_only=True)
+                prefix_gear = "compare" if gear == "skip_last" and c_ans > self.prefix_cycles else gear
+                self.forward(
+                    prompt_ids[:, :-1], cycles=self.prefix_cycles, gear=prefix_gear, cache=cache, prefix_only=True
+                )
 
             logits, _, _ = self.forward(prompt_ids[:, -1:], cycles=c_ans, cache=cache, gear=gear)
             assert logits is not None

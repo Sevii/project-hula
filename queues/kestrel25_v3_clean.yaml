@@ -1,0 +1,12 @@
+batch: kestrel25_v3_clean
+defaults:
+  group: cpu
+  snapshot: true
+  min_free_disk_gb: 5
+jobs:
+  - name: kestrel25_v3_clean
+    est_min: 3
+    artifact: "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+    requires_paths:
+      - "~/Projects/hula_shards/kestrel_v3_train/BUILD.json"
+    cmd: [python, -m, scripts.clean_kestrel_validation]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import cache
 from typing import Any, Protocol
 
 import torch
@@ -90,6 +91,20 @@ def build_intra_doc_block_mask(doc_ids: torch.Tensor) -> Any:
     return create_block_mask(mask_mod, B=b, H=None, Q_LEN=t, KV_LEN=t, device=doc_ids.device)
 
 
+class CompiledFlexAttention:
+    """Bind a per-batch document mask to fused attention in an otherwise eager model."""
+
+    def __init__(self, block_mask: Any) -> None:
+        self.block_mask = block_mask
+
+    @staticmethod
+    @cache
+    def kernel():
+        from torch.nn.attention.flex_attention import flex_attention
+
+        return torch.compile(flex_attention, dynamic=False)
+
+
 def intra_doc_sdpa(
     q: torch.Tensor,
     k: torch.Tensor,
@@ -102,6 +117,8 @@ def intra_doc_sdpa(
 ) -> torch.Tensor:
     """Causal attention with optional intra-document isolation (`flex_attention` BlockMask or `[B,1,T,T]` SDPA)."""
     enable_gqa = q.shape[1] != k.shape[1]
+    if isinstance(block_mask, CompiledFlexAttention):
+        return block_mask.kernel()(q, k, v, block_mask=block_mask.block_mask, enable_gqa=enable_gqa)
     if block_mask is not None:
         from torch.nn.attention.flex_attention import flex_attention
 
