@@ -73,6 +73,92 @@ def test_cli_controls():
         )
 
 
+def test_continue_launch_and_schedule(monkeypatch):
+    queues = Path(__file__).parents[3] / "queues"
+    (pilot_job,) = load_manifest(queues / "mantis_prime_pilot_100m.yaml").jobs
+    (job,) = load_manifest(queues / "mantis_prime_continue_1b.yaml").jobs
+    pilot = parse_args(pilot_job.cmd[3:])
+    path = f"{pilot_job.run_dir}/ckpt_final.pt"
+    assert job.run_dir != pilot_job.run_dir
+    assert job.artifact == f"{job.run_dir}/summary.json"
+    assert f"~/Projects/hula/{path}" in job.requires_paths
+    monkeypatch.setattr(
+        "models.mantis50.training.load_checkpoint",
+        lambda path, arch: {"train_config": pilot.to_dict()},
+    )
+    cfg = parse_args(job.cmd[3:])
+    assert cfg.run_name == job.name and cfg.resume_from == path
+    assert cfg.stage == "continue_1b" and cfg.total_tokens == 1_000_000_000
+    assert cfg.model == pilot.model and cfg.kernels == pilot.kernels
+    assert cfg.ckpt_every == 1000
+    assert cfg.easy_split_end_tokens == pilot.easy_split_end_tokens
+    assert cfg.batch_ramp_tokens == pilot.batch_ramp_tokens
+    schedule = cfg.build_depth_schedule()
+    prefix = pilot.build_depth_schedule()
+    assert len(schedule) == 15717
+    assert schedule.depths[: len(prefix)] == prefix.depths
+    assert schedule.depths[len(prefix)] == 6
+    seen = 0
+    for step in range(len(schedule)):
+        if step == len(prefix):
+            assert seen == 100_007_936
+            assert cfg.learning_rates(seen) == pilot.learning_rates(
+                seen - cfg.batch_tokens
+            )
+        expected = pilot if step < len(prefix) else cfg
+        assert cfg.domain_weights_at(seen) == (
+            expected.domain_weights
+            if seen < expected.stable_end_tokens
+            else expected.cooldown_domain_weights
+        )
+        assert (step >= schedule.growth_step) == (seen >= 650_000_000)
+        assert (step >= schedule.cooldown_step) == (seen >= 800_000_000)
+        seen += cfg.current_batch_tokens(seen)
+    assert seen == 1_000_013_824
+    assert cfg.learning_rates(cfg.warmup_tokens) == (cfg.peak_lr, cfg.muon_lr)
+    assert (
+        cfg.learning_rates(100_007_936)[0]
+        < cfg.learning_rates(110_000_000)[0]
+        < cfg.peak_lr
+    )
+    with pytest.raises(SystemExit):
+        parse_args(job.cmd[3:] + ["--stage", "full"])
+    with pytest.raises(SystemExit):
+        parse_args(job.cmd[3:] + ["--kernels", "torch"])
+    with pytest.raises(ValueError, match="requires a checkpoint"):
+        MantisPrimeTrainConfig(stage="continue_1b")
+
+
+def test_continue_trained_pilot_then_resume_exactly(recipe, monkeypatch):
+    cls = type(recipe)
+    monkeypatch.setitem(cls.horizons, "pilot", 630)
+    monkeypatch.setitem(cls.horizons, "continue_1b", 1000)
+    pilot = run_training(replace(recipe, stage="pilot"))
+    with pytest.raises(ValueError, match="completed pilot"):
+        run_training(cls.continue_from_pilot(pilot / "ckpt_stable.pt", "early"))
+    with pytest.raises(ValueError, match="resumable"):
+        cls.continue_from_pilot(pilot / "ckpt_final_ema.pt", "ema")
+    cfg = cls.continue_from_pilot(pilot / "ckpt_final.pt", "continued")
+    run = run_training(replace(cfg, ckpt_every=2))
+    summary = json.loads((run / "summary.json").read_text())
+    assert summary["resumed_at"] == 13 and summary["tokens_seen"] == 1024
+    assert json.loads((pilot / "summary.json").read_text())["tokens_seen"] == 640
+    first = torch.load(run / "ckpt_step_14.pt", weights_only=False)
+    assert first["tokens_seen"] == 704
+    assert first["loader_state"]["weights"] == cfg.domain_weights
+    assert "ema_state" not in first
+    ref = torch.load(run / "ckpt_final.pt", weights_only=False)
+    for step in (14, 18):
+        resumed = run_training(
+            cls.resume(run / f"ckpt_step_{step}.pt", f"restart_{step}")
+        )
+        actual = torch.load(resumed / "ckpt_final.pt", weights_only=False)
+        for key in ("model_state_dict", "optimizer_state_dict", "ema_state"):
+            torch.testing.assert_close(ref[key], actual[key], rtol=0, atol=0)
+        assert actual["loader_state"] == ref["loader_state"]
+        assert actual["schedule_state"] == ref["schedule_state"]
+
+
 def test_exact_resume_across_growth_and_cooldown(recipe):
     run = run_training(recipe)
     ref = torch.load(run / "ckpt_final.pt", weights_only=False)

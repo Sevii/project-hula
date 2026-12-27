@@ -4,6 +4,10 @@ Hive has **50,331,312 trainable parameters**. It uses four independently weighte
 
 ## Run the pilot
 
+For a single H100, see the [Modal launch and recovery guide](../../docs/modal_hive.md).
+It also covers continuing the completed pilot to 1B total positions from the
+raw checkpoint in a separate run directory.
+
 Use the snapshot queue on the Mac. The training desktop holds the audited v3 shards and tokenizer. The first three commands run local tests and check the queue without submitting a run.
 
 ```sh

@@ -1,4 +1,4 @@
-"""Pretrain Mantis-Prime on the audited 100M pilot or fresh 2B schedule."""
+"""Pretrain Mantis-Prime on a 100M pilot, a 1B continuation or a fresh 2B schedule."""
 
 from models.mantis50.cli import parse_pretrain_args
 from models.mantis50.training import run_training as run_mantis50_training
@@ -12,6 +12,7 @@ def parse_args(argv=None):
         __doc__,
         MantisPrimeTrainConfig,
         MantisPrimeModelConfig,
+        continue_from_pilot=MantisPrimeTrainConfig.continue_from_pilot,
         model_options={
             "tie_sync": {
                 "action": "store_true",

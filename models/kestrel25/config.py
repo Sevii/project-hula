@@ -294,6 +294,9 @@ class Kestrel25TrainConfig:
             return self.initial_batch_tokens
         return self.batch_tokens
 
+    def domain_weights_at(self, seen: int) -> dict[str, float]:
+        return self.domain_weights if seen < self.stable_end_tokens else self.cooldown_domain_weights
+
     def build_depth_schedule(self) -> MantisTurboDepthSchedule:
         """Ordered/shuffled Burrow schedule: 8 -> 16 at 65% -> {8, 12, 16} cooldown (paired to Mantis 6/9/12)."""
         return MantisTurboDepthSchedule(

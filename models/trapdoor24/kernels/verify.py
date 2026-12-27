@@ -41,7 +41,40 @@ def _cuda_ms(fn, warmup: int = 10, iters: int = 50) -> float:
     return s.elapsed_time(e) / iters
 
 
+def verify_sinkhorn_extremes(device: torch.device) -> None:
+    """Check tiny and fully underflowed rows/columns against FP64 autograd."""
+    logits = torch.zeros(7, 4, 4, device=device)
+    logits[0] = torch.arange(16, device=device).view(4, 4).sin()
+    logits[1, 1] = -100
+    logits[2, :, 2] = -100
+    logits[3, 0] = -160
+    logits[4, :, 3] = -160
+    logits[5, 0, 0] = 160
+    upstream = torch.arange(logits.numel(), device=device).view_as(logits).cos()
+    # Match the forward kernel's initial FP32 exp (including zeros). Differentiate
+    # the original sequence of divisions in double precision to avoid overflow.
+    centered = logits - logits.amax(dim=(-2, -1), keepdim=True)
+    initial = centered.exp().double().requires_grad_()
+    expected = initial
+    for _ in range(12):
+        for dim in (-1, -2):
+            expected = expected / (expected.sum(dim=dim, keepdim=True) + 1e-8)
+    (grad,) = torch.autograd.grad(expected, initial, upstream.double())
+    grad = grad * initial.detach()
+    max_mask = (centered == 0).double()
+    grad -= max_mask * grad.sum((-2, -1), keepdim=True) / max_mask.sum((-2, -1), keepdim=True)
+
+    for backend in (("torch", "custom") if device.type == "cuda" else ("torch",)):
+        x = logits.clone().requires_grad_()
+        actual = get_op("trapdoor_sinkhorn", backend)(x, 12)
+        (dx,) = torch.autograd.grad(actual, x, upstream)
+        torch.testing.assert_close(actual, expected.float(), atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(dx, grad.float(), atol=1e-5, rtol=1e-5)
+    print(f"[PASS] {device} Sinkhorn extreme rows/columns and tied maxima vs FP64", flush=True)
+
+
 def verify_sinkhorn(device: torch.device) -> None:
+    verify_sinkhorn_extremes(device)
     ref = get_op("trapdoor_sinkhorn", "ref")
     cus = get_op("trapdoor_sinkhorn", "custom")
 

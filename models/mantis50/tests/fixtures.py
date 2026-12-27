@@ -19,7 +19,7 @@ def tiny_recipe(tmp_path, monkeypatch, train_config, model):
             )
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setitem(data.HORIZONS, "fixture", 640)
+    monkeypatch.setitem(train_config.horizons, "fixture", 640)
     monkeypatch.setattr(data, "EASY_DOMAINS", ("prontoqa",))
     tok = Path("data/lua_sft/tokenizer.json")
     tok.parent.mkdir(parents=True)

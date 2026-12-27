@@ -60,6 +60,7 @@ class Mantis50DataConfig:
     recipe: ClassVar[str] = "mantis50_v1"
     data_mix: ClassVar[str] = "v3_1b"
     model: ClassVar[TokenSpec] = TokenSpec()
+    horizons: ClassVar[dict[str, int]] = HORIZONS
     stage: str = "pilot"
     data_dir: str = V3_ROOT
     micro_batch_size: int = 4
@@ -81,7 +82,7 @@ class Mantis50DataConfig:
     cooldown_domain_weights: dict[str, float] = field(init=False)
 
     def __post_init__(self):
-        if self.stage not in HORIZONS:
+        if self.stage not in self.horizons:
             raise ValueError(f"Unknown stage {self.stage!r}")
         if self.seq_len != 2048 or self.batch_tokens != 2 * self.initial_batch_tokens:
             raise ValueError("Use v3 2048-position rows and a twofold batch ramp")
@@ -97,7 +98,12 @@ class Mantis50DataConfig:
 
     @property
     def total_tokens(self):
-        return HORIZONS[self.stage]
+        return self.horizons[self.stage]
+
+    def domain_weights_at(self, seen):
+        if seen < self.stable_end_tokens:
+            return self.domain_weights
+        return self.cooldown_domain_weights
 
     @property
     def warmup_tokens(self):
@@ -168,8 +174,9 @@ def next_batch(cfg, loader, seen, device):
     rows = cfg.current_batch_tokens(seen) // cfg.seq_len
     if rows != loader.global_batch_seqs:
         loader.set_global_batch_seqs(rows)
-    if seen >= cfg.stable_end_tokens and loader.weights != cfg.cooldown_domain_weights:
-        loader.set_domain_weights(cfg.cooldown_domain_weights)
+    weights = cfg.domain_weights_at(seen)
+    if loader.weights != weights:
+        loader.set_domain_weights(weights)
     return loader.next_step_batch(device=device)
 
 

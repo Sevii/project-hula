@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Expedition · Hula Arcade</title>
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="island.css">
+  <script defer src="islands.js"></script>
+  <script defer src="recordings.js"></script>
+  <script defer src="rules.js"></script>
+  <script defer src="player.js"></script>
+</head>
+<body>
+  <header>
+    <h1><svg class="mark" aria-hidden="true" viewBox="0 0 42 42"><circle cx="21" cy="21" r="19" fill="none" stroke="currentColor" stroke-width="3"/><path d="m31 8-5 18-15 8 5-18Z" fill="currentColor"/><circle cx="21" cy="21" r="3" fill="white"/></svg>Expedition</h1>
+    <div class="source">
+      <label for="player">Player</label>
+      <select id="player">
+        <option value="you">You</option>
+        <option value="lua">Tiny Lua</option>
+        <option value="shrew">Shrew16 v9</option>
+      </select>
+      <input type="file" id="file" accept=".json,application/json" hidden>
+      <button id="load">Load replay</button>
+    </div>
+  </header>
+  <nav aria-label="Island difficulty"></nav>
+  <main>
+    <section class="screen" aria-label="Island">
+      <div class="topline">
+        <div class="switch" role="group" aria-label="Display">
+          <button id="board">Island</button><button id="text">Prompt</button><button id="brief">Brief</button>
+        </div>
+        <span id="budget"></span>
+      </div>
+      <div id="scene"></div>
+      <pre id="prompt" hidden></pre>
+      <div id="legend"></div>
+    </section>
+    <section class="panel" aria-label="Trip controls">
+      <div class="heading">
+        <div class="eyebrow" id="mode"></div>
+        <button id="new">New trip</button>
+      </div>
+      <h2 id="title">Bring supplies home</h2>
+      <p id="goal">Collect supplies as you move. Land steps cost 1 tick. Get back to camp by the final tick or score zero.</p>
+      <div class="gauges">
+        <div>Supplies <b id="loot"></b></div>
+        <div>Fee <b id="fee"></b></div>
+        <div>Weather <b id="sky"></b></div>
+      </div>
+      <div class="console">
+        <div id="controls">
+          <div id="keys" class="crate" role="group" aria-label="Move">
+            <button data-key="N" aria-label="North">↑</button>
+            <button data-key="W" aria-label="West">←</button>
+            <button data-key="S" aria-label="South">↓</button>
+            <button data-key="E" aria-label="East">→</button>
+          </div>
+          <button id="buy" data-key="F"><kbd>F</kbd> Forecast · 1 supply</button>
+        </div>
+        <p id="info"></p>
+        <div id="watch" hidden>
+          <div class="transport">
+            <button id="play" class="primary">Play replay</button>
+            <button id="step">Step →</button>
+          </div>
+          <input type="range" min="0" value="0" id="scrub" aria-label="Replay position">
+          <div id="frame"></div>
+        </div>
+      </div>
+      <div class="trace">
+        <span id="log" aria-label="Actions taken"></span>
+        <button id="retry">Restart</button>
+      </div>
+    </section>
+  </main>
+  <div class="sr" role="status" id="announce"></div>
+  <footer><a href="../index.html">← Hula Arcade</a><span>Move with arrows or N E S W. Press F to buy the forecast at camp.</span><a href="README.md">API notes ↗</a></footer>
+</body>
+</html>

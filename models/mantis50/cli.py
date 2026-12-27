@@ -28,12 +28,17 @@ def parse_pretrain_args(
     *,
     model_options=None,
     dense_decode=True,
+    continue_from_pilot=None,
 ):
     p = argparse.ArgumentParser(description=description)
     p.add_argument("--run-name", required=True)
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument("--stage", choices=HORIZONS)
     source.add_argument("--resume-from", help="Trusted raw training checkpoint")
+    if continue_from_pilot is not None:
+        source.add_argument(
+            "--continue-from-pilot", help="Extend a completed raw 100M pilot to 1B total"
+        )
     p.add_argument("--micro-batch-size", type=int, choices=(2, 4))
     for key, options in (model_options or {}).items():
         p.add_argument("--" + key.replace("_", "-"), default=None, **options)
@@ -41,14 +46,16 @@ def parse_pretrain_args(
     p.add_argument("--grad-ckpt", action=argparse.BooleanOptionalAction)
     p.add_argument("--data-dir")
     args = p.parse_args(argv)
-    if args.resume_from:
+    if args.stage is None:
         if any(
             value is not None
             for key, value in vars(args).items()
-            if key not in ("resume_from", "run_name")
+            if key not in ("resume_from", "continue_from_pilot", "run_name")
         ):
             p.error("Resume inherits stage, model, kernels and data settings")
-        return train_config.resume(args.resume_from, args.run_name)
+        if args.resume_from is not None:
+            return train_config.resume(args.resume_from, args.run_name)
+        return continue_from_pilot(args.continue_from_pilot, args.run_name)
     return train_config(
         run_name=args.run_name,
         stage=args.stage,

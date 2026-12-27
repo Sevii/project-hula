@@ -1,6 +1,7 @@
 """Round-trip the real trainer, validation, scheduler, optimizer and paired streams."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -34,6 +35,59 @@ def test_settings(stage, updates):
 @pytest.fixture
 def recipe(tmp_path, monkeypatch):
     yield from tiny_recipe(tmp_path, monkeypatch, MantisHiveTrainConfig, tiny())
+
+
+def test_continue_to_1b_and_resume(recipe, monkeypatch):
+    cls = type(recipe)
+    monkeypatch.setitem(cls.horizons, "pilot", 630)
+    monkeypatch.setitem(cls.horizons, "continue_1b", 1000)
+    pilot = run_training(replace(recipe, stage="pilot"))
+    with pytest.raises(ValueError, match="resumable"):
+        cls.continue_from_pilot(pilot / "ckpt_final_ema.pt", "ema")
+    with pytest.raises(ValueError, match="completed pilot"):
+        run_training(cls.continue_from_pilot(pilot / "ckpt_stable.pt", "early"))
+    cfg = cls.continue_from_pilot(pilot / "ckpt_final.pt", "long")
+    run = run_training(replace(cfg, ckpt_every=2))
+    assert json.loads((pilot / "summary.json").read_text())["tokens_seen"] == 640
+    summary = json.loads((run / "summary.json").read_text())
+    assert (summary["resumed_at"], summary["tokens_seen"]) == (13, 1024)
+    first = torch.load(run / "ckpt_step_14.pt", weights_only=False)
+    assert first["loader_state"]["weights"] == cfg.domain_weights
+    assert first["tokens_seen"] == 704 and "ema_state" not in first
+    expected = torch.load(run / "ckpt_final.pt", weights_only=False)
+    for step in (14, 18):
+        branch = run_training(
+            cls.resume(run / f"ckpt_step_{step}.pt", f"resume_{step}")
+        )
+        actual = torch.load(branch / "ckpt_final.pt", weights_only=False)
+        for key in ("model_state_dict", "optimizer_state_dict", "ema_state"):
+            torch.testing.assert_close(actual[key], expected[key], atol=0, rtol=0)
+        assert actual["loader_state"] == expected["loader_state"]
+        assert actual["schedule_state"] == expected["schedule_state"]
+
+
+def test_1b_schedule_preserves_pilot(monkeypatch):
+    pilot = parse_args(["--run-name", "pilot", "--stage", "pilot"])
+    monkeypatch.setattr(
+        training,
+        "load_checkpoint",
+        lambda path, arch: {"train_config": pilot.to_dict()},
+    )
+    cfg = parse_args(["--run-name", "long", "--continue-from-pilot", "ckpt_final.pt"])
+    prefix = pilot.build_depth_schedule()
+    schedule = cfg.build_depth_schedule()
+    assert schedule.depths[:1984] == prefix.depths
+    assert cfg.learning_rates(100_007_936) == pilot.learning_rates(100_007_936 - 65536)
+    assert cfg.learning_rates(cfg.warmup_tokens) == (cfg.peak_lr, cfg.muon_lr)
+    assert cfg.domain_weights_at(90_000_000) == pilot.cooldown_domain_weights
+    assert cfg.domain_weights_at(100_007_936) == pilot.domain_weights
+    assert len(schedule) == 15717 and cfg.ckpt_every == 1000
+    seen = 0
+    for step in range(len(schedule)):
+        assert (step >= schedule.growth_step) == (seen >= 650_000_000)
+        assert (step >= schedule.cooldown_step) == (seen >= 800_000_000)
+        seen += cfg.current_batch_tokens(seen)
+    assert seen == 1_000_013_824
 
 
 def test_exact_resume_and_model_registry(recipe):
@@ -115,8 +169,6 @@ def test_wrong_manifest_stops_before_training(recipe):
 
 
 def test_reject_modified_resume_settings(recipe):
-    from dataclasses import replace
-
     run = run_training(recipe)
     cfg = type(recipe).resume(run / "ckpt_step_4.pt", "changed")
     with pytest.raises(ValueError, match="dataset changed.*peak_lr"):

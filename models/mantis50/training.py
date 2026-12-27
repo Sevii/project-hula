@@ -102,6 +102,11 @@ class Mantis50TrainConfig(Mantis50DataConfig):
         kwargs.update(run_name=name, resume_from=str(path))
         return cls(**kwargs)
 
+    def restore_checkpoint(self, state, model, opt, loader, schedule, device):
+        return restore(
+            self, state, MANIFEST_SHA256, model, opt, loader, schedule, device
+        )
+
     def learning_rates(self, seen):
         scale = wsd_lr_at_tokens(
             seen, self.warmup_tokens, self.stable_end_tokens, self.total_tokens, 1.0
@@ -337,9 +342,7 @@ def _train(cfg, model_cls, directory, *, retry_nonfinite=False):
     last_metrics = None
     flags = {"full": False, "ramped": False, "cooldown": False}
     if state is not None:
-        flags, ema = restore(
-            cfg, state, MANIFEST_SHA256, model, opt, loader, schedule, device
-        )
+        flags, ema = cfg.restore_checkpoint(state, model, opt, loader, schedule, device)
         start, seen, flops = (
             state["step"],
             state["tokens_seen"],

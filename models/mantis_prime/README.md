@@ -22,9 +22,18 @@ This command **starts the pilot** from a snapshot on the training desktop.
 | --- | ---: | ---: | ---: | --- |
 | [Pilot](../../queues/mantis_prime_pilot_100m.yaml) | 100,007,936 | 1,984 | 250 | Standard top-2 baseline |
 | [Top-4 pilot](../../queues/mantis_prime_top4_pilot_100m.yaml) | 100,007,936 | 1,984 | 250 | Match Raptor's active arithmetic with a single router |
+| [1B continuation](../../queues/mantis_prime_continue_1b.yaml) | 1,000,013,824 | 15,717 | 1,000 | Extend the top-2 pilot by 13,733 updates |
 | [Full run](../../queues/mantis_prime_full_2b.yaml) | 2,000,027,648 | 39,674 | 2,000 | Fresh top-2 initialization after pilot review |
 
 The [shared schedule](../../MANTIS50_TRAINING_PLAN.md) uses seed 1729, the pinned v3 shards and tokenizer, context 2,048, BF16 autocast and Muon with AdamW for the embedding, norms, router and controllers. The global batch grows from 32,768 to 65,536 positions. The pilot runs six cycles until 65M positions, twelve until 80M, then shuffles 6/9/12 exits in a 30/40/30 ratio during cooldown. Evaluate at nine cycles by default.
+
+### Continue the completed pilot to 1B
+
+The [continuation job](../../queues/mantis_prime_continue_1b.yaml) uses `--continue-from-pilot` with the raw `ckpt_final.pt`. It writes to a separate run directory. The totals above include the pilot. The trainer verifies the original schedule and data quotas through update 1,984, then restores the weights, optimizer, router bias, RNG and stream cursors. It keeps the 65,536-position batch and full difficulty splits.
+
+The first new update uses the pilot's last learning rates. Both rates rise linearly to their original peaks over 3% of the remaining positions (about 27M). Training returns to the base mixture and six cycles, switches to twelve at 650M, then starts a new EMA, cooldown mixture and shuffled 6/9/12 depths at 800M. The pilot's own cooldown remains in the training history. Account for it when comparing against fresh runs.
+
+Use `--resume-from` with a raw checkpoint from the continuation for subsequent recovery. The first recovery file is `ckpt_step_2000.pt`, sixteen updates into the extension.
 
 ### Recovery
 

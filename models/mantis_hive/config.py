@@ -2,8 +2,8 @@
 
 from dataclasses import dataclass, field
 
+from models.mantis50.continuation import Mantis50ContinuationConfig
 from models.mantis50.model import Mantis50ModelConfig
-from models.mantis50.training import Mantis50TrainConfig
 
 HIVE_ARCH = "mantis_hive"
 MANTIS_HIVE_EXACT_PARAMS = 50_331_312
@@ -37,7 +37,7 @@ class MantisHiveModelConfig(Mantis50ModelConfig):
 
 
 @dataclass(frozen=True)
-class MantisHiveTrainConfig(Mantis50TrainConfig):
+class MantisHiveTrainConfig(Mantis50ContinuationConfig):
     model: MantisHiveModelConfig = field(default_factory=MantisHiveModelConfig)
     runs_dir: str = "runs/mantis_hive"
 

@@ -1,7 +1,7 @@
 # Mantis-Hive on one Modal H100
 
 The [launcher](../scripts/modal_hive.py) runs the [100M pilot](../models/mantis_hive/README.md)
-from the current checkout with the Linux dependencies in `uv.lock`. Launch from
+or continues it to 1B using the Linux dependencies in `uv.lock`. Launch from
 the repo root. Modal snapshots the selected source files and the local
 `data/lua_sft/tokenizer.json` when the app starts.
 
@@ -36,14 +36,40 @@ The default run name is `mantis_hive_pilot_100m_h100_v1`. Use a distinct
 `--run-name` for an independent pilot. Keep one writer per run directory.
 
 Training uses BF16, four 2,048-position rows per microbatch and custom CUDA
-kernels. Compilation slows the first update. Check expert balance and the
-6/9/12-cycle validation losses at the end of warmup, step 92.
+kernels. Before training, the worker compares the PyTorch and CUDA Sinkhorn
+outputs and gradients with an FP64 reference on nearly empty rows and columns,
+fully underflowed entries and tied maxima. Compilation slows the first update.
+Check expert balance and the 6/9/12-cycle validation losses at the end of
+warmup, step 92.
+
+## Continue the pilot to 1B total positions
+
+After the default pilot completes, launch the continuation once with
+
+```sh
+uv run modal run --detach scripts/modal_hive.py --continue-to-1b
+```
+
+The continuation uses one H100 with a six-hour timeout per attempt. It reads
+the pilot's raw `ckpt_final.pt` and writes to a separate directory on
+`hula-hive-runs` named `/mantis_hive/mantis_hive_continue_1b_h100_v1`.
+The 1B budget includes the pilot's 100,007,936 positions. The first new
+update is 1,985. After 13,733 additional updates of 65,536 positions, step
+15,717 ends at 1,000,013,824 positions.
+
+Hive restores the optimizer, model, router biases, RNG and data cursors.
+The loader keeps the full difficulty splits and returns to the base mixture.
+Learning rates rise from the pilot's last rates to the original peaks over
+about 27M positions. Training uses six cycles until 650M and twelve until
+800M. The final 200M use shuffled depths, a fresh EMA and the cooldown mix.
+The trainer saves raw checkpoints at step 2,000 and every 1,000 steps after.
 
 ## Checkpoints and recovery
 
 Modal periodically persists the runs volume. The wrapper also commits it on exit.
 On preemption the worker picks the latest raw checkpoint. Before the first save,
-it keeps any interrupted logs separately and restarts at step zero.
+it keeps any interrupted logs separately. A pilot restarts at zero and a
+continuation restarts from the completed pilot.
 
 For a stopped run, use the same source snapshot and name to resume manually.
 Check for a stopped app first to avoid concurrent writes. An explicit
@@ -54,6 +80,15 @@ data loader and depth schedule at the saved step.
 ```sh
 uv run modal run --detach scripts/modal_hive.py --resume
 ```
+
+For the 1B continuation, include both `--continue-to-1b` and `--resume`.
+
+The first H100 pilot failed on update 549. Replaying that batch traced the NaN
+to the 4×4 Sinkhorn backward pass. Repeated division by tiny row or column
+sums can overflow even in FP32. The CUDA and PyTorch implementations now
+carry each probability times its gradient through the backward pass. This
+keeps the forward calculation unchanged. Use the corrected kernels when
+resuming an older checkpoint.
 
 The Modal launcher enables a numerical retry before the optimizer step. If loss
 or gradient norm is nonfinite, the trainer reports the affected parameters
@@ -75,3 +110,25 @@ uv run modal volume get hula-hive-runs "/mantis_hive/$run/ckpt_final_ema.pt" "./
 
 The raw `ckpt_final.pt` supports recovery. The EMA checkpoint is for evaluation.
 The trainer writes `summary.json` after final validation.
+
+## First H100 pilot results
+
+`mantis_hive_pilot_100m_h100_v1` resumed at step 500 with the corrected
+Sinkhorn backward pass. It completed all 1,984 updates and 100,007,936
+positions with zero FP32 retries. The final row counts matched the
+[pilot audit](audits/mantis50_pilot_v1.json) in all 16 pools.
+
+| Fixed validation cohort | 6 cycles | 9 cycles (primary) | 12 cycles |
+| --- | ---: | ---: | ---: |
+| Warmup, 3M | 5.0185 | 5.0247 | 5.0415 |
+| 20M | 3.3578 | 3.6021 | 3.6638 |
+| 30M | 2.8012 | 3.1198 | 3.0795 |
+| 65M | 2.4750 | 2.8930 | 2.7159 |
+| 80M | 2.5411 | 2.7870 | 2.4227 |
+| Final raw, 100M | 2.3367 | 2.3286 | 2.3291 |
+| Final EMA, 100M | 2.3378 | 2.3300 | 2.3305 |
+
+With 65,536 positions per update, the median logged training rate was
+104,054 positions/s at six cycles and 67,653 at twelve cycles before
+cooldown. These rates exclude validation and checkpoint writes. Peak
+allocated memory reported after recovery was 12,673 MiB on one H100 80GB.

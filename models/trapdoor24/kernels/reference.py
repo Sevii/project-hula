@@ -6,15 +6,38 @@ import torch
 import torch.nn.functional as F
 
 
+class _Sinkhorn(torch.autograd.Function):
+    """Keep the original FP32 forward, including its treatment of underflow."""
+
+    @staticmethod
+    def forward(ctx, centered, iters):
+        p = centered.exp()
+        stages = []
+        for _ in range(iters):
+            for dim in (-1, -2):
+                p = p / (p.sum(dim=dim, keepdim=True) + 1e-8)
+                stages.append(p)
+        ctx.save_for_backward(*stages)
+        return p
+
+    @staticmethod
+    def backward(ctx, grad):
+        # For y = x / (sum(x) + eps), propagate x*dL/dx instead of dL/dx.
+        # This avoids ever forming an infinite derivative times a zero mass.
+        stages = ctx.saved_tensors
+        g = grad * stages[-1]
+        for i in reversed(range(len(stages))):
+            dim = -2 if i % 2 else -1
+            g = g - stages[i] * g.sum(dim=dim, keepdim=True)
+        # Multiplication by exp(centered) is already included in g.
+        return g, None
+
+
 def sinkhorn_4x4_ref(logits: torch.Tensor, iters: int = 12) -> torch.Tensor:
-    """Exact FP32 Sinkhorn-Knopp on `[..., K, K]` returning FP32 doubly-stochastic matrices."""
+    """FP32 Sinkhorn-Knopp with a bounded backward pass for nearly empty rows."""
     x = logits.float()
     x = x - x.amax(dim=(-2, -1), keepdim=True)
-    p = torch.exp(x)
-    for _ in range(iters):
-        p = p / (p.sum(dim=-1, keepdim=True) + 1e-8)
-        p = p / (p.sum(dim=-2, keepdim=True) + 1e-8)
-    return p
+    return _Sinkhorn.apply(x, iters) if iters > 0 else x.exp()
 
 
 def mhc_scatter_combine_ref(

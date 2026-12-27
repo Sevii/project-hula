@@ -1,4 +1,4 @@
-"""Single-H100 Mantis-Hive pilot. Run from the Hula repo root with Modal."""
+"""Single-H100 Mantis-Hive pilot and continuation. Run from the Hula repo root."""
 
 import json
 from pathlib import Path
@@ -9,6 +9,8 @@ app = modal.App("hula-mantis-hive")
 data = modal.Volume.from_name("hula-kestrel-v3-2f623c4b")
 runs = modal.Volume.from_name("hula-hive-runs", create_if_missing=True, version=2)
 RUN_NAME = "mantis_hive_pilot_100m_h100_v1"
+CONTINUATION = "mantis_hive_continue_1b_h100_v1"
+PILOT_DIR = Path("runs/mantis_hive") / RUN_NAME
 
 # Only mount the training sources and the matching tokenizer. Never send the
 # checkout root, other local datasets, credentials, or existing runs.
@@ -91,21 +93,31 @@ def latest_raw(directory, cooldown_step):
     return candidates[max(candidates)] if candidates else None
 
 
-@app.function(
-    image=image,
-    gpu="H100!",
-    cpu=2,
-    memory=16384,
-    max_containers=1,
-    single_use_containers=True,
-    timeout=7200,
-    volumes={
+GPU_OPTIONS = {
+    "image": image,
+    "gpu": "H100!",
+    "cpu": 2,
+    "memory": 16384,
+    "max_containers": 1,
+    "single_use_containers": True,
+    "volumes": {
         "/shards": data.with_mount_options(read_only=True),
         "/root/runs": runs,
     },
-)
+}
+
+
+@app.function(**GPU_OPTIONS, timeout=7200)
 def train(run_name: str, resume: bool = False):
-    """Run the same 100M pilot as the desktop, resuming on Modal preemption."""
+    return _train(run_name, resume, "pilot")
+
+
+@app.function(**GPU_OPTIONS, timeout=6 * 3600)
+def continue_hive(run_name: str, resume: bool = False):
+    return _train(run_name, resume, "continue_1b")
+
+
+def _train(run_name: str, resume: bool, stage: str):
     import shutil
     import time
 
@@ -114,6 +126,7 @@ def train(run_name: str, resume: bool = False):
     from models.mantis50.training import run_training
     from models.mantis_hive.model import MantisHiveTransformer
     from models.mantis_hive.train import parse_args
+    from models.trapdoor24.kernels.verify import verify_sinkhorn_extremes
 
     gpu = torch.cuda.get_device_name()
     print(
@@ -130,31 +143,33 @@ def train(run_name: str, resume: bool = False):
     # Keep the memmapped shuffled reads on local disk. The trainer verifies
     # every copied file against the pinned manifest before the first update.
     local = "/tmp/shards_8k_kestrel_v3"
-    cfg = parse_args(
-        [
-            "--stage",
-            "pilot",
-            "--run-name",
-            run_name,
-            "--data-dir",
-            local,
-            "--micro-batch-size",
-            "4",
-            "--no-grad-ckpt",
-            "--kernels",
-            "custom",
-        ]
-    )
-    directory = Path(cfg.runs_dir) / run_name
+    directory = PILOT_DIR.parent / run_name
     summary = directory / "summary.json"
     if summary.exists():
         return str(summary)
+    args = ["--run-name", run_name]
+    if stage == "continue_1b":
+        pilot = PILOT_DIR / "ckpt_final.pt"
+        cfg = parse_args([*args, "--continue-from-pilot", str(pilot)])
+    else:
+        cfg = parse_args(
+            [
+                *args,
+                "--stage",
+                "pilot",
+                "--data-dir",
+                local,
+                "--micro-batch-size",
+                "4",
+                "--no-grad-ckpt",
+                "--kernels",
+                "custom",
+            ]
+        )
     raw = latest_raw(directory, cfg.build_depth_schedule().cooldown_step)
     if raw:
         print(f"Resuming {raw}", flush=True)
-        cfg = parse_args(["--run-name", run_name, "--resume-from", str(raw)])
-        if cfg.stage != "pilot" or cfg.data_dir != local:
-            raise ValueError("Checkpoint does not belong to this pilot")
+        cfg = parse_args([*args, "--resume-from", str(raw)])
     elif resume:
         raise FileNotFoundError(f"No resumable checkpoint for {run_name}")
     elif directory.exists() and any(directory.iterdir()):
@@ -163,6 +178,18 @@ def train(run_name: str, resume: bool = False):
         directory.rename(backup)
         print(f"Kept interrupted logs in {backup}", flush=True)
 
+    if (
+        cfg.stage != stage
+        or cfg.data_dir != local
+        or Path(cfg.runs_dir) / run_name != directory
+    ):
+        raise ValueError("Checkpoint does not belong to this Hive training stage")
+    print(
+        f"Training {stage} to {cfg.total_tokens:,} positions from {cfg.resume_from}",
+        flush=True,
+    )
+    print("Checking Sinkhorn gradients on the H100", flush=True)
+    verify_sinkhorn_extremes(torch.device("cuda"))
     print("Copying v3 pools to local scratch and checking hashes", flush=True)
     shutil.copytree("/shards", local, copy_function=shutil.copyfile)
     try:
@@ -178,7 +205,10 @@ def train(run_name: str, resume: bool = False):
 
 
 @app.local_entrypoint()
-def main(run_name: str = RUN_NAME, resume: bool = False):
+def main(run_name: str = "", resume: bool = False, continue_to_1b: bool = False):
+    run_name = run_name or (CONTINUATION if continue_to_1b else RUN_NAME)
+    if run_name == (RUN_NAME if continue_to_1b else CONTINUATION):
+        raise ValueError("The pilot and continuation require separate run names")
     if not run_name or Path(run_name).name != run_name or run_name == "..":
         raise ValueError("Choose a run name without path components")
     # The staging script publishes the manifest last. Check before renting a GPU.
@@ -191,4 +221,12 @@ def main(run_name: str = RUN_NAME, resume: bool = False):
         return
     if not resume and any(path.startswith(prefix) for path in files):
         raise FileExistsError("Run already started. Use --resume only after it stops.")
-    print(train.remote(run_name, resume))
+    if continue_to_1b:
+        source = f"mantis_hive/{RUN_NAME}/"
+        if not {source + "ckpt_final.pt", source + "summary.json"} <= files:
+            raise FileNotFoundError(
+                "The 1B extension requires the completed raw Hive pilot"
+            )
+        print(continue_hive.remote(run_name, resume))
+    else:
+        print(train.remote(run_name, resume))

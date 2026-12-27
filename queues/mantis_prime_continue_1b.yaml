@@ -1,0 +1,24 @@
+batch: mantis_prime_continue_1b_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 15
+
+jobs:
+  - name: mantis_prime_continue_1b_v1
+    description: "Continue the completed raw Prime pilot to 1B total positions on mantis50_v1"
+    est_min: 330
+    run_dir: runs/mantis_prime/mantis_prime_continue_1b_v1
+    artifact: runs/mantis_prime/mantis_prime_continue_1b_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula/runs/mantis_prime/mantis_prime_pilot_100m_v1/ckpt_final.pt"
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.mantis_prime.train
+      - --continue-from-pilot
+      - runs/mantis_prime/mantis_prime_pilot_100m_v1/ckpt_final.pt
+      - --run-name
+      - mantis_prime_continue_1b_v1

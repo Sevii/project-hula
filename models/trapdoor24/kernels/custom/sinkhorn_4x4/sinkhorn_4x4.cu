@@ -5,8 +5,8 @@
 //
 // Each CUDA thread holds one complete 4x4 matrix (16 FP32 registers) and runs all `iters`
 // row/col normalizations with ZERO shared memory, ZERO warp shuffles, and ZERO global atomics.
-// Backward uses exact algebraic inversion (`p_old = p_new * s`, storing only the 4-float
-// row/col denominators per iteration) for < 1e-6 FP32 parity with PyTorch autograd.
+// Backward reconstructs probabilities from the saved denominators and propagates
+// p*dL/dp, so it never divides a gradient by a near-empty row or column sum.
 
 #include <torch/extension.h>
 #include <ATen/cuda/CUDAContext.h>
@@ -122,51 +122,47 @@ __global__ void sinkhorn_4x4_bwd_kernel(
     }
 
     const float4* dsrc4 = reinterpret_cast<const float4*>(dp_in + (size_t)n * 16);
-    float dp[4][4];
+    float g[4][4];
     #pragma unroll
     for (int r = 0; r < 4; ++r) {
         const float4 v = dsrc4[r];
-        dp[r][0] = v.x; dp[r][1] = v.y; dp[r][2] = v.z; dp[r][3] = v.w;
+        g[r][0] = v.x * p[r][0]; g[r][1] = v.y * p[r][1];
+        g[r][2] = v.z * p[r][2]; g[r][3] = v.w * p[r][3];
     }
 
-    // Exact reverse pass: for y = x / S (S = sum(x) + eps):
-    //   dX_i = (dY_i - sum_j(dY_j * y_j)) / S,   x_i = y_i * S
+    // For y = x / S, S = sum(x) + eps, the scaled adjoint obeys
+    // x_i*dL/dx_i = g_i - y_i*sum(g), where g_i = y_i*dL/dy_i.
+    // This identity also holds for x_i == 0. In particular, repeated 1/eps
+    // factors cannot overflow before the chain rule reaches exp().
     for (int it = iters - 1; it >= 0; --it) {
         // Reverse column normalization
         #pragma unroll
         for (int c = 0; c < 4; ++c) {
             const float sc = s_col[it][c];
-            const float inv = 1.0f / sc;
-            const float dot = dp[0][c] * p[0][c] + dp[1][c] * p[1][c] + dp[2][c] * p[2][c] + dp[3][c] * p[3][c];
-            dp[0][c] = (dp[0][c] - dot) * inv;
-            dp[1][c] = (dp[1][c] - dot) * inv;
-            dp[2][c] = (dp[2][c] - dot) * inv;
-            dp[3][c] = (dp[3][c] - dot) * inv;
+            const float sum = g[0][c] + g[1][c] + g[2][c] + g[3][c];
+            #pragma unroll
+            for (int r = 0; r < 4; ++r) g[r][c] -= p[r][c] * sum;
             p[0][c] *= sc; p[1][c] *= sc; p[2][c] *= sc; p[3][c] *= sc;
         }
         // Reverse row normalization
         #pragma unroll
         for (int r = 0; r < 4; ++r) {
             const float sr = s_row[it][r];
-            const float inv = 1.0f / sr;
-            const float dot = dp[r][0] * p[r][0] + dp[r][1] * p[r][1] + dp[r][2] * p[r][2] + dp[r][3] * p[r][3];
-            dp[r][0] = (dp[r][0] - dot) * inv;
-            dp[r][1] = (dp[r][1] - dot) * inv;
-            dp[r][2] = (dp[r][2] - dot) * inv;
-            dp[r][3] = (dp[r][3] - dot) * inv;
+            const float sum = g[r][0] + g[r][1] + g[r][2] + g[r][3];
+            #pragma unroll
+            for (int c = 0; c < 4; ++c) g[r][c] -= p[r][c] * sum;
             p[r][0] *= sr; p[r][1] *= sr; p[r][2] *= sr; p[r][3] *= sr;
         }
     }
 
-    // Reverse exp(x - m) and amax(x)
+    // The scaled adjoint already includes the derivative of exp(x - m).
+    // Subtract the amax contribution, dividing it equally across ties.
     float sum_gx = 0.0f;
     #pragma unroll
     for (int r = 0; r < 4; ++r) {
         #pragma unroll
         for (int c = 0; c < 4; ++c) {
-            const float g = dp[r][c] * p[r][c];
-            dp[r][c] = g;
-            sum_gx += g;
+            sum_gx += g[r][c];
         }
     }
     const float max_adj = sum_gx / (float)max(1, max_count);
@@ -175,7 +171,7 @@ __global__ void sinkhorn_4x4_bwd_kernel(
         #pragma unroll
         for (int c = 0; c < 4; ++c) {
             if (is_max[r][c]) {
-                dp[r][c] -= max_adj;
+                g[r][c] -= max_adj;
             }
         }
     }
@@ -183,7 +179,7 @@ __global__ void sinkhorn_4x4_bwd_kernel(
     float4* ddst4 = reinterpret_cast<float4*>(dlogits_out + (size_t)n * 16);
     #pragma unroll
     for (int r = 0; r < 4; ++r) {
-        ddst4[r] = make_float4(dp[r][0], dp[r][1], dp[r][2], dp[r][3]);
+        ddst4[r] = make_float4(g[r][0], g[r][1], g[r][2], g[r][3]);
     }
 }
 

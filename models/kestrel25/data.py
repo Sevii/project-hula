@@ -116,11 +116,7 @@ def budget_plan(cfg, checkpoint=None):
                         "capacity_rows": stream.num_blocks * (2 if paired else 1),
                     },
                 )
-        weights = (
-            cfg.domain_weights
-            if seen < cfg.stable_end_tokens
-            else cfg.cooldown_domain_weights
-        )
+        weights = cfg.domain_weights_at(seen)
         size = cfg.current_batch_tokens(seen)
         counts = cumulative_counts(
             weights, loader.paired_domains, size // cfg.seq_len, debt
