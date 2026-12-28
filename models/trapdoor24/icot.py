@@ -44,7 +44,7 @@ from models.mantis_turbo.eval import eval_lua_exec as eval_lua_exec_mantis
 from models.mantis_turbo.model import MantisTurboTransformer
 from models.trapdoor24.eval import eval_lua_exec
 from models.trapdoor24.model import Trapdoor24Transformer
-from shared.model_api import MANTIS_ARCHES
+from shared.model_api import MANTIS_ARCHES, RAPTOR_ARCHES
 
 ICoTModel = Trapdoor24Transformer | MantisTurboTransformer | Kestrel25Transformer
 
@@ -1018,7 +1018,9 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             raw_model.kernels.overrides.update({
                 "mantis_compare_prep": "custom",
                 "mantis_compare_writeback": "custom",
-                "mantis_compare_decode": "torch" if arch_name == "mantis_raptor" else "custom",
+                "mantis_compare_decode": (
+                    "torch" if arch_name in RAPTOR_ARCHES else "custom"
+                ),
             })
     raw_model.train()
 
@@ -1445,7 +1447,12 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                 for rows in _lf_slices(inputs, limit):
                     xs, ys, ws, vm = inputs[rows], targets[rows], weights[rows], valid[rows]
                     # Count real prompt and target inputs, excluding right padding from router stats.
-                    mask_router = arch_name in ("kestrel25", "mantis_raptor", "mantis_prime", "mantis_hive")
+                    mask_router = arch_name in (
+                        "kestrel25",
+                        *RAPTOR_ARCHES,
+                        "mantis_prime",
+                        "mantis_hive",
+                    )
                     load_kw = {"active_mask": xs.ne(pad_id)} if mask_router else {}
                     with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
                         logits, _, _ = compiled_model(

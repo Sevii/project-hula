@@ -1,0 +1,100 @@
+# Fork raw 1B Raptor into zero-init Full Expert Split, then run matched 10k Path A continuations.
+batch: mantis_raptor_split_1b_pathA_compare_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 30
+
+jobs:
+  - name: mantis_raptor_split_1b_fork_full_v1
+    group: cpu
+    est_min: 2
+    description: "Fork raw 1B Raptor into zero-init Full Expert Split and audit donor write saturation and FP32/BF16 parity"
+    run_dir: runs/mantis_raptor_split/mantis_raptor_split_1b_init_full_v1
+    artifact: runs/mantis_raptor_split/mantis_raptor_split_1b_init_full_v1/ckpt_init.pt
+    requires_paths:
+      - runs/mantis_raptor/mantis_raptor_continue_1b_l40s_v1/ckpt_final.pt
+    cmd:
+      - python
+      - -m
+      - models.mantis_raptor_split.fork
+      - --donor
+      - runs/mantis_raptor/mantis_raptor_continue_1b_l40s_v1/ckpt_final.pt
+      - --output
+      - runs/mantis_raptor_split/mantis_raptor_split_1b_init_full_v1/ckpt_init.pt
+      - --split-form
+      - full
+      - --audit-json
+      - runs/mantis_raptor_split/mantis_raptor_split_1b_init_full_v1/donor_audit.json
+
+  - name: mantis_raptor_1b_stage2_pathA_ctrl_v1
+    est_min: 115
+    description: "Matched ordinary Raptor 10k Path A control from raw 1B donor"
+    run_dir: runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_ctrl_v1
+    artifact: runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_ctrl_v1/ckpt_final_ema.pt
+    requires_paths:
+      - runs/mantis_raptor/mantis_raptor_continue_1b_l40s_v1/ckpt_final.pt
+      - data/lua_sft/tokenizer.json
+      - data/loop_fuel/release_v1/audit.json
+      - data/loop_fuel/release_v1/manifest.json
+      - data/loop_fuel/release_v1/train.jsonl
+      - data/loop_fuel/release_v1/val.jsonl
+      - data/loop_fuel/release_v1/reserve.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+      - "~/Projects/hula_shards/shards_8k"
+    cmd:
+      - python
+      - scripts/run_loop_fuel_release.py
+      - --init-from
+      - runs/mantis_raptor/mantis_raptor_continue_1b_l40s_v1/ckpt_final.pt
+      - --runs-dir
+      - runs/mantis_raptor
+      - --run-name
+      - mantis_raptor_1b_stage2_pathA_ctrl_v1
+      - --total-steps
+      - "10000"
+      - --eval-every
+      - "2000"
+      - --verify-sha-only
+      - --train-only
+      - --no-compile
+      - --save-mid-phase2b-ckpt
+      - --lf-microbatch-tokens
+      - "4096"
+
+  - name: mantis_raptor_split_1b_stage2_pathA_full_v1
+    depends_on: [mantis_raptor_split_1b_fork_full_v1]
+    est_min: 120
+    description: "Matched Full Expert Split 10k Path A continuation from forked raw 1B donor"
+    run_dir: runs/mantis_raptor_split/mantis_raptor_split_1b_stage2_pathA_full_v1
+    artifact: runs/mantis_raptor_split/mantis_raptor_split_1b_stage2_pathA_full_v1/ckpt_final_ema.pt
+    requires_paths:
+      - data/lua_sft/tokenizer.json
+      - data/loop_fuel/release_v1/audit.json
+      - data/loop_fuel/release_v1/manifest.json
+      - data/loop_fuel/release_v1/train.jsonl
+      - data/loop_fuel/release_v1/val.jsonl
+      - data/loop_fuel/release_v1/reserve.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+      - "~/Projects/hula_shards/shards_8k"
+    cmd:
+      - python
+      - scripts/run_loop_fuel_release.py
+      - --init-from
+      - runs/mantis_raptor_split/mantis_raptor_split_1b_init_full_v1/ckpt_init.pt
+      - --runs-dir
+      - runs/mantis_raptor_split
+      - --run-name
+      - mantis_raptor_split_1b_stage2_pathA_full_v1
+      - --total-steps
+      - "10000"
+      - --eval-every
+      - "2000"
+      - --verify-sha-only
+      - --train-only
+      - --no-compile
+      - --save-mid-phase2b-ckpt
+      - --lf-microbatch-tokens
+      - "4096"

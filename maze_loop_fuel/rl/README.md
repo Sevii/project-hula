@@ -4,6 +4,8 @@ The pilot trains two kinds of policies on the same maze starts. One chooses the 
 
 ## Run locally
 
+The [curriculum readiness probe](readiness.py) samples four candidates on each of 64 starts per tier with no optimizer. The [Raptor recipe](../../queues/mantis_raptor_maze_probe_v1.yaml) pins the checkpoint. To audit a completed probe, replace `--ckpt PATH` with `--verify` and keep the same parent hash, inputs and output directory. The audit reconstructs the starts, replays the recorded moves and checks each score and tier decision. See the [curriculum report](../../docs/training_curriculum_v1.md) for the full results.
+
 Use the Hula checkout and its virtual environment. The simulator itself needs only Python. Model training uses PyTorch and the project tokenizer. Lua uses Node on PATH and the project's pinned Lua 5.4 binary at `data/lua_sft/lua.wasm`. Neither machine needs Docker. No model download or trained checkpoint is required for the checks below.
 
 From the Hula root, use the existing [pilot data](../README.md). If absent, run `python -m maze_loop_fuel build` then `python -m maze_loop_fuel audit` once with the default seed. Keep the audited data in place. The RL loader can rebuild the 600 training starts in memory when the [reuse files](../reuse/README.md) are absent.

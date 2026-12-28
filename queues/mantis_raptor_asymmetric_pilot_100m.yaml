@@ -1,0 +1,91 @@
+# Fresh matched 100M pilots for 32/32, A48 (48/16), and B48 (16/48) with common 64-record initialization.
+batch: mantis_raptor_asymmetric_pilot_100m_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 25
+
+jobs:
+  - name: mantis_raptor_asym_32_32_pilot_100m_v1
+    description: "Fresh 100M Raptor-Asymmetric 32/32 baseline with common 64-record init and zero-centered balancing"
+    est_min: 55
+    run_dir: runs/mantis_raptor_asymmetric/mantis_raptor_asym_32_32_pilot_100m_v1
+    artifact: runs/mantis_raptor_asymmetric/mantis_raptor_asym_32_32_pilot_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.mantis_raptor_asymmetric.train
+      - --stage
+      - pilot
+      - --run-name
+      - mantis_raptor_asym_32_32_pilot_100m_v1
+      - --n-routed-experts
+      - "32"
+      - --n-compare-experts
+      - "32"
+      - --common-init-seed
+      - "1729"
+      - --micro-batch-size
+      - "4"
+      - --no-grad-ckpt
+      - --kernels
+      - custom
+
+  - name: mantis_raptor_asym_a48_pilot_100m_v1
+    description: "Fresh 100M Raptor-A48 (48/16) pilot with common 64-record init"
+    est_min: 55
+    run_dir: runs/mantis_raptor_asymmetric/mantis_raptor_asym_a48_pilot_100m_v1
+    artifact: runs/mantis_raptor_asymmetric/mantis_raptor_asym_a48_pilot_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.mantis_raptor_asymmetric.train
+      - --stage
+      - pilot
+      - --run-name
+      - mantis_raptor_asym_a48_pilot_100m_v1
+      - --n-routed-experts
+      - "48"
+      - --n-compare-experts
+      - "16"
+      - --common-init-seed
+      - "1729"
+      - --micro-batch-size
+      - "4"
+      - --no-grad-ckpt
+      - --kernels
+      - custom
+
+  - name: mantis_raptor_asym_b48_pilot_100m_v1
+    description: "Fresh 100M Raptor-B48 (16/48) pilot with common 64-record init"
+    est_min: 55
+    run_dir: runs/mantis_raptor_asymmetric/mantis_raptor_asym_b48_pilot_100m_v1
+    artifact: runs/mantis_raptor_asymmetric/mantis_raptor_asym_b48_pilot_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.mantis_raptor_asymmetric.train
+      - --stage
+      - pilot
+      - --run-name
+      - mantis_raptor_asym_b48_pilot_100m_v1
+      - --n-routed-experts
+      - "16"
+      - --n-compare-experts
+      - "48"
+      - --common-init-seed
+      - "1729"
+      - --micro-batch-size
+      - "4"
+      - --no-grad-ckpt
+      - --kernels
+      - custom

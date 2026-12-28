@@ -1,0 +1,18 @@
+batch: choices_v1
+defaults:
+  group: cpu
+  snapshot: true
+  min_free_disk_gb: 2
+
+jobs:
+  - name: build_choices_v1
+    description: "Produce the matched 6,600-row Prime choice arms and pin separate development and confirmation families"
+    est_min: 2
+    run_dir: data/loop_fuel/choices_v1
+    artifact: data/loop_fuel/choices_v1/manifest.json
+    requires_paths:
+      - data/lua_sft/tokenizer.json
+      - data/loop_fuel/m5_sft_v1/sft_train.jsonl
+      - data/eval/quick_mid_2048_v1.json
+      - data/eval/context_v1/trial/cases.jsonl
+    cmd: python -m scripts.choice_curriculum build

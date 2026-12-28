@@ -8,7 +8,7 @@ from typing import Any
 import torch
 
 from shared.kernels.registry import KernelConfig
-from shared.model_api import MANTIS_ARCHES
+from shared.model_api import MANTIS_ARCHES, RAPTOR_ARCHES
 
 
 def detect_arch(ckpt: dict[str, Any]) -> str:
@@ -107,7 +107,7 @@ def load_model_from_ckpt(
         if kernel_backend == "custom":
             from models.mantis50.cli import custom_kernels
 
-            kernels = custom_kernels(dense_decode=arch != "mantis_raptor")
+            kernels = custom_kernels(dense_decode=arch not in RAPTOR_ARCHES)
         mcfg_dict = {k: v for k, v in ckpt["model_config"].items() if k != "arch"}
         if arch == "mantis_prime":
             from models.mantis_prime import (
@@ -123,6 +123,42 @@ def load_model_from_ckpt(
             )
 
             model = MantisRaptorTransformer(MantisRaptorModelConfig(**mcfg_dict), kernels).to(device)
+        elif arch == "mantis_raptor_split":
+            from models.mantis_raptor_split import (
+                MantisRaptorSplitModelConfig,
+                MantisRaptorSplitTransformer,
+            )
+
+            model = MantisRaptorSplitTransformer(
+                MantisRaptorSplitModelConfig(**mcfg_dict), kernels
+            ).to(device)
+        elif arch == "mantis_raptor_asymmetric":
+            from models.mantis_raptor_asymmetric import (
+                MantisRaptorAsymmetricModelConfig,
+                MantisRaptorAsymmetricTransformer,
+            )
+
+            model = MantisRaptorAsymmetricTransformer(
+                MantisRaptorAsymmetricModelConfig(**mcfg_dict), kernels
+            ).to(device)
+        elif arch == "mantis_raptor_adaptive":
+            from models.mantis_raptor_adaptive import (
+                MantisRaptorAdaptiveModelConfig,
+                MantisRaptorAdaptiveTransformer,
+            )
+
+            model = MantisRaptorAdaptiveTransformer(
+                MantisRaptorAdaptiveModelConfig(**mcfg_dict), kernels
+            ).to(device)
+        elif arch == "mantis_raptor_memory":
+            from models.mantis_raptor_memory import (
+                MantisRaptorMemoryModelConfig,
+                MantisRaptorMemoryTransformer,
+            )
+
+            model = MantisRaptorMemoryTransformer(
+                MantisRaptorMemoryModelConfig(**mcfg_dict), kernels
+            ).to(device)
         elif arch == "mantis_hive":
             from models.mantis_hive.config import MantisHiveModelConfig
             from models.mantis_hive.model import MantisHiveTransformer

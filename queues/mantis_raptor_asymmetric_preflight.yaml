@@ -1,0 +1,14 @@
+batch: mantis_raptor_asymmetric_preflight
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 3
+jobs:
+  - name: mantis_raptor_asymmetric_preflight
+    description: "Raptor-Asymmetric BF16 checks for A48 (48/16) and B48 (16/48), boundary IDs, peak memory and decode"
+    est_min: 8
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    artifact: runs/mantis_raptor_asymmetric/preflight_v1.json
+    cmd: [python, -m, models.mantis_raptor_asymmetric.preflight, --output, runs/mantis_raptor_asymmetric/preflight_v1.json]

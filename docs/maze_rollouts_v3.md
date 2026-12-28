@@ -56,8 +56,8 @@ For existing data, run only the audits from the repository root.
 
 The audit regenerates each board from size, seed and rotation, checks the canonical layout, replays the observed actions including wall hits, verifies teacher answers and checks complete routes for missing turns. The trainer repeats the audit before loading weights. Board identifiers and generation metadata stay outside model inputs.
 
-## Next comparison
+## Raptor comparison
 
-Raptor's paired-history EMA solved 291/300 validation pairs and 0/36 fresh games before route training. The [matched Raptor queue](../queues/mantis_raptor_maze_routes_v3.yaml) pins that parent and the route manifest. Both arms take 1,000 updates with the same general batches and replay. One draws 10,000 route decisions and 10,000 paired decisions. The control draws 20,000 paired decisions. Report fresh solves and the actual rows, boards and complete routes sampled. The queue passed a dry run. There are no v3 training results in this release.
+Raptor's paired-history EMA solved 291/300 validation pairs and 0/36 fresh games before route training. The [matched Raptor queue](../queues/mantis_raptor_maze_routes_v3.yaml) pins that parent and the route manifest. After 1,000 more updates, mixing 10,000 route decisions with 10,000 paired decisions produced **33/36 fresh solves**, versus **0/36** with 20,000 paired decisions. See the [comparison and failure analysis](mantis_raptor_maze_routes_v3.md) for coverage, long-delay regressions and checkpoint paths.
 
 For the subsequent live comparison, filtering opening observations changed the seed-1729 training schedule. Run both the M5 and warmed arms on the new 30-group schedule `a9c2a1e385cb658ec5ef83f20f6895c4`. Keep the earlier direct RL pilot as historical context.

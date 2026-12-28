@@ -1,0 +1,47 @@
+# Initialize Raptor-Adaptive controllers from frozen M5 EMA and Path A EMA checkpoints.
+batch: mantis_raptor_adaptive_init_v1
+defaults:
+  group: cpu
+  snapshot: true
+  min_free_disk_gb: 5
+
+jobs:
+  - name: mantis_raptor_adaptive_init_m5_mlp_v1
+    est_min: 2
+    description: "Attach 32-wide 3-class MLP controller to frozen Raptor M5 EMA checkpoint"
+    run_dir: runs/mantis_raptor_adaptive/m5_mlp_v1
+    artifact: runs/mantis_raptor_adaptive/m5_mlp_v1/ckpt_init.pt
+    requires_paths:
+      - runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt
+    cmd:
+      - python
+      - -m
+      - models.mantis_raptor_adaptive.fit
+      - --donor
+      - runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      - --output
+      - runs/mantis_raptor_adaptive/m5_mlp_v1/ckpt_init.pt
+      - --controller-type
+      - mlp
+      - --audit-json
+      - runs/mantis_raptor_adaptive/m5_mlp_v1/init_audit.json
+
+  - name: mantis_raptor_adaptive_init_pathA_mlp_v1
+    est_min: 2
+    description: "Attach 32-wide 3-class MLP controller to frozen Raptor Path A EMA for Lua cross-check"
+    run_dir: runs/mantis_raptor_adaptive/pathA_mlp_v1
+    artifact: runs/mantis_raptor_adaptive/pathA_mlp_v1/ckpt_init.pt
+    requires_paths:
+      - runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_v1/ckpt_final_ema.pt
+    cmd:
+      - python
+      - -m
+      - models.mantis_raptor_adaptive.fit
+      - --donor
+      - runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      - --output
+      - runs/mantis_raptor_adaptive/pathA_mlp_v1/ckpt_init.pt
+      - --controller-type
+      - mlp
+      - --audit-json
+      - runs/mantis_raptor_adaptive/pathA_mlp_v1/init_audit.json

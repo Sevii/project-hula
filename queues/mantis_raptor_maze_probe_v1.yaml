@@ -1,0 +1,26 @@
+batch: mantis_raptor_maze_probe_v1
+defaults:
+  group: cpu
+  snapshot: true
+  min_free_disk_gb: 2
+
+jobs:
+  - name: raptor_maze_route_v3_probe_01
+    description: "Four sampled trajectories per start on three procedural tiers and resumed training pairs, no weight updates"
+    est_min: 30
+    run_dir: runs/mantis_raptor/sandbox_v1/maze/route_v3_probe_01
+    artifact: runs/mantis_raptor/sandbox_v1/maze/route_v3_probe_01/summary.json
+    requires_paths:
+      - runs/mantis_raptor/raptor_maze_routes_v3_retry1/ckpt_final_ema.pt
+      - ~/Projects/hula/maze_loop_fuel/outputs/pilot/boards.jsonl
+      - data/loop_fuel/maze_rollouts_v3/manifest.json
+      - data/loop_fuel/maze_rollouts_v3_hard/manifest.json
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m maze_loop_fuel.rl.readiness
+      --ckpt runs/mantis_raptor/raptor_maze_routes_v3_retry1/ckpt_final_ema.pt
+      --parent-sha256 e685e3d2a5ad7924424a502af8a18a7afef3dbce65e75e82bb54c9dfed484bd5
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --reuse /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/reuse_v1
+      --out runs/mantis_raptor/sandbox_v1/maze/route_v3_probe_01
+      --device cpu --threads 4

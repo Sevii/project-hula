@@ -1,0 +1,32 @@
+batch: orchard_pairs_v1
+defaults:
+  group: cpu
+  snapshot: true
+  min_free_disk_gb: 2
+
+jobs:
+  - name: build_orchard_pairs_v1
+    est_min: 1
+    run_dir: data/loop_fuel/orchard_pairs_v1
+    artifact: data/loop_fuel/orchard_pairs_v1/manifest.json
+    requires_paths:
+      - ~/Projects/hula/arcade/outputs/chance-v1.json
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.orchard_curriculum build
+      --catalog /home/nsledgianowski/Projects/hula/arcade/outputs/chance-v1.json
+
+  - name: score_orchard_pairs_dev_v1
+    depends_on: [build_orchard_pairs_v1]
+    est_min: 5
+    run_dir: runs/mantis50/sft_v1/orchard/m5_baselines_01
+    artifact: runs/mantis50/sft_v1/orchard/m5_baselines_01/dev.json
+    requires_paths:
+      - runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt
+    cmd: >-
+      python -m scripts.score_orchard_curriculum
+      --manifest-sha256 a8d81d7b6e8595251b016c3ef2a75a1f248759e42e8c2b7a3128a28047a9fd8a
+      --model hive_m5 runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/ckpt_final_ema.pt 02bc2927c30f214ae063bb26d84d73ebbcc83cc46d0f33ce05f5158514a204d1
+      --model raptor_m5 runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt f5fd1da730aea563e7c7c2befc5066a9262fa5f83dc94742ab1e669a2df03fdc
+      --out runs/mantis50/sft_v1/orchard/m5_baselines_01/dev.json

@@ -1,0 +1,31 @@
+# Fork Raptor Path A EMA into a verified zero-gate Mantis-Raptor-Memory checkpoint.
+batch: mantis_raptor_memory_fork_v1
+defaults:
+  group: cpu
+  snapshot: true
+  min_free_disk_gb: 5
+
+jobs:
+  - name: mantis_raptor_memory_fork_pathA_v1
+    est_min: 2
+    description: "Fork Raptor 1B Path A EMA into zero-gate 64-slot Mantis-Raptor-Memory with parity check"
+    run_dir: runs/mantis_raptor_memory/pathA_init_v1
+    artifact: runs/mantis_raptor_memory/pathA_init_v1/ckpt_init.pt
+    requires_paths:
+      - runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_v1/ckpt_final_ema.pt
+    cmd:
+      - python
+      - -m
+      - models.mantis_raptor_memory.fork
+      - --donor
+      - runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      - --output
+      - runs/mantis_raptor_memory/pathA_init_v1/ckpt_init.pt
+      - --max-events
+      - "64"
+      - --read-cycles
+      - "2"
+      - "5"
+      - "8"
+      - --audit-json
+      - runs/mantis_raptor_memory/pathA_init_v1/donor_audit.json

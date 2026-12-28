@@ -4,9 +4,17 @@ from typing import Any
 
 import torch
 
+RAPTOR_ARCHES = (
+    "mantis_raptor",
+    "mantis_raptor_split",
+    "mantis_raptor_asymmetric",
+    "mantis_raptor_adaptive",
+    "mantis_raptor_memory",
+)
+
 # Only these variants can skip the entire loop on prompt prefixes. Hive
 # needs three cycles to populate its snapshot before decoding the suffix.
-ZERO_PREFIX_MANTIS_ARCHES = ("mantis_turbo", "mantis_raptor", "mantis_prime")
+ZERO_PREFIX_MANTIS_ARCHES = ("mantis_turbo", *RAPTOR_ARCHES, "mantis_prime")
 MANTIS_ARCHES = (*ZERO_PREFIX_MANTIS_ARCHES, "mantis_hive")
 
 

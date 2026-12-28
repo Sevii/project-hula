@@ -20,7 +20,12 @@ from tokenizers import Tokenizer
 
 from models import detect_arch, load_model_from_ckpt
 from shared.evaluation.runner import check_tokenizer
-from shared.model_api import ZERO_PREFIX_MANTIS_ARCHES, evaluation_kwargs, final_hidden
+from shared.model_api import (
+    RAPTOR_ARCHES,
+    ZERO_PREFIX_MANTIS_ARCHES,
+    evaluation_kwargs,
+    final_hidden,
+)
 from shared.optim import cosine_lr_at_step, save_checkpoint
 from shared.posttrain.contracts import prepare_run_dir, sha256_file
 from shared.posttrain.datasets import (
@@ -253,7 +258,7 @@ def measure_expert_usage_unpadded(
         if was_training:
             model.train()
         out: dict[str, float] = {}
-        if arch == "mantis_raptor":
+        if arch in RAPTOR_ARCHES:
             out.update({f"probe_{key}": float(value) for key, value in lb_stats.items() if key.startswith(("a_", "b_"))})
         if "load_entropy" in lb_stats:
             out["probe_expert_entropy_norm"] = float(lb_stats["load_entropy"])

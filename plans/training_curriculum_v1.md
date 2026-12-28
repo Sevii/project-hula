@@ -12,6 +12,8 @@ A recorded SQL session or an expert maze route belongs in SFT, even if a real wo
 
 The [planning catalog](training_curriculum_v1.yaml) lists stage versions, suite membership, parent checkpoints and proposed budgets. It is separate from queue manifests. The thresholds below are pilot decisions to register before training. No new recipe has passed them yet.
 
+The [implementation report](../docs/training_curriculum_v1.md) records the current pilots, results and remaining comparisons. The [audit](../docs/audits/training_curriculum_v1.json) pins the checkpoint and dataset hashes.
+
 ## First experiments
 
 | Order | Run | What it decides |
@@ -53,6 +55,7 @@ The [Turbo experiment](../docs/mantis_turbo_maze_results.md) reached 289/300 pai
 1. **Pairs.** Use the [direct arm](../maze_loop_fuel/train.py) for 1,000 updates. The 6,000 training pairs supply 12,000 decisions. Keep the other Loop Fuel batches and pretraining replay. Save and evaluate the paired checkpoint.
 2. **Routes.** Use the [rollout trainer](../maze_loop_fuel/rollout.py) for another 1,000 updates on [maze_rollouts_v3](../docs/maze_rollouts_v3.md). Its 16,000 decisions cover 746 complete routes, including backtracking and recovery after a blocked move. Alternate 20-row route and pair batches alongside two general batches and one replay batch. This draws 10,000 route rows and 10,000 paired rows. Log distinct boards, complete routes and consumed rows separately.
 3. **Controls.** From the paired checkpoint run a second 1,000-update arm replacing route slots with paired practice. Match the optimizer and replay. Compare with the frozen M5 parent and, if the warm-up works, an equal-budget general continuation. Evaluate all arms on the same unseen development layouts. Preserve the warmed SFT parent for the live comparison.
+4. **Recovery.** From the same route EMA compare two 300-update continuations. In one, replace half the maze slots with [adjacent goals, revisited forks and delayed histories](../maze_loop_fuel/recovery.py). In the other, continue routes and pairs. Measure both moves correct on adjacent-goal families and memory pairs alongside game completion, retention and cost. After training on delays 6 and 8, use delays 10 and 12 for transfer. Keep the older long set as a regression check.
 
 Train on the action the teacher should take at the current observation. An injected mistake belongs in the history with its loss masked. The teacher can use visible passages and prior observations. Hidden paths are for verification.
 
@@ -178,10 +181,17 @@ Store new runs under `runs/<model>/<stage>/<profile>/<run_id>/` with the exact p
 
 ### First implementation checklist
 
-- [ ] Verify the catalog's base, Path A and M5 parents against the [checkpoint audit](../docs/audits/mantis50_1b_design_comparison_v1.json) on the training host. Freeze the protected family index and a development roster for each pilot.
+- [x] Verify all nine base, Path A and M5 parents against the [checkpoint audit](../docs/audits/mantis50_1b_design_comparison_v1.json) on the training host.
+- [x] Freeze protected indices and development families for recovery, answer selection and Two Orchards.
 - [x] Rebuild and audit the maze route and hard-fork pools, protect online starts and verify the clean schedule.
 - [x] Identify the paired-history parent. Raptor's 1,000-update direct EMA scored 291/300 validation pairs and 0/36 complete fresh games before route training.
-- [ ] Run and score the route and paired-only control arms. Probe the winning SFT checkpoint before queuing RL.
-- [ ] Extend the [M5 builder](../scripts/build_m5_sft_mix.py) with the two controlled choice arms. Add per-decision metrics, intermediate saves and permutation checks.
-- [ ] Build a separate tool-training fixture generator and transcript adapter. Test one SQL investigation through demonstration, live execution, replay and a disposable update before generating the full pilot.
+- [x] Run and score the route and paired-only control arms. [Raptor solved 33/36 versus 0/36 fresh mazes](../docs/mantis_raptor_maze_routes_v3.md).
+- [x] Probe the route checkpoint and replay all 1,280 episodes. All four tiers met the graded reward threshold. The [development check](../docs/training_curriculum_v1.md#maze-recovery) confirmed weaknesses on delayed decisions and visible goals.
+- [x] Build and replay the [recovery supplement](../queues/maze_recovery_v1.yaml) and score both existing EMAs on its development families.
+- [x] Add [two controlled choice arms](../scripts/choice_curriculum.py) to the M5 workflow, with per-decision metrics, intermediate saves and permutation checks.
+- [x] Build [Two Orchards pairs](../scripts/orchard_curriculum.py) with opposite openings, later decisions and exact expected returns.
+- [x] Build a separate [tool fixture generator and transcript adapter](../scripts/tool_curriculum.py). Verify a SQL investigation through demonstration, live execution, replay and a disposable update.
+- [ ] Run the matched [Raptor recovery](../queues/mantis_raptor_maze_recovery_v1.yaml) and [Prime choice](../queues/mantis_prime_choices_v1.yaml) comparisons. Check retention and a second seed before expanding a winner.
+- [ ] Compare the warmed maze policy with its frozen parent and the matched M5 control on the clean 30-group schedule. Re-probe any new parent.
+- [ ] Extend tool coverage to 200 training investigations, freeze separate development and transfer families, and implement live policy sampling and gradient replay.
 - [ ] Publish a comparison of each specialist with its parent, including regressions and cost. Build the mixed curriculum only from verified sources. Keep the individual checkpoints available for diagnosis.

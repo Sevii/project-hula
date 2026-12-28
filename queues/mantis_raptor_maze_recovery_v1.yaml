@@ -1,0 +1,104 @@
+batch: mantis_raptor_maze_recovery_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 14
+
+jobs:
+  - name: raptor_maze_recovery_targeted_01
+    description: "300-update matched continuation, targeted arm"
+    est_min: 8
+    run_dir: runs/mantis_raptor/sft_v1/maze/recovery_targeted_01
+    artifact: runs/mantis_raptor/sft_v1/maze/recovery_targeted_01/ckpt_final_ema.pt
+    requires_paths: &inputs
+      - runs/mantis_raptor/raptor_maze_routes_v3_retry1/ckpt_final_ema.pt
+      - data/loop_fuel/maze_rollouts_v3/manifest.json
+      - data/loop_fuel/maze_rollouts_v3_hard/manifest.json
+      - data/loop_fuel/maze_recovery_v1/manifest.json
+      - data/loop_fuel/release_v1/train.jsonl
+      - data/lua_sft/tokenizer.json
+      - ~/Projects/hula/maze_loop_fuel/outputs/pilot/boards.jsonl
+      - ~/Projects/hula_shards/shards_8k
+    cmd: >-
+      python -m maze_loop_fuel.rollout train
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --rollout-dir data/loop_fuel/maze_rollouts_v3
+      --manifest-sha256 86d7228d966c287d9a20e5c62d329cc0d1c8c02880dbb3691d8b9091c4be5de9
+      --ckpt runs/mantis_raptor/raptor_maze_routes_v3_retry1/ckpt_final_ema.pt
+      --parent-sha256 e685e3d2a5ad7924424a502af8a18a7afef3dbce65e75e82bb54c9dfed484bd5
+      --recovery-arm targeted --recovery-sha256 3c121f7cb0e727049a9f5002ac08a99ff593bb1c78be805ffb702387cb39d411
+      --release data/loop_fuel/release_v1
+      --shards /home/nsledgianowski/Projects/hula_shards/shards_8k
+      --out-dir runs/mantis_raptor/sft_v1/maze/recovery_targeted_01
+      --kernels custom --steps 300 --lr-scale 0.3 --rollout-frac 0.5
+
+  - name: raptor_maze_recovery_targeted_01_games
+    depends_on: [raptor_maze_recovery_targeted_01]
+    est_min: 3
+    run_dir: runs/mantis_raptor/sft_v1/maze/recovery_targeted_01/eval
+    artifact: runs/mantis_raptor/sft_v1/maze/recovery_targeted_01/eval/report.json
+    cmd: >-
+      python -m maze_loop_fuel.rl
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --reuse /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/reuse_v1
+      --device cuda eval direct --ckpt runs/mantis_raptor/sft_v1/maze/recovery_targeted_01/ckpt_final_ema.pt
+      --out runs/mantis_raptor/sft_v1/maze/recovery_targeted_01/eval
+      --kernels custom --microbatch 8 --splits fresh tiny val long control
+
+  - name: raptor_maze_recovery_targeted_01_dev
+    group: cpu
+    depends_on: [raptor_maze_recovery_targeted_01]
+    est_min: 3
+    run_dir: runs/mantis_raptor/sft_v1/maze/recovery_targeted_01/recovery_eval
+    artifact: runs/mantis_raptor/sft_v1/maze/recovery_targeted_01/recovery_eval/dev.json
+    cmd: >-
+      python -m maze_loop_fuel.recovery_eval
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --checkpoint runs/mantis_raptor/sft_v1/maze/recovery_targeted_01/ckpt_final_ema.pt
+      --manifest-sha256 3c121f7cb0e727049a9f5002ac08a99ff593bb1c78be805ffb702387cb39d411
+      --out runs/mantis_raptor/sft_v1/maze/recovery_targeted_01/recovery_eval/dev.json
+
+  - name: raptor_maze_recovery_control_01
+    description: "300-update matched continuation, control arm"
+    est_min: 8
+    run_dir: runs/mantis_raptor/sft_v1/maze/recovery_control_01
+    artifact: runs/mantis_raptor/sft_v1/maze/recovery_control_01/ckpt_final_ema.pt
+    requires_paths: *inputs
+    cmd: >-
+      python -m maze_loop_fuel.rollout train
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --rollout-dir data/loop_fuel/maze_rollouts_v3
+      --manifest-sha256 86d7228d966c287d9a20e5c62d329cc0d1c8c02880dbb3691d8b9091c4be5de9
+      --ckpt runs/mantis_raptor/raptor_maze_routes_v3_retry1/ckpt_final_ema.pt
+      --parent-sha256 e685e3d2a5ad7924424a502af8a18a7afef3dbce65e75e82bb54c9dfed484bd5
+      --recovery-arm control --recovery-sha256 3c121f7cb0e727049a9f5002ac08a99ff593bb1c78be805ffb702387cb39d411
+      --release data/loop_fuel/release_v1
+      --shards /home/nsledgianowski/Projects/hula_shards/shards_8k
+      --out-dir runs/mantis_raptor/sft_v1/maze/recovery_control_01
+      --kernels custom --steps 300 --lr-scale 0.3 --rollout-frac 0.5
+
+  - name: raptor_maze_recovery_control_01_games
+    depends_on: [raptor_maze_recovery_control_01]
+    est_min: 3
+    run_dir: runs/mantis_raptor/sft_v1/maze/recovery_control_01/eval
+    artifact: runs/mantis_raptor/sft_v1/maze/recovery_control_01/eval/report.json
+    cmd: >-
+      python -m maze_loop_fuel.rl
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --reuse /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/reuse_v1
+      --device cuda eval direct --ckpt runs/mantis_raptor/sft_v1/maze/recovery_control_01/ckpt_final_ema.pt
+      --out runs/mantis_raptor/sft_v1/maze/recovery_control_01/eval
+      --kernels custom --microbatch 8 --splits fresh tiny val long control
+
+  - name: raptor_maze_recovery_control_01_dev
+    group: cpu
+    depends_on: [raptor_maze_recovery_control_01]
+    est_min: 3
+    run_dir: runs/mantis_raptor/sft_v1/maze/recovery_control_01/recovery_eval
+    artifact: runs/mantis_raptor/sft_v1/maze/recovery_control_01/recovery_eval/dev.json
+    cmd: >-
+      python -m maze_loop_fuel.recovery_eval
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --checkpoint runs/mantis_raptor/sft_v1/maze/recovery_control_01/ckpt_final_ema.pt
+      --manifest-sha256 3c121f7cb0e727049a9f5002ac08a99ff593bb1c78be805ffb702387cb39d411
+      --out runs/mantis_raptor/sft_v1/maze/recovery_control_01/recovery_eval/dev.json

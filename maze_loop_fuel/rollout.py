@@ -21,7 +21,7 @@ import torch
 from tokenizers import Tokenizer
 
 from models.trapdoor24.icot import _sample_r_burrow
-from scripts.loop_fuel.schema import check, digest, sides
+from scripts.loop_fuel.schema import check, digest, fingerprint, sides
 from shared.evaluation import maze
 from shared.evaluation.maze import DIRECTIONS, VISIT_LIMIT, move
 from shared.evaluation.maze.runner import prompt
@@ -537,6 +537,36 @@ def build_hard_fork_corpus(
     )
 
 
+def recovery_batches(rollouts, twins, recovery, arm):
+    """Common first ten rows, then either more replay or five two-row units."""
+    check(arm in ("control", "targeted"), "unknown recovery arm")
+    check(
+        len(rollouts) == 16000 and len(twins) == 12000 and len(recovery) == 3000,
+        "invalid recovery inputs",
+    )
+    rng = Random(ROLLOUT_SEED + 19)
+    routes = list(range(len(rollouts)))
+    pairs = list(range(len(twins) // 2))
+    rng.shuffle(routes)
+    rng.shuffle(pairs)
+    n = 10 if arm == "targeted" else 20
+    for step in range(300):
+        start = step // 2
+        if step % 2 == 0:
+            indices = routes[start * 20 : start * 20 + n]
+            rows = [rollouts[i] for i in indices]
+        else:
+            indices = []
+            rows = [
+                twins[2 * i + j]
+                for i in pairs[start * 10 : start * 10 + n // 2]
+                for j in (0, 1)
+            ]
+        if n == 10:
+            rows.extend(recovery[step * 10 : step * 10 + 10])
+        yield rows, indices
+
+
 def train_rollout(
     pilot_folder: Path,
     rollout_dir: Path,
@@ -552,6 +582,8 @@ def train_rollout(
     extra_exclude_jsonl: Path | None = None,
     parent_sha256: str | None = None,
     manifest_sha256: str | None = None,
+    recovery_arm: str | None = None,
+    recovery_sha256: str | None = None,
 ) -> dict:
     """Continue from `ckpt` mixing full-episode DFS rollouts + counterfactual twins + Stage 2 & pretrain replay."""
     check(0 <= rollout_frac <= 1, "rollout fraction must be in [0, 1]")
@@ -575,6 +607,33 @@ def train_rollout(
     check(
         parent_sha256 is None or initial_sha == parent_sha256, "wrong parent checkpoint"
     )
+    check(
+        bool(recovery_arm) == bool(recovery_sha256),
+        "pin both recovery arm and manifest",
+    )
+    if recovery_arm:
+        from .recovery import release, units
+        from .rl.readiness import POOLS
+
+        check(
+            steps == 300
+            and rollout_frac == 0.5
+            and parent_sha256
+            and manifest_sha256 == POOLS["maze_rollouts_v3"],
+            "wrong recovery recipe",
+        )
+        check(
+            not out_dir.exists() or not any(out_dir.iterdir()), "existing recovery run"
+        )
+        root = rollout_dir.parent
+        recovery = units(
+            release(
+                pilot_folder,
+                root,
+                root / "maze_recovery_v1",
+                expected_sha=recovery_sha256,
+            )["train"]
+        )
     check(torch.cuda.is_available(), "rollout training requires CUDA")
     device = torch.device("cuda")
     torch.cuda.reset_peak_memory_stats(device)
@@ -621,6 +680,17 @@ def train_rollout(
             "replay": str(shards),
         },
     }
+    if recovery_arm:
+        recovery_plan = list(
+            recovery_batches(rollout_rows, twin_rows, recovery, recovery_arm)
+        )
+        cfg["train"].update(
+            arm=recovery_arm,
+            profile="sft_v1/maze_recovery_v1",
+            recovery_manifest_sha256=recovery_sha256,
+            common_schedule=fingerprint([items[:10] for items, _ in recovery_plan]),
+            maze_schedule=fingerprint([items for items, _ in recovery_plan]),
+        )
     (out / "config.json").write_text(json.dumps(cfg, indent=2) + "\n")
 
     rng = Random(ROLLOUT_SEED + 19)
@@ -630,7 +700,8 @@ def train_rollout(
     order = list(range(len(rollout_rows)))
     rng.shuffle(order)
     consumed = Counter()
-    rng.shuffle(twin_rows)
+    if not recovery_arm:
+        rng.shuffle(twin_rows)
 
     def next_rollout_batch(n: int = 20):
         nonlocal r_idx
@@ -675,8 +746,16 @@ def train_rollout(
                 if rollout_frac == 0.5
                 else (rng.random() < rollout_frac)
             )
-            maze_items = next_rollout_batch(20) if use_rollout else next_twin_batch(20)
             maze_tag = "rollout" if use_rollout else "twin"
+            if recovery_arm:
+                maze_items, indices = recovery_plan[step]
+                consumed.update(indices)
+                if recovery_arm == "targeted":
+                    maze_tag += "+recovery"
+            else:
+                maze_items = (
+                    next_rollout_batch(20) if use_rollout else next_twin_batch(20)
+                )
             rows = [draw(source), draw(source), maze_items]
 
             batches = [batch(tok, items, device) for items in rows]
@@ -720,7 +799,7 @@ def train_rollout(
             )
             if count % 50 == 0:
                 print(count, maze_tag, metrics, total["inputs"], flush=True)
-            if count in (ema_start, steps):
+            if count in (ema_start, steps) or (recovery_arm and count in (100, 200)):
                 save_checkpoint(
                     out / f"step{count}.pt",
                     model,
@@ -749,7 +828,7 @@ def train_rollout(
     summary = {
         "run": str(out),
         "arch": arch,
-        "arm": "rollout_mix",
+        "arm": cfg["train"]["arm"],
         "kernels": kernels,
         "steps": steps,
         "rollout_presentations": sum(consumed.values()),
@@ -762,6 +841,11 @@ def train_rollout(
         "peak_vram_bytes": int(torch.cuda.max_memory_allocated(device)),
         "final_ema_ckpt": str(out / "ckpt_final_ema.pt"),
     }
+    if recovery_arm:
+        summary["recovery_presentations"] = 3000 if recovery_arm == "targeted" else 0
+        summary["paired_presentations"] = (
+            steps * 20 - sum(consumed.values()) - summary["recovery_presentations"]
+        )
     (out / "train_summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     return summary
 
@@ -801,6 +885,8 @@ def main() -> None:
     t = sub.add_parser("train")
     t.add_argument("--parent-sha256")
     t.add_argument("--manifest-sha256")
+    t.add_argument("--recovery-arm", choices=("control", "targeted"))
+    t.add_argument("--recovery-sha256")
     t.add_argument("--extra-exclude", type=Path, default=None)
     t.add_argument("--pilot", type=Path, required=True)
     t.add_argument("--rollout-dir", type=Path, required=True)
@@ -849,6 +935,8 @@ def main() -> None:
             extra_exclude_jsonl=args.extra_exclude,
             parent_sha256=args.parent_sha256,
             manifest_sha256=args.manifest_sha256,
+            recovery_arm=args.recovery_arm,
+            recovery_sha256=args.recovery_sha256,
         )
     print(json.dumps(res, indent=2))
 
