@@ -1,5 +1,9 @@
 # Loop30 (`loop30`)
 
+<p align="center">
+  <img src="assets/loop30.jpg" alt="Loop30 Mascot" width="640" />
+</p>
+
 > **The short version:** Loop30 is a **29.4M-parameter** GLM-inspired language model that runs **8 distinct transformer blocks** as **12 executed layers** by sending tokens through a **4-block shared core twice** — with per-token learned residual gates and a hybrid Pass-2 KV cache (frozen Pass-1 global KV + 256-token Pass-2 local sliding window, adding only `+1 MiB` KV at 4K context).
 
 ---
@@ -133,8 +137,8 @@ uv run python -m models.loop30.eval --ckpt runs/stage2a_v02_warm_unshared_400M/c
 uv run python -m shared.inspection.runner \
   --ckpt runs/stage2a_v02_warm_unshared_400M/ckpt_final.pt \
   --base-ckpt runs/stage1_base/ckpt_final.pt \
-  --data-dir ~/Projects/trainingdata/loop30_shards \
-  --tokenizer ~/Projects/trainingdata/loop30_tokenizer/tokenizer.json \
+  --data-dir "$HULA_DATA_DIR/loop30_shards" \
+  --tokenizer "$HULA_DATA_DIR/loop30_tokenizer/tokenizer.json" \
   --tier deep
 ```
 

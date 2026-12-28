@@ -132,7 +132,7 @@ uv run python -m models.gecko50.train --stage ctrl_nonlooped
 # 5. Evaluate 1-pass vs 2-pass vs 3-pass (OOD depth) on val, PrOntoQA pairs, and synth
 uv run python -m models.gecko50.eval \
   --ckpt runs/gecko50/gecko50_1B/ckpt_final.pt \
-  --tokenizer /home/nsledgianowski/Projects/trainingdata/gecko50_tokenizer/tokenizer.json \
+  --tokenizer "$HULA_DATA_DIR/gecko50_tokenizer/tokenizer.json" \
   --passes 1 2 3
 ```
 

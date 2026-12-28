@@ -105,16 +105,28 @@ Because Shrew trains with **dual-exit supervision** (`85%` loss on the final lap
 
 ---
 
+## Experimental Results (1B Pretraining & Custom Blackwell Decode Kernel)
+
+Full report: **[docs/model_concepts/shrew16_results.md](../../docs/model_concepts/shrew16_results.md)**
+
+- **Punches above its weight class:** Trained for `1.0B` tokens in **`94.9 min`** (`6.63 GiB` VRAM, `203.3 PF` — `43%` fewer parameters and `27%` fewer FLOPs than `Loop30`), `Shrew-16M` at `R = 6` reached **`val_loss = 2.4905`**, beating 29.4M `Loop30` on English prose (`3.1690` vs `3.1901`) and Synth ID EM (`12.0%` vs `10.8%`, with `37.5%` ID / `20.0%` OOD on Dyck/Counter).
+- **Smooth depth scaling & zero collapse at `R = 12`:** Scaling `R = 1 → 6` cut held-out loss by **`-0.2003` nats** (`2.6908 → 2.4905`), and stretching 50% past max training depth to `R = 12` (26 executed blocks) drifted by only **`+0.0039` nats**.
+- **Cross-loop re-routing kill-switch passed:** Locking tokens to their Lap-1 experts degraded `R = 6` loss by **`+0.0239` nats** across every domain (`41.3%` of tokens switch top-2 experts between Lap 1 and Lap 2; zero dead experts, load entropy `0.9966–0.9995`).
+- **Lossless self-speculative drafting:** `R = 1` draft verified at `R = 6` achieved **`52.4%`** acceptance (**`3.05` tokens/verify**) with exact greedy parity.
+- **Custom Blackwell (`sm_120`) `micro_moe_decode_v2` kernel:** **`20.36×`** faster than eager / **`15.48×`** faster than `torch.compile` (`3.64 µs/call`, `516.3 GB/s`), lifting end-to-end `B=1` `R=6` decode to **`192 tok/s`** (`1.40×` E2E speedup, `0` memcheck errors).
+
+---
+
 ## Quickstart Commands
 
 ```bash
-# 1. Run unit tests (28 tests: params, causality, KV parity, self-speculation, routing kill-switch)
+# 1. Run unit tests (params, causality, KV parity, self-speculation, routing kill-switch)
 uv run python -m pytest -v models/shrew16/tests/
 
-# 2. Pre-run RTX 5070 Ti VRAM & throughput gate (20 full R=8 updates + decode latency sweep)
+# 2. Pre-run GPU VRAM & throughput gate (20 full R=8 updates + decode latency sweep)
 uv run python -m models.shrew16.bench
 
-# 3. 10% pilot (~6 min on RTX 5070 Ti, reuses existing loop30_shards)
+# 3. 10% pilot (~10 min on RTX 5070 Ti, reuses loop30 shards)
 uv run python -m models.shrew16.train --stage shrew16 --pilot-scale 0.1
 
 # 4. Full 1B Shrew-16M vs. FLOP-matched dense controls
@@ -125,8 +137,8 @@ uv run python -m models.shrew16.train --stage ctrl_dense_1pass
 # 5. Depth sweep (R=1..12), frozen-loop-1 routing kill-switch, shared-KV, & self-speculation eval
 uv run python -m models.shrew16.eval \
   --ckpt runs/shrew16/shrew16_1B/ckpt_final.pt \
-  --tokenizer /home/nsledgianowski/Projects/trainingdata/loop30_tokenizer/tokenizer.json \
-  --data-dir /home/nsledgianowski/Projects/trainingdata/loop30_shards \
+  --tokenizer "$HULA_DATA_DIR/loop30_tokenizer/tokenizer.json" \
+  --data-dir "$HULA_DATA_DIR/loop30_shards" \
   --passes 1 2 4 6 8 12
 ```
 

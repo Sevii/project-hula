@@ -83,7 +83,7 @@ mlruns/
 *.trace.json
 *tfevents*
 
-# Media & scratch binaries (keep docs/ PDFs)
+# Media & scratch binaries (keep docs/ PDFs, model mascots, and published posters)
 *.png
 *.jpg
 *.jpeg
@@ -93,6 +93,9 @@ mlruns/
 *.mov
 *.wav
 *.mp3
+!models/*/assets/*.jpg
+!models/*/assets/*.png
+!posters/*.png
 
 # Secrets & credentials
 secrets.env

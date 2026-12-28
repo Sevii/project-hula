@@ -1,5 +1,9 @@
 # ProbeLoop-50M (`probeloop50`)
 
+<p align="center">
+  <img src="assets/probeloop50.jpg" alt="ProbeLoop-50M Mascot" width="640" />
+</p>
+
 > **The short version:** ProbeLoop-50M is a **50.1M-parameter** recurrent transformer that asks whether a looped 4-block core can actively **probe** its own frozen context memory `C` using paired positive/negative perturbations (`h ± a·u`), measure the signed directional response `s_new = (y+ − y−) / (2a)` in **strict IEEE FP32**, and feed that sensitivity back into its next thought.
 
 ---
@@ -146,17 +150,17 @@ uv run python -m models.probeloop50.train --stage ctrl_recurrence --init-from ru
 # 4. Evaluate (round sweep + scramble_s / zero_u ablations + edit sensitivity)
 uv run python -m models.probeloop50.eval \
   --ckpt runs/probeloop50/stage2a_probeloop50/ckpt_final.pt \
-  --data-dir ~/Projects/trainingdata/probeloop50_shards \
-  --synth-eval-dir ~/Projects/trainingdata/probeloop50_synth/eval \
-  --tokenizer ~/Projects/trainingdata/loop30_tokenizer/tokenizer.json \
+  --data-dir "$HULA_DATA_DIR/probeloop50_shards" \
+  --synth-eval-dir "$HULA_DATA_DIR/probeloop50_synth/eval" \
+  --tokenizer "$HULA_DATA_DIR/loop30_tokenizer/tokenizer.json" \
   --val-batches 12 --max-em 200 --round-sweep 1,2,3,4,6
 
 # 5. Run deep Model X-Ray (writes report.json + standalone report.html; live at http://localhost:8787/xray)
 uv run python -m shared.inspection.runner \
   --ckpt runs/probeloop50/stage2a_probeloop50/ckpt_final.pt \
   --base-ckpt runs/probeloop50/stage1_warmstart/ckpt_final.pt \
-  --data-dir ~/Projects/trainingdata/probeloop50_shards \
-  --tokenizer ~/Projects/trainingdata/loop30_tokenizer/tokenizer.json \
+  --data-dir "$HULA_DATA_DIR/probeloop50_shards" \
+  --tokenizer "$HULA_DATA_DIR/loop30_tokenizer/tokenizer.json" \
   --tier deep
 ```
 

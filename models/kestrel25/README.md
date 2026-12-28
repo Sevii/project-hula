@@ -1,90 +1,117 @@
-# Kestrel-25M
+# Kestrel-25M (`kestrel25`)
 
-Kestrel has 25,210,552 parameters. The [v3 pilot](../../queues/kestrel25_pilot_100m_v3.yaml) and [1B run](../../queues/kestrel25_1b_v3.yaml) each train from scratch. The [v2 audit](../../docs/audits/kestrel25_1b_pretraining.md) describes the historical baseline.
+<p align="center">
+  <img src="assets/kestrel25.jpg" alt="Kestrel-25M Mascot" width="640" />
+</p>
 
-## V2 post-training
+> **The short version:** Kestrel-25M is a **25.21M-parameter** looped transformer that moves **all sparse MoE routing outside the loop**: once per token, top-4 of 32 micro-specialists emit four compact basis vectors, and every Burrow iteration runs a single L2-resident dense SwiGLU modulated in the gate basis via a custom fused **FiLM-SwiGLU** CUDA kernel — cutting 1B pretraining time by **21%** over Mantis-Turbo while reaching **`17.00%`** on the `math_lua_v1` pilot after M5.
 
-The [Loop Fuel and M5 queue](../../queues/kestrel25_stage2_m5.yaml) starts from the [completed v2 run](../../docs/kestrel25_1b_v2_results.md) at `runs/kestrel25/kestrel25_1B_v2/ckpt_final_ema.pt`. Both jobs use the custom FiLM and SwiGLU kernel.
+---
 
-1. **Loop Fuel** runs 10,000 Path A updates on `release_v1`. Each update averages three Loop Fuel microbatches and one replay microbatch. Trace removal begins after step 2,500. At step 7,500 the trainer starts EMA and switches to direct answers with occasional one-step hints. Word math keeps its compact traces. Validation runs every 2,000 updates, at phase boundaries and on both final checkpoints. The queue uses `--train-only` to skip the separate release scoring pass.
-2. **M5 SFT** starts on success from `kestrel25_1B_v2_stage2_pathA_static/ckpt_final_ema.pt`. It trains on completions and EOS for one epoch of `m5_sft_v1` at R12 or R16 with peak LR `3e-5`. It checks that the router balance bias stays frozen. The final model is `runs/kestrel25/kestrel25_1B_v2_m5_align_sft/ckpt_final_ema.pt`.
+## How Kestrel-25M Works (In Plain English)
 
-## V3 pretraining
+Models like Trapdoor-24M and Mantis-Turbo re-run sparse MoE routing (`argsort`, `grouped_mm`, `index_add`) on **every single Burrow step**. **Kestrel-25M** asks whether we can pay the sparse dispatch cost **only once per token** and still keep rich per-step specialization:
 
-Use `--mix v3_1b` (the Kestrel default) for a new run. V1 and v2 remain available for reproducing existing experiments. Only v3 selects cumulative sampling, the single-pass limit, cleaned validation and token-based checks. The data root on popos is `~/Projects/hula_shards/shards_8k_kestrel_v3`.
+1. **Same Fixed-KV Front End (`12 MiB` @ `T=2048`):** Prelude + 4× dense Sync + Causal Memory Latch (`h_sync → K_mem, V_mem`), preserving exact `R = 0` asymmetric prompt prefill.
+2. **Once-Per-Token Micro-Specialists (`top-4 of 32`):** Before entering the Burrow (`R > 0`), a router selects **4 of 32** width-256 SwiGLU specialists from `RMS(h_sync)`. They emit four `512`-dim basis vectors `c_0..c_3` (only `4 KiB` transient per active token) plus a bounded shift-invariant router prior `s_prior`.
+3. **Dense Loop + Per-Step Gate-Basis FiLM Modulation:** On each Burrow iteration (`R = 8..16`), Kestrel reads `(K_mem, V_mem)` with 4-lane `mHC`, runs a single L2-resident dense SwiGLU (`1.50 MiB` BF16), and lets each 64-channel group of `gate` compute a 4-way softmax over `c_0..c_3` to apply an unbounded **FiLM** shift and multiplicative scale (`1 + gain_scale · mix`) inside a single fused warp-level CUDA kernel.
 
-### Data and verification
+```text
+  Every token:   Prelude → Sync × 4 → h_sync → Causal KV Latch (12 MiB @ T=2048)
+                                         │
+  Once (R > 0):  h_sync ──▶ Top-4 of 32 Micro-Specialists (f_e=256)
+                             └──▶ 4 private basis vectors c[4, 8, 64] + s_prior[4]
+                                         │
+       ╭─────────────────────────────────┴───────────────────────────╮
+       │  Burrow Loop (× R iterations; R=12 primary, 16–24 stretch)  │
+       │                                                             │
+       │  1. 4-lane mHC Fetch + Cross-Attn over latched (K_mem, V_mem)│
+       │  2. Dense W_gu z → gate, up (512 → 1,024; L2-resident)      │
+       │  3. Fused CUDA FiLM-SwiGLU (1 warp per 64-ch group):        │
+       │     group-RMS(gate) · c_k → 4-way softmax → FiLM shift/scale│
+       │     → SiLU(gate_mod) ⊙ (up ⊙ scale_mod)                     │
+       │  4. Dense W_down → 4-lane mHC Writeback                     │
+       ╰─────────────────────────────────┬───────────────────────────╯
+                                         ▼
+  Readout:       Per-lane readout → Token-wise Coda (SwiGLU 1,280) → Tied LM Head
+```
 
-The [full CPU replay](../../docs/audits/kestrel25_v3_replay.json) drew 488,288 rows over 19,837 updates, totaling 1,000,013,824 positions and 986,593,676 valid targets. It matched the preflight allocation across all 16 pools without wrapping. The [sampler](../../shared/data.py) carries fractional row balances across updates and transitions and charges each adjacent twin pair two rows. Use even training microbatches. Both the preflight and the loader reject reuse beyond one shuffled pass per physical split. This limit counts rows. Different source documents can still contain similar text.
+---
 
-| Pool | V3 rows drawn | Available |
+## Numbers at a Glance
+
+| Property | Value |
+| --- | --- |
+| **Exact parameters** | `25,210,552` (`48.09 MiB` BF16; optional `E=64` preset `37.81M`) |
+| **Specialists & dense core** | `32` specialists (`f_e=256`, top-4 once) + dense Burrow SwiGLU (`512`) + `16` 1D FiLM gains |
+| **Context & vocab** | `2,048` tokens, `8,192` byte-level BPE (tied embeddings) |
+| **KV cache (`B=1, T=2048`, BF16)** | **`12.0 MiB`** fixed (`+4 KiB` transient specialist basis per active token) |
+| **1B Pretraining (`RTX 5070 Ti`)** | **`2h 34m`** (`107.8k pos/s`, **`6.63 GiB`** peak alloc — `41 min` faster than Mantis-Turbo) |
+| **Custom Blackwell CUDA kernel** | [`kernels/custom/film_swiglu/`](kernels/custom/film_swiglu/) — **`3.00×`** isolated fwd+bwd (`556.8 µs` vs `1,672.7 µs`), **`2.093 ms/tok`** `B=1` CUDA-Graph decode (`4,255 tok/s` `B=32`), `0` memcheck errors |
+
+---
+
+## Experimental Results
+
+Full reports: **[1B v2 Base Results](../../docs/kestrel25_1b_v2_results.md)** · **[Loop Fuel & M5 Post-Training](../../docs/kestrel25_v2_posttraining_results.md)** · **[v2 Data Audit](../../docs/audits/kestrel25_1b_pretraining.md)**
+
+### Pretraining Speed & Efficiency vs. Mantis-Turbo (1B v2)
+
+| Metric | Kestrel-25M (`R=12`) | Mantis-Turbo (`C=9`) |
 | --- | ---: | ---: |
-| Lua OSS | 6,836 | 7,153 |
-| Easy paired Lua | 2,930 | 5,912 |
-| Full paired Lua | 12,206 | 25,774 |
-| Easy ProntoQA | 8,790 | 10,622 |
-| Full ProntoQA | 36,132 | 43,172 |
-| OpenFrontier | 5,858 | 34,062 |
+| **1B Wall Time / Throughput** | **`2h 34m 34s`** (**`107.8k pos/s`**) | `3h 15m 58s` (`85.1k pos/s`) |
+| **Peak Allocated VRAM** | **`6.63 GiB`** | `8.26 GiB` |
+| **EMA Val Loss (mid depth)** | `1.9495` | **`1.9191`** |
+| **Raw Base `math_lua_v1` Pilot** | **`5.33%`** (`45%` bool, `1/100` `mbpp-lua`) | `0.67%` |
+| **Direct Lua Exec (familiar / deeper)** | `113/200` / `31/200` | **`138/200`** / **`35/200`** |
 
-The [expansion job](../../queues/kestrel25_v3_expand.yaml) generated 130,000 reserved easy ProntoQA pairs and 458,000 disjoint full pairs. The easy set has 16,000 one-hop, 90,000 two-hop and 24,000 three-hop pairs. Lua programs are deduplicated across splits, frames and pair sides, with 9,000 samples checked in WASM. The trace packer retains 5,382 overlength OpenFrontier examples. Consecutive windows share one lookahead token, train each target once and use EOS only at the real end. Attention resets at each window and windows shuffle separately.
+### Post-Training Progression (`math_lua_v1` Pilot, `R=12`, EMA)
 
-The [cleanup job](../../queues/kestrel25_v3_clean.yaml) checks complete tokenized documents across domains and shards. It removes exact train matches and repeat validation documents, dropping the whole affected packed block and its twin if needed. The [audit job](../../queues/kestrel25_v3_audit.yaml) found zero exact matches of 16 or more tokens in the new pools. Near-duplicates and semantic overlap remain possible. A manifest pins the tokenizer, split file hashes and 48 distinct validation rows per domain. Training startup, recovery and standalone evaluation verify it. Existing training pools use symlinks, so keep both the original pool and `~/Projects/hula_shards/kestrel_v3_train` intact.
+| Task | v2 Base | Stage 2 (Loop Fuel) | M5 Align SFT |
+| --- | ---: | ---: | ---: |
+| GSM8K (`/100`) | `0` | `0` | **`3`** (`87%` valid) |
+| BBH Boolean / Deduction / Tracking | `45` / `0` / `0` | **`73`** / `0` / `0` | `68` / **`36`** / **`34`** |
+| MBPP-Lua WASM `pass@1` (`/100`) | `1` | `0` | **`2`** (`99%` valid, `0` caps) |
+| **Pilot Domain Average** | `5.33%` | `8.11%` | **`17.00%`** |
+| Diagnostics (`/96`) | `1/96` | `9/96` | **`24/96`** |
 
-All three data jobs have completed on popos. To provision another host with the same source assets and Rust release binaries, submit expansion, cleanup and audit in that order. Wait for the prior artifact before submitting each job. Use fresh paths when changing a dataset. The builders refuse to replace published directories.
+### Causal Component Ablations (`R=12`, Base / M5)
+- **Collapsing 4 lanes:** `+1.586` (base) / `+1.885` (M5) val loss spike.
+- **Disabling FiLM conditioning:** `+1.012` (base) / `+0.970` (M5) val loss; familiar Lua drops `115/200 → 22/200`.
+- **Uniform specialist mixture:** `+0.241` (base) / `+0.205` (M5) val loss; familiar Lua drops `115/200 → 67/200`.
+- **Caveats noted in post-training review:** M5's jump on three-choice BBH tasks came primarily from format unlock with strong `(A)` bias, and Kestrel showed flat depth gains past `R = 8` on v2; a cleaner deduplicated **`--mix v3_1b`** pretraining pipeline (verified with `0` exact 16-token train/val overlaps in [`docs/audits/kestrel25_v3_replay.json`](../../docs/audits/kestrel25_v3_replay.json)) is ready for v3 runs.
 
-### Validation and recovery
+---
 
-Full checks on the 1B schedule run at 30, 100, 200, 300, 400, 500, 600, 650, 700, 800, 900 and 1,000M positions. The 100M pilot uses 3, 20, 30, 65, 80 and 100M. Between checks the trainer evaluates R12 on eight fixed rows per domain, with an extra R8/R16 probe after growth. Quick losses have separate metric names. OpenFrontier has a separate loss and zero aggregate weight. The validation cohort changed, so rescore older models on a common cohort before comparing scores. Final raw and EMA evaluation include interventions.
+## Quickstart Commands
 
-The trainer saves a raw recovery state every 2,000 updates (1,000 on the pilot), at the stable boundary and before final evaluation. Use the latest trusted raw checkpoint. A same-directory resume backs up the previous logs and removes stale entries after the restored step. A fresh `--run-name` branches without modifying the old run. Completed runs reject in-place continuation. Use the EMA export for inference. Old v2 periodic and stable saves with complete loader and RNG state remain usable under v2.
+```bash
+# 1. Run unit tests (param counts, FiLM-SwiGLU kernel parity, causality, KV cache)
+uv run python -m pytest -v models/kestrel25/tests/
 
-```sh
-.venv/bin/hula-q add --name kestrel25_v3_resume --group gpu --est-min 120 --json \
-  --run-dir runs/kestrel25/kestrel25_1B_v3 \
-  --artifact runs/kestrel25/kestrel25_1B_v3/summary.json \
-  -- python -m models.kestrel25.train \
-  --resume-from runs/kestrel25/kestrel25_1B_v3/ckpt_step_10000.pt
+# 2. Pre-run GPU VRAM, throughput, and fused kernel benchmark
+uv run python -m models.kestrel25.bench
+
+# 3. Pretraining (default v3 clean mix: 100M pilot or 1B full run)
+uv run hula-q submit queues/kestrel25_pilot_100m_v3.yaml
+uv run hula-q submit queues/kestrel25_1b_v3.yaml
+
+# 4. Evaluate depth scaling (R=0..16), Lua execution, and FiLM interventions
+uv run python -m models.kestrel25.eval \
+  --ckpt runs/kestrel25/kestrel25_1B_v2/ckpt_final_ema.pt \
+  --depths 0 4 8 12 16
 ```
 
-The example assumes a failed job and an existing step-10,000 checkpoint. Replace the path with the latest recovery state. A separate recovery job does not retarget old downstream queue dependencies. After recovery, resubmitting the original manifest skips completed artifacts and schedules missing evaluations.
+---
 
-## Fused conditioning
+## Files in This Directory
 
-The [CUDA kernel](kernels/custom/film_swiglu/film_swiglu.cu) reads the two halves of a 1,024-wide projection directly using their row strides. Each warp handles one 64-channel group. It normalizes the gate, scores four specialists, mixes their codes and applies FiLM and SwiGLU. The backward pass recomputes those intermediates. Both passes launch on the current PyTorch CUDA stream.
+- `config.py` — Exact `25.21M` parameter math (`E=32` / `E=64`), FLOP accounting, and v2/v3 schedules
+- `model.py` — `Kestrel25Transformer`, once-per-token specialist preparation, FiLM-modulated Burrow, and ablations
+- `train.py` — Muon + AdamW trainer with deterministic recovery, single-pass shard verification, and EMA
+- `eval.py` — Depth sweeps, Lua execution, and FiLM/lane/mixture intervention suite
+- `bench.py` — Fused kernel verification, training throughput, and CUDA Graph decode benchmark
+- `kernels/` — Custom Blackwell `sm_120` fused FiLM-SwiGLU CUDA kernel (`kernels/custom/film_swiglu/`) + FP32 reference
+- `tests/` — Pytest suite covering parameter counts, permutation/shift invariance, causality, and kernel parity
 
-The [reference](kernels/reference.py) uses FP32 intermediates for conditioning and casts once at the output. The original model path rounds some intermediates earlier. Freezing the first mixture or collecting diagnostics requires that original path because the fused op only returns activations. The disabled and uniform modes have no gradient through the specialist prior.
-
-## RTX 5070 Ti results
-
-The isolated compiled BF16 forward and backward benchmark at 8,192 rows took 556.8 µs with fusion and 1,672.7 µs with the compiled reference. The R=12 model check produced identical greedy choices and a maximum absolute logit difference of 0.015625. Compute Sanitizer reported zero memory errors.
-
-With the same seed and synthetic batches, the largest absolute loss difference across ten compiled R=8 Muon warmup updates was 0.0000281. Only the FiLM backend changed between those runs. The mixed-precision backward check and CUDA Graph replay with changing inputs also passed.
-
-The table compares separate Kestrel benchmark runs on popos, queue jobs 45 and 65. Training used Muon, a microbatch of four sequences of length 2,048, 65,536 tokens per update and no activation checkpointing. Decode used R=12 at a fixed cache position of 511.
-
-| Measurement | Earlier Kestrel | Fused Kestrel |
-| --- | ---: | ---: |
-| R=12 training, tokens/s | 119,742 | 127,576 |
-| R=16 training, tokens/s | 101,034 | 108,499 |
-| R=16 peak reserved, GiB | 7.80 | 7.22 |
-| B=1 CUDA Graph decode, ms/token | 2.356 | 2.093 |
-| B=32 eager decode, tokens/s | 3,522 | 4,255 |
-
-## Reproduction
-
-Use the [queue guide](../../docs/queue.md) for snapshot and artifact handling. Existing summaries cause the queue to skip completed jobs. When testing changed kernel code, use fresh artifact paths or explicitly rerun verification with `--force` after checking for active jobs.
-
-```sh
-.venv/bin/hula-q doctor --json
-.venv/bin/hula-q submit queues/kestrel25_kernel_verify.yaml --json
-.venv/bin/hula-q status --json
-```
-
-Check parity, memcheck and the R=16 memory result before training. The training manifest queues the EMA depth sweep, interventions and Math/Lua pilot after the corresponding upstream artifacts exist.
-
-```sh
-.venv/bin/hula-q submit queues/kestrel25_1b_v3.yaml --dry-run --json
-.venv/bin/hula-q submit queues/kestrel25_1b_v3.yaml --json
-```
-
-The trainer writes to `runs/kestrel25/kestrel25_1B_v3/` on popos. The console prints weighted cross-entropy. The dashboard uses unweighted training cross-entropy and the R=12 validation loss. The target checkpoint is `ckpt_final_ema.pt`.
+**Further reading:** [docs/model_concepts/kestrel25_concept.md](../../docs/model_concepts/kestrel25_concept.md) · [docs/kestrel25_1b_v2_results.md](../../docs/kestrel25_1b_v2_results.md) · [docs/kestrel25_v2_posttraining_results.md](../../docs/kestrel25_v2_posttraining_results.md)
