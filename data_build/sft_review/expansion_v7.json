@@ -1,0 +1,835 @@
+{
+  "manifests": {
+    "lua_sft/expansion_900": "5917f472b4ab1de70b7b7ac00771e1c1a7d67382d012da8e48d827a127159fd6",
+    "lua_sft/candidates_1000": "08456a6ba8660dba43aeaadc762716cd5466134cc09131280fe2c0a2c0013614",
+    "assistant_sft/expansion_900": "ad95281a5f3839d0008366d2c034fd8050d52f8b88264ab5436bd3d916bd05b0",
+    "assistant_sft/candidates_1000": "d8b02a4f6f586116014a9ff651eb9a1245d815469f99c8cda13006fce6e5bc02"
+  },
+  "queue_sha256": "1ae75026c25a76b769d1c2c15495ef2a52f4779a730641b5f937071192dba837",
+  "changes": {
+    "E07": {
+      "action": "strict_comparator",
+      "reason": "Check comparator strictness even when both names refer to the same record.",
+      "private": {
+        "tests": "local original_sort = table.sort\ntable.sort = function(list, less)\n  if less then\n    for i=1,#list do assert(not less(list[i], list[i]), \"comparator must be strict\") end\n  end\n  return original_sort(list, less)\nend\nlocal a = { name = \"Ada\" }\nlocal b = { name = \"Ben\" }\nlocal c = { name = \"Cy\" }\nlocal input = { c, a, b }\nlocal result = sort_records(input)\nassert(result ~= input)\nassert(input[1] == c and input[2] == a and input[3] == b)\nassert(result[1] == a and result[2] == b and result[3] == c)\n\nlocal empty = {}\nlocal empty_result = sort_records(empty)\nassert(empty_result ~= empty and #empty_result == 0)\n\nlocal single = {{ name = \"Zed\" }}\nlocal single_result = sort_records(single)\nassert(single_result ~= single)\nassert(single_result[1] == single[1])\ntable.sort = original_sort",
+        "review_sha256": "c554d908609bd687d63e3987df1f4d95beece0f03616f843539fb51c9bae8b28"
+      }
+    },
+    "E108": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 4, < changed to <="
+        },
+        "review_sha256": "3ea26713ff92b8f99d999cc206c6d075144cc0b9058fa97b810a50761073f50a"
+      }
+    },
+    "E112": {
+      "action": "equivalent_boundary",
+      "reason": "Replacing a minimum with another equal beat preserves the minimum.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "Replacing a minimum with another equal beat preserves the minimum.",
+          "change": "line 8, < changed to <="
+        },
+        "review_sha256": "fff26cd6cc1274e34a86f33c55a86c9238c00460470f970963cd5cfea207b21d"
+      }
+    },
+    "E116": {
+      "action": "equivalent_boundary",
+      "reason": "Returning the limit or the count gives the same count when the two are equal.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "Returning the limit or the count gives the same count when the two are equal.",
+          "change": "line 3, > changed to >="
+        },
+        "review_sha256": "9ec9550898dfae1b09aa1696c559acc81832762fd13f6e02f10aa5a22bb27555"
+      }
+    },
+    "E123": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 6, < changed to <="
+        },
+        "review_sha256": "895cc3415d0d516efaef1606e1a0ae0da89630aab0953a563ffb70fdb7f08a09"
+      }
+    },
+    "E13": {
+      "action": "boundary_test",
+      "reason": "Reach zero exactly in the primary timer test and retain overshoot coverage in a fresh state.",
+      "private": {
+        "tests": "assert(tick()==nil and tick(0)==nil and tick(1.5)==nil and tick(0.5)==\"done\" and tick(7)==nil)",
+        "additional_lua_fresh_state": "assert(tick(0) == nil)\nassert(tick(3.5) == \"done\")\nassert(tick(0.75) == nil)\nassert(tick(1) == nil)\nassert(tick(0) == nil)",
+        "review_sha256": "07c2da416085dc68d841298338e19760c4e0430378654d1b87aa10568a4560b8"
+      }
+    },
+    "E138": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 4, < changed to <="
+        },
+        "review_sha256": "55775a59dc204bebf1b0ac0a6479e04bee0425a6592128386ee33720f5706d96"
+      }
+    },
+    "E14": {
+      "action": "boundary_test",
+      "reason": "Exercise a single final character both alone and after a space.",
+      "private": {
+        "tests": "local a = tokenize(\"one two\")\nlocal b = tokenize(\"three\")\nassert(a() == \"one\")\nassert(b() == \"three\")\nassert(a() == \"two\")\nassert(a() == nil)\nassert(b() == nil)\nlocal c = tokenize(\"  x   y  \")\nassert(c() == \"x\")\nassert(c() == \"y\")\nassert(c() == nil)\nlocal d = tokenize(\"\")\nassert(d() == nil)\nlocal last=tokenize(\"a b\")\nassert(last()==\"a\" and last()==\"b\" and last()==nil)\nassert(tokenize(\"x\")()==\"x\")",
+        "review_sha256": "ee999fded899510ff0833568961774416346eb79bbb5524234b2c7ee3172627c"
+      }
+    },
+    "E153": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 4, < changed to <="
+        },
+        "review_sha256": "d5d6f2fae78914dd2532c910a0e7e9820ba85292ea2f930cef988e8e32cea799"
+      }
+    },
+    "E157": {
+      "action": "empty_input",
+      "reason": "An empty room list must return nil before reading any element.",
+      "private": {
+        "tests": "local rooms = {\n  { name = \"A\", start = 0, finish = 30 },\n  { name = \"B\", start = 30, finish = 60 }\n}\nassert(findRoom({}, 15) == nil)\nassert(findRoom(rooms, 0) == \"A\")\nassert(findRoom(rooms, 29) == \"A\")\nassert(findRoom(rooms, 30) == \"B\")\nassert(findRoom(rooms, 60) == nil)\nassert(findRoom(rooms, -1) == nil)\ndo\nassert(findRoom({{name=\"a\",start=3,finish=4}},3)==\"a\" and findRoom({},3)==nil)\nend\nlocal empty=setmetatable({}, {__index=function() error(\"unexpected read of empty room list\") end})\nassert(findRoom(empty, 15)==nil)",
+        "review_sha256": "edac51a111542c3db796ffd2bbee935fc9d4a8bbd93f55f2584f4f3c1e57854b"
+      }
+    },
+    "E167": {
+      "action": "equivalent_boundary",
+      "reason": "Clamping a start of one to one cannot move the search.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "Clamping a start of one to one cannot move the search.",
+          "change": "line 3, < changed to <="
+        },
+        "review_sha256": "133095d567aeb0cf0cde3e877da74951f3410b4aed1cc4ea204c2e487e50ee26"
+      }
+    },
+    "E168": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 4, < changed to <="
+        },
+        "review_sha256": "e7333efc882e531f45276113390b356d9725d72a6b1427f2524ba08d61817686"
+      }
+    },
+    "E176": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 8, > changed to >="
+        },
+        "review_sha256": "0e5d1835b5fb19a002d5b09bc102eed91442c31a9ddadda572ce8611aef7b941"
+      }
+    },
+    "E179": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 18, > changed to >="
+        },
+        "review_sha256": "e676c45bea493f1fede2f2b7cee4f92f6bf5e873961103bdb02237b4096ee92e"
+      }
+    },
+    "E183": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 4, > changed to >="
+        },
+        "review_sha256": "055ae729403bebd007f4bd4dee5a999f9ea2410f02913e0e67e33497ae6197a8"
+      }
+    },
+    "E190": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 19, > changed to >="
+        },
+        "review_sha256": "83afcc9a42cc8920be4ae99c2501e4e737bdb9bff724ce1ea60655bb060f91f0"
+      }
+    },
+    "E192": {
+      "action": "equivalent_boundary",
+      "reason": "Truncating a string to its existing length leaves it unchanged.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "Truncating a string to its existing length leaves it unchanged.",
+          "change": "line 12, > changed to >="
+        },
+        "review_sha256": "b5a229ae2a369bc804d5ccf677073489cf8c0e6402ed3595b017e8e597228cda"
+      }
+    },
+    "E198": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 9, < changed to <="
+        },
+        "review_sha256": "89edc6da3e980c877d1f2e850ca34a4053b2cbb50878a8640051c1c3c5d71b0d"
+      }
+    },
+    "E202": {
+      "action": "empty_input",
+      "reason": "An empty token list must return a fresh empty table before traversal.",
+      "private": {
+        "tests": "local empty = wrap_tokens({})\nassert(#empty == 0)\nlocal default_lines = wrap_tokens({\"alpha\", \"beta\"})\nassert(#default_lines == 1 and default_lines[1] == \"alpha beta\")\nlocal wrapped = wrap_tokens({\"alpha\", \"beta\", \"gamma\"}, 10)\nassert(#wrapped == 2 and wrapped[1] == \"alpha beta\" and wrapped[2] == \"gamma\")\nlocal exact = wrap_tokens({\"one\", \"two\"}, 7)\nassert(#exact == 1 and exact[1] == \"one two\")\nlocal single = wrap_tokens({\"longtoken\"}, 3)\nassert(#single == 1 and single[1] == \"longtoken\")\ndo\nassert(wrap_tokens({\"a\",\"b\"},3)[1]==\"a b\" and #wrap_tokens({})==0)\nend\nlocal none=setmetatable({}, {__index=function() error(\"unexpected read of empty token list\") end})\nlocal result=wrap_tokens(none)\nassert(type(result)==\"table\" and next(result)==nil and result~=none)",
+        "review_sha256": "fb5b42bd753a0d1115fb052c637f3203f7ca7d4b5eeb60dd383ca03fd7f526ea"
+      }
+    },
+    "E213": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 4, < changed to <="
+        },
+        "review_sha256": "1263594a9ee3eadebe368a197899776f7ff56dcd89aa82d373612b7bbc9636b7"
+      }
+    },
+    "E227": {
+      "action": "equivalent_boundary",
+      "reason": "Clamping a start of one to one cannot move the traversal.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "Clamping a start of one to one cannot move the traversal.",
+          "change": "line 3, < changed to <="
+        },
+        "review_sha256": "516850a704f5ddee9f87dda5b954e537b15db06d06a8ccd51aafdcb944cbc9c7"
+      }
+    },
+    "E228": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 8, < changed to <="
+        },
+        "review_sha256": "f17d6d901cbb9f5fcaa5e2bae88edc0ce81c67b0cd3f95bf89a812d186f2dd4e"
+      }
+    },
+    "F10": {
+      "action": "boundary_test",
+      "reason": "Include an ASCII final byte, including after a multibyte code point.",
+      "private": {
+        "tests": "assert(utf8_prefix(\"éx\", 1) == \"é\")\nassert(utf8_prefix(\"abc\", 0) == \"\")\nassert(utf8_prefix(\"aé\", 10) == \"aé\")\nassert(utf8_prefix(\"日本語\", 2) == \"日本\")\nassert(utf8_prefix(\"\", 3) == \"\")\nassert(utf8_prefix(\"x\",1)==\"x\")\nassert(utf8_prefix(\"é!\",2)==\"é!\")",
+        "review_sha256": "89fb546464ad7c1db7d350b1b1b34a25ed40de6cec96dbfdcf16a8af6de16b1b"
+      }
+    },
+    "F104": {
+      "action": "strict_comparator",
+      "reason": "Verify that the comparator rejects self-comparisons even when distinct records have unique original indices.",
+      "private": {
+        "tests": "local original_sort = table.sort\ntable.sort = function(list, less)\n  if less then\n    for i=1,#list do assert(not less(list[i], list[i]), \"comparator must be strict\") end\n  end\n  return original_sort(list, less)\nend\nlocal notes = {\n  { name = \"first-2\", rank = 2 },\n  { name = \"first-1\", rank = 1 },\n  { name = \"second-2\", rank = 2 }\n}\nlocal sorted = sort_notes(notes)\nassert(sorted[1].name == \"first-1\")\nassert(sorted[2].name == \"first-2\")\nassert(sorted[3].name == \"second-2\")\n\nlocal equal = {\n  { name = \"a\", rank = 3 },\n  { name = \"b\", rank = 3 },\n  { name = \"c\", rank = 3 }\n}\nlocal equal_sorted = sort_notes(equal)\nassert(equal_sorted[1].name == \"a\")\nassert(equal_sorted[2].name == \"b\")\nassert(equal_sorted[3].name == \"c\")\n\nlocal mixed = {\n  { name = \"x\", rank = 4 },\n  { name = \"y\", rank = 2 },\n  { name = \"z\", rank = 4 },\n  { name = \"w\", rank = 2 }\n}\nlocal mixed_sorted = sort_notes(mixed)\nassert(mixed_sorted[1].name == \"y\")\nassert(mixed_sorted[2].name == \"w\")\nassert(mixed_sorted[3].name == \"x\")\nassert(mixed_sorted[4].name == \"z\")\n\nlocal empty_sorted = sort_notes({})\nassert(#empty_sorted == 0)\ndo\nlocal p={} for i=1,8 do p[i]={rank=3,device=i} end local r=sort_notes(p) for i=1,8 do assert(r[i].device==i) end\nend\ntable.sort = original_sort",
+        "review_sha256": "39c2571a60c3fad354d1af5226b20ad55ad26b7505c79f014616b425863ae186"
+      }
+    },
+    "F109": {
+      "action": "equivalent_boundary",
+      "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+          "change": "line 2, < changed to <="
+        },
+        "review_sha256": "a3886c965ec007897677247c5da05d34118810bafc80b653bef3fe742f390524"
+      }
+    },
+    "F11": {
+      "action": "equivalent_boundary",
+      "reason": "The score branch only runs for unequal scores. Equal scores go to the name comparison.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The score branch only runs for unequal scores. Equal scores go to the name comparison.",
+          "change": "line 3, < changed to <="
+        },
+        "review_sha256": "df5d114524014240a822053d9a7526201c9d8646bc5b18c10f4f1c6b8e15df78"
+      }
+    },
+    "F124": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 3, > changed to >="
+        },
+        "review_sha256": "8b1acf4403a9528cc5ea66d2b49e296f88e179fe1e938447a7c95a0ba141bd8b"
+      }
+    },
+    "F136": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 3, < changed to <="
+        },
+        "review_sha256": "a63723ec99698bc3e6dc4d486e2c99e19b3200ccb242bf907f11b07f23d2e87d"
+      }
+    },
+    "F144": {
+      "action": "strict_comparator",
+      "reason": "Verify that the comparator rejects self-comparisons even when distinct records have unique original indices.",
+      "private": {
+        "tests": "local original_sort = table.sort\ntable.sort = function(list, less)\n  if less then\n    for i=1,#list do assert(not less(list[i], list[i]), \"comparator must be strict\") end\n  end\n  return original_sort(list, less)\nend\nlocal tiles = {\n  { name = \"a\", rank = 2 },\n  { name = \"b\", rank = 1 },\n  { name = \"c\", rank = 2 },\n  { name = \"d\", rank = 1 }\n}\nlocal result = sort_tiles(tiles)\nassert(result == tiles)\nassert(result[1].name == \"b\")\nassert(result[2].name == \"d\")\nassert(result[3].name == \"a\")\nassert(result[4].name == \"c\")\n\nlocal same = {\n  { name = \"x\", rank = 3 },\n  { name = \"y\", rank = 3 },\n  { name = \"z\", rank = 3 }\n}\nlocal kept = sort_tiles(same)\nassert(kept[1].name == \"x\")\nassert(kept[2].name == \"y\")\nassert(kept[3].name == \"z\")\n\nlocal empty = {}\nassert(sort_tiles(empty) == empty)\nassert(#empty == 0)\ndo\nlocal p={} for i=1,8 do p[i]={rank=3,device=i} end local r=sort_tiles(p) for i=1,8 do assert(r[i].device==i) end\nend\ntable.sort = original_sort",
+        "review_sha256": "375088598023fff17378fa53a91a7f2885bd61bce2a7bd7b79bd533ef2fc5847"
+      }
+    },
+    "F15": {
+      "action": "boundary_test",
+      "reason": "Exercise a literal final byte and a trailing percent after a substitution.",
+      "private": {
+        "tests": "assert(format(\"100% done\") == \"100% done\")\nassert(format(\"hi %s\", {\"Ada\"}) == \"hi Ada\")\nassert(format(\"%s%%%s\", {\"a\", \"b\"}) == \"a%b\")\nassert(format(\"%%\", {}) == \"%%\")\nassert(format(\"%s\") == \"%s\")\nassert(format(\"%s and %s\", {1, 2}) == \"1 and 2\")\nassert(format(\"%s!\",{\"ok\"})==\"ok!\")\nassert(format(\"%s%\",{\"x\"})==\"x%\")",
+        "review_sha256": "68f95e35e0cbb5b3f52e53eabb7737e54cbb58c357388904fbd509f7bcdd3d6c"
+      }
+    },
+    "F156": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 3, < changed to <="
+        },
+        "review_sha256": "d85da2b91ae895e468a071ab02a6ef2f6f6a1426ba93cbd27f4276593fde8730"
+      }
+    },
+    "F163": {
+      "action": "equivalent_boundary",
+      "reason": "Replacing a maximum with another equal minute preserves the maximum.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "Replacing a maximum with another equal minute preserves the maximum.",
+          "change": "line 4, > changed to >="
+        },
+        "review_sha256": "46338b9e2e1dd94566eeef624e74c2a91eb55e0f086c83ee32560c82a7519659"
+      }
+    },
+    "F164": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 8, < changed to <="
+        },
+        "review_sha256": "73c556e155dd28e53aa9b5cdeb119aece60eac8ddd2f574571c0b2407a349fbe"
+      }
+    },
+    "F169": {
+      "action": "equivalent_boundary",
+      "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+          "change": "line 2, < changed to <="
+        },
+        "review_sha256": "8432140aa6f07091b240cb19ff0776b0dcffdbaac2dd2f8b59122a6911f65ec2"
+      }
+    },
+    "F184": {
+      "action": "strict_comparator",
+      "reason": "Verify that the comparator rejects self-comparisons even when distinct records have unique original indices.",
+      "private": {
+        "tests": "local original_sort = table.sort\ntable.sort = function(list, less)\n  if less then\n    for i=1,#list do assert(not less(list[i], list[i]), \"comparator must be strict\") end\n  end\n  return original_sort(list, less)\nend\nlocal loans = {\n  {code = \"A1\", rank = 2},\n  {code = \"B2\", rank = 3},\n  {code = \"C3\", rank = 2}\n}\nlocal sorted = sort_loans(loans)\nassert(sorted[1].code == \"B2\")\nassert(sorted[2].code == \"A1\")\nassert(sorted[3].code == \"C3\")\n\nlocal ties = {\n  {code = \"D4\", rank = 1},\n  {code = \"E5\", rank = 1},\n  {code = \"F6\", rank = 1}\n}\nlocal tied = sort_loans(ties)\nassert(tied[1].code == \"D4\")\nassert(tied[2].code == \"E5\")\nassert(tied[3].code == \"F6\")\n\nlocal empty = {}\nassert(sort_loans(empty) == empty)\nassert(#empty == 0)\ndo\nlocal p={} for i=1,8 do p[i]={rank=3,device=i} end local r=sort_loans(p) for i=1,8 do assert(r[i].device==i) end\nend\ntable.sort = original_sort",
+        "review_sha256": "22f65e187267de6687997920a1a06e267c9942c91a2d5c1cc8ef7499cd3e92fb"
+      }
+    },
+    "F196": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 4, < changed to <="
+        },
+        "review_sha256": "bd46d581c6a2ed4f6b9caf02210503897f9e26240be340b1a22a3db18392059f"
+      }
+    },
+    "F204": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 4, > changed to >="
+        },
+        "review_sha256": "c3954e1379ca654a5e02a41159af0c78cf08a338ab983f076bd46e05eab517ff"
+      }
+    },
+    "F216": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 3, > changed to >="
+        },
+        "review_sha256": "7e4e9e03af1ad718c6cbcdee9001287fcef90476fe6fbf9ae9cabfa48b306099"
+      }
+    },
+    "F236": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 4, < changed to <="
+        },
+        "review_sha256": "5cd26d6c435d18d5f41d02d8c0161c855e7834a84ca4f40127aa0be0021d133f"
+      }
+    },
+    "F244": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 5, > changed to >="
+        },
+        "review_sha256": "b387b86512c864d453cd0d2720b116b57e18fa7d5a466cd405dee9cb90b31bd6"
+      }
+    },
+    "F256": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 3, < changed to <="
+        },
+        "review_sha256": "328d85e5d125ba5b123e326dbaadb234be08e3891250ed0157fec7be059ecb26"
+      }
+    },
+    "F264": {
+      "action": "strict_comparator",
+      "reason": "Verify that the comparator rejects self-comparisons even when distinct records have unique original indices.",
+      "private": {
+        "tests": "local original_sort = table.sort\ntable.sort = function(list, less)\n  if less then\n    for i=1,#list do assert(not less(list[i], list[i]), \"comparator must be strict\") end\n  end\n  return original_sort(list, less)\nend\nlocal input = {\n  {name = \"paths\", rank = 2},\n  {name = \"guides\", rank = 1},\n  {name = \"labels\", rank = 2},\n  {name = \"fills\", rank = 1}\n}\nlocal result = order_layers(input)\nassert(result[1].name == \"guides\" and result[2].name == \"fills\" and result[3].name == \"paths\" and result[4].name == \"labels\")\nassert(result[1].rank == 1 and result[2].rank == 1 and result[3].rank == 2 and result[4].rank == 2)\nassert(input[1].name == \"paths\" and input[2].name == \"guides\" and input[3].name == \"labels\" and input[4].name == \"fills\")\nlocal empty = order_layers({})\nassert(#empty == 0)\ndo\nlocal p={} for i=1,8 do p[i]={rank=3,device=i} end local r=order_layers(p) for i=1,8 do assert(r[i].device==i) end\nend\ntable.sort = original_sort",
+        "review_sha256": "4d53dc9887fb1b6eeb88a99eed08aa899c1376405257ef332e0267a6a6883e4f"
+      }
+    },
+    "F269": {
+      "action": "equivalent_boundary",
+      "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+          "change": "line 2, < changed to <="
+        },
+        "review_sha256": "8d55bb6f84be82527a7b3bfec1f214cdc1df99daf57b79be7a53b4ce0a896da6"
+      }
+    },
+    "I110": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 3, < changed to <="
+        },
+        "review_sha256": "8fd89e0211d0baee3b1428abb9031b93b829e04ac4783627ab954d6148f0c08d"
+      }
+    },
+    "I113": {
+      "action": "equivalent_boundary",
+      "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+          "change": "line 2, < changed to <="
+        },
+        "review_sha256": "d57084d0d9a1c021c0bf7d9673773f2c3b32331fe505da538bc7fbf5cc25344e"
+      }
+    },
+    "I12": {
+      "action": "strict_comparator",
+      "reason": "Check strictness for identical endpoints as well as correct interval merging.",
+      "private": {
+        "tests": "local original_sort = table.sort\ntable.sort = function(list, less)\n  if less then\n    for i=1,#list do assert(not less(list[i], list[i]), \"comparator must be strict\") end\n  end\n  return original_sort(list, less)\nend\nlocal a = {{5, 7}, {1, 4}, {2, 3}}\nlocal r = merge_intervals(a)\nassert(#r == 2)\nassert(r[1][1] == 1 and r[1][2] == 4)\nassert(r[2][1] == 5 and r[2][2] == 7)\nassert(a[1][1] == 5 and a[1][2] == 7 and a[2][1] == 1 and a[2][2] == 4 and a[3][1] == 2 and a[3][2] == 3)\nlocal b = {{1, 10}, {2, 3}, {4, 5}}\nlocal rb = merge_intervals(b)\nassert(#rb == 1 and rb[1][1] == 1 and rb[1][2] == 10)\nlocal c = {{3, 4}, {1, 3}, {6, 8}, {8, 9}}\nlocal rc = merge_intervals(c)\nassert(#rc == 2)\nassert(rc[1][1] == 1 and rc[1][2] == 4)\nassert(rc[2][1] == 6 and rc[2][2] == 9)\nlocal empty = merge_intervals({})\nassert(#empty == 0)\ntable.sort = original_sort",
+        "review_sha256": "858abfec33b2697057aaed2bdbb0e9e09ce5c580e4acf7281857c9425017e87b"
+      }
+    },
+    "I14": {
+      "action": "boundary_test",
+      "reason": "Match the last byte of the shorter string and two equal strings.",
+      "private": {
+        "tests": "assert(common_prefix({\"flower\",\"flow\",\"flight\"}) == \"fl\")\nassert(common_prefix({\"dog\",\"racecar\"}) == \"\")\nassert(common_prefix({\"abc\",\"\"}) == \"\")\nassert(common_prefix({\"same\"}) == \"same\")\nassert(common_prefix({\"aa\",\"aa\"})==\"aa\")\nassert(common_prefix({\"x\",\"xy\"})==\"x\")",
+        "review_sha256": "a1020c4baedf55225ea2476c7cec1fee080ad4e77bc022c36a2d28d6b3946ecc"
+      }
+    },
+    "I140": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 3, > changed to >="
+        },
+        "review_sha256": "3ad0dc6e5e3959b3b81a554d5e63786243e218800af018499e870eeb6c944313"
+      }
+    },
+    "I170": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 2, < changed to <="
+        },
+        "review_sha256": "b823e07279074a1ee084bb9550c6ae73640acd0737068fd8d01a789bf5c74916"
+      }
+    },
+    "I173": {
+      "action": "equivalent_boundary",
+      "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+          "change": "line 2, < changed to <="
+        },
+        "review_sha256": "e266412c781831eccef03dc1c5d2ca2c6059e1dfbad53fba83b2008b19cd8cdd"
+      }
+    },
+    "I18": {
+      "action": "equivalent_boundary",
+      "reason": "The two comparisons differ only at a zero lower middle value. For that case either averaging path gives the same numeric median.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The two comparisons differ only at a zero lower middle value. For that case either averaging path gives the same numeric median.",
+          "change": "line 12, < changed to <="
+        },
+        "review_sha256": "eaca319e0912d8e88e2e57f5d2f9942a0621a0cded0da6191565330618939a26"
+      }
+    },
+    "I193": {
+      "action": "equivalent_boundary",
+      "reason": "A zero-duration event cannot increase the best compatible total. The recurrence retains the prior maximum.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "A zero-duration event cannot increase the best compatible total. The recurrence retains the prior maximum.",
+          "change": "line 4, > changed to >="
+        },
+        "review_sha256": "3cc6570aeb332a7a49df700abdec1f5d9ffe49e448b35f42300a7a24c208dbdb"
+      }
+    },
+    "I200": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 3, < changed to <="
+        },
+        "review_sha256": "046c05cf851120bbe766123273591dc9ccc06a259208c69dc19af725df60e8c0"
+      }
+    },
+    "I203": {
+      "action": "equivalent_boundary",
+      "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+          "change": "line 5, < changed to <="
+        },
+        "review_sha256": "75afee0b30403b1c2c51eee2195f0c6db69f52983877abc5fb7c01719a22c8b0"
+      }
+    },
+    "I213": {
+      "action": "equivalent_boundary",
+      "reason": "A zero-length interval is already excluded by the final strict intersection check.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "A zero-length interval is already excluded by the final strict intersection check.",
+          "change": "line 2, > changed to >="
+        },
+        "review_sha256": "c17a3fa62abb24bb2b1b5e889ae0efa6306aba97d40034340cb48b85afcee131"
+      }
+    },
+    "I230": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 3, > changed to >="
+        },
+        "review_sha256": "e7f4a2c0ef4827446ca160f0d46e2d380dedfbcd105a736835572fbdff999c46"
+      }
+    },
+    "I233": {
+      "action": "equivalent_boundary",
+      "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+          "change": "line 2, < changed to <="
+        },
+        "review_sha256": "f223a7de6a6ed8bb9a79fd3fe2fdebf40a4306418f63198711ab38377b519aeb"
+      }
+    },
+    "I238": {
+      "action": "equivalent_boundary",
+      "reason": "Placing an equal numeric code on either side of its equal neighbor yields the same sequence of codes.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "Placing an equal numeric code on either side of its equal neighbor yields the same sequence of codes.",
+          "change": "line 5, < changed to <="
+        },
+        "review_sha256": "673ea147d4ad81229d4bda493ef70d7b561c6b70e13613ef9c073be2fa133497"
+      }
+    },
+    "I24": {
+      "action": "boundary_test",
+      "reason": "Check edge contact from the opposite direction on both axes.",
+      "private": {
+        "tests": "assert(rects_overlap(0, 0, 2, 2, 1, 1, 3, 3) == true)\nassert(rects_overlap(0, 0, 2, 2, 2, 0, 4, 2) == false)\nassert(rects_overlap(0, 0, 2, 2, 2, 2, 4, 4) == false)\nassert(rects_overlap(0, 0, 2, 2, 3, 3, 4, 4) == false)\nassert(rects_overlap(0, 0, 2, 2, 0.5, 0.5, 1.5, 1.5) == true)\nassert(not rects_overlap(2,0,4,2,0,0,2,2))\nassert(not rects_overlap(0,2,2,4,0,0,2,2))",
+        "review_sha256": "da106a306db3f114e5b8cac6cdd54f57f5075779e6df4e8dfaf4ba001fa7980e"
+      }
+    },
+    "I260": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 3, > changed to >="
+        },
+        "review_sha256": "63232c750e5ee3d2ff8c901d25f244401710d162184d1292f9226744d976c674"
+      }
+    },
+    "I263": {
+      "action": "equivalent_boundary",
+      "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+          "change": "line 2, < changed to <="
+        },
+        "review_sha256": "c8206be18ce56e89e21d7cc18dd2cb909fca254617a076bda4d1ef31a654901f"
+      }
+    },
+    "I268": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 18, > changed to >="
+        },
+        "review_sha256": "ef79ad1789d1a1b81aaca7a88476f0dcbf5728da29dd162a012366c3ecb86d50"
+      }
+    },
+    "I28": {
+      "action": "equivalent_boundary",
+      "reason": "At equal width, prefixing zero copies of the pad byte returns the input unchanged.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "At equal width, prefixing zero copies of the pad byte returns the input unchanged.",
+          "change": "line 2, >= changed to >"
+        },
+        "review_sha256": "77ecb74ce644acfa443f8fb0c596b63b4b7afa5e4ffeb90b17552c0f6f8ed4fd"
+      }
+    },
+    "I29": {
+      "action": "boundary_test",
+      "reason": "Use exactly two timestamps, including a pair with zero gap.",
+      "private": {
+        "tests": "local g, i = largest_gap({1, 4, 10, 12})\nassert(g == 6 and i == 2)\ng, i = largest_gap({0, 5, 10, 15})\nassert(g == 5 and i == 1)\ng, i = largest_gap({7})\nassert(g == 0 and i == 0)\ng, i = largest_gap({})\nassert(g == 0 and i == 0)\ng, i = largest_gap({1, 1, 1})\nassert(g == 0 and i == 1)\nlocal a,b=largest_gap({math.mininteger,0,1}) assert(a==-(math.mininteger/1.0) and b==1)\nlocal delta,pos=largest_gap({3,8})\nassert(delta==5 and pos==1)\ndelta,pos=largest_gap({7,7})\nassert(delta==0 and pos==1)",
+        "review_sha256": "cd7659cdd92ada3942dda3d9205d359452f43b0b5efb708277eb8223274ce5cd"
+      }
+    },
+    "I290": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 2, < changed to <="
+        },
+        "review_sha256": "cda5c40b8f018c27ee406eaa93b553674c2f8fbf0c3aefa4da111d8aff166620"
+      }
+    },
+    "I293": {
+      "action": "equivalent_boundary",
+      "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+          "change": "line 2, < changed to <="
+        },
+        "review_sha256": "3692ec3849f344439616fa96c7b9c19edbcd5532e3726d6816d50a71114d084a"
+      }
+    },
+    "I298": {
+      "action": "equivalent_boundary",
+      "reason": "Inserting an equal string on either side of its equal neighbor is indistinguishable by value. The source uses strict comparison.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "Inserting an equal string on either side of its equal neighbor is indistinguishable by value. The source uses strict comparison.",
+          "change": "line 5, < changed to <="
+        },
+        "review_sha256": "5e2050aaa4f022ae5fccb72cd60fefb35a29c0058caa05ca0c85f24778552b23"
+      }
+    },
+    "I314": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 18, < changed to <="
+        },
+        "review_sha256": "3c44d6d9ce25fff782d2ca25f4d2f1287cebdb70b728b988c48c2046a40022ed"
+      }
+    },
+    "I320": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 3, < changed to <="
+        },
+        "review_sha256": "a0be14a95308d5abe0584e3ada499fd4a8e6fae320f302bd6911c6959534d7fb"
+      }
+    },
+    "I323": {
+      "action": "equivalent_boundary",
+      "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+          "change": "line 3, < changed to <="
+        },
+        "review_sha256": "272b6c4e53facf80475e94aa14f6e81310ac08f4d612cc5491fcdd7d2d2b0c30"
+      }
+    },
+    "I343": {
+      "action": "equivalent_boundary",
+      "reason": "Reassigning the same run length preserves the maximum.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "Reassigning the same run length preserves the maximum.",
+          "change": "line 6, > changed to >="
+        },
+        "review_sha256": "fd4850c6df4c7436081d531a849c3b44c26acbd2cb33935b2fe2efb2f7d14182"
+      }
+    },
+    "I350": {
+      "action": "equivalent_boundary",
+      "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "The unequal-key guard excludes equality from this comparison. Test the opposite ordering on unequal keys.",
+          "change": "line 5, > changed to >="
+        },
+        "review_sha256": "1e07f6422d51e7d85a1b1efa4b3f9c4319394aa05a99ef8e5b0f45dca33fe220"
+      }
+    },
+    "I353": {
+      "action": "equivalent_boundary",
+      "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "Clamping a value already at the lower bound to that same bound leaves the result unchanged.",
+          "change": "line 2, < changed to <="
+        },
+        "review_sha256": "9f62fe8489e5a60049aba851a35e64a51ae1775f75960c2eb3ae007d20b62a8d"
+      }
+    },
+    "I365": {
+      "action": "equivalent_boundary",
+      "reason": "When both arrays have the same length either branch gives the same number of pairs.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "When both arrays have the same length either branch gives the same number of pairs.",
+          "change": "line 4, < changed to <="
+        },
+        "review_sha256": "093d3acf0b4419afcdbfd3e3e005d6f8839fd8c78843ad37ae2c135d440cf461"
+      }
+    },
+    "T123": {
+      "action": "equivalent_boundary",
+      "reason": "Adding a zero terrain value preserves the sum.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "Adding a zero terrain value preserves the sum.",
+          "change": "line 5, > changed to >="
+        },
+        "review_sha256": "9725023e157fb28e7068319414ab915f3e57551925c17d239b2def039693c2b7"
+      }
+    },
+    "T168": {
+      "action": "equivalent_boundary",
+      "reason": "For a token exactly one width long, splitting returns a single unchanged chunk.",
+      "private": {
+        "equivalent_boundary": {
+          "reason": "For a token exactly one width long, splitting returns a single unchanged chunk.",
+          "change": "line 3, <= changed to <"
+        },
+        "review_sha256": "a2ec5cf0a10cf5ea0cb1331ef0e5309562608053662d19f7c90687039955fa02"
+      }
+    },
+    "X127": {
+      "action": "expected_error",
+      "reason": "The dot call supplies a number as self. Verify the failed index and the corrected method call.",
+      "private": {
+        "expected_error": "candidate:3: attempt to index a number value (local 'self')",
+        "review_sha256": "5153a263698fcefc7fd1b310d89c3a9bbe9b0b3f2e21a03a47475c6e8fc78ab3"
+      }
+    },
+    "X144": {
+      "action": "expected_error",
+      "reason": "The first normalization assertion fails because leading zeros remain. Verify the corrected capture.",
+      "private": {
+        "expected_error": "candidate:5: assertion failed!",
+        "review_sha256": "9e030372c102bfc9b2b83524785f9fe4645d5cb5f88ca21e4da04dda33827b95"
+      }
+    },
+    "X157": {
+      "action": "expected_error",
+      "reason": "The method receives the class table and cannot index its missing scores field. Check the corrected total.",
+      "private": {
+        "expected_error": "candidate:3: attempt to index a nil value (field 'scores')",
+        "review_sha256": "08c5a756cf31ae9a8aa4d504c75fecccc64226f25a9016a4adecc6a210ef2236"
+      }
+    },
+    "X177": {
+      "action": "expected_error",
+      "reason": "The method is missing on the log. Check the failing lookup and the corrected receiver calls.",
+      "private": {
+        "expected_error": "candidate:7: attempt to call a nil value (method 'accept')",
+        "review_sha256": "aaf196003569d997f1245a425486702da6ccaa7fe84125d510eaca8bea2753fe"
+      }
+    }
+  }
+}

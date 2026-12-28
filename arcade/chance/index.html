@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f6f4e9">
+  <title>Games of chance · Hula Arcade</title>
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="deck.js"></script>
+  <script defer src="art.js"></script>
+  <script defer src="player.js"></script>
+</head>
+<body>
+  <header>
+    <h1><a href="../index.html">
+      <svg class="mark" viewBox="0 0 40 34" aria-hidden="true">
+        <path fill="currentColor" d="M6 0h6v5H6zm22 0h6v5h-6zM12 5h16v4h7v5h5v14h-5v-5h-4v6h-5v-5H14v5H9v-6H5v5H0V14h5V9h7zM4 29h5v5H4zm27 0h5v5h-5z"/>
+        <path fill="#fff" d="M10 13h6v6h-6zm14 0h6v6h-6z"/>
+      </svg>
+      Hula <span>Arcade</span>
+    </a></h1>
+    <a class="islandLink" href="../index.html">← Puzzles</a>
+    <a class="islandLink" href="../expedition/index.html">Play Expedition ↗</a>
+  </header>
+  <nav aria-label="Choose a chance game"></nav>
+  <main>
+    <section class="screen" aria-label="Game display">
+      <div class="topline">
+        <div class="switch" role="group" aria-label="Display">
+          <button id="board" aria-pressed="true">Board</button>
+          <button id="text" aria-pressed="false">Model input</button>
+        </div>
+        <span id="budget"></span>
+      </div>
+      <div id="scene">
+        <div id="picture" aria-hidden="true"></div>
+        <pre id="status" aria-live="polite"></pre>
+      </div>
+      <pre id="prompt" hidden></pre>
+      <div class="trail"><span>Moves</span><code id="log"></code></div>
+    </section>
+    <section class="panel" aria-labelledby="title">
+      <div class="heading">
+        <div>
+          <div id="skill" class="eyebrow"></div>
+          <h2 id="title"></h2>
+        </div>
+        <button id="retry" title="Restart deal" aria-label="Restart deal">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M4 10a8.5 8.5 0 1 1 .5 5"/></svg>
+        </button>
+      </div>
+      <div class="settings">
+        <label>Level
+          <select id="level" aria-label="Difficulty">
+            <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option>
+          </select>
+        </label>
+        <div id="rounds" role="group" aria-label="Scenario">
+          <button>Twin A</button><button>Twin B</button>
+        </div>
+      </div>
+      <p id="goal"></p>
+      <div class="console">
+        <div id="keys" role="group" aria-label="Actions"></div>
+        <div id="outcome" hidden>
+          <h3 id="result" aria-live="polite"></h3>
+          <div class="buttons">
+            <button id="again">Replay deal</button>
+            <button id="other" class="primary"></button>
+          </div>
+        </div>
+      </div>
+      <div class="trace">
+        <div id="review" aria-live="polite"></div>
+        <button id="deal">New deal</button>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <span>Each twin changes one fact. Try both on the same deal.</span>
+    <span>8 sample deals per twin. Expected scores use all possible outcomes.</span>
+  </footer>
+</body>
+</html>

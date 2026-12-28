@@ -1,0 +1,56 @@
+{
+  "dataset": "hula_prontoqa_100k_v1",
+  "output_dir": "data/prontoqa/100k_v1",
+  "count_unit": "pairs",
+  "prompts_per_pair": 2,
+  "source": {
+    "repository": "https://github.com/asaparov/prontoqa",
+    "commit": "0a6412b6fddf46324a1cb96e066dd7b3d89b87d6",
+    "concept_pools": {
+      "fictional_default": [
+        "wumpus", "yumpus", "zumpus", "dumpus", "rompus", "numpus", "tumpus", "vumpus",
+        "impus", "jompus", "gorpus", "shumpus", "lempus", "sterpus", "grimpus", "lorpus", "brimpus"
+      ],
+      "irrelevant_concept_names": [
+        "timpus", "yimpus", "rempus", "fompus", "worpus", "terpus", "gerpus", "kerpus",
+        "scrompus", "zhorpus", "bompus", "jelpus", "felpus", "chorpus", "hilpus", "storpus",
+        "yerpus", "boompus", "gwompus", "rorpus", "quimpus"
+      ]
+    },
+    "num_deduction_steps_including_axiom_offset": 1,
+    "generate_question": {
+      "ontology": "fictional",
+      "deduction_rule": "ModusPonens",
+      "formula_ordering": "random",
+      "distractors": "none",
+      "no_adjectives": true,
+      "proofs_only": false,
+      "dfs_mode": "none"
+    }
+  },
+  "seed": 20261223,
+  "max_draws_per_requested_pair": 100,
+  "splits": {
+    "test_in_range": {
+      "template": "if_then",
+      "pairs_by_hop": {"1": 1000, "2": 1000, "3": 1000}
+    },
+    "test_depth": {
+      "template": "if_then",
+      "pairs_by_hop": {"4": 1000, "5": 1000}
+    },
+    "dev": {
+      "template": "each",
+      "pairs_by_hop": {"1": 500, "2": 500, "3": 500}
+    },
+    "train": {
+      "template": "every",
+      "pairs_by_hop": {"1": 10000, "2": 20000, "3": 20000}
+    }
+  },
+  "nested_train_subsets": {
+    "smoke": {"1": 10, "2": 20, "3": 20},
+    "pilot": {"1": 100, "2": 200, "3": 200},
+    "expansion": {"1": 2000, "2": 4000, "3": 4000}
+  }
+}

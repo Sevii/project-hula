@@ -1,0 +1,27 @@
+# Build and verify the refitted 8,192-token Mantis BPE tokenizer from v3 training shards (Gate 1 prep).
+batch: mantis_raptor_tokenizer_v2_build
+defaults:
+  group: cpu
+  snapshot: true
+  min_free_disk_gb: 5
+
+jobs:
+  - name: mantis_tokenizer_v2_8k_build
+    est_min: 10
+    description: "Fit and verify 8,192-vocab Mantis v2 BPE tokenizer on v3 train pools"
+    run_dir: data/tokenizer_v2_8k
+    artifact: data/tokenizer_v2_8k/tokenizer_manifest.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - scripts/build_mantis_tokenizer_v2.py
+      - --shards-root
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3"
+      - --base-tokenizer
+      - data/lua_sft/tokenizer.json
+      - --out-dir
+      - data/tokenizer_v2_8k
+      - --vocab-size
+      - "8192"

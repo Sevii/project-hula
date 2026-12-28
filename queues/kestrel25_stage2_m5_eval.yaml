@@ -1,0 +1,119 @@
+# Compare the two v2 EMA checkpoints. Independent jobs share the serial GPU lane.
+batch: kestrel25_stage2_m5_eval
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 5
+
+jobs:
+  - name: kestrel25_v2_m5_math_lua_r12
+    description: "Kestrel M5 alignment EMA, frozen math_lua_v1 pilot at R12 with Lua WASM"
+    est_min: 2
+    run_dir: runs/kestrel25/kestrel25_1B_v2_m5_align_sft
+    artifact: runs/kestrel25/kestrel25_1B_v2_m5_align_sft/math_lua_pilot_r12/latest_summary.json
+    requires_paths:
+      - runs/kestrel25/kestrel25_1B_v2_m5_align_sft/ckpt_final_ema.pt
+      - data/eval/math_lua_v1/manifest.json
+      - data/lua_sft/tokenizer.json
+      - data/lua_sft/lua.wasm
+    cmd:
+      - python
+      - -m
+      - shared.evaluation.math_lua
+      - run
+      - --ckpt
+      - runs/kestrel25/kestrel25_1B_v2_m5_align_sft/ckpt_final_ema.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --tokenizer-sha256
+      - de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d
+      - --split
+      - pilot
+      - --lua
+      - wasm
+      - --kernels
+      - custom
+      - --depth
+      - "12"
+      - --output
+      - runs/kestrel25/kestrel25_1B_v2_m5_align_sft/math_lua_pilot_r12
+
+  - name: kestrel25_v2_stage2_math_lua_r12
+    description: "Kestrel Stage 2 Path A EMA, frozen math_lua_v1 pilot at R12 with Lua WASM"
+    est_min: 4
+    run_dir: runs/kestrel25/kestrel25_1B_v2_stage2_pathA_static
+    artifact: runs/kestrel25/kestrel25_1B_v2_stage2_pathA_static/math_lua_pilot_r12/latest_summary.json
+    requires_paths:
+      - runs/kestrel25/kestrel25_1B_v2_stage2_pathA_static/ckpt_final_ema.pt
+      - data/eval/math_lua_v1/manifest.json
+      - data/lua_sft/tokenizer.json
+      - data/lua_sft/lua.wasm
+    cmd:
+      - python
+      - -m
+      - shared.evaluation.math_lua
+      - run
+      - --ckpt
+      - runs/kestrel25/kestrel25_1B_v2_stage2_pathA_static/ckpt_final_ema.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --tokenizer-sha256
+      - de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d
+      - --split
+      - pilot
+      - --lua
+      - wasm
+      - --kernels
+      - custom
+      - --depth
+      - "12"
+      - --output
+      - runs/kestrel25/kestrel25_1B_v2_stage2_pathA_static/math_lua_pilot_r12
+
+  - name: kestrel25_v2_m5_release_eval
+    description: "Kestrel M5 alignment EMA, Loop Fuel release_v1, PrOntoQA and Lua ID/OOD"
+    est_min: 8
+    run_dir: runs/kestrel25/kestrel25_1B_v2_m5_align_sft
+    artifact: runs/kestrel25/kestrel25_1B_v2_m5_align_sft/release_v1_eval.json
+    requires_paths:
+      - runs/kestrel25/kestrel25_1B_v2_m5_align_sft/ckpt_final_ema.pt
+      - data/loop_fuel/release_v1/audit.json
+      - data/loop_fuel/release_v1/manifest.json
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl
+      - data/prontoqa/100k_v1/full/dev/prompts.jsonl
+      - data/prontoqa/100k_v1/full/test_in_range/prompts.jsonl
+      - data/prontoqa/100k_v1/full/test_depth/prompts.jsonl
+      - data/lua_sft/tokenizer.json
+      - data/lua_sft/lua.wasm
+    cmd:
+      - python
+      - scripts/run_loop_fuel_release.py
+      - --score-only
+      - --verify-sha-only
+      - --checkpoint
+      - runs/kestrel25/kestrel25_1B_v2_m5_align_sft/ckpt_final_ema.pt
+
+  - name: kestrel25_v2_stage2_release_eval
+    description: "Kestrel Stage 2 Path A EMA, Loop Fuel release_v1, PrOntoQA and Lua ID/OOD"
+    est_min: 8
+    run_dir: runs/kestrel25/kestrel25_1B_v2_stage2_pathA_static
+    artifact: runs/kestrel25/kestrel25_1B_v2_stage2_pathA_static/release_v1_eval.json
+    requires_paths:
+      - runs/kestrel25/kestrel25_1B_v2_stage2_pathA_static/ckpt_final_ema.pt
+      - data/loop_fuel/release_v1/audit.json
+      - data/loop_fuel/release_v1/manifest.json
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl
+      - data/prontoqa/100k_v1/full/dev/prompts.jsonl
+      - data/prontoqa/100k_v1/full/test_in_range/prompts.jsonl
+      - data/prontoqa/100k_v1/full/test_depth/prompts.jsonl
+      - data/lua_sft/tokenizer.json
+      - data/lua_sft/lua.wasm
+    cmd:
+      - python
+      - scripts/run_loop_fuel_release.py
+      - --score-only
+      - --verify-sha-only
+      - --checkpoint
+      - runs/kestrel25/kestrel25_1B_v2_stage2_pathA_static/ckpt_final_ema.pt

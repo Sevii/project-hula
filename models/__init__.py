@@ -1,0 +1,194 @@
+"""Project Hula model registry — dispatches checkpoints cleanly by architecture."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import torch
+
+from shared.kernels.registry import KernelConfig
+from shared.model_api import MANTIS_ARCHES, RAPTOR_ARCHES
+
+
+def detect_arch(ckpt: dict[str, Any]) -> str:
+    """Detect model architecture from checkpoint metadata (defaults to 'loop30' for legacy ckpts)."""
+    if "arch" in ckpt:
+        return str(ckpt["arch"])
+    mcfg = ckpt.get("model_config", {})
+    if "arch" in mcfg:
+        return str(mcfg["arch"])
+    if "probe_bottleneck" in mcfg or "update_bottleneck" in mcfg:
+        return "probeloop50"
+    return "loop30"
+
+
+def load_model_from_ckpt(
+    ckpt_path: Path | str,
+    device: torch.device | str,
+    kernel_backend: str = "torch",
+) -> tuple[Any, dict[str, Any]]:
+    """Load a trusted Hula checkpoint using its saved architecture and configuration."""
+    ckpt = torch.load(Path(ckpt_path), map_location="cpu", weights_only=False)
+    arch = detect_arch(ckpt)
+    kernels = KernelConfig(default=kernel_backend)  # type: ignore[arg-type]
+
+    if arch == "loop30":
+        from models.loop30.config import Loop30ModelConfig
+        from models.loop30.model import Loop30Transformer
+
+        mcfg_dict = {k: v for k, v in ckpt["model_config"].items() if k != "arch"}
+        mcfg = Loop30ModelConfig(**mcfg_dict)
+        model = Loop30Transformer(mcfg, kernels).to(device)
+        model.load_state_dict(ckpt["model_state_dict"], strict=True)
+        model.eval()
+        return model, ckpt
+
+    if arch == "probeloop50":
+        from models.probeloop50.config import ProbeLoop50ModelConfig
+        from models.probeloop50.model import ProbeLoop50Transformer
+
+        mcfg_dict = {k: v for k, v in ckpt["model_config"].items() if k != "arch"}
+        mcfg = ProbeLoop50ModelConfig(**mcfg_dict)
+        model = ProbeLoop50Transformer(mcfg, kernels).to(device)
+        model.load_state_dict(ckpt["model_state_dict"], strict=True)
+        model.eval()
+        return model, ckpt
+
+    if arch == "gecko50":
+        from models.gecko50.config import Gecko50ModelConfig
+        from models.gecko50.model import Gecko50Transformer
+
+        mcfg_dict = {k: v for k, v in ckpt["model_config"].items() if k != "arch"}
+        mcfg = Gecko50ModelConfig(**mcfg_dict)
+        model = Gecko50Transformer(mcfg, kernels).to(device)
+        model.load_state_dict(ckpt["model_state_dict"], strict=True)
+        model.eval()
+        return model, ckpt
+
+    if arch == "shrew16":
+        from models.shrew16.config import Shrew16ModelConfig
+        from models.shrew16.model import Shrew16Transformer
+
+        if kernel_backend == "custom":
+            kernels = KernelConfig(default="torch", overrides={"micro_moe_decode": "custom"})
+        mcfg_dict = {k: v for k, v in ckpt["model_config"].items() if k != "arch"}
+        mcfg = Shrew16ModelConfig(**mcfg_dict)
+        model = Shrew16Transformer(mcfg, kernels).to(device)
+        model.load_state_dict(ckpt["model_state_dict"], strict=True)
+        model.eval()
+        return model, ckpt
+
+    if arch == "trapdoor24":
+        from models.trapdoor24.config import Trapdoor24ModelConfig
+        from models.trapdoor24.model import Trapdoor24Transformer
+
+        if kernel_backend == "custom":
+            kernels = KernelConfig(
+                default="torch",
+                overrides={
+                    "trapdoor_sinkhorn": "custom",
+                    "trapdoor_mhc_scatter_combine": "custom",
+                    "trapdoor_mhc_mix_writeback": "custom",
+                    "trapdoor_moe_decode": "custom",
+                },
+            )
+        mcfg_dict = {k: v for k, v in ckpt["model_config"].items() if k != "arch"}
+        mcfg = Trapdoor24ModelConfig(**mcfg_dict)
+        model = Trapdoor24Transformer(mcfg, kernels).to(device)
+        model.load_state_dict(ckpt["model_state_dict"], strict=True)
+        model.eval()
+        return model, ckpt
+
+    if arch in MANTIS_ARCHES:
+        from models.mantis_turbo.config import MantisTurboModelConfig
+        from models.mantis_turbo.model import MantisTurboTransformer
+
+        if kernel_backend == "custom":
+            from models.mantis50.cli import custom_kernels
+
+            kernels = custom_kernels(dense_decode=arch not in RAPTOR_ARCHES)
+        mcfg_dict = {k: v for k, v in ckpt["model_config"].items() if k != "arch"}
+        if arch == "mantis_prime":
+            from models.mantis_prime import (
+                MantisPrimeModelConfig,
+                MantisPrimeTransformer,
+            )
+
+            model = MantisPrimeTransformer(MantisPrimeModelConfig(**mcfg_dict), kernels).to(device)
+        elif arch == "mantis_raptor":
+            from models.mantis_raptor import (
+                MantisRaptorModelConfig,
+                MantisRaptorTransformer,
+            )
+
+            model = MantisRaptorTransformer(MantisRaptorModelConfig(**mcfg_dict), kernels).to(device)
+        elif arch == "mantis_raptor_split":
+            from models.mantis_raptor_split import (
+                MantisRaptorSplitModelConfig,
+                MantisRaptorSplitTransformer,
+            )
+
+            model = MantisRaptorSplitTransformer(
+                MantisRaptorSplitModelConfig(**mcfg_dict), kernels
+            ).to(device)
+        elif arch == "mantis_raptor_asymmetric":
+            from models.mantis_raptor_asymmetric import (
+                MantisRaptorAsymmetricModelConfig,
+                MantisRaptorAsymmetricTransformer,
+            )
+
+            model = MantisRaptorAsymmetricTransformer(
+                MantisRaptorAsymmetricModelConfig(**mcfg_dict), kernels
+            ).to(device)
+        elif arch == "mantis_raptor_adaptive":
+            from models.mantis_raptor_adaptive import (
+                MantisRaptorAdaptiveModelConfig,
+                MantisRaptorAdaptiveTransformer,
+            )
+
+            model = MantisRaptorAdaptiveTransformer(
+                MantisRaptorAdaptiveModelConfig(**mcfg_dict), kernels
+            ).to(device)
+        elif arch == "mantis_raptor_memory":
+            from models.mantis_raptor_memory import (
+                MantisRaptorMemoryModelConfig,
+                MantisRaptorMemoryTransformer,
+            )
+
+            model = MantisRaptorMemoryTransformer(
+                MantisRaptorMemoryModelConfig(**mcfg_dict), kernels
+            ).to(device)
+        elif arch == "mantis_hive":
+            from models.mantis_hive.config import MantisHiveModelConfig
+            from models.mantis_hive.model import MantisHiveTransformer
+
+            model = MantisHiveTransformer(MantisHiveModelConfig(**mcfg_dict), kernels).to(device)
+        else:
+            model = MantisTurboTransformer(MantisTurboModelConfig(**mcfg_dict), kernels).to(device)
+        model.load_state_dict(ckpt["model_state_dict"], strict=True)
+        model.eval()
+        return model, ckpt
+
+    if arch == "kestrel25":
+        from models.kestrel25.config import Kestrel25ModelConfig
+        from models.kestrel25.model import Kestrel25Transformer
+
+        if kernel_backend == "custom":
+            kernels = KernelConfig(
+                default="torch",
+                overrides={
+                    "trapdoor_sinkhorn": "custom",
+                    "trapdoor_mhc_scatter_combine": "custom",
+                    "trapdoor_mhc_mix_writeback": "custom",
+                    "kestrel_film_swiglu": "custom",
+                },
+            )
+        mcfg_dict = {k: v for k, v in ckpt["model_config"].items() if k != "arch"}
+        mcfg = Kestrel25ModelConfig(**mcfg_dict)
+        model = Kestrel25Transformer(mcfg, kernels).to(device)
+        model.load_state_dict(ckpt["model_state_dict"], strict=True)
+        model.eval()
+        return model, ckpt
+
+    raise ValueError(f"Unknown model architecture in checkpoint {ckpt_path}: {arch}")

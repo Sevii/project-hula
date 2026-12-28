@@ -1,0 +1,65 @@
+# Kestrel-25M Custom Blackwell (sm_120) Fused FiLM + SwiGLU Kernel Verification & End-to-End Bench Gate
+batch: kestrel25_kernel_verify
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 20
+
+jobs:
+  - name: kestrel25_kernel_verify
+    group: gpu
+    est_min: 2
+    description: "FP32/BF16 fwd+bwd parity, fullgraph=True compile, full-model logit parity & isolated microbenchmarks"
+    run_dir: "runs/kestrel25/kernel_verify"
+    artifact: "runs/kestrel25/kernel_verify/summary.json"
+    cmd:
+      - python
+      - -m
+      - models.kestrel25.kernels.verify
+      - --out-json
+      - runs/kestrel25/kernel_verify/summary.json
+
+  - name: kestrel25_kernel_memcheck
+    group: gpu
+    depends_on: [kestrel25_kernel_verify]
+    est_min: 2
+    description: "NVIDIA compute-sanitizer --tool memcheck (0 errors required) on fused kestrel_film_swiglu fwd+bwd"
+    run_dir: "runs/kestrel25/kernel_verify"
+    cmd:
+      - python
+      - -m
+      - models.kestrel25.kernels.verify
+      - --sanitizer
+
+  - name: kestrel25_mixed_graph_tests
+    group: gpu
+    depends_on: [kestrel25_kernel_memcheck]
+    est_min: 3
+    description: "Mixed precision, strided gradients, CUDA Graph input updates and ten matched Muon updates"
+    cmd:
+      - python
+      - -m
+      - unittest
+      - -v
+      - models.kestrel25.tests.test_film_swiglu
+      - models.kestrel25.tests.test_compiled_training
+
+  - name: kestrel25_bench_fused
+    group: gpu
+    depends_on: [kestrel25_mixed_graph_tests]
+    est_min: 6
+    description: "End-to-end R=12/16 compiled train & B=1 CUDA-graphed / B=32 decode benchmark with fused kestrel_film_swiglu"
+    run_dir: "runs/kestrel25/bench_fused"
+    artifact: "runs/kestrel25/bench_fused/summary.json"
+    cmd:
+      - python
+      - -m
+      - models.kestrel25.bench
+      - --optimizer
+      - muon
+      - --kernels
+      - custom
+      - --steps
+      - "12"
+      - --out-json
+      - runs/kestrel25/bench_fused/summary.json

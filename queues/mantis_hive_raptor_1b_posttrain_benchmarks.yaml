@@ -1,0 +1,155 @@
+# Run the four non-pilot tests for both architectures. Each JSON lists M5 before Path A.
+batch: mantis_hive_raptor_1b_post_benchmarks_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 5
+
+jobs:
+  - name: mantis_hive_1b_post_depth_v1
+    description: PrOntoQA, Lua output, navigation and timing at three depths
+    est_min: 4
+    run_dir: runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/benchmarks_v1
+    artifact: runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/benchmarks_v1/depth.json
+    requires_paths:
+      - runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      - runs/mantis_hive/mantis_hive_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      - ~/Projects/hula/maze_loop_fuel/outputs/pilot/boards.jsonl
+      - ~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl
+      - ~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_depth_pairs.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.eval_mantis_depth
+      --checkpoints runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      runs/mantis_hive/mantis_hive_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      --cycles 6 9 12 --limit 200 --pilot ~/Projects/hula/maze_loop_fuel/outputs/pilot
+      --out runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/benchmarks_v1/depth.json
+
+  - name: mantis_raptor_1b_post_depth_v1
+    description: PrOntoQA, Lua output, navigation and timing at three depths
+    est_min: 4
+    run_dir: runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/benchmarks_v1
+    artifact: runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/benchmarks_v1/depth.json
+    requires_paths:
+      - runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      - ~/Projects/hula/maze_loop_fuel/outputs/pilot/boards.jsonl
+      - ~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl
+      - ~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_depth_pairs.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.eval_mantis_depth
+      --checkpoints runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      --cycles 6 9 12 --limit 200 --pilot ~/Projects/hula/maze_loop_fuel/outputs/pilot
+      --out runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/benchmarks_v1/depth.json
+
+  - name: mantis_hive_1b_post_lua_pairs_v1
+    description: Six hundred counterfactual Lua pairs at nine cycles
+    est_min: 2
+    run_dir: runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/benchmarks_v1
+    artifact: runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/benchmarks_v1/lua_pairs.json
+    requires_paths:
+      - runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      - runs/mantis_hive/mantis_hive_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      - data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.eval_mantis_lua_pairs
+      --checkpoints runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      runs/mantis_hive/mantis_hive_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      --cycles 9 --per-family 100
+      --out runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/benchmarks_v1/lua_pairs.json
+
+  - name: mantis_raptor_1b_post_lua_pairs_v1
+    description: Six hundred counterfactual Lua pairs at nine cycles
+    est_min: 2
+    run_dir: runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/benchmarks_v1
+    artifact: runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/benchmarks_v1/lua_pairs.json
+    requires_paths:
+      - runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      - data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.eval_mantis_lua_pairs
+      --checkpoints runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      --cycles 9 --per-family 100
+      --out runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/benchmarks_v1/lua_pairs.json
+
+  - name: mantis_hive_1b_post_validation_v1
+    description: Matched Mantis-50M validation batches at three depths
+    est_min: 1
+    run_dir: runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/benchmarks_v1
+    artifact: runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/benchmarks_v1/validation.json
+    requires_paths:
+      - runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      - runs/mantis_hive/mantis_hive_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      - ~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.eval_mantis_validation
+      --checkpoints runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      runs/mantis_hive/mantis_hive_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      --out runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/benchmarks_v1/validation.json
+
+  - name: mantis_raptor_1b_post_validation_v1
+    description: Matched Mantis-50M validation batches at three depths
+    est_min: 1
+    run_dir: runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/benchmarks_v1
+    artifact: runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/benchmarks_v1/validation.json
+    requires_paths:
+      - runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      - ~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.eval_mantis_validation
+      --checkpoints runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      --out runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/benchmarks_v1/validation.json
+
+  - name: mantis_hive_1b_post_retention_v1
+    description: Loop Fuel and strict PrOntoQA retention at nine cycles
+    est_min: 2
+    run_dir: runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/benchmarks_v1
+    artifact: runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/benchmarks_v1/retention.json
+    requires_paths:
+      - runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      - runs/mantis_hive/mantis_hive_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      - data/loop_fuel/release_v1/val.jsonl
+      - data/loop_fuel/release_v1/audit.json
+      - ~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl
+      - ~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl
+      - ~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_depth_pairs.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.eval_mantis_posttrain_retention
+      --checkpoints runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      runs/mantis_hive/mantis_hive_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      --out runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/benchmarks_v1/retention.json
+
+  - name: mantis_raptor_1b_post_retention_v1
+    description: Loop Fuel and strict PrOntoQA retention at nine cycles
+    est_min: 2
+    run_dir: runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/benchmarks_v1
+    artifact: runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/benchmarks_v1/retention.json
+    requires_paths:
+      - runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      - data/loop_fuel/release_v1/val.jsonl
+      - data/loop_fuel/release_v1/audit.json
+      - ~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl
+      - ~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl
+      - ~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_depth_pairs.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.eval_mantis_posttrain_retention
+      --checkpoints runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      --out runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/benchmarks_v1/retention.json

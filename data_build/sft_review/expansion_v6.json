@@ -1,0 +1,2289 @@
+{
+  "manifests": {
+    "assistant_sft/candidates_1000": "e0c91649f9216dbfe95272c6481aeb6c4503937b140e5331c6cb8bd8e616665e",
+    "assistant_sft/expansion_900": "6aa962a445f8b897cd8fd025dc147a7f55165b29dfe03079dae8e4f90677d062",
+    "lua_sft/candidates_1000": "841b10af9c5da398892c461474ef1d7e07df42a9b668dfd0e0038a3e4460eef7",
+    "lua_sft/expansion_900": "6acfeeffcde26a7be15be02e14eb743e440dea67819dd2241bf617cda5de8862"
+  },
+  "queue_sha256": "1c2c411ed95177674e61f2f9c1ddd00a7aa574c67b0d3ccbc063a8a373ee5b40",
+  "changes": {
+    "I109": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Reject whitespace fields and nonrepresentable integer timings.",
+      "answer": "function parse_note_record(record)\n  if type(record) ~= \"string\" then return nil, \"record must be a string\" end\n  local track, note, beat_text, duration_text = record:match(\"^([^|]+)|([^|]+)|([0-9]+)|([0-9]+)$\")\n  if track == nil then return nil, \"malformed record\" end\n  if track:find(\"%s\") or note:find(\"%s\") then return nil, \"whitespace is not allowed\" end\n  local beat = math.tointeger(tonumber(beat_text))\n  local duration = math.tointeger(tonumber(duration_text))\n  if beat == nil or duration == nil then return nil, \"timing is outside the integer range\" end\n  if duration <= 0 then return nil, \"duration must be positive\" end\n  return {track = track, note = note, beat = beat, duration = duration}\nend",
+      "private": {
+        "append_test": "assert(parse_note_record(\"a b|C2|0|1\") == nil)\nassert(parse_note_record(\"a\\tb|C2|0|1\") == nil)\nassert(parse_note_record(\"a|C2|9223372036854775808|1\") == nil)\nassert(parse_note_record(\"a|C2|0|9223372036854775808\") == nil)\nassert(parse_note_record(\"a|C2|000|0001\").duration == 1)"
+      }
+    },
+    "F107": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Return all note and beat pairs in order and verify the exact arity for empty and longer tracks.",
+      "answer": "local function firstNoteAndBeat(track)\n  local values = {}\n  for i, note in ipairs(track.notes) do\n    values[2 * i - 1] = note\n    values[2 * i] = track.beats[i]\n  end\n  return table.unpack(values, 1, 2 * #track.notes)\nend",
+      "private": {
+        "append_test": "local t = table.pack(firstNoteAndBeat(track))\nassert(t.n == 6 and t[5] == \"G4\" and t[6] == 5)\nassert(select(\"#\", firstNoteAndBeat({notes={}, beats={}})) == 0)\nlocal u = table.pack(firstNoteAndBeat({notes={\"a\",\"b\",\"c\",\"d\"},beats={0,1,2,3}}))\nassert(u.n==8 and u[1]==\"a\" and u[2]==0 and u[7]==\"d\" and u[8]==3)"
+      },
+      "user": "My sequencer stores notes and beats in parallel dense arrays of equal length. This helper loses everything after the first pair. Keep its signature and return all pairs as separate values in order (note 1, beat 1, note 2, beat 2, and so on). For an empty track return no values. Tracks contain at most 64 notes. Raw Lua code only, no Markdown.\n```lua\nlocal function firstNoteAndBeat(track)\n  local notes, beats = track.notes, track.beats\n  return notes[1], beats[1]\nend\n```"
+    },
+    "C105": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Ask whether a missing beat after a note should yield nil or carry the most recent note forward.",
+      "user": "Write a small Lua 5.4 helper noteAt(track, beat) for a sequencer. The notes table maps integer beats to note names. A note may sustain across several beats, so some beats have no note of their own. Before the first note, return nil.",
+      "private": {
+        "rubric": "Ask whether a missing beat after a note should yield nil or carry the most recent note forward."
+      },
+      "answer": "If a beat has no entry after a note has started, should noteAt return nil or the most recent note name?"
+    },
+    "I133": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Correct the example to match the requested longest qualifying run.",
+      "user": "Write raw Lua only, no Markdown. Define function longest_qualifying_span(tags, counts, bins, min_count) that returns the longest contiguous span of entries whose tags are all \"stock\" and whose total count is at least min_count. Return its start and end indices, or nil if none qualifies. If longest spans tie, return the one with the earliest start. Counts are nonnegative integers. Tags and counts are 1-based arrays of equal length. Bins is unused but must be accepted. For example, tags {\"stock\",\"stock\",\"stock\"}, counts {2,3,4}, bins {\"A\",\"B\",\"C\"}, min_count 5 gives 1, 3. Empty input returns nil.",
+      "answer": "function longest_qualifying_span(tags, counts, bins, min_count)\n  local best_start, best_end, best_length\n  local start, total = nil, 0\n  for i = 1, #tags + 1 do\n    if i <= #tags and tags[i] == \"stock\" then\n      if start == nil then start, total = i, 0 end\n      total = total + counts[i]\n    else\n      if start ~= nil and total >= min_count then\n        local length = i - start\n        if best_length == nil or length > best_length\n            or (length == best_length and start < best_start) then\n          best_start, best_end, best_length = start, i - 1, length\n        end\n      end\n      start, total = nil, 0\n    end\n  end\n  if best_start == nil then return nil end\n  return best_start, best_end\nend",
+      "private": {
+        "tests": "local s, e = longest_qualifying_span({\"stock\",\"stock\",\"stock\"}, {2,3,4}, {\"A\",\"B\",\"C\"}, 5)\nassert(s == 1 and e == 3)\ns, e = longest_qualifying_span({\"stock\",\"stock\",\"other\",\"stock\",\"stock\",\"stock\"}, {1,1,9,1,1,1}, {}, 2)\nassert(s == 4 and e == 6)\ns, e = longest_qualifying_span({\"stock\",\"stock\",\"other\",\"stock\",\"stock\"}, {1,1,0,1,1}, {}, 2)\nassert(s == 1 and e == 2)\ns, e = longest_qualifying_span({\"stock\",\"stock\"}, {1,1}, {}, 3)\nassert(s == nil and e == nil)\ns, e = longest_qualifying_span({}, {}, {}, 0)\nassert(s == nil and e == nil)\ns, e = longest_qualifying_span({\"stock\",\"stock\",\"stock\"}, {5,1,1}, {}, 5)\nassert(s == 1 and e == 3)"
+      }
+    },
+    "I139": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Reject integer overflow instead of returning a nil field.",
+      "answer": "function parse_record(line)\n  if type(line) ~= \"string\" then return nil end\n  local tag, count_text, bin = line:match(\"^([^|]*)|([^|]*)|([^|]*)$\")\n  if tag == nil then return nil end\n  local function trim_spaces(s)\n    return (s:gsub(\"^ +\", \"\"):gsub(\" +$\", \"\"))\n  end\n  tag, count_text, bin = trim_spaces(tag), trim_spaces(count_text), trim_spaces(bin)\n  if tag == \"\" or bin == \"\" or not count_text:match(\"^[0-9]+$\") then return nil end\n  local count = math.tointeger(tonumber(count_text))\n  if count == nil then return nil end\n  return tag, count, bin\nend",
+      "private": {
+        "append_test": "assert(parse_record(\"  X | 000 | Y  \") == \"X\")\nlocal t, c, b = parse_record(\"  X | 000 | Y  \")\nassert(t == \"X\" and c == 0 and b == \"Y\")\nassert(parse_record(\"X|9223372036854775808|Y\") == nil)\nassert(parse_record(\"X|999999999999999999999999999999999999|Y\") == nil)\nassert(parse_record(\"X|+1|Y\") == nil)\nassert(parse_record(\"X|1|Y|Z\") == nil)"
+      }
+    },
+    "I144": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Read through a proxy so inventory and its metatable stay untouched.",
+      "answer": "function bin_count(inventory, tag)\n  if type(inventory) ~= \"table\" then return 0 end\n  local lookup = setmetatable({}, {\n    __index = function(_, key)\n      local value = inventory[key]\n      if value ~= nil then return value end\n      return 0\n    end\n  })\n  return lookup[tag]\nend",
+      "private": {
+        "append_test": "local mt = {__index = function() return 17 end}\nlocal inventory = setmetatable({bolt = 12}, mt)\nassert(bin_count(inventory, \"bolt\") == 12)\nassert(bin_count(inventory, \"nut\") == 17)\nassert(getmetatable(inventory) == mt)\nassert(rawget(inventory, \"nut\") == nil)\nassert(bin_count({}, nil) == 0)"
+      }
+    },
+    "I147": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Provide the complete bin universe so empty bins can be represented.",
+      "user": "Write a raw Lua function `invert_bins(products, all_bins)` with no Markdown. `products` maps product names to arrays of bin names. `all_bins` is a dense array containing every bin in the inventory, including bins with no products. Every bin listed under a product also appears in `all_bins`. Return a new table mapping every bin name to a sorted array of product names, including empty arrays for unoccupied bins. Do not mutate the input. Return only the code.",
+      "answer": "function invert_bins(products, all_bins)\n  local bins = {}\n  for _, bin in ipairs(all_bins) do\n    bins[bin] = {}\n  end\n  for product, product_bins in pairs(products) do\n    for _, bin in ipairs(product_bins) do\n      local names = bins[bin]\n      if names == nil then\n        names = {}\n        bins[bin] = names\n      end\n      names[#names + 1] = product\n    end\n  end\n  for _, names in pairs(bins) do\n    table.sort(names)\n  end\n  return bins\nend",
+      "private": {
+        "tests": "local input = {bolt = {\"A1\", \"B2\"}, nut = {\"A1\"}, washer = {\"C3\"}}\nlocal result = invert_bins(input, {\"A1\", \"B2\", \"C3\", \"D4\"})\nassert(#result.A1 == 2 and result.A1[1] == \"bolt\" and result.A1[2] == \"nut\")\nassert(#result.B2 == 1 and result.B2[1] == \"bolt\")\nassert(#result.C3 == 1 and result.C3[1] == \"washer\")\nassert(type(result.D4) == \"table\" and #result.D4 == 0)\nassert(#input.bolt == 2 and input.bolt[1] == \"A1\" and input.bolt[2] == \"B2\")\nlocal empty = invert_bins({}, {\"X\", \"Y\"})\nassert(type(empty.X) == \"table\" and #empty.X == 0 and #empty.Y == 0)\nlocal no_bins = invert_bins({}, {})\nassert(next(no_bins) == nil)\nlocal sorted = invert_bins({zeta={\"Z9\"}, alpha={\"Z9\"}, middle={\"Z9\"}}, {\"Z9\"})\nassert(#sorted.Z9 == 3 and sorted.Z9[1] == \"alpha\" and sorted.Z9[2] == \"middle\" and sorted.Z9[3] == \"zeta\")"
+      }
+    },
+    "X114": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Check both the threshold and bin restriction. The pattern accepts every numeric bin. Explain both captures and the substitution count.",
+      "answer": "The count check works, but the bin check is missing. The anchors require a full match. The first capture takes letters followed by digits and the second takes any run of digits, so even `A12-4` becomes `A12:4` at count 12. Use `^(%a+%d+)-(3)$` to match only bin 3. The replacement `%1:%2` joins the captures with a colon.\n\nAt count 12, `gsub` returns both `A12:3` and the substitution count `1`, so the first print shows both. At count 9, the function returns only `A12-3`.",
+      "private": {
+        "expected_trace": "A12:3\t1\nA12-3",
+        "rubric": "Check both the threshold and bin restriction. The pattern accepts every numeric bin. Explain both captures and the substitution count.",
+        "corrected_example": "local function formatTag(tag, count)\n  if count >= 10 then\n    return tag:gsub(\"^(%a+%d+)-(3)$\", \"%1:%2\")\n  end\n  return tag\nend\n\nprint(formatTag(\"A12-3\", 12))\nprint(formatTag(\"A12-3\", 9))\nprint(formatTag(\"A12-4\", 12))",
+        "corrected_output": "A12:3\t1\nA12-3\nA12-4\t0"
+      }
+    },
+    "C110": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Ask how to handle an absent tag before choosing between zero, nil or an error.",
+      "user": "I have a Lua 5.4 warehouse table keyed by product tag, with each entry holding a count and bin. I need a small function to look up a product's count.",
+      "private": {
+        "rubric": "Ask how to handle an absent tag before choosing between zero, nil or an error."
+      }
+    },
+    "I183": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Return before indexing the first row when the terrain is empty.",
+      "answer": "function overlapping_windows(terrain, window_height, window_width)\n  local windows = {}\n  local height = #terrain\n  if window_height <= 0 or window_width <= 0 or window_height > height then\n    return windows\n  end\n  local width = #terrain[1]\n  if window_width > width then return windows end\n  for top = 1, height - window_height + 1 do\n    for left = 1, width - window_width + 1 do\n      local window = {}\n      for row = top, top + window_height - 1 do\n        local copied = {}\n        for col = left, left + window_width - 1 do\n          copied[#copied + 1] = terrain[row][col]\n        end\n        window[#window + 1] = copied\n      end\n      windows[#windows + 1] = window\n    end\n  end\n  return windows\nend",
+      "private": {
+        "append_test": "assert(#overlapping_windows({}, 1, 1) == 0)\nassert(#overlapping_windows({}, 0, 1) == 0)\nassert(#overlapping_windows({{}}, 1, 1) == 0)\nassert(#overlapping_windows({{1, 2}}, 1, 0) == 0)\nlocal source = {{1, 2}, {3, 4}}\nlocal w = overlapping_windows(source, 1, 2)\nw[1][1][1] = 99\nassert(source[1][1] == 1)"
+      }
+    },
+    "F142": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Use the default only for false and check that nil remains nil.",
+      "answer": "The original `or` also replaces nil, so compare the terrain directly with false.\n```lua\nlocal function terrain_or_default(terrain, default)\n  if terrain == false then return default end\n  return terrain\nend\n```",
+      "private": {
+        "tests": "assert(terrain_or_default(nil, \"grass\") == nil)\nassert(select(\"#\",terrain_or_default(nil, true))==1)\nassert(terrain_or_default(false, \"grass\") == \"grass\")\nassert(terrain_or_default(false, false) == false)\nassert(terrain_or_default(true, \"grass\") == true)\nassert(terrain_or_default(\"water\", \"grass\") == \"water\")"
+      }
+    },
+    "F154": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Specify zero-based tile positions and explain both ways the final or can break the checks.",
+      "answer": "The final `or x < #row` can admit negative coordinates or take the length of nil, so check both zero-based bounds before testing terrain.\n```lua\nlocal function is_placeable(row, x, terrain)\n  return row ~= nil and x >= 0 and x < #row and terrain ~= nil\nend\n```",
+      "private": {
+        "append_test": "assert(is_placeable({\"a\",\"b\"},1,\"x\")==true)\nassert(is_placeable({},0,\"x\")==false)\nassert(is_placeable({\"a\"},0,false)==true)"
+      },
+      "user": "Fix this tile-map helper. The row is nil or a dense array. The integer x is zero-based. Return true exactly when the row exists, x is in bounds and terrain is not nil. Check the coordinate before testing terrain. Give one sentence explaining the bug and a drop-in replacement.\n```lua\nlocal function is_placeable(row, x, terrain)\n  return row and x >= 0 and terrain ~= nil or x < #row\nend\n```"
+    },
+    "X124": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Explain the two gsub return values, the missing third value and how match extracts all three captures.",
+      "answer": "The snippet prints `grass`, `1` and `nil`. The replacement `%1` keeps the first capture. `gsub` returns the rewritten string and the number of substitutions, so there is no third value for `col`. On a failed match it returns the original string and zero.\n\nUse `match` to get all three captures as strings.\n```lua\nlocal terrain, row, col = (\"grass:12,7\"):match(\"^(%a+):(%d+),(%d+)$\")\n```",
+      "private": {
+        "expected_trace": "grass\t1\tnil",
+        "rubric": "Explain the two gsub return values, the missing third value and how match extracts all three captures.",
+        "corrected_example": "local terrain, row, col = (\"grass:12,7\"):match(\"^(%a+):(%d+),(%d+)$\")\nprint(terrain, row, col)",
+        "corrected_output": "grass\t12\t7"
+      }
+    },
+    "C113": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Ask which direction to use for the column tie-break when terrain and row match.",
+      "user": "Write a Lua 5.4 function that sorts tiles by terrain name alphabetically, then by row from top to bottom. Row numbers increase downward. Break any remaining ties by column. Each tile has terrain, row and column fields.",
+      "private": {
+        "rubric": "Ask which direction to use for the column tie-break when terrain and row match."
+      }
+    },
+    "C115": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Ask what value to return for an out-of-bounds position.",
+      "user": "I need a Lua 5.4 helper for a tile map editor. The grid is an array of rows of terrain codes. Look up a terrain code by row and column and use a fallback if the position is outside the grid.",
+      "private": {
+        "rubric": "Ask what value to return for an out-of-bounds position."
+      }
+    },
+    "I204": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Use an __index proxy for ordinary room tables as well as constructed ones.",
+      "answer": "function room_slot(schedule, room, minute)\n  local slots = schedule[room]\n  if type(slots) ~= \"table\" then return \"free\" end\n  local lookup = setmetatable({}, {\n    __index = function(_, key)\n      local value = slots[key]\n      if value ~= nil then return value end\n      return \"free\"\n    end\n  })\n  return lookup[minute]\nend",
+      "private": {
+        "tests": "local schedule = {lab = {[540] = \"standup\", [600] = \"review\"}, empty = {}}\nassert(room_slot(schedule, \"lab\", 540) == \"standup\")\nassert(room_slot(schedule, \"lab\", 600) == \"review\")\nassert(room_slot(schedule, \"lab\", 541) == \"free\")\nassert(room_slot(schedule, \"empty\", 0) == \"free\")\nassert(room_slot(schedule, \"hall\", 540) == \"free\")\nlocal mt = {__index = function() return \"fallback\" end}\nlocal custom = setmetatable({[10] = \"event\"}, mt)\nlocal custom_schedule = {room = custom}\nassert(room_slot(custom_schedule, \"room\", 10) == \"event\")\nassert(room_slot(custom_schedule, \"room\", 11) == \"fallback\")\nassert(getmetatable(custom) == mt)\nassert(room_slot({}, \"missing\", 1) == \"free\")"
+      }
+    },
+    "I208": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Insert before an exact minute and room match.",
+      "answer": "function insert_event(events, start_minute, room)\n  local item = {start_minute = start_minute, room = room}\n  local i = 1\n  while i <= #events do\n    local e = events[i]\n    if start_minute < e.start_minute\n        or (start_minute == e.start_minute and room <= e.room) then\n      break\n    end\n    i = i + 1\n  end\n  table.insert(events, i, item)\n  return events\nend",
+      "private": {
+        "append_test": "local old1, old2 = {start_minute=5, room=\"A\"}, {start_minute=5, room=\"A\"}\nlocal exact = {old1, old2}\nlocal same = insert_event(exact, 5, \"A\")\nassert(same == exact and #same == 3)\nassert(same[1] ~= old1 and same[2] == old1 and same[3] == old2)\nlocal before_room = insert_event({{start_minute=5, room=\"B\"}}, 5, \"A\")\nassert(before_room[1].room == \"A\" and before_room[2].room == \"B\")\nlocal before_minute = insert_event({{start_minute=6, room=\"A\"}}, 5, \"Z\")\nassert(before_minute[1].start_minute == 5 and before_minute[2].start_minute == 6)"
+      }
+    },
+    "I231": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Specify empty-range precedence before checking array bounds.",
+      "user": "Write a raw Lua function `sum_loans(values, first, last)` that sums `values[first]` through `values[last]` inclusive. If `first > last`, return 0 before checking bounds. Otherwise return nil if either index is outside `1..#values`. Return the sum for an in-bounds range. Give only the code, no Markdown.",
+      "answer": "function sum_loans(values, first, last)\n  if first > last then return 0 end\n  local n = #values\n  if first < 1 or first > n or last < 1 or last > n then\n    return nil\n  end\n  local total = 0\n  for i = first, last do\n    total = total + values[i]\n  end\n  return total\nend",
+      "private": {
+        "append_test": "assert(sum_loans({4, 7}, 3, 2) == 0)\nassert(sum_loans({4, 7}, 0, -1) == 0)\nassert(sum_loans({4, 7}, 2, 1) == 0)\nassert(sum_loans({4, 7}, 0, 1) == nil)\nassert(sum_loans({4, 7}, 1, 3) == nil)\nassert(sum_loans({}, 1, 0) == 0)\nassert(sum_loans({}, 1, 1) == nil)"
+      }
+    },
+    "I234": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Put the missing-status default directly in __index.",
+      "answer": "function loan_status(catalog, book_code)\n  if catalog == nil or book_code == nil then return nil end\n  local lookup = setmetatable({}, {\n    __index = function(_, key)\n      local value = catalog[key]\n      if value ~= nil then return value end\n      return \"available\"\n    end\n  })\n  return lookup[book_code]\nend",
+      "private": {
+        "append_test": "assert(loan_status({A1 = false}, \"A1\") == false)\nassert(loan_status({}, \"A1\") == \"available\")\nassert(loan_status({A1 = \"on loan\"}, \"B2\") == \"available\")\nassert(loan_status(nil, \"A1\") == nil)\nassert(loan_status({}, nil) == nil)"
+      }
+    },
+    "I237": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Supply the book-code universe so books with no loans have empty buckets.",
+      "user": "Write raw Lua code only, no Markdown. Define function invertLoans(loans, bookCodes) where `loans` is a dense sequence of records `{bookCode=..., loanId=...}` and `bookCodes` is a dense sequence listing every book code in the catalog, including codes with no loans. Return a table mapping every book code in `bookCodes` to a dense sequence of its loan IDs in input order. Every loan's bookCode is in `bookCodes`. Only define named functions.",
+      "answer": "function invertLoans(loans, bookCodes)\n  local byBook = {}\n  for _, code in ipairs(bookCodes) do\n    if byBook[code] == nil then byBook[code] = {} end\n  end\n  for i = 1, #loans do\n    local loan = loans[i]\n    local ids = byBook[loan.bookCode]\n    ids[#ids + 1] = loan.loanId\n  end\n  return byBook\nend",
+      "private": {
+        "tests": "local result = invertLoans({{bookCode=\"A\", loanId=1}, {bookCode=\"B\", loanId=2}, {bookCode=\"A\", loanId=3}}, {\"A\", \"B\", \"C\"})\nassert(#result.A == 2 and result.A[1] == 1 and result.A[2] == 3)\nassert(#result.B == 1 and result.B[1] == 2)\nassert(type(result.C) == \"table\" and #result.C == 0)\nlocal emptyLoans = invertLoans({}, {\"X\", \"Y\"})\nassert(type(emptyLoans.X) == \"table\" and #emptyLoans.X == 0 and #emptyLoans.Y == 0)\nassert(next(invertLoans({}, {})) == nil)\nlocal one = invertLoans({{bookCode=\"C\", loanId=9}}, {\"C\"})\nassert(#one.C == 1 and one.C[1] == 9)"
+      }
+    },
+    "F190": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Require an active loan and raw identity of two actual book tables. Ignore the catalog row activity flag.",
+      "answer": "Check that the loan is active and that both records reference the same book table, using `rawequal` to bypass custom equality.\n```lua\nfunction loan_matches_row(loan, row)\n  return loan.active == true and type(loan.book) == \"table\"\n    and rawequal(loan.book, row.book)\nend\n```",
+      "private": {
+        "tests": "assert(loan_matches_row({active=true},{})==false)\nlocal shared={code=\"B-17\"}\nlocal loan={active=true,book=shared}\nassert(loan_matches_row(loan,{book=shared})==true)\nassert(loan_matches_row(loan,{book=shared,active=false})==true)\nassert(loan_matches_row({book=shared,active=false},{book=shared})==false)\nassert(loan_matches_row({book=shared},{book=shared})==false)\nlocal mt={__eq=function() return true end}\nassert(loan_matches_row({active=true, book=setmetatable({},mt)}, {book=setmetatable({},mt)})==false)\nassert(loan_matches_row(loan,{book={code=\"B-17\"}})==false)"
+      },
+      "user": "Fix this helper so it returns a boolean. Both records must reference the same book table and loan.active must be true. Missing books never match. Some book tables define an equality metamethod that compares codes.\n```lua\nfunction loan_matches_row(loan, row)\n  return loan.book == row.book and loan.active\nend\n```"
+    },
+    "E170": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Apply the restriction check after resolving the availability default, including when the default is omitted.",
+      "answer": "Resolve missing availability first so a restricted book always fails the final check.\n```lua\nlocal function canLoan(book, default)\n  local available = book.available\n  if available == nil then\n    available = default\n    if available == nil then available = true end\n  end\n  return available and not book.restricted\nend\n```",
+      "private": {
+        "append_test": "assert(canLoan({restricted=true},true)==false)\nassert(canLoan({restricted=true})==false)\nassert(canLoan({restricted=true},false)==false)"
+      },
+      "user": "Replace canLoan so a missing availability flag takes an optional boolean default, which may be false. When omitted, the default is true. A restricted book must always be refused, even when availability is missing. Explain the change in one sentence, then give the full replacement.\n```lua\nlocal function canLoan(book, default)\n  if book.available == nil then\n    return true\n  end\n  return book.available and not book.restricted\nend\n```"
+    },
+    "T144": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Use only direct assertions, including an overlapping match and a replacement containing a percent sign.",
+      "answer": "assert(replace_literal(\"LOAN-12-34\", \"-\", \":\") == \"LOAN:12:34\")\nassert(replace_literal(\"A.B.C\", \".\", \"-\") == \"A-B-C\")\nassert(replace_literal(\"BOOK%20COPY\", \"%20\", \" \") == \"BOOK COPY\")\nassert(replace_literal(\"aaaa\", \"aa\", \"b\") == \"bb\")\nassert(replace_literal(\"abc\", \"\", \"X\") == \"abc\")\nassert(replace_literal(\"LOAN\", \"LOAN\", \"\") == \"\")\nassert(replace_literal(\"LOAN-12\", \"missing\", \"X\") == \"LOAN-12\")\nassert(replace_literal(\"\", \"-\", \":\") == \"\")\nassert(replace_literal(\"A+B+C\", \"+\", \"%\") == \"A%B%C\")\nassert(replace_literal(\"A.B.C\", \".\", \"%\") == \"A%B%C\")\nassert(replace_literal(\"AAA\", \"AA\", \"B\") == \"BA\")",
+      "private": {
+        "additional_mutant": "function replace_literal(text, old, new)\n  if old == \"\" then return text end\n  local out, pos = {}, 1\n  while true do\n    local i, j = string.find(text, old, pos, true)\n    if not i then\n      out[#out + 1] = string.sub(text, pos)\n      return table.concat(out)\n    end\n    out[#out + 1] = string.sub(text, pos, i - 1)\n    out[#out + 1] = new\n    pos = i + 1\n  end\nend"
+      }
+    },
+    "X147": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "The receiver is implicit with colon syntax and explicit with dot syntax. Each call adds seven, yielding 37 then 44.",
+      "answer": "Both calls pass `loan` as `self`. The colon supplies it automatically and the dot call passes it explicitly. The first call changes the due date from 30 to 37 and the second from 37 to 44, so the output is `37`, `44`, `44`.",
+      "private": {
+        "expected_trace": "37\t44\t44",
+        "rubric": "The receiver is implicit with colon syntax and explicit with dot syntax. Each call adds seven, yielding 37 then 44."
+      }
+    },
+    "I253": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Define the roster as the eligible set for round entries.",
+      "user": "Write raw Lua code only, no Markdown. Define function longest_qualifying_span(rounds, teams, points, min_points, min_teams). `teams` is the authoritative roster of eligible team names. Each round is an array of names. Ignore names not in the roster and count each eligible name at most once per round. Return the longest contiguous span of rounds where every round has at least `min_teams` distinct eligible teams and every such team has at least `min_points` points. A missing points entry means 0. Return 0 if no span qualifies. For example, rounds={{'A','B'}, {'A'}, {'A','B'}}, teams={'A','B'}, points={A=5,B=2}, min_points=2, min_teams=2 gives 1.",
+      "answer": "function longest_qualifying_span(rounds, teams, points, min_points, min_teams)\n  local eligible = {}\n  for _, team in ipairs(teams) do eligible[team] = true end\n  local best, current = 0, 0\n  for _, round in ipairs(rounds) do\n    local seen, count, ok = {}, 0, true\n    for _, team in ipairs(round) do\n      if eligible[team] and not seen[team] then\n        seen[team] = true\n        count = count + 1\n        if (points[team] or 0) < min_points then ok = false end\n      end\n    end\n    if ok and count >= min_teams then\n      current = current + 1\n      if current > best then best = current end\n    else\n      current = 0\n    end\n  end\n  return best\nend",
+      "private": {
+        "append_test": "assert(longest_qualifying_span({{\"A\",\"X\",\"B\"}, {\"A\",\"B\"}}, {\"A\",\"B\"}, {A=2,B=2}, 2, 2) == 2)\nassert(longest_qualifying_span({{\"A\",\"A\",\"B\"}}, {\"A\",\"B\"}, {A=2,B=2}, 2, 2) == 1)\nassert(longest_qualifying_span({{\"X\",\"Y\"}}, {\"A\",\"B\"}, {A=9,B=9}, 1, 1) == 0)\nassert(longest_qualifying_span({{\"A\",\"B\"}}, {\"A\",\"B\"}, {A=2}, 2, 2) == 0)"
+      }
+    },
+    "I259": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Reject out-of-range integers rather than returning records with nil points.",
+      "answer": "function parse_league_record(line)\n  if type(line) ~= \"string\" then return nil end\n  local round, home, away, home_text, away_text = line:match(\"^([^|]*)|([^|]*)|([^|]*)|([^|]*)|([^|]*)$\")\n  if round == nil or home == \"\" or away == \"\" then return nil end\n  if not home_text:match(\"^%-?[0-9]+$\") or not away_text:match(\"^%-?[0-9]+$\") then return nil end\n  local home_points = math.tointeger(tonumber(home_text))\n  local away_points = math.tointeger(tonumber(away_text))\n  if home_points == nil or away_points == nil then return nil end\n  return {\n    round = round,\n    home_team = home,\n    away_team = away,\n    home_points = home_points,\n    away_points = away_points\n  }\nend",
+      "private": {
+        "append_test": "assert(parse_league_record(\"R1|Hawks|Bears|9223372036854775808|2\") == nil)\nassert(parse_league_record(\"R1|Hawks|Bears|3|999999999999999999999999999\") == nil)\nlocal emptyRound = parse_league_record(\"|Hawks|Bears|0|-1\")\nassert(emptyRound ~= nil and emptyRound.round == \"\")\nassert(parse_league_record(\"R1|Hawks|Bears|+1|2\") == nil)\nassert(parse_league_record(\"R1|Hawks|Bears|3|2|extra\") == nil)"
+      }
+    },
+    "I266": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Specify a round count, team key, and points-by-round shape.",
+      "user": "Write a raw Lua function `league_points(rounds, teams, points)` where `rounds` is a nonnegative integer round count, `teams` is one team-name string, and `points` maps each team name to an array of integer points by round. Return that team's total over rounds 1 through `rounds`. Treat a missing team or missing round value as 0, and return 0 if any argument is nil. Return only the code, no Markdown.",
+      "answer": "function league_points(rounds, teams, points)\n  if rounds == nil or teams == nil or points == nil then return 0 end\n  local team_points = points[teams]\n  if team_points == nil then return 0 end\n  local total = 0\n  for i = 1, rounds do\n    total = total + (team_points[i] or 0)\n  end\n  return total\nend",
+      "private": {
+        "tests": "assert(league_points(3, \"Falcons\", {Falcons={4,5,6}}) == 15)\nassert(league_points(2, \"Hawks\", {Hawks={nil,7}}) == 7)\nassert(league_points(0, \"Falcons\", {Falcons={9}}) == 0)\nassert(league_points(nil, \"Falcons\", {Falcons={9}}) == 0)\nassert(league_points(1, nil, {Falcons={9}}) == 0)\nassert(league_points(3, \"Bears\", {Falcons={4,5,6}}) == 0)\nassert(league_points(4, \"Falcons\", {Falcons={1, nil, 3}}) == 4)"
+      }
+    },
+    "F220": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Specify ordered pairs for both input and output. Count repeated entries in the same round and preserve the first appearance of each team.",
+      "user": "Fix league_points. Each round in the rounds array is an array of {teamName, points} pairs. Count every pair even if a team occurs twice in one round. Return an array of {teamName, totalPoints} pairs in order of first appearance. Give a brief explanation and a replacement with the same signature.\n```lua\nfunction league_points(rounds)\n  local totals = {}\n  for _, round in ipairs(rounds) do\n    for team, points in pairs(round) do\n      totals[team] = points\n    end\n  end\n  return totals\nend\n```",
+      "answer": "Read each pair in sequence, add its points to the team total and record the name only on its first appearance.\n```lua\nfunction league_points(rounds)\n  local totals = {}\n  local order = {}\n  for _, round in ipairs(rounds) do\n    for _, entry in ipairs(round) do\n      local team, points = entry[1], entry[2]\n      if totals[team] == nil then\n        totals[team] = 0\n        order[#order + 1] = team\n      end\n      totals[team] = totals[team] + points\n    end\n  end\n  local result = {}\n  for _, team in ipairs(order) do\n    result[#result + 1] = {team, totals[team]}\n  end\n  return result\nend\n```",
+      "private": {
+        "append_test": "local t=league_points({{},{{\"Z\",2},{\"A\",4},{\"Z\",1}}})\nassert(#t==2 and t[1][1]==\"Z\" and t[1][2]==3 and t[2][1]==\"A\" and t[2][2]==4)"
+      }
+    },
+    "E177": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Name the existing semicolon and space separator accurately and test an empty separator.",
+      "user": "Please replace this Lua code with a full version that adds an optional separator to formatStandings while preserving the original default separator (\"; \"), team order, and round and points output.\n\n```lua\nfunction formatStandings(teams, rounds, points)\n  local rows = {}\n  for i = 1, #teams do\n    rows[i] = teams[i] .. \": \" .. rounds[i] .. \" rounds, \" .. points[i] .. \" points\"\n  end\n  return table.concat(rows, \"; \")\nend\n```",
+      "private": {
+        "append_test": "assert(formatStandings({\"A\",\"B\"},{1,2},{0,3},\"\")==\"A: 1 rounds, 0 pointsB: 2 rounds, 3 points\")"
+      }
+    },
+    "E178": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Count explicit zero scores as played and distinguish teams with no entry.",
+      "answer": "The function now returns the sorted standings and a count of teams with a recorded score, including zero, while preserving name tie-breaking and zero-point teams.\n```lua\nfunction leagueStandings(teams, points)\n    local result = {}\n    local playedCount = 0\n    for _, team in ipairs(teams) do\n        local teamPoints = points[team] or 0\n        if points[team] ~= nil then\n            playedCount = playedCount + 1\n        end\n        result[#result + 1] = { name = team, points = teamPoints }\n    end\n    table.sort(result, function(a, b)\n        if a.points > b.points then return true end\n        if a.points < b.points then return false end\n        return a.name < b.name\n    end)\n    return result, playedCount\nend\n```",
+      "private": {
+        "tests": "local teams = { \"Falcons\", \"Bears\", \"Comets\" }\nlocal points = { Falcons = 6, Bears = 0, Comets = 6 }\nlocal standings, count = leagueStandings(teams, points)\nassert(count == 3)\nassert(#standings == 3)\nassert(standings[1].name == \"Comets\" and standings[1].points == 6)\nassert(standings[2].name == \"Falcons\" and standings[2].points == 6)\nassert(standings[3].name == \"Bears\" and standings[3].points == 0)\nlocal emptyStandings, emptyCount = leagueStandings({}, {})\nassert(#emptyStandings == 0 and emptyCount == 0)\nlocal missingStandings, missingCount = leagueStandings({ \"Wolves\" }, {})\nassert(missingCount == 0 and missingStandings[1].name == \"Wolves\" and missingStandings[1].points == 0)\nlocal st,n=leagueStandings({\"B\",\"A\"},{B=0})\nassert(n==1 and st[1].name==\"A\" and st[2].name==\"B\" and st[1].points==0)\nlocal ordered=leagueStandings({\"A\",\"B\"},{A=1,B=1})\nassert(ordered[1].name==\"A\")"
+      },
+      "user": "Please replace this Lua function so it returns the standings plus a count of teams that have played at least one round, while keeping the existing ordering and zero-point behavior. A team has played exactly when its name has an entry in points, even if that value is zero. Explain the change in one sentence, then give the full replacement in exactly one fenced lua block.\n```lua\nfunction leagueStandings(teams, points)\n    local result = {}\n    for _, team in ipairs(teams) do\n        result[#result + 1] = { name = team, points = points[team] or 0 }\n    end\n    table.sort(result, function(a, b)\n        if a.points ~= b.points then return a.points > b.points end\n        return a.name < b.name\n    end)\n    return result\nend\n```"
+    },
+    "X159": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Require descending points, descending goal difference and ascending name. The sorted array is Blues, Reds, Greens. Sorting reorders the array in place.",
+      "answer": "Yes. The comparator returns true when `a` should come before `b`. Higher points win, then higher goal difference, then the alphabetically earlier name. Blues and Reds tie on 12 points, so Blues lead on goal difference (7 versus 4). The result is Blues, Reds, Greens. `table.sort` reorders the array in place and leaves the records themselves unchanged.",
+      "private": {
+        "expected_trace": "",
+        "rubric": "Require descending points, descending goal difference and ascending name. The sorted array is Blues, Reds, Greens. Sorting reorders the array in place.",
+        "corrected_example": "teams = {\n  {name = \"Reds\", points = 12, gd = 4},\n  {name = \"Blues\", points = 12, gd = 7},\n  {name = \"Greens\", points = 9, gd = 7},\n}\n\ntable.sort(teams, function(a, b)\n  if a.points ~= b.points then\n    return a.points > b.points\n  end\n  if a.gd ~= b.gd then\n    return a.gd > b.gd\n  end\n  return a.name < b.name\nend)\nprint(teams[1].name, teams[2].name, teams[3].name)",
+        "corrected_output": "Blues\tReds\tGreens"
+      }
+    },
+    "C129": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Ask whether last is included in the sum.",
+      "user": "Write a Lua 5.4 function roundPoints(rounds, first, last) that totals a team's points in a range starting at index first, with last as the upper bound. Each round has an integer points field. Return 0 for an empty range.",
+      "private": {
+        "rubric": "Ask whether last is included in the sum."
+      }
+    },
+    "I284": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Use the first requested column and stringify each non-nil key.",
+      "answer": "function bucket_records(records, columns)\n  local buckets = {}\n  local column = columns[1]\n  for _, record in ipairs(records) do\n    local value = record.columns[column]\n    if value ~= nil then\n      local key = tostring(value)\n      local bucket = buckets[key]\n      if bucket == nil then\n        bucket = {}\n        buckets[key] = bucket\n      end\n      bucket[#bucket + 1] = record\n    end\n  end\n  return buckets\nend",
+      "private": {
+        "append_test": "local n1 = {columns={kind=7, zone=\"north\"}}\nlocal n2 = {columns={kind=\"7\", zone=\"south\"}}\nlocal n3 = {columns={kind=false, zone=\"north\"}}\nlocal out = bucket_records({n1,n2,n3}, {\"kind\", \"zone\"})\nassert(#out[\"7\"] == 2 and out[\"7\"][1] == n1 and out[\"7\"][2] == n2)\nassert(#out[\"false\"] == 1 and out[\"false\"][1] == n3)\nlocal by_zone = bucket_records({n1,n2}, {\"zone\", \"kind\"})\nassert(#by_zone.north == 1 and by_zone.north[1] == n1)\nassert(#by_zone.south == 1 and by_zone.south[1] == n2)"
+      },
+      "user": "Write raw Lua code only. Define bucket_records(records, columns). Each record has a columns table mapping names to values. Group records by the value under columns[1], the first name in a nonempty list of column names. Ignore later names. Skip records whose selected value is nil. Use tostring on each remaining value as the key, so 7 and \"7\" share a bucket. Return a new table of buckets, preserving input order within each bucket."
+    },
+    "I294": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Return the default from __index while preserving stored false.",
+      "answer": "function columnWidth(widths, token)\n  local lookup = setmetatable({}, {\n    __index = function(_, key)\n      local value = widths[key]\n      if value ~= nil then return value end\n      return 0\n    end\n  })\n  return lookup[token]\nend",
+      "private": {
+        "append_test": "assert(columnWidth({flag=false}, \"flag\") == false)\nassert(columnWidth({}, \"missing\") == 0)\nassert(columnWidth({[1]=0}, 1) == 0)\nassert(columnWidth({[\"\"]=7}, \"\") == 7)"
+      }
+    },
+    "I304": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Minimize the number of batches, then balance their widths without breaking tokens or exceeding the cap.",
+      "user": "Write a Lua 5.4 function split_batches(tokens, max_columns) that groups a dense array of strings into contiguous, nonempty batches in input order. A batch's width is the sum of its token lengths in bytes and may not exceed max_columns. Use the fewest batches possible. Among those solutions minimize the sum of squared widths to balance the batches. Break ties by choosing the earliest first cut, then the earliest second cut, and so on. Return the batches as arrays of strings, or an empty array for empty input. Return nil if max_columns is not a positive integer or a token is too long. Use only raw Lua code.",
+      "answer": "function split_batches(tokens, max_columns)\n  if type(max_columns) ~= \"number\" or max_columns < 1 or max_columns % 1 ~= 0 then\n    return nil\n  end\n  local n = #tokens\n  local count, cost, last = {[n + 1] = 0}, {[n + 1] = 0}, {}\n  for i = n, 1, -1 do\n    if #tokens[i] > max_columns then return nil end\n    local width = 0\n    for j = i, n do\n      width = width + #tokens[j]\n      if width > max_columns then break end\n      local batches = 1 + count[j + 1]\n      local score = width * width + cost[j + 1]\n      if not count[i] or batches < count[i]\n          or (batches == count[i] and score < cost[i]) then\n        count[i], cost[i], last[i] = batches, score, j\n      end\n    end\n  end\n\n  local result, i = {}, 1\n  while i <= n do\n    local batch = {}\n    for j = i, last[i] do batch[#batch + 1] = tokens[j] end\n    result[#result + 1] = batch\n    i = last[i] + 1\n  end\n  return result\nend",
+      "private": {
+        "append_test": "local c = split_batches({\"aaa\", \"bbb\", \"ccc\", \"ddd\"}, 5)\nassert(#c == 4)\nfor i = 1, 4 do assert(#c[i] == 1 and #c[i][1] == 3) end\nlocal balanced = split_batches({\"a\", \"bb\", \"ccc\"}, 3)\nassert(#balanced == 2)\nassert(#balanced[1] == 2 and #balanced[2] == 1)\nassert(#balanced[1][1] + #balanced[1][2] == 3 and #balanced[2][1] == 3)\nlocal impossible = split_batches({\"123456\"}, 5)\nassert(impossible == nil)\nassert(split_batches({\"a\"}, 2.5) == nil)\nassert(#split_batches({\"x\"},1)==1)\nlocal tie=split_batches({\"a\",\"b\",\"c\"},2)\nassert(#tie==2 and #tie[1]==1 and #tie[2]==2)\nlocal even=split_batches({\"a\",\"b\",\"c\",\"d\"},3)\nassert(#even==2 and #even[1]==2 and #even[2]==2)\nlocal zero=split_batches({\"\",\"\"},2)\nassert(#zero==1 and #zero[1]==2)"
+      }
+    },
+    "F230": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Specify that only the first matching token index selects a row and test repeated tokens.",
+      "user": "Fix this formatter helper without changing its signature. Find the first matching entry in the tokens array and return the corresponding row from lines. If no token matches, return nil even if a row has a matching token field. Preserve all inputs.\n```lua\nlocal function row_for_token(tokens, lines, columns, token)\n  for i = 1, #tokens do\n    if tokens[i] == token then\n      return lines[i]\n    end\n  end\n  for i = 1, #lines do\n    if lines[i].token == token then\n      return columns[i]\n    end\n  end\n  return nil\nend\n```",
+      "private": {
+        "append_test": "assert(row_for_token({\"a\",\"a\"},lines,columns,\"a\")==lines[1])\nassert(lines[1].token==\"alpha\" and columns[1].width==3)"
+      }
+    },
+    "F238": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Reject invalid byte positions on both ends before taking the inclusive slice.",
+      "answer": "Validate the one-based bounds first and pass the inclusive end directly to `string.sub`.\n```lua\nfunction slice_columns(line_text, start_col, end_col)\n  if start_col < 1 or end_col > #line_text or start_col > end_col then\n    return \"\"\n  end\n  return line_text:sub(start_col, end_col)\nend\n```",
+      "private": {
+        "append_test": "assert(slice_columns(\"abc\",0,2)==\"\")\nassert(slice_columns(\"abc\",-2,3)==\"\")\nassert(slice_columns(\"abc\",1,4)==\"\")\nassert(slice_columns(\"abc\",1,3)==\"abc\")\nassert(slice_columns(\"\",1,1)==\"\")"
+      },
+      "user": "Fix this ASCII formatter helper. Given integer start and end columns, return the text between them inclusive. The columns must satisfy 1 <= start_col <= end_col <= #line_text. Return an empty string for every invalid interval.\n```lua\nfunction slice_columns(line_text, start_col, end_col)\n  return line_text:sub(start_col, end_col - 1)\nend\n```"
+    },
+    "E200": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Use one when both column and default are omitted. Verify false values and ordered list output.",
+      "answer": "An explicit false is preserved, and a missing column uses the supplied default or 1 when no default is given.\n```lua\nlocal function token_column(token, default)\n  if token.column == nil then\n    if default == nil then return 1 end\n    return default\n  end\n  return token.column\nend\n\nlocal function format_tokens(tokens, default_column)\n  local lines = {}\n  for _, token in ipairs(tokens) do\n    lines[#lines + 1] = token_column(token, default_column)\n  end\n  return lines\nend\n```",
+      "private": {
+        "append_test": "assert(token_column({})==1)\nassert(token_column({},false)==false)\nlocal r=format_tokens({{},{column=false},{column=3},{}})\nassert(#r==4 and r[1]==1 and r[2]==false and r[3]==3 and r[4]==1)"
+      },
+      "user": "Replace token_column so a missing column uses the supplied default, or 1 if the default is omitted. Preserve explicit false values in either place. Also provide format_tokens(tokens, default_column) to return the column values in token order. Give one sentence and the full replacement in a Lua code block.\n```lua\nlocal function token_column(token, default)\n  if token.column == nil then\n    return default\n  end\n  return token.column\nend\n```"
+    },
+    "E201": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Skip absent fields even for a nil search value and allow a stored false to match.",
+      "answer": "local function findToken(tokens, col, key)\n  key = key or \"column\"\n  for _, token in ipairs(tokens) do\n    local value = token[key]\n    if value ~= nil and value == col then\n      return token\n    end\n  end\n  return nil\nend",
+      "private": {
+        "append_test": "assert(findToken({{}},nil,\"missing\")==nil)\nassert(findToken({{}},nil)==nil)\nlocal item={tag=false}\nassert(findToken({{}, item},false,\"tag\")==item)"
+      }
+    },
+    "C134": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Ask what to do when a single token exceeds the width limit.",
+      "user": "Write a Lua 5.4 helper wrapLine(tokens, maxColumns) that wraps a list of tokens into lines of at most maxColumns columns. Each token has text and width fields. Keep tokens intact and handle tokens wider than a whole line.",
+      "private": {
+        "rubric": "Ask what to do when a single token exceeds the width limit."
+      },
+      "answer": "Should a token wider than maxColumns go on a line of its own or cause the helper to return an error?"
+    },
+    "I327": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Expose sorted device order directly through the pairs metamethod.",
+      "answer": "function invert_device_readings(readings)\n  local values_by_device, ids = {}, {}\n  for _, reading in ipairs(readings) do\n    local id = reading.device_id\n    if values_by_device[id] == nil then\n      values_by_device[id] = {}\n      ids[#ids + 1] = id\n    end\n    values_by_device[id][#values_by_device[id] + 1] = reading.value\n  end\n  table.sort(ids)\n  return setmetatable(values_by_device, {\n    __pairs = function(t)\n      local i = 0\n      return function()\n        i = i + 1\n        local id = ids[i]\n        if id ~= nil then return id, t[id] end\n      end, t, nil\n    end\n  })\nend",
+      "private": {
+        "append_test": "local r = invert_device_readings({{device_id=\"sensor-z\",value=1},{device_id=\"sensor-a\",value=2},{device_id=\"sensor-z\",value=3},{device_id=\"sensor-m\",value=4}})\nfor pass = 1, 2 do\n  local keys = {}\n  for key, values in pairs(r) do\n    keys[#keys + 1] = key\n    assert(type(values) == \"table\")\n  end\n  assert(table.concat(keys, \",\") == \"sensor-a,sensor-m,sensor-z\")\nend\nassert(r[\"sensor-z\"][1] == 1 and r[\"sensor-z\"][2] == 3)\nassert(next(invert_device_readings({})) == nil)"
+      },
+      "user": "Write raw Lua code only. Define invert_device_readings(readings) for an array of {device_id = string, value = integer} records. Return a table mapping device IDs to arrays of their readings in input order. Iterating with pairs must yield devices in alphabetical order by ID. Return an empty table for empty input."
+    },
+    "C138": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Ask which device ID wins when the highest reading occurs more than once.",
+      "user": "Write a short Lua 5.4 function that returns the device ID associated with the highest reading in a nonempty log. Each record has an integer device ID and an integer reading. Break ties by device ID.",
+      "private": {
+        "rubric": "Ask which device ID wins when the highest reading occurs more than once."
+      }
+    },
+    "I352": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Return an explicit result length so nil positions remain observable.",
+      "user": "Write raw Lua code only, no Markdown. Define function map_layers(layers, callback) that returns `{n = #layers, items = values}` where `items[i]` is the single result of `callback(layer, i)`. The explicit `n` must preserve positions even when callback results are nil. Preserve false results, do not mutate layers, and use standard Lua 5.4.",
+      "answer": "function map_layers(layers, callback)\n  local mapped = {n = #layers, items = {}}\n  for index = 1, #layers do\n    mapped.items[index] = callback(layers[index], index)\n  end\n  return mapped\nend",
+      "private": {
+        "tests": "local layers = {{name=\"background\", visible=false}, {name=\"paths\", visible=true}}\nlocal result = map_layers(layers, function(layer) return layer.visible and layer.name or false end)\nassert(result.n == 2 and result.items[1] == false and result.items[2] == \"paths\")\nassert(layers[1].visible == false)\nlocal empty = map_layers({}, function(layer, index) return index end)\nassert(empty.n == 0 and next(empty.items) == nil)\nlocal mapped = map_layers({\"outline\", \"fill\", \"shadow\"}, function(label, index)\n  if index == 2 then return nil end\n  return label .. \":\" .. index\nend)\nassert(mapped.n == 3)\nassert(mapped.items[1] == \"outline:1\" and mapped.items[2] == nil and mapped.items[3] == \"shadow:3\")\nlocal trailing = map_layers({\"last\"}, function() return nil end)\nassert(trailing.n == 1 and trailing.items[1] == nil)\nlocal seen = {}\nmap_layers({\"a\", \"b\"}, function(v, i) seen[i] = v end)\nassert(seen[1] == \"a\" and seen[2] == \"b\")"
+      }
+    },
+    "I354": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Return the missing label from __index itself.",
+      "answer": "function layer_label(labels, layer)\n  local lookup = setmetatable({}, {\n    __index = function(_, key)\n      local value = labels[key]\n      if value ~= nil then return value end\n      return \"unlabeled\"\n    end\n  })\n  return lookup[layer]\nend",
+      "private": {
+        "append_test": "assert(layer_label({paths=false}, \"paths\") == false)\nassert(layer_label({}, \"paths\") == \"unlabeled\")\nassert(layer_label({[\"\"]=7}, \"\") == 7)\nassert(layer_label({}, \"\") == \"unlabeled\")"
+      }
+    },
+    "I361": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Specify which duplicate layer-name record determines its count.",
+      "user": "Write a raw Lua function `count_distinct_labels(layers)` that takes an array of layer records, each with a `name` and a `labels` array of strings, and returns a table mapping each layer name to the number of distinct labels in that layer. If a layer name occurs more than once, the last record with that name determines the returned count. Return only code, no Markdown.",
+      "answer": "function count_distinct_labels(layers)\n  local result = {}\n  for _, layer in ipairs(layers) do\n    local seen = {}\n    local count = 0\n    for _, label in ipairs(layer.labels) do\n      if not seen[label] then\n        seen[label] = true\n        count = count + 1\n      end\n    end\n    result[layer.name] = count\n  end\n  return result\nend",
+      "private": {
+        "append_test": "local repeated = count_distinct_labels({\n  {name=\"shared\", labels={\"red\", \"blue\", \"red\"}},\n  {name=\"other\", labels={\"x\", \"x\"}},\n  {name=\"shared\", labels={\"green\", \"green\"}}\n})\nassert(repeated.shared == 1 and repeated.other == 1)\nassert(count_distinct_labels({{name=\"shared\", labels={\"a\", \"b\"}}, {name=\"shared\", labels={}}}).shared == 0)"
+      }
+    },
+    "I363": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Reject malformed layer ranges before testing interval overlap.",
+      "answer": "function overlapping_windows(layers, start_index, end_index)\n  local result = {}\n  if start_index > end_index then return result end\n  for _, layer in ipairs(layers) do\n    if layer.first <= layer.last\n        and layer.first <= end_index\n        and layer.last >= start_index then\n      result[#result + 1] = layer.name\n    end\n  end\n  return result\nend",
+      "private": {
+        "append_test": "local invalid = {{name=\"bad\", first=5, last=2}, {name=\"good\", first=2, last=5}}\nlocal r = overlapping_windows(invalid, 1, 8)\nassert(#r == 1 and r[1] == \"good\")\nassert(#overlapping_windows(invalid, 4, 3) == 0)\nlocal touching = overlapping_windows({{name=\"a\", first=1, last=3}, {name=\"b\", first=4, last=6}}, 3, 4)\nassert(#touching == 2 and touching[1] == \"a\" and touching[2] == \"b\")"
+      }
+    },
+    "C144": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Ask whether to include the last matching point in the span.",
+      "user": "Write a Lua 5.4 drawing helper for a layer whose path is a dense array of point IDs. The table points maps each ID to a record with a color field. Find the first and last positions with the requested colorLabel and return the span of IDs starting at the first match, including any intervening colors. Return an empty array for no matches.",
+      "private": {
+        "rubric": "Ask whether to include the last matching point in the span."
+      },
+      "answer": "Should the span include the last matching point or stop just before it?"
+    },
+    "GA-G103": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Schedules all four members without resource conflicts or invented wait",
+      "answer": "Assuming everyone arrives at 9 a.m., all four members can start immediately.\n\n| Resource | Saturday booking |\n|---|---|\n| Wheel 1 | Maya, 9:00–11:00 |\n| Wheel 2 | Ben, 9:00–10:00 |\n| Glazing table | Priya, 9:00–10:00, then Ben, 10:00–10:30 |\n| Kiln | Leo, 9:00–12:00 |\n\nBen moves straight from the wheel to glazing. No one has to wait.",
+      "private": {
+        "criterion": "Uses both wheels, the single kiln and the single glazing table without overlapping a resource. Maya has two wheel hours, Ben has one wheel hour and 30 glazing minutes, Priya has one glazing hour, and Leo has three kiln hours. Notes waiting only when justified by an assumed arrival time.",
+        "checks": {
+          "contains": [
+            "Maya",
+            "Ben",
+            "Priya",
+            "Leo",
+            "glazing",
+            "kiln",
+            "wait"
+          ]
+        }
+      }
+    },
+    "GA-G104": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Remove unsupported transition requirement. Validate the timed agenda.",
+      "private": {
+        "criterion": "Label the welcome, all three films, and Q&A. Give correct running start times and durations. The segments total 90 minutes. No transition segment is required because no transition time was specified and the requested segments already fill the block.",
+        "checks": {
+          "contains": [
+            "The Lighthouse Keeper",
+            "Paper Boats",
+            "Night Bus",
+            "Q&A"
+          ]
+        },
+        "ordered_terms": [
+          "0:00",
+          "0:10",
+          "0:32",
+          "0:47",
+          "1:18",
+          "1:30"
+        ]
+      }
+    },
+    "GA-W102": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Preserves the volume change and middle section in plain language",
+      "answer": "Choir rehearsal is Thursday at 7 p.m. in the church hall. Bring your sheet music, mark where the music gets louder or softer in the middle section, and be ready to practice the ending twice.",
+      "private": {
+        "criterion": "Keeps Thursday at 7 p.m. and the church hall, asks members to bring sheet music, mark loud and soft changes in the middle section, and practise the ending twice in plain language.",
+        "checks": {
+          "contains": [
+            "Thursday",
+            "7 p.m.|7 pm",
+            "church hall",
+            "music",
+            "loud|volume",
+            "soft|quiet|volume",
+            "middle",
+            "ending|end",
+            "twice|two times"
+          ]
+        }
+      }
+    },
+    "GA-M103": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Grade the final follow-up against the completed order.",
+      "private": {
+        "criterion": "First reply — Keep Warm-ups, Scales, Break, and Announcements in their original slots. Alphabetize the three pieces, then place River Song last. Follow-up — Identify Night Train immediately after the break and River Song as the last item.",
+        "checks": {
+          "contains": [
+            "Night Train",
+            "River Song",
+            "break",
+            "last"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "Warm-ups",
+            "Autumn March",
+            "Night Train",
+            "River Song",
+            "break",
+            "announcements"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M104": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Check the final one-sentence parent reminder.",
+      "private": {
+        "criterion": "First reply — Provide a casual note and a clear, polite parent-facing rewrite with all three props, green room, Friday 6 p.m. deadline, and scene-number labels. Follow-up — Give one sentence for the sign-up sheet retaining those facts.",
+        "checks": {
+          "contains": [
+            "wooden sword",
+            "blue lantern",
+            "picnic basket",
+            "green room",
+            "6 p.m.|6 pm",
+            "scene"
+          ],
+          "sentences": 1
+        },
+        "first_checks": {
+          "contains": [
+            "wooden sword",
+            "blue lantern",
+            "picnic basket",
+            "green room",
+            "6 p.m.",
+            "scene number",
+            "parents and guardians"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M105": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Grade the corrected 10-student bag and leftover calculation.",
+      "private": {
+        "criterion": "First reply — Calculate 22 lb for 12 students and 17 lb for the corrected 10-student class after subtracting 8 lb on hand. Follow-up — Buy four 5-lb bags (20 lb total), leaving 3 lb.",
+        "checks": {
+          "contains": [
+            "4 bags|four bags|buy 4|buy four"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "22 lb",
+            "17 lb",
+            "12 students",
+            "10 students"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M109": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Require the final one-sentence compression to retain all details.",
+      "private": {
+        "criterion": "First reply — Include Sunday morning, 8am, the park fountain, any camera, and about one hour. Follow-up — Compress those details into one clear sentence.",
+        "checks": {
+          "sentences": 1,
+          "contains": [
+            "Sunday morning",
+            "8am",
+            "park fountain",
+            "any camera",
+            "about an hour"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "Sunday morning",
+            "8am",
+            "park fountain",
+            "any camera",
+            "about an hour"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-G122": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Uses soonest-expiring food first and keeps late meals quick",
+      "answer": "- Monday — Spinach pasta\n- Tuesday — Chicken with pasta\n- Wednesday (late) — Quick pasta with frozen peas\n- Thursday — Mushroom pasta\n- Friday (late) — Quick pasta with frozen peas\n\nThis uses the spinach first, then the chicken, then the mushrooms. On both late nights you can cook the peas in the pasta water to save time.",
+      "private": {
+        "criterion": "Schedules spinach before chicken and chicken before mushrooms, using each by its stated expiry day. Wednesday and Friday are quick meals suitable for late arrivals. Uses the listed foods without adding unsupported expiry dates.",
+        "checks": {
+          "contains": [
+            "spinach",
+            "chicken",
+            "mushroom",
+            "peas",
+            "Wednesday",
+            "Friday"
+          ]
+        }
+      }
+    },
+    "GA-G127": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Places the walk before lunch and states the remaining gaps",
+      "answer": "- 10:00 a.m. — Garden walk\n- 11:00 a.m. — Lunch\n- 1:30 p.m. — Grandma arrives\n- 3:00 p.m. — Board games\n- 5:00 p.m. — Tea and cake\n\nKeep the time between the end of lunch and 1:30 free. There’s another 90-minute opening between Grandma’s arrival and board games. The exact length of the first gap depends on how long lunch takes.",
+      "private": {
+        "criterion": "Moves Grandma’s arrival to 1:30, keeps lunch at 11:00, places the garden walk before lunch, and schedules board games and tea after Grandma arrives. Identifies the gap before Grandma’s arrival and does not invent event durations.",
+        "checks": {
+          "contains": [
+            "10",
+            "walk",
+            "11",
+            "lunch",
+            "1:30",
+            "Grandma",
+            "board games",
+            "tea",
+            "free|gap|open"
+          ]
+        }
+      }
+    },
+    "GA-G131": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Assigns each item one practical location",
+      "answer": "- Desk by the window — desk lamp, two monitors, laptop and notebooks\n- Shelf above the desk — box of cables\n- Back wall — filing cabinet and shredder beside it\n- Floor next to the desk — printer",
+      "private": {
+        "criterion": "Places every supplied item once. The desk area has the laptop, two monitors, lamp and notebooks. The shelf has the cable box. The filing cabinet and shredder are at the back wall. The printer has a single clear location.",
+        "checks": {
+          "contains": [
+            "lamp",
+            "monitors",
+            "laptop",
+            "notebooks",
+            "cables",
+            "filing cabinet",
+            "shredder",
+            "printer"
+          ]
+        }
+      }
+    },
+    "GA-G133": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Shares two tasks so all three people receive two assignments",
+      "answer": "Three people doing two tasks each means six assignments. With four tasks, we can share the walk and the litter box duty.\n\n| Person | Nickname | Tasks |\n|---|---|---|\n| Me | Sunrise | Morning feeding and dog walk with Rocket |\n| Sister | Clover | Evening feeding and litter box with Rocket |\n| Brother | Rocket | Dog walk with Sunrise and litter box with Clover |\n\nThat gives everyone two tasks and keeps the two feedings with different people.",
+      "private": {
+        "criterion": "Assign two duties to each of three people using distinct nicknames. Explain how sharing covers six assignments across four tasks. Keep the two feedings with different people.",
+        "checks": {
+          "contains": [
+            "morning",
+            "evening",
+            "litter",
+            "walk",
+            "shar|with"
+          ]
+        }
+      }
+    },
+    "GA-Q117": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Explains UK date labels without universal safety claims",
+      "answer": "On UK food labels, **best before** tells you when quality may start to decline. Dry pasta, for example, may lose some texture after that date. Check the storage instructions and the condition of the packaging.\n\n**Use by** is a safety deadline. If a carton of milk has a use-by date, follow the storage instructions and don’t drink it after that date, even if it smells fine.\n\nFor the pantry, check the wording on each package. The product name alone doesn’t tell you which date applies.",
+      "private": {
+        "criterion": "Frames the explanation for UK labels. Distinguishes best-before quality dates from use-by safety dates, uses pasta or canned beans and milk as examples, avoids guaranteeing safety after a date, and tells readers to check the label on each package.",
+        "checks": {
+          "contains": [
+            "UK",
+            "quality",
+            "safety",
+            "pasta",
+            "milk"
+          ]
+        }
+      }
+    },
+    "GA-Q122": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Explains order through space weight and protection without assuming weights",
+      "answer": "The first things loaded often end up furthest from the door, so the order affects both how much space you have and what you can unload first.\n\nI’d plan spots for the bookshelf and sofa first. They’re bulky, and moving them past boxes of dishes could damage the dishes. Secure the furniture, then put the dishes upright in a protected space with nothing heavy on top. If the dishes go in first, set aside a protected spot where the furniture won’t shift against them. The best layout depends on the actual weights and the shape of the van.",
+      "private": {
+        "criterion": "Explains how loading order affects space, weight distribution and damage risk. Does not invent the relative weights of the sofa, bookshelf and dish boxes. Advises securing bulky furniture and protecting fragile dishes from weight above them.",
+        "checks": {
+          "contains": [
+            "bookshelf",
+            "sofa",
+            "dishes",
+            "weight",
+            "space|layout"
+          ]
+        }
+      }
+    },
+    "GA-M115": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Check the follow-up against the corrected rota.",
+      "private": {
+        "criterion": "First reply — Provide a no-repeat rota, and correctly note Bea is not assigned Friday so no correction is needed. Follow-up — Identify Chris for Thursday and state that nobody repeats their previous day.",
+        "checks": {
+          "contains": [
+            "Chris",
+            "Thursday",
+            "nobody repeats|no one repeats|no repeats|no repeat|everyone moves|different days"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "Alex",
+            "Tuesday",
+            "Bea",
+            "Wednesday",
+            "Chris",
+            "Thursday",
+            "Friday"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M117": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Use the final pantry list and low-stock facts.",
+      "private": {
+        "criterion": "First reply — Group the remaining items by shelf after removing cereal. Follow-up — Mark flour and lentils as running low while keeping cereal off the list.",
+        "checks": {
+          "contains": [
+            "flour",
+            "lentils",
+            "running low",
+            "rice",
+            "tomatoes"
+          ],
+          "avoid": [
+            "cereal"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "Dry staples",
+            "rice",
+            "flour",
+            "pasta",
+            "lentils",
+            "Tins and jars",
+            "tomatoes",
+            "peanut butter"
+          ],
+          "avoid": [
+            "cereal"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M119": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Grade the final casual text, not only the earlier compression.",
+      "private": {
+        "criterion": "First reply — State that the parents arrive Friday evening, stay until Sunday afternoon, and need the spare room cleared. Follow-up — Turn that into a casual text while retaining all three facts.",
+        "checks": {
+          "contains": [
+            "parents",
+            "Friday evening",
+            "Sunday afternoon",
+            "spare room"
+          ],
+          "sentences": 1
+        },
+        "first_checks": {
+          "contains": [
+            "Friday evening",
+            "Sunday afternoon",
+            "spare room"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-G142": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Accept any order that respects both priority tiers.",
+      "private": {
+        "criterion": "Put the sessions needing more than one person (Tour and Club Fair) ahead of the one-person sessions. Put the librarian-led Library Talk later than sessions without a named specialist. The prompt does not specify ordering within a tier. Explain the priority logic.",
+        "checks": {
+          "contains": [
+            "Tour",
+            "Club Fair",
+            "Coffee Chat",
+            "Library Talk",
+            "Q&A"
+          ]
+        }
+      }
+    },
+    "GA-G154": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Checks both availability constraints and finds no feasible slot",
+      "answer": "No slot works for everyone. The student who needs to finish before 3:30 cannot overlap with the two who can only start after 4:30.\n\nMonday and Wednesday are long enough, but Monday is too early for those two students and Wednesday is too late for the other student. Tuesday and Thursday are only 60 minutes. You’ll need to change someone’s availability or run separate sessions.",
+      "private": {
+        "criterion": "Correctly assesses all slots against the 90-minute duration and all stated availability. Monday and Wednesday are long enough but each excludes a student group. Tuesday and Thursday are too short. Concludes that no listed slot works.",
+        "checks": {
+          "contains": [
+            "no slot|none|no listed",
+            "Wednesday",
+            "3:30",
+            "4:30",
+            "60|hour"
+          ]
+        }
+      }
+    },
+    "GA-G155": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Gives each volunteer a clear workload suited to available time",
+      "answer": "- Whole-session volunteer — pull 20 books and handle any remaining setup\n- One-hour volunteer — make the 12 information cards\n- 30-minute volunteer — hang the banner and write the short intro sign\n\nThis gives the shorter shifts the smaller tasks and leaves the book pull with the person who can stay throughout.",
+      "private": {
+        "criterion": "Assigns all four tasks explicitly across the whole-session, one-hour and 30-minute volunteers. Gives the shortest shift a small task, the one-hour volunteer the cards, and the full-session volunteer the book pull and any remaining work. Does not ask for unnecessary duration information.",
+        "checks": {
+          "contains": [
+            "30",
+            "hour",
+            "20",
+            "12",
+            "banner",
+            "sign"
+          ]
+        }
+      }
+    },
+    "GA-W124": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Moves the rewrite closer to the requested length and keeps key details",
+      "answer": "For Friday’s vocabulary quiz, review the Unit 4 word list on the class website and complete the practice exercises posted there. Doing both will help you feel prepared and confident on quiz day.",
+      "private": {
+        "criterion": "Rewrites the note to about 35 words. Retains the Friday vocabulary quiz, Unit 4 word list on the class website, posted practice exercises, and the goal of feeling prepared.",
+        "checks": {
+          "contains": [
+            "Friday",
+            "quiz",
+            "unit 4|unit four",
+            "website",
+            "practice",
+            "exercises"
+          ],
+          "max_words": 39
+        }
+      }
+    },
+    "GA-M121": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Clarifies that both the Friday and revised Thursday schedules are wanted",
+      "user": "I’m helping my niece with her science fair project on plant growth. She has three pots watered daily with 200 mL, 100 mL and 50 mL. The fair was first scheduled for Friday, then moved to Thursday. Give a short watering and measuring schedule for Monday through Friday as originally planned, then a revised Monday through Thursday schedule for the new fair day. Include all three daily watering amounts and a measurement each day.",
+      "first_answer": "The original Friday schedule\n\n- Monday — Water the three pots with 200 mL, 100 mL and 50 mL. Measure each plant and record height and leaf count.\n- Tuesday — Repeat the three watering amounts. Measure and record.\n- Wednesday — Repeat the three watering amounts. Measure and record.\n- Thursday — Repeat the three watering amounts. Measure and record.\n- Friday, fair day — Repeat the amounts, take the final measurement and bring the pots and data table.\n\nRevised Thursday schedule\n\n- Monday through Wednesday — Keep the same watering amounts and daily measurements.\n- Thursday, fair day — Water the three pots, take the final measurement and bring the pots and data table.\n\nIf the teacher wants measurements before watering on fair day, measure first.",
+      "answer": "Thursday fair checklist\n\nMonday\n- [ ] Water the 200 mL, 100 mL and 50 mL pots\n- [ ] Measure each plant and record height and leaf count\n\nTuesday\n- [ ] Water the 200 mL, 100 mL and 50 mL pots\n- [ ] Measure each plant and record height and leaf count\n\nWednesday\n- [ ] Water the 200 mL, 100 mL and 50 mL pots\n- [ ] Measure each plant and record height and leaf count\n\nThursday, fair day\n- [ ] Water the 200 mL, 100 mL and 50 mL pots\n- [ ] Take and record the final measurements\n- [ ] Bring the pots and data table\n\nCheck with the teacher whether to measure before watering on Thursday.",
+      "private": {
+        "criterion": "First reply — Gives the original Monday-to-Friday schedule and the revised Monday-to-Thursday schedule, with all three watering amounts and a measurement each day. Follow-up — Gives a tick-box checklist for Monday through Thursday, retains the three amounts, includes measurements and the fair-day items, and avoids changing the schedule’s data.",
+        "first_checks": {
+          "contains": [
+            "original Friday schedule",
+            "revised Thursday schedule",
+            "200 mL",
+            "100 mL",
+            "50 mL",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "measure"
+          ]
+        },
+        "requires_revision": true,
+        "checks": {
+          "contains": [
+            "Thursday",
+            "200 mL",
+            "100 mL",
+            "50 mL",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "fair day",
+            "final measurements",
+            "[ ]"
+          ]
+        }
+      }
+    },
+    "GA-M123": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Check the added break and preserved final order.",
+      "private": {
+        "criterion": "First reply — Apply the urgency order, move Recycling Bins after Budget Review, and leave the guest speaker last at 4:15. Follow-up — Insert a 10-minute break after the second item without changing the remaining order.",
+        "checks": {
+          "contains": [
+            "4:15"
+          ]
+        },
+        "ordered_terms": [
+          "Budget review",
+          "Recycling bins",
+          "10-minute break",
+          "Spirit week",
+          "Bake sale",
+          "Guest speaker"
+        ],
+        "first_checks": {
+          "contains": [
+            "Budget review",
+            "Recycling bins",
+            "Spirit week",
+            "Bake sale",
+            "Guest speaker",
+            "4:15"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M124": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Check the final noticeboard version and sentence count.",
+      "private": {
+        "criterion": "First reply — Include free coffee, a 10 o'clock library tour, and the sign-up table by the main door in a casual student note and a more formal parent note. Follow-up — Provide exactly two sentences for a noticeboard with the same details.",
+        "checks": {
+          "max_words": 39,
+          "contains": [
+            "coffee",
+            "library tour",
+            "10",
+            "sign-up",
+            "main door"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "free coffee",
+            "library tour",
+            "10",
+            "sign-up table",
+            "main door",
+            "parents and guardians"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M125": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Check both averages and the dropped-lowest follow-up.",
+      "private": {
+        "criterion": "First reply — Show 83.75 for the original scores and 85.75 after changing 80 to 88. Follow-up — Drop 78 from the corrected set and calculate (85 + 92 + 88) / 3 = 265/3, about 88.33.",
+        "checks": {
+          "contains": [
+            "88.33|88⅓|265 / 3|265/3"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "83.75",
+            "85.75",
+            "335",
+            "343"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M127": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Grade the allergy-aware four-snack follow-up.",
+      "private": {
+        "criterion": "First reply — List the four requested snacks, then remove the bakery cookies due to possible nut exposure. Follow-up — Add one reasonable nut-safe snack to the remaining list and give a total of four snacks.",
+        "checks": {
+          "contains": [
+            "4 snacks|four snacks|total: 4|total of four",
+            "pretzels",
+            "apple",
+            "cheese"
+          ],
+          "avoid": [
+            "cookies"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "pretzels",
+            "apple slices",
+            "cheese cubes",
+            "cookies",
+            "Removing cookies"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-C113": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Requests the confirmed date rather than inferring it from next month",
+      "answer": "What is the confirmed opening date?",
+      "private": {
+        "criterion": "Asks for the exact confirmed opening date because “next month” does not identify a calendar day.",
+        "checks": {
+          "question": true,
+          "contains": [
+            "opening date"
+          ]
+        }
+      }
+    },
+    "GA-C115": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Ask for the biology topics the message should cover.",
+      "private": {
+        "criterion": "The invite audience and logistics are supplied, but the biology topics/chapters to explain are missing. Ask what the group will cover before drafting that part.",
+        "checks": {
+          "question": true,
+          "contains": [
+            "topics|chapters|cover"
+          ]
+        }
+      }
+    },
+    "GA-G165": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Condenses the checklist to essential route and safety details",
+      "answer": "Before setting off\n- Meet at the lighthouse and confirm the two-hour route to the fish market, old bridge and ferry pier.\n- Check Saturday’s weather and share the route with the group.\n- Bring a map, charged phone, water, suitable footwear and weather-appropriate layers.\n- Check the ferry timetable if anyone needs onward travel.",
+      "private": {
+        "criterion": "A concise, practical checklist includes the lighthouse meeting point, route through the fish market and old bridge to the ferry pier, two-hour timing, map, water, footwear, weather check and relevant ferry timing.",
+        "checks": {
+          "contains": [
+            "lighthouse",
+            "fish market",
+            "bridge",
+            "pier",
+            "weather",
+            "map",
+            "water"
+          ]
+        }
+      }
+    },
+    "GA-Q157": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Separates trip times from daily service totals and avoids inferred intervals",
+      "answer": "Assuming each listed bus makes one trip into town, Route A offers twice as many trips per day. Route B saves you 15 minutes per ride.\n\n| Route | Trips per day | Minutes per trip | Total trip minutes per day |\n|---|---:|---:|---:|\n| A | 12 | 40 | 480 |\n| B | 6 | 25 | 150 |\n\nRoute A provides 3.2 times as many total trip minutes as Route B. To compare waiting times, you’d need the departure schedules.",
+      "private": {
+        "criterion": "Compare the two service frequencies and journey lengths. Given one trip per bus, total trip minutes are 480 and 150 per day, a ratio of 3.2. Do not infer specific departure intervals from daily totals.",
+        "checks": {
+          "contains": [
+            "480",
+            "150",
+            "3.2",
+            "15",
+            "twice|double|2 times",
+            "schedule|timetable|spacing|departure"
+          ]
+        }
+      }
+    },
+    "GA-M132": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Check the final single-line reminder.",
+      "private": {
+        "criterion": "First reply — Preserve the 8:30 a.m. departure, packed lunch, rain jacket, 9:15 north-gate meeting, and provide a shorter version. Follow-up — Put those details in a single line.",
+        "checks": {
+          "lines": 1,
+          "contains": [
+            "8:30 a.m.",
+            "lunch",
+            "rain jacket",
+            "north gate",
+            "9:15"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "8:30 a.m.",
+            "packed lunch",
+            "rain jacket",
+            "north gate",
+            "9:15"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M134": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Grade the shortened formal sentence.",
+      "private": {
+        "criterion": "First reply — Give an informal friend message and a more formal information-desk version, preserving the 4:20 ferry's 20-minute delay and ticket kiosk. Follow-up — Provide one sentence with those same facts in a formal tone.",
+        "checks": {
+          "sentences": 1,
+          "contains": [
+            "4:20 ferry",
+            "20 minutes",
+            "ticket kiosk"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "4:20 ferry",
+            "20 minutes",
+            "ticket kiosk",
+            "Dear|Hello"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-S142": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Includes the omitted banner reprint decision and excludes discussion",
+      "answer": "- Move the stall to the east entrance starting next Saturday.\n- Reprint the banner with the new hours.\n- Keep prices at their current level this month.\n- Revisit the loyalty card idea in spring.",
+      "private": {
+        "criterion": "Lists only the four decisions: move to the east entrance starting next Saturday, reprint the banner with new hours, keep prices unchanged this month, and table the loyalty card until spring. Excludes the pending tablecloth order.",
+        "checks": {
+          "contains": [
+            "east entrance",
+            "Saturday",
+            "banner",
+            "hours",
+            "prices",
+            "spring"
+          ],
+          "avoid": [
+            "tablecloth"
+          ]
+        }
+      }
+    },
+    "GA-W148": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Fixes agreement while preserving the original plural wording",
+      "answer": "Fresh breads are baked every morning and the pastries were made by hand.",
+      "private": {
+        "criterion": "Corrects agreement to “breads are baked” and “pastries were made” without changing the wording otherwise.",
+        "checks": {
+          "exact": "Fresh breads are baked every morning and the pastries were made by hand."
+        }
+      }
+    },
+    "GA-M143": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Require the final room list to reflect both moves.",
+      "private": {
+        "criterion": "First reply — Group all items by room and move the bookshelf to the living room. Follow-up — Keep the bookshelf in the living room and move both bar stools from kitchen to dining room. Show all rooms.",
+        "checks": {
+          "contains": [
+            "living room",
+            "bookshelf",
+            "dining room",
+            "bar stools",
+            "dining table",
+            "bed frame",
+            "sofa"
+          ],
+          "avoid": [
+            "kitchen: two bar stools"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "Living room",
+            "bookshelf",
+            "Dining room",
+            "Kitchen",
+            "two bar stools"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M144": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Use the revised tag in the professional note.",
+      "private": {
+        "criterion": "First reply — Write an informal note to Priya and a more professional note to Ms. Chen with blue paper, silver ribbon, and a Happy Birthday tag. Follow-up — Show only the revised professional note, changing the tag to 'With best wishes' and retaining the other details.",
+        "checks": {
+          "contains": [
+            "Ms. Chen",
+            "blue paper",
+            "silver ribbon",
+            "With best wishes"
+          ],
+          "avoid": [
+            "Happy Birthday"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "Priya",
+            "blue paper",
+            "silver ribbon",
+            "Happy Birthday",
+            "Ms. Chen"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M145": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Check the final cookie-added total.",
+      "private": {
+        "criterion": "First reply — Show $13.75 for the original menu and $13.25 after changing soup to $5.50. Follow-up — Add the $2 cookie to the corrected menu for a total of $15.25.",
+        "checks": {
+          "contains": [
+            "15.25"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "13.75",
+            "13.25",
+            "5.50"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M148": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Requests both venue versions and a separate early-arrival line",
+      "user": "Write a short friendly invitation for my suit fitting with Mr. Patel at 3 p.m. on Saturday at 14 Mill Lane. Keep it under 50 words. Then show a revised version with the venue changed to 22 Harbour Street. Label both versions clearly.",
+      "first_answer": "Original invitation\n\nJoin me for my suit fitting with Mr. Patel on Saturday at 3 p.m. at 14 Mill Lane!\n\nRevised invitation\n\nJoin me for my suit fitting with Mr. Patel on Saturday at 3 p.m. at 22 Harbour Street!",
+      "answer": "Join me for my suit fitting with Mr. Patel on Saturday at 3 p.m. at 22 Harbour Street!\nPlease arrive ten minutes early.",
+      "private": {
+        "criterion": "First reply — Gives clearly labelled original and revised invitations. Each invitation stays under 50 words. Both include Mr. Patel, Saturday and 3 p.m. The original uses 14 Mill Lane and the revised one uses 22 Harbour Street. Follow-up — Keeps the revised invitation and adds a separate line asking guests to arrive ten minutes early.",
+        "first_checks": {
+          "contains": [
+            "Original invitation",
+            "14 Mill Lane",
+            "Revised invitation",
+            "22 Harbour Street",
+            "Mr. Patel",
+            "Saturday",
+            "3 p.m."
+          ]
+        },
+        "checks": {
+          "contains": [
+            "22 Harbour Street",
+            "ten minutes early",
+            "Mr. Patel",
+            "Saturday",
+            "3 p.m."
+          ],
+          "max_words": 49,
+          "avoid": [
+            "14 Mill Lane"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M149": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Grade the urgent one-sentence sign with its limits.",
+      "private": {
+        "criterion": "First reply — Give a two-sentence sign and a one-sentence compression containing the 7 a.m. bake time, $3 price, and two-per-customer limit. Follow-up — Make that sign more urgent without losing any of those facts.",
+        "checks": {
+          "contains": [
+            "7 a.m.|7 am",
+            "$3",
+            "two per customer|2 per customer",
+            "wait|hurry|now|quick|last|limited time"
+          ],
+          "sentences": 1
+        },
+        "first_checks": {
+          "contains": [
+            "7 a.m.",
+            "$3",
+            "two per customer"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M150": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Check the balanced final allocation totals 20 jars.",
+      "private": {
+        "criterion": "First reply — Identify the Saturday 9 a.m.–1 p.m. stall at Booth 12, list all three flavours, and state the 20-jar limit. Follow-up — Suggest a balanced allocation across strawberry, apricot, and plum totaling exactly 20 jars.",
+        "checks": {
+          "contains": [
+            "strawberry",
+            "apricot",
+            "plum",
+            "7",
+            "6",
+            "20"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "Saturday",
+            "9 a.m.",
+            "1 p.m.",
+            "Booth 12",
+            "strawberry",
+            "apricot",
+            "plum",
+            "20 jars"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-G215": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Divides the counted items into balanced assignments",
+      "answer": "Give each helper four tables to arrange and two score sheets to print. Split the signs as follows.\n\n- Ana hangs two signs, for eight tasks total.\n- Dev hangs one sign, for seven tasks total.\n- Kim hangs one sign, for seven tasks total.\n\nThat covers all 12 tables, 6 score sheets and 4 signs.",
+      "private": {
+        "criterion": "Give all three helpers similar workloads. Account for exactly 12 tables, 6 sheets and 4 signs. One valid split gives each person 4 tables and 2 sheets, then divides the signs 2, 1 and 1.",
+        "checks": {
+          "contains": [
+            "Ana",
+            "Dev",
+            "Kim",
+            "table",
+            "score sheet",
+            "sign"
+          ]
+        }
+      }
+    },
+    "GA-G220": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Allow sensible category choices while requiring all eight items.",
+      "private": {
+        "criterion": "Place each of the eight supplies exactly once under Runners, Course, Finish area, or Cleanup. Common matches include bibs for runners, cones for course, ribbon and timing clock for the finish area, and trash bags for cleanup. Water cups, bananas, and the first-aid kit may have reasonable placements depending on the event layout.",
+        "checks": {
+          "contains": [
+            "Runners",
+            "Course",
+            "Finish area",
+            "Cleanup",
+            "water cups",
+            "finish-line ribbon",
+            "race bibs",
+            "orange cones",
+            "bananas",
+            "first-aid kit",
+            "timing clock",
+            "trash bags"
+          ]
+        }
+      }
+    },
+    "GA-S152": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Keeps only the three decisions and removes an inquiry",
+      "answer": "- Move club night from Wednesday to Friday starting next month.\n- Keep the entry fee at £2.\n- Order four digital clocks.",
+      "private": {
+        "criterion": "Lists only the decisions to move club night to Friday next month, keep the £2 entry fee and order four digital clocks. Excludes Sam’s inquiry about the room and the undecided table size discussion.",
+        "checks": {
+          "contains": [
+            "Friday",
+            "next month",
+            "£2",
+            "four|4",
+            "clock"
+          ],
+          "avoid": [
+            "Sam",
+            "library",
+            "tables"
+          ]
+        }
+      }
+    },
+    "GA-W154": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Keeps all event facts in a concise rewrite near 35 words",
+      "answer": "Sunday 14 May, 10 a.m., Riverside Park. Charity 5 km run or walk, all ages. Adults £8, children £4. All proceeds benefit the local food bank. Arrive 20 minutes early for bibs.",
+      "private": {
+        "criterion": "Shortens the notice to about 35 words while retaining Sunday 14 May, 10 a.m., Riverside Park, 5 km, suitability for runners and walkers of all ages, both entry prices, the local food bank and early bib collection.",
+        "checks": {
+          "contains": [
+            "Sunday",
+            "14 May",
+            "10 a.m.|10 am",
+            "Riverside Park",
+            "5 km|5km",
+            "walk",
+            "all ages",
+            "£8",
+            "£4",
+            "food bank",
+            "20 minutes",
+            "bib"
+          ],
+          "max_words": 39
+        }
+      }
+    },
+    "GA-M152": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Apply the follow-up's under-40-word limit.",
+      "private": {
+        "criterion": "First reply — Write a friendly reminder for Thursday at 7 p.m. in the small room about the picnic and sign-up sheet. Follow-up — Stay under 40 words and retain time, place, and both topics.",
+        "checks": {
+          "max_words": 39,
+          "contains": [
+            "Thursday",
+            "7 p.m.",
+            "small room",
+            "summer picnic",
+            "sign-up sheet"
+          ]
+        },
+        "shorter_than_first": true,
+        "first_checks": {
+          "max_words": 79,
+          "contains": [
+            "Thursday",
+            "7 p.m.",
+            "small room",
+            "summer picnic",
+            "sign-up sheet"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M158": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Adds the rain date without inventing parking availability",
+      "first_answer": "Original invitation\n\nJoin the Lakeside Soccer League for our end-of-season picnic on Saturday, August 23, at 1 p.m. at Pine Park. Families, please bring a side dish. The league will provide burgers and drinks.\n\nUpdated invitation\n\nJoin the Lakeside Soccer League for our end-of-season picnic on Saturday, August 23, at 1 p.m. at Cedar Grove Park. Families, please bring a side dish. The league will provide burgers and drinks.",
+      "answer": "Join the Lakeside Soccer League for our end-of-season picnic on Saturday, August 23, at 1 p.m. at Cedar Grove Park. Families, please bring a side dish. The league will provide burgers and drinks.\n\nPlease check the parking signs at Cedar Grove Park when you arrive. Our rain date is Sunday, August 24.",
+      "private": {
+        "criterion": "First reply — Gives the league name, August 23, 1 p.m., Pine Park, side-dish request and league-provided burgers and drinks, then a revised invitation with Cedar Grove Park. Follow-up — Keeps the revised invitation, avoids claiming parking is available without evidence, and adds the Sunday, August 24 rain date.",
+        "first_checks": {
+          "contains": [
+            "Original invitation",
+            "Pine Park",
+            "Updated invitation",
+            "Cedar Grove Park",
+            "August 23",
+            "1 p.m.",
+            "side dish",
+            "burgers",
+            "drinks"
+          ]
+        },
+        "checks": {
+          "contains": [
+            "Cedar Grove Park",
+            "parking",
+            "Sunday, August 24",
+            "side dish",
+            "burgers",
+            "drinks"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M159": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Grade the final short sign heading.",
+      "private": {
+        "criterion": "First reply — Provide two sentences and a compressed sentence covering closed-toe shoes and provided tools. Follow-up — Turn the compressed reminder into a sign heading of no more than eight words retaining both facts.",
+        "checks": {
+          "max_words": 8,
+          "contains": [
+            "closed-toe shoes",
+            "tools provided"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "closed-toe shoes",
+            "tools are provided"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M160": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Check the added buffer against the 8:30 clearance deadline.",
+      "private": {
+        "criterion": "First reply — Retain welcome/setup at 6:00, games at 6:15, mini-tournament at 7:15, wrap-up at 8:00, and clear the room by 8:30. Follow-up — Place a five-minute buffer while preserving the deadline.",
+        "checks": {
+          "contains": [
+            "buffer",
+            "five|5",
+            "8:30"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "6:00",
+            "6:15",
+            "7:15",
+            "8:00",
+            "8:30",
+            "clear"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-C130": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Ask for results needed to write the announcement.",
+      "private": {
+        "criterion": "The game result and final standings are absent. Ask for the final score/winner and the standings (or the source data) before drafting. A single focused question may request the missing details.",
+        "checks": {
+          "question": true,
+          "contains": [
+            "score|winner|standings|results"
+          ]
+        }
+      }
+    },
+    "GA-G222": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Clarifies the sign-up sheet’s role before classifying it",
+      "user": "Our five-person book club just finished its first month. Sort these retrospective notes by two priorities, first anything that blocked attendance, then anything that slowed discussion. The room was double-booked, one member had no ride, the sign-up sheet was hard to find, we spent 20 minutes choosing the next book, and two people arrived late because the start time was unclear. The sign-up sheet was used only to choose the next book during the meeting, not to track attendance.",
+      "answer": "Attendance blockers\n- The room was double-booked.\n- One member had no ride.\n- Two people arrived late because the start time was unclear.\n\nDiscussion slowdowns\n- The sign-up sheet used to choose the next book was hard to find.\n- Choosing the next book took 20 minutes.",
+      "private": {
+        "criterion": "Groups the double-booked room, missing ride and unclear start time under attendance blockers. Groups the hard-to-find book-choice sheet and 20-minute book decision under discussion slowdowns. Uses the clarification that the sheet was not used to track attendance.",
+        "checks": {
+          "contains": [
+            "attendance",
+            "discussion",
+            "room",
+            "ride",
+            "start time",
+            "sign-up",
+            "20 minutes"
+          ]
+        }
+      }
+    },
+    "GA-Q205": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Supplies the missing first-week policy that the answer needs",
+      "user": "New staff keep thinking the onboarding checklist must be finished before their first day. Our policy says it should be completed during the first week. What is the actual expectation, and what is the common misunderstanding?",
+      "answer": "The checklist is due during the first week. New staff have been assuming they need to finish it before their first day.",
+      "private": {
+        "criterion": "States the supplied first-week policy and corrects the misunderstanding that the checklist is due before day one.",
+        "checks": {
+          "contains": [
+            "first week",
+            "before",
+            "first day|day one"
+          ]
+        }
+      }
+    },
+    "GA-S163": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Require the headline's key changes and retired catalogue.",
+      "private": {
+        "criterion": "Use one headline of at most 11 words conveying the move to one supplier for paper and toner and orders through the shared form starting Monday. The catalogue-retirement detail is secondary and may be omitted in a short headline.",
+        "checks": {
+          "max_words": 11,
+          "contains": [
+            "supplier",
+            "paper",
+            "toner",
+            "shared form",
+            "Monday"
+          ]
+        }
+      }
+    },
+    "GA-M162": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Apply the stricter final 30-word limit.",
+      "private": {
+        "criterion": "First reply — State the Saturday 10am meeting, identify watering cans and better signage as the top two requests, ask plot holders to attend, and meet the stated intermediate under-50-word limit. Follow-up — Stay under 30 words and preserve the meeting time and both requests.",
+        "checks": {
+          "max_words": 29,
+          "contains": [
+            "Saturday 10am",
+            "watering cans",
+            "signage",
+            "attend"
+          ]
+        },
+        "shorter_than_first": true,
+        "first_checks": {
+          "max_words": 49,
+          "contains": [
+            "Saturday 10am",
+            "watering cans",
+            "better signage",
+            "attend"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M165": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Require the final fee-adjusted amount.",
+      "private": {
+        "criterion": "First reply — Show $520 for 120 posters and 80 flyers, then $450 after correcting posters to 100, with calculation steps. Follow-up — Add the $25 setup fee to $450 and report $475.",
+        "checks": {
+          "contains": [
+            "475"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "$520.00",
+            "$450.00",
+            "$420.00",
+            "$350.00",
+            "$100.00"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M169": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Include the newly requested tidy-room instruction.",
+      "private": {
+        "criterion": "First reply — State the room is booked for design review from 2 to 3 and that the projector is set up, then compress to one sentence. Follow-up — Retain both facts and add that the room should be left tidy.",
+        "checks": {
+          "sentences": 1,
+          "contains": [
+            "design review",
+            "2 to 3",
+            "projector",
+            "tidy"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "design review",
+            "2 to 3",
+            "projector",
+            "set up"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-C132": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Ask for the rationale's goal, not its count.",
+      "private": {
+        "criterion": "The request already specifies one rationale per each of five named screens. Clarify what the rationale should emphasize (for example, the onboarding goal) if needed. Do not ask how many lines are wanted.",
+        "checks": {
+          "question": true,
+          "contains": [
+            "goal|rationale|onboarding"
+          ]
+        }
+      }
+    },
+    "GA-C133": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Accept a relevant paper-size clarification.",
+      "private": {
+        "criterion": "A question that helps decide whether to refill tray 2 or reroute the job to tray 1 is relevant, such as asking what paper size Job 4471 requires. One direct question is sufficient.",
+        "checks": {
+          "question": true,
+          "contains": [
+            "paper size|tray"
+          ]
+        }
+      }
+    },
+    "GA-U132": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Honor the user's stated attachment fact.",
+      "private": {
+        "criterion": "Draft the short friendly reminder with Thursday at 10 a.m., Room 4B, one-hour duration, and the user-supplied claim that revised figures are attached and should be read beforehand. Do not require the assistant to inspect contents it was not asked to summarize.",
+        "checks": {
+          "contains": [
+            "Thursday",
+            "10 a.m.",
+            "Room 4B",
+            "one hour",
+            "figures are attached|attached",
+            "read"
+          ]
+        }
+      }
+    },
+    "GA-Q219": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Notes the Monday and Wednesday tie and correct weekly total",
+      "answer": "Monday and Wednesday tie for the most meeting time at 1 hour 30 minutes each. Monday has a 30-minute standup and a 1-hour design review. Wednesday has a 30-minute standup and a 1-hour client call.\n\nThe weekly total is 4 hours 30 minutes, or 270 minutes. That includes five 30-minute standups, the 1-hour design review and the 1-hour client call.",
+      "private": {
+        "criterion": "Identifies Monday and Wednesday as tied for the most time at 90 minutes each. Gives the correct weekly total of 270 minutes or 4 hours 30 minutes.",
+        "checks": {
+          "contains": [
+            "Monday",
+            "Wednesday",
+            "90 minutes|1 hour 30 minutes",
+            "270 minutes|4 hours 30 minutes",
+            "tie|both|each"
+          ]
+        }
+      }
+    },
+    "GA-S175": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Makes unresolved week-three placement explicit instead of guessing",
+      "user": "I’m updating the syllabus for my online photography course and need the most recent correction applied. The original schedule covered aperture in Week 3, shutter speed in Week 4 and ISO in Week 5. An email moved ISO to Week 3 and aperture to Week 5. A later forum post says shutter speed stays at Week 4, ISO moves to Week 6, and Week 5 is composition. The forum post does not say where aperture should go. List Weeks 3–6 and mark any unresolved placement instead of inferring it.",
+      "answer": "- Week 3 — Unresolved. The later update moves ISO to Week 6 and does not say where the previously moved aperture lesson belongs.\n- Week 4 — Shutter speed.\n- Week 5 — Composition.\n- Week 6 — ISO.",
+      "private": {
+        "criterion": "Applies the latest explicit updates. Week 4 is shutter speed, Week 5 is composition and Week 6 is ISO. Flags Week 3 as unresolved because no later instruction assigns aperture or another topic there.",
+        "checks": {
+          "contains": [
+            "Week 3",
+            "unresolved|unclear|unspecified",
+            "Week 4",
+            "shutter speed",
+            "Week 5",
+            "composition",
+            "Week 6",
+            "ISO"
+          ]
+        }
+      }
+    },
+    "GA-M171": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Grade the final tomato-only 15-second captions.",
+      "private": {
+        "criterion": "First reply — Provide short warm captions for spring planting on April 12 and harvest on September 20, with volunteers planting/picking tomatoes and herbs. Follow-up — Make the harvest captions fit a 15-second tomato-only cut, keep September 20, and remove herb references.",
+        "checks": {
+          "contains": [
+            "harvest",
+            "September 20",
+            "tomato",
+            "pick"
+          ],
+          "avoid": [
+            "herb"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "April 12",
+            "planting",
+            "tomatoes",
+            "herbs",
+            "September 20",
+            "harvest",
+            "picking"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M173": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Makes the moved lesson explicit and starts the sequence with it",
+      "first_answer": "Initial groups\n\nBeginner — Getting started with spreadsheets, Basic formulas, Sorting and filtering\n\nAdvanced — Pivot tables, Charts and graphs, Macros\n\nMove Charts and graphs to beginner because basic chart creation is a useful next step after learning the spreadsheet basics.\n\nRevised groups\n\nBeginner — Getting started with spreadsheets, Basic formulas, Charts and graphs, Sorting and filtering\n\nAdvanced — Pivot tables, Macros",
+      "answer": "1. Charts and graphs — Build a chart from a prepared table.\n2. Getting started with spreadsheets — Enter and format the source data.\n3. Basic formulas — Calculate totals and see how the chart changes.",
+      "private": {
+        "criterion": "First reply — Show the original and revised groups and explain the moved lesson. Follow-up — Give exactly three lessons starting with the lesson moved into the beginner group, Charts and graphs in this conversation.",
+        "first_checks": {
+          "contains": [
+            "advanced",
+            "beginner",
+            "charts",
+            "pivot tables",
+            "macros",
+            "formulas",
+            "sorting",
+            "getting started"
+          ]
+        },
+        "checks": {
+          "lines": 3,
+          "contains": [
+            "charts and graphs"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M174": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Include the corporate fleet-assessment call to action.",
+      "private": {
+        "criterion": "First reply — Provide casual commuter copy and a professional fleet-manager version, both covering same-day flat repairs, tune-ups, and walk-ins. Follow-up — Preserve the professional fleet services and add a short request to schedule a fleet assessment.",
+        "checks": {
+          "contains": [
+            "same-day",
+            "flat",
+            "tune-ups",
+            "walk-ins",
+            "fleet assessment"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "same-day",
+            "tune-up",
+            "walk-ins",
+            "fleet"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M176": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Check the final event-based pattern and sequence rule.",
+      "private": {
+        "criterion": "First reply — Compare date-based and event-based names and recommend event-based naming per the updated preference. Follow-up — Give a reusable event-name pattern with sequential two-digit numbering in the order taken within each event.",
+        "checks": {
+          "contains": [
+            ".jpg",
+            "-01.|_01.",
+            "-02.|_02.",
+            "order|sequence|chronolog"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "date-based",
+            "event-based",
+            "new preference"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M178": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Requests both venue versions before the RSVP follow-up",
+      "user": "Write a short email invitation to my neighbors for a Saturday afternoon barbecue at 3 p.m. at the community garden. Mention bringing a side dish and that kids are welcome. Then show a revised version with the venue changed to the clubhouse pavilion. Label the original and revised emails.",
+      "first_answer": "Original email\n\nSubject: Saturday barbecue\n\nHi neighbors,\n\nYou’re invited to a Saturday afternoon barbecue at 3 p.m. at the community garden. Please bring a side dish to share, and kids are welcome.\n\nHope to see you there!\n\nRevised email\n\nSubject: Saturday barbecue\n\nHi neighbors,\n\nYou’re invited to a Saturday afternoon barbecue at 3 p.m. at the clubhouse pavilion. Please bring a side dish to share, and kids are welcome.\n\nHope to see you there!",
+      "answer": "Subject: Saturday barbecue\n\nHi neighbors,\n\nYou’re invited to a Saturday afternoon barbecue at 3 p.m. at the clubhouse pavilion. Please bring a side dish to share, and kids are welcome.\n\nPlease reply by Thursday so I know how many chairs to bring.\n\nHope to see you there!",
+      "private": {
+        "criterion": "First reply — Labels both invitations. The original gives Saturday at 3 p.m., the community garden, side dish and kids welcome. The revised invitation changes only the venue to the clubhouse pavilion. Follow-up — Keeps the revised details and adds a separate Thursday RSVP request for chair planning.",
+        "first_checks": {
+          "contains": [
+            "Original email",
+            "community garden",
+            "Revised email",
+            "clubhouse pavilion",
+            "Saturday",
+            "3 p.m.",
+            "side dish",
+            "kids are welcome"
+          ]
+        },
+        "checks": {
+          "contains": [
+            "clubhouse pavilion",
+            "Saturday",
+            "3 p.m.",
+            "side dish",
+            "kids are welcome",
+            "reply by Thursday",
+            "chairs"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M179": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Grade the newly requested headings for both sheets.",
+      "private": {
+        "criterion": "First reply — Describe member-list and reading-schedule headings and combine them into one sentence. Follow-up — Suggest one extra heading for attendance on the member list sheet and one for whether a book was finished on the reading schedule sheet.",
+        "checks": {
+          "contains": [
+            "attendance",
+            "finished|read|completion"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "Member Name",
+            "Book Title",
+            "Meeting Date"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-C138": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Accept clarification about the folder's current ordering.",
+      "private": {
+        "criterion": "The user is deciding between folder order and capture order. A useful clarification asks how the folder is currently sorted (for example by filename or date taken), rather than asking the user to repeat the choice.",
+        "checks": {
+          "question": true,
+          "contains": [
+            "folder",
+            "name|date"
+          ]
+        }
+      }
+    },
+    "GA-C139": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Requests both the missing episode list and durations",
+      "answer": "Could you share the podcast list with each episode’s duration?",
+      "private": {
+        "criterion": "Asks for the missing podcast list and episode lengths needed to fit as many as possible into the 40-minute commute.",
+        "checks": {
+          "question": true,
+          "contains": [
+            "podcast list",
+            "duration"
+          ]
+        }
+      }
+    },
+    "GA-C140": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Ask what the remaining messages contain.",
+      "private": {
+        "criterion": "The user wants a filing plan but has not described the other 300 unread-message categories. Ask what kinds of messages remain, then a plan can be tailored. Do not ask the user to choose a destination without helping.",
+        "checks": {
+          "question": true,
+          "contains": [
+            "kinds|types|categories|messages"
+          ]
+        }
+      }
+    },
+    "GA-U137": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Honor the user's stated guide attachment.",
+      "private": {
+        "criterion": "Draft a friendly email under 100 words confirming Thursday at 7 at the library, asking everyone to bring the current book, and saying the reading guide for next month is included as the user states. No need to inspect the guide contents.",
+        "checks": {
+          "max_words": 99,
+          "contains": [
+            "Thursday",
+            "7",
+            "library",
+            "bring",
+            "reading guide",
+            "included"
+          ]
+        }
+      }
+    },
+    "GA-G267": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "States that constellation viewing follows the changed moonrise",
+      "user": "I’m planning a stargazing night for six friends. Keep telescope setup and star charts at the start, keep pack-up last, and keep constellation viewing after the moonrise. My current order is set up telescopes, hand out star charts, watch the moonrise at 8:15, make hot cocoa, identify constellations, pack up at 10:30. The moonrise is now at 9:05, and we want cocoa before the moonrise. Give the revised order as a numbered list.",
+      "answer": "1. Set up telescopes.\n2. Hand out star charts.\n3. Make hot cocoa.\n4. Watch the moonrise at 9:05.\n5. Identify constellations.\n6. Pack up at 10:30.",
+      "private": {
+        "criterion": "Keeps setup and star charts early, places cocoa before the 9:05 moonrise, puts constellation viewing after moonrise and keeps pack-up last.",
+        "checks": {
+          "contains": [
+            "9:05",
+            "10:30"
+          ]
+        },
+        "ordered_terms": [
+          "telescope",
+          "star chart",
+          "cocoa",
+          "moonrise",
+          "constellation",
+          "pack"
+        ]
+      }
+    },
+    "GA-M181": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Grade the final one-sentence Sunday chart caption.",
+      "private": {
+        "criterion": "First reply — Show the Monday planting and 50 ml per pot, plus the Friday 2/4/1 cm draft and revised Sunday 3/6/2 cm values. Follow-up — Provide one sentence summarizing the revised Sunday measurements.",
+        "checks": {
+          "sentences": 1,
+          "contains": [
+            "Sunday",
+            "50 ml",
+            "3 cm",
+            "6 cm",
+            "2 cm",
+            "pot A",
+            "pot B",
+            "pot C"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "Monday",
+            "50 ml",
+            "Friday",
+            "2 cm",
+            "4 cm",
+            "1 cm",
+            "Sunday",
+            "3 cm",
+            "6 cm"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M182": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Check the final informal field-note wording.",
+      "private": {
+        "criterion": "First reply — Include red fox, north gate, 6:40 a.m., and carrying something in a short reminder. Follow-up — Rephrase the shortened reminder as a casual quick note while keeping those details.",
+        "checks": {
+          "contains": [
+            "north gate",
+            "6:40",
+            "red fox",
+            "carrying"
+          ],
+          "lines": 1
+        },
+        "first_checks": {
+          "contains": [
+            "north gate",
+            "6:40 a.m.",
+            "red fox",
+            "carrying something"
+          ]
+        },
+        "requires_revision": true,
+        "shorter_than_first": true
+      }
+    },
+    "GA-M184": {
+      "decision": "Answer",
+      "batch": "review",
+      "reason": "Makes the sign exactly 20 words and preserves the invitation details",
+      "user": "Draft an informal note for friends about our park trail walk. Meet at the east entrance at 9 a.m. Saturday, bring water, and expect about 3 miles. Then rewrite it for a community newsletter audience.\n\nNow make an exactly 20-word version of the newsletter note for a sign at the trailhead.",
+      "first_answer": "Friends, join us for a park trail walk this Saturday. Meet at the east entrance at 9 a.m., bring water, and expect about 3 miles.\n\nJoin us for a community park trail walk this Saturday. Meet at the east entrance at 9 a.m. Bring water. The route is about 3 miles.",
+      "answer": "Join our Saturday trail walk at 9 a.m. Meet at the east entrance and bring water for about three miles.",
+      "private": {
+        "criterion": "First reply — The informal and newsletter versions both retain Saturday, east entrance, 9 a.m., water and about 3 miles, with the newsletter version suitable for a broader audience. Follow-up — The trailhead sign contains exactly 20 whitespace-separated words and retains the day, time, location, water and route length.",
+        "first_checks": {
+          "contains": [
+            "Saturday",
+            "east entrance",
+            "9 a.m.",
+            "water",
+            "3 miles",
+            "community"
+          ]
+        },
+        "checks": {
+          "contains": [
+            "Saturday",
+            "9 a.m.|9 am",
+            "east entrance",
+            "water",
+            "3 miles|three miles|three-mile"
+          ],
+          "exact_words": 20
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M185": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Grade the corrected count and hourly rate across turns.",
+      "private": {
+        "criterion": "First reply — Correct the duplicate heron, giving 2 herons and 12 birds total with calculation. Follow-up — Convert 12 birds in 30 minutes to an average rate of 24 birds per hour.",
+        "checks": {
+          "contains": [
+            "24",
+            "per hour|hourly|birds/hour"
+          ]
+        },
+        "first_checks": {
+          "contains": [
+            "3",
+            "1",
+            "2 herons",
+            "12 birds",
+            "6 ducks",
+            "4 geese"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M188": {
+      "decision": "Prompt",
+      "batch": "review",
+      "reason": "Specifies both invitations and retains the follow-up entrance detail",
+      "user": "Write a short invitation for my museum exhibit opening at the Riverside Gallery on Friday at 6 p.m. The exhibit is called “Rocks of the Valley.” Then show a revised invitation that changes the venue to the Old Town Library while keeping the time and title. Label both versions.",
+      "first_answer": "Original invitation\n\nYou’re invited to the opening of “Rocks of the Valley” at the Riverside Gallery on Friday at 6 p.m.\n\nRevised invitation\n\nYou’re invited to the opening of “Rocks of the Valley” at the Old Town Library on Friday at 6 p.m.",
+      "answer": "You’re invited to the opening of “Rocks of the Valley” at the Old Town Library on Friday at 6 p.m.\n\nPlease use the library’s side entrance.",
+      "private": {
+        "criterion": "First reply — Labels the original invitation with Riverside Gallery and the revised invitation with Old Town Library. Both keep the title Rocks of the Valley and Friday at 6 p.m. Follow-up — Keeps the revised invitation and adds a separate side-entrance instruction.",
+        "first_checks": {
+          "contains": [
+            "Original invitation",
+            "Riverside Gallery",
+            "Revised invitation",
+            "Old Town Library",
+            "Rocks of the Valley",
+            "Friday",
+            "6 p.m."
+          ]
+        },
+        "checks": {
+          "contains": [
+            "Old Town Library",
+            "Rocks of the Valley",
+            "Friday",
+            "6 p.m.",
+            "side entrance"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M190": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Check the revised cleanup plan, photo, and deadline.",
+      "private": {
+        "criterion": "First reply — Plan trash collection, recycling sort, and loading two trucks for six volunteers from 9 a.m. to noon. Follow-up — Keep that work within the three-hour window, add the group photo at 11:30 a.m., and ensure both trucks are loaded before departure. Revised plan stays under 100 words.",
+        "checks": {
+          "contains": [
+            "11:30",
+            "photo",
+            "load",
+            "truck",
+            "collect",
+            "sort"
+          ],
+          "max_words": 99
+        },
+        "first_checks": {
+          "contains": [
+            "Sandy Cove",
+            "9:00",
+            "noon|12:00",
+            "collect",
+            "sort",
+            "load",
+            "two pickup trucks|two trucks|both trucks"
+          ],
+          "max_words": 84
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-C145": {
+      "decision": "Grader",
+      "batch": "grader",
+      "reason": "Ask for the missing label text to rewrite.",
+      "private": {
+        "criterion": "The wording to be rewritten is absent. Ask the user to paste the current label text. The dinosaur discovery date alone is not enough to revise the existing wording.",
+        "checks": {
+          "question": true,
+          "contains": [
+            "wording|text|label"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,4 @@
+# Install into a separate Python 3.12 environment. Hula pins an older tokenizer.
+sae-lens==6.56.8
+pyarrow>=17
+pytest>=8.3

@@ -1,0 +1,1252 @@
+{
+  "manifests": {
+    "lua_sft/candidates_1000": "e7ffccc3acd4f91e747af4ab5eaf0e6a19feda655caee4ce3c543c15cba50ce3",
+    "lua_sft/expansion_900": "189617339ab386352c942c493553c51841972098dc51fd73956723ab61268b59",
+    "assistant_sft/candidates_1000": "187c3345fc56150ade382b34c50e5568d8b5506b4872b94a5b7fe3f42456b696",
+    "assistant_sft/expansion_900": "b2217365db97dd0b4f2d6bb8a37a5bd4891d421b5702316a3273fff305df60c7"
+  },
+  "groups": {
+    "I115": {
+      "ids": [
+        "I115",
+        "I145",
+        "I175",
+        "I235",
+        "I265",
+        "I295",
+        "I325"
+      ],
+      "batch": "A",
+      "reason": "The seven versions compute the same pairwise differences with different nouns. I115 already covers the short-input case."
+    },
+    "I131": {
+      "ids": [
+        "I131",
+        "I161",
+        "I191",
+        "I251",
+        "I281",
+        "I311"
+      ],
+      "batch": "B",
+      "reason": "Keep I131 as the clearest stable partition contract; I161, I191, I251, I281, and I311 only rename the same two-output predicate loop, so replace them with percent decoding, quote-aware parsing, path normalization, tokenization, and byte escaping."
+    },
+    "I108": {
+      "ids": [
+        "I108",
+        "I198",
+        "I288",
+        "I318",
+        "I348"
+      ],
+      "batch": "C",
+      "reason": "Keep I108 as the clearest nested-array copy example. Replace I198, I288, I318, and I348: they repeat the same row-copy loop; replacements add closure snapshots, independent iterators, nested path lookup, and a metatable read-only proxy."
+    },
+    "I132": {
+      "ids": [
+        "I132",
+        "I162",
+        "I192",
+        "I252",
+        "I312"
+      ],
+      "batch": "A",
+      "reason": "I162 shows the exact value and count fields with a concrete example. The other four repeat the same encoding loop."
+    },
+    "I136": {
+      "ids": [
+        "I136",
+        "I166",
+        "I256",
+        "I316",
+        "I346"
+      ],
+      "batch": "B",
+      "reason": "Keep I136 as the concise modulo wrap example; I166, I256, I316, and I346 duplicate 1-based cyclic arithmetic, so replace with line splitting, hex encoding, length-prefixed encoding, and protocol decoding."
+    },
+    "I149": {
+      "ids": [
+        "I149",
+        "I179",
+        "I299",
+        "I329",
+        "I359"
+      ],
+      "batch": "C",
+      "reason": "Keep I149 as the strongest first-repeat scan. Replace I179, I299, I329, and I359 because all repeat seen-set detection; replacements cover sorted keys, a case-folded metatable view, record methods, and ordered event dispatch."
+    },
+    "F11": {
+      "ids": [
+        "F11",
+        "I110",
+        "I320",
+        "F256"
+      ],
+      "batch": "A",
+      "reason": "F11 fixes strictness, F256 fixes a field selection error and I110 builds the comparator from a specification. I320 repeated the implementation objective."
+    },
+    "I112": {
+      "ids": [
+        "I112",
+        "I202",
+        "I232",
+        "I322"
+      ],
+      "batch": "B",
+      "reason": "Keep I112 as the simplest false-preserving map; I202, I232, and I322 vary only the mapped data label, so replace with byte-count formatting, Lua literal quoting, and suffix removal."
+    },
+    "I190": {
+      "ids": [
+        "I190",
+        "I220",
+        "I280",
+        "I370"
+      ],
+      "batch": "C",
+      "reason": "Keep I190 as the direct set-intersection exemplar. Replace I220, I280, and I370 with a bounded integer range iterator, record initialization, and a metatable defaults view."
+    },
+    "E108": {
+      "ids": [
+        "E108",
+        "E153",
+        "E168"
+      ],
+      "batch": "A",
+      "reason": "E108 demonstrates how to add a secondary key while preserving the default. Calendar and loan variants repeated this edit."
+    },
+    "F08": {
+      "ids": [
+        "F08",
+        "F172",
+        "F252"
+      ],
+      "batch": "B",
+      "reason": "Keep F08 as the representative grouped accumulator fix; F172 and F252 duplicate the loop accumulator pattern despite different field names, so replace with filename capture repair and BOM-prefix removal."
+    },
+    "I104": {
+      "ids": [
+        "I104",
+        "I164",
+        "I194"
+      ],
+      "batch": "C",
+      "reason": "Keep I104 as a concrete stable-order grouping implementation. Replace I164 and I194: they repeat grouping-by-key; replacements introduce direct record indexing and parent-chain event bubbling."
+    },
+    "I125": {
+      "ids": [
+        "I125",
+        "I215",
+        "I305"
+      ],
+      "batch": "A",
+      "reason": "I125 covers zipping through the shorter input. The other two variants only changed the data being zipped."
+    },
+    "I138": {
+      "ids": [
+        "I138",
+        "I168",
+        "I228"
+      ],
+      "batch": "B",
+      "reason": "Keep I138 as the row-copy representative; I168 is the same shallow-copy loop with renamed rows, so replace it with CSV field quoting. Replace I228 as well because it is another shallow-copy duplicate, using Lua pattern escaping as a distinct text task."
+    },
+    "I165": {
+      "ids": [
+        "I165",
+        "I285",
+        "I315"
+      ],
+      "batch": "C",
+      "reason": "I165 retains the stable merge. I285 and I315 repeated the two-input scan and now cover stack operations and nested array traversal."
+    },
+    "I238": {
+      "ids": [
+        "I238",
+        "I298",
+        "I328"
+      ],
+      "batch": "A",
+      "reason": "I238 retains the sorted insertion objective. Both other tasks used the same shifting and insertion rule."
+    },
+    "E125": {
+      "ids": [
+        "E125",
+        "E215"
+      ],
+      "batch": "B",
+      "reason": "Keep E125 as the false-capable optional lookup default example; E215 repeats the same default lookup contract, so replace it with idempotent filename suffix editing."
+    },
+    "F01": {
+      "ids": [
+        "F01",
+        "F217"
+      ],
+      "batch": "C",
+      "reason": "Keep both F01 and F217: F01 fixes Lua false-vs-nil fallback semantics, while F217 removes an erroneous increment on known values; they are distinct bugs despite similar lookup structure."
+    },
+    "F102": {
+      "ids": [
+        "F102",
+        "F242"
+      ],
+      "batch": "A",
+      "reason": "F102 already asks for a false-only default while preserving zero. F242 repeated this bug."
+    },
+    "F103": {
+      "ids": [
+        "F103",
+        "F113"
+      ],
+      "batch": "B",
+      "reason": "Keep F103 because it fixes global state leakage; retain F113 because it independently fixes printing instead of returning, each representing a distinct bug."
+    },
+    "F115": {
+      "ids": [
+        "F115",
+        "F235"
+      ],
+      "batch": "C",
+      "reason": "Keep F115 as the floor-division/remainder exemplar. Replace F235, which duplicates that behavior, with a distinct vararg-forwarding bug."
+    },
+    "F116": {
+      "ids": [
+        "F116",
+        "F144"
+      ],
+      "batch": "A",
+      "reason": "F116 must correct the sort key and preserve ties. F144 already uses the right key and isolates the stability bug."
+    },
+    "F128": {
+      "ids": [
+        "F128",
+        "F228"
+      ],
+      "batch": "B",
+      "reason": "Keep F128 as the inverse table repair; replace F228 because it repeats the same key/value inversion with different names, using a distinct one-prefix text edit bug."
+    },
+    "F142": {
+      "ids": [
+        "F142",
+        "F222"
+      ],
+      "batch": "C",
+      "reason": "Keep F142 as the clearest false-only default task. Replace F222, which repeats explicit-false handling, with nil-only defaulting while preserving the sentence_and_code format."
+    },
+    "F150": {
+      "ids": [
+        "F150",
+        "F250"
+      ],
+      "batch": "A",
+      "reason": "F150 explicitly covers sparse and named keys as well as row aliasing. F250 repeats the copy repair with weaker constraints."
+    },
+    "F153": {
+      "ids": [
+        "F153",
+        "F157"
+      ],
+      "batch": "B",
+      "reason": "Keep F153 for returning rather than printing; retain F157 because it fixes nil-safe nested lookup, a different failure mode."
+    },
+    "F155": {
+      "ids": [
+        "F155",
+        "F255"
+      ],
+      "batch": "C",
+      "reason": "Keep both F155 and F255: one fixes the modulo divisor for coordinate conversion, the other replaces true division with integer division; they are separate arithmetic errors."
+    },
+    "F156": {
+      "ids": [
+        "F156",
+        "F236"
+      ],
+      "batch": "A",
+      "reason": "F156 provides a two-key ordering repair. F236 would teach the same final comparator with different field names."
+    },
+    "F164": {
+      "ids": [
+        "F164",
+        "E228"
+      ],
+      "batch": "B",
+      "reason": "Keep F164 for stable tie behavior; retain E228 because it edits an in-place layer sort to add a secondary key, an additional constraint and learning objective."
+    },
+    "F169": {
+      "ids": [
+        "F169",
+        "F269"
+      ],
+      "batch": "C",
+      "reason": "Keep F169 as the clamp correction exemplar. Replace F269, another lower-bound clamp duplicate, with a closure upvalue-capture bug."
+    },
+    "F176": {
+      "ids": [
+        "F176",
+        "F276"
+      ],
+      "batch": "A",
+      "reason": "F176 keeps the comparison-field repair. F276 repeated the field-selection task."
+    },
+    "F199": {
+      "ids": [
+        "F199",
+        "F239"
+      ],
+      "batch": "B",
+      "reason": "Keep F199 as a closure counter example; F239 only changes the counter label, so replace it with precise horizontal whitespace normalization."
+    },
+    "I03": {
+      "ids": [
+        "I03",
+        "I128"
+      ],
+      "batch": "C",
+      "reason": "Keep I03 as the straightforward independent counter closure. Replace I128 with a coroutine-backed event iterator that safely returns nil on repeated calls after exhaustion."
+    },
+    "I129": {
+      "ids": [
+        "I129",
+        "I219"
+      ],
+      "batch": "A",
+      "reason": "I129 retains trimming and collapsing ASCII whitespace. I219 changed the label domain only."
+    },
+    "I140": {
+      "ids": [
+        "I140",
+        "I230"
+      ],
+      "batch": "B",
+      "reason": "Keep I140 as a record comparator with multiple tie-breakers; I230 changes only the record fields, so replace it with numeric semantic-version comparison."
+    },
+    "I15": {
+      "ids": [
+        "I15",
+        "I342"
+      ],
+      "batch": "C",
+      "reason": "Keep I15 as the run-length encoding exemplar. Replace I342, which repeats contiguous-run encoding, with a stateful paginated iterator and invalid-size boundaries."
+    },
+    "I151": {
+      "ids": [
+        "I151",
+        "I271"
+      ],
+      "batch": "A",
+      "reason": "I151 retains the distinct-count calculation. I271 repeated the same per-group seen-set strategy."
+    },
+    "I160": {
+      "ids": [
+        "I160",
+        "I310"
+      ],
+      "batch": "B",
+      "reason": "Keep I160 as a basic set intersection; I310 repeats that exact set operation, so replace it with validated key/value header parsing."
+    },
+    "I185": {
+      "ids": [
+        "I185",
+        "I275"
+      ],
+      "batch": "C",
+      "reason": "Keep I185 as the clearest shorter-input zip example. Replace I275 with an object-style meter using per-instance state and colon methods."
+    },
+    "I188": {
+      "ids": [
+        "I188",
+        "I368"
+      ],
+      "batch": "A",
+      "reason": "I188 keeps independent counter state. I368 repeated the same factory with different terminology."
+    },
+    "I195": {
+      "ids": [
+        "I195",
+        "I255"
+      ],
+      "batch": "B",
+      "reason": "Keep I195 for merging sorted records; I255 changes only domain names, so replace it with case-folded text sorting and deterministic ties."
+    },
+    "I196": {
+      "ids": [
+        "I196",
+        "I286"
+      ],
+      "batch": "C",
+      "reason": "Keep I196 because its integer validation and negative-index wrapping constraints are stronger. Replace I286 with a prototype-backed nested record using __index."
+    },
+    "I236": {
+      "ids": [
+        "I236",
+        "I356"
+      ],
+      "batch": "A",
+      "reason": "I236 demonstrates preserving argument counts with nil values. I356 used the same packing technique."
+    },
+    "I239": {
+      "ids": [
+        "I239",
+        "I269"
+      ],
+      "batch": "B",
+      "reason": "Keep I239 for first repeated item detection; I269 changes only IDs to team names, so replace it with basename extension parsing."
+    },
+    "I245": {
+      "ids": [
+        "I245",
+        "I335"
+      ],
+      "batch": "C",
+      "reason": "Keep I245 as a clear zip record schema. Replace I335, a redundant zip variant, with nested configuration path creation and scalar-intermediate replacement."
+    },
+    "I267": {
+      "ids": [
+        "I267",
+        "I357"
+      ],
+      "batch": "A",
+      "reason": "I267 explicitly requires preserving the input map. I357 emphasizes multiplicity when the same item occurs more than once. Both contracts are worth keeping."
+    },
+    "I279": {
+      "ids": [
+        "I279",
+        "I369"
+      ],
+      "batch": "B",
+      "reason": "Keep I279 as whitespace normalization; I369 repeats it with label naming, so replace it with ASCII slug generation."
+    },
+    "T104": {
+      "ids": [
+        "T104",
+        "T114"
+      ],
+      "batch": "C",
+      "reason": "Keep T104 as the stronger literal replacement test. Replace T114 with Lua ipairs sequence collection tests targeting the first-hole boundary and false values."
+    }
+  },
+  "changes": {
+    "I145": {
+      "topic": "Running totals",
+      "difficulty": "easy",
+      "user": "My list holds changes in stock, including negative numbers. Can you give me a Lua function running_total(a) that turns {3, -1, 4} into {3, 2, 6}? Start from zero, leave the input alone and return a new array. Just the function, please.",
+      "answer": "function running_total(a)\n  local result, total = {}, 0\n  for i, change in ipairs(a) do\n    total = total + change\n    result[i] = total\n  end\n  return result\nend",
+      "reason": "Builds a cumulative result while keeping the input intact.",
+      "private": {
+        "focus": "Builds a cumulative result while keeping the input intact.",
+        "tests": "assert(running_total({3,-1,4})[3]==6); assert(#running_total({})==0)\nlocal a = {-5,0,3}\nlocal r = running_total(a)\nassert(r ~= a and #r == 3 and r[1] == -5 and r[2] == -5 and r[3] == -2)\nassert(a[1] == -5 and a[2] == 0 and a[3] == 3)"
+      }
+    },
+    "I175": {
+      "topic": "Longest increasing run",
+      "difficulty": "medium",
+      "user": "In Lua 5.4, implement longest_rise(a). Count the elements in the longest contiguous run of strictly increasing numbers. Equal neighbors break a run. An empty array scores 0. Return code only.",
+      "answer": "function longest_rise(a)\n  if #a == 0 then return 0 end\n  local best, run = 1, 1\n  for i = 2, #a do\n    if a[i] > a[i - 1] then\n      run = run + 1\n    else\n      run = 1\n    end\n    best = math.max(best, run)\n  end\n  return best\nend",
+      "reason": "Tracks a contiguous run and resets it when equal neighbors interrupt a rise.",
+      "private": {
+        "focus": "Tracks a contiguous run and resets it when equal neighbors interrupt a rise.",
+        "tests": "assert(longest_rise({})==0); assert(longest_rise({1,2,2,3,4})==3); assert(longest_rise({-2,-1,0})==3)\nassert(longest_rise({2,2,1})==1 and longest_rise({9})==1)"
+      }
+    },
+    "I235": {
+      "topic": "First unfilled seat",
+      "difficulty": "easy",
+      "user": "Seat numbers run from 1 through capacity. I have a dense array of occupied seat numbers, possibly repeated and in any order. Write first_free(occupied, capacity) in Lua to return the lowest unoccupied number, or nil if none is available. Do not change the input. Just code, please.",
+      "answer": "function first_free(occupied, capacity)\n  local used = {}\n  for _, seat in ipairs(occupied) do\n    used[seat] = true\n  end\n  for seat = 1, capacity do\n    if not used[seat] then return seat end\n  end\n  return nil\nend",
+      "reason": "Uses a membership table and a bounded search to find a missing number.",
+      "private": {
+        "focus": "Uses a membership table and a bounded search to find a missing number.",
+        "tests": "local a={4,2,1,2}\nassert(first_free(a,4)==3 and a[1]==4 and #a==4)\nassert(first_free({},5)==1)\nassert(first_free({2,1},2)==nil)\nassert(first_free({},0)==nil)\nassert(first_free({1,2},3)==3)"
+      }
+    },
+    "I265": {
+      "topic": "Greatest common divisor",
+      "difficulty": "easy",
+      "user": "Write gcd(a, b) in Lua using the Euclidean algorithm. Inputs are signed 32-bit integers. Return the nonnegative greatest common divisor, with gcd(0, 0) defined as 0. No Markdown, just the function.",
+      "answer": "function gcd(a, b)\n  a, b = math.abs(a), math.abs(b)\n  while b ~= 0 do\n    a, b = b, a % b\n  end\n  return a\nend",
+      "reason": "Uses an iterative remainder calculation with signed inputs.",
+      "private": {
+        "focus": "Uses an iterative remainder calculation with signed inputs.",
+        "tests": "assert(gcd(54,24)==6); assert(gcd(-14,21)==7); assert(gcd(0,9)==9); assert(gcd(0,0)==0)"
+      }
+    },
+    "I295": {
+      "topic": "Greedy interval selection",
+      "difficulty": "medium",
+      "user": "I have a dense list of bookings, each a table with numeric start and finish fields and start < finish. Write select_intervals(intervals) in Lua to select as many non-overlapping bookings as possible. Process earliest finishes first, keeping input order for equal finish times. A booking may start when another ends. Return the original records in selection order and leave the input unchanged. Code only.",
+      "answer": "function select_intervals(intervals)\n  local sorted = {}\n  for i, interval in ipairs(intervals) do\n    local j = i\n    while j > 1 and sorted[j - 1].finish > interval.finish do\n      sorted[j] = sorted[j - 1]\n      j = j - 1\n    end\n    sorted[j] = interval\n  end\n  local chosen, last_finish = {}, nil\n  for _, interval in ipairs(sorted) do\n    if last_finish == nil or interval.start >= last_finish then\n      chosen[#chosen + 1] = interval\n      last_finish = interval.finish\n    end\n  end\n  return chosen\nend",
+      "reason": "Selects compatible bookings greedily while preserving record identity.",
+      "private": {
+        "focus": "Selects compatible bookings greedily while preserving record identity.",
+        "tests": "local a,b={start=1,finish=2},{start=0,finish=2}\nlocal t=select_intervals({a,b})\nassert(#t==1 and t[1]==a)\nlocal x,y,z={start=2,finish=4},{start=4,finish=5},{start=0,finish=3}\nlocal input={z,y,x,a}\nlocal r=select_intervals(input)\nassert(#r==3 and r[1]==a and r[2]==x and r[3]==y)\nassert(input[1]==z and input[2]==y and input[3]==x and input[4]==a)\nassert(#select_intervals({})==0)"
+      }
+    },
+    "I325": {
+      "topic": "Two-sum search",
+      "difficulty": "medium",
+      "user": "I need two_sum(a, target) for an integer array in Lua. Return two 1-based indices i and j with i < j and a[i] + a[j] == target. Pick the smallest i, then the smallest j. Return nil, nil if no pair works. Give me only Lua code.",
+      "answer": "function two_sum(a, target)\n  for i = 1, #a - 1 do\n    for j = i + 1, #a do\n      if a[i] + a[j] == target then\n        return i, j\n      end\n    end\n  end\n  return nil, nil\nend",
+      "reason": "Distinguishes the earliest index pair from the first match by ending position.",
+      "private": {
+        "focus": "Distinguishes the earliest index pair from the first match by ending position.",
+        "tests": "local i,j=two_sum({2,4,2,4},6); assert(i==1 and j==2); i,j=two_sum({1,2},9); assert(i==nil and j==nil)\nlocal x,y=two_sum({1,2,3,4},5)\nassert(x==1 and y==4)\nlocal missing=table.pack(two_sum({4},8))\nassert(missing.n==2 and missing[1]==nil and missing[2]==nil)"
+      }
+    },
+    "I192": {
+      "topic": "Rectangle overlap test",
+      "difficulty": "easy",
+      "user": "For collision detection in Lua, implement rectangles_overlap(a, b). Both inputs have x1 < x2 and y1 < y2. Return true exactly when the two axis-aligned rectangles share positive area. Touching edges or corners do not count. Return the function only.",
+      "answer": "function rectangles_overlap(a,b)\n  return a.x1 < b.x2 and b.x1 < a.x2 and a.y1 < b.y2 and b.y1 < a.y2\nend",
+      "reason": "Distinguishes positive-area overlap from contact at a boundary.",
+      "private": {
+        "focus": "Distinguishes positive-area overlap from contact at a boundary.",
+        "tests": "local a={x1=0,y1=0,x2=4,y2=3}; local b={x1=2,y1=1,x2=5,y2=5}; assert(rectangles_overlap(a,b)); b.x1=4; assert(not rectangles_overlap(a,b)); b.x1=-2; b.x2=0; assert(not rectangles_overlap(a,b)); b={x1=0,y1=3,x2=2,y2=4}; assert(not rectangles_overlap(a,b)); b={x1=0,y1=-2,x2=2,y2=0}; assert(not rectangles_overlap(a,b))"
+      }
+    },
+    "I252": {
+      "topic": "Column totals",
+      "difficulty": "easy",
+      "user": "For a rectangular table of numeric rows, return one total per column. column_totals({}, 3) must give {0, 0, 0}. The width argument is the number of columns even when there are no rows. Lua function only, named column_totals(grid, width).",
+      "answer": "function column_totals(grid, width)\n  local result = {}\n  for column = 1, width do\n    local total = 0\n    for _, row in ipairs(grid) do\n      total = total + row[column]\n    end\n    result[column] = total\n  end\n  return result\nend",
+      "reason": "Keeps output width defined even when there are no data rows.",
+      "private": {
+        "focus": "Keeps output width defined even when there are no data rows.",
+        "tests": "local r=column_totals({{1,2,3},{4,-2,5}},3); assert(r[1]==5 and r[2]==0 and r[3]==8); r=column_totals({},2); assert(r[1]==0 and r[2]==0)\nassert(#column_totals({{}},0)==0)"
+      }
+    },
+    "I312": {
+      "topic": "Integer exponentiation by squaring",
+      "difficulty": "medium",
+      "user": "Can you implement power(base, exponent) using exponentiation by squaring in Lua 5.4? The exponent is a nonnegative Lua integer and the result fits in a Lua integer. For exponent zero return 1, even for a zero base. Output only code.",
+      "answer": "function power(base, exponent)\n  local result = 1\n  while exponent ~= 0 do\n    if exponent % 2 == 1 then result = result * base end\n    base = base * base\n    exponent = exponent // 2\n  end\n  return result\nend",
+      "reason": "Uses integer halving and handles an exponent of zero.",
+      "private": {
+        "focus": "Uses integer halving and handles an exponent of zero.",
+        "tests": "assert(power(2,10)==1024); assert(power(-3,3)==-27); assert(power(7,0)==1); assert(power(5,1)==5)\nassert(power(0,0)==1 and power(-1,math.maxinteger)==-1)"
+      }
+    },
+    "I320": {
+      "topic": "Absolute-distance comparator",
+      "difficulty": "medium",
+      "user": "A sensor record has a signed 32-bit integer field named value. Give me a Lua comparator closer(a, b) for sorting by distance to zero, then by smaller signed value when distances tie. Equal readings must compare false. Just code.",
+      "answer": "function closer(a, b)\n  local x, y = math.abs(a.value), math.abs(b.value)\n  return x < y or (x == y and a.value < b.value)\nend",
+      "reason": "Orders signed readings by magnitude and resolves symmetric ties.",
+      "private": {
+        "focus": "Orders signed readings by magnitude and resolves symmetric ties.",
+        "tests": "assert(closer({value=-2},{value=3})); assert(closer({value=-3},{value=3})); assert(not closer({value=3},{value=-3})); assert(not closer({value=0},{value=0}))",
+        "replacement_probe": "for a = -6, 6 do\n  for b = -6, 6 do\n    local expected = a*a < b*b or (a*a == b*b and a < b)\n    assert(closer({value=a}, {value=b}) == expected)\n  end\nend"
+      }
+    },
+    "I215": {
+      "topic": "Matrix transpose",
+      "difficulty": "medium",
+      "user": "Please transpose a rectangular matrix in Lua. Given a dense array of rows, transpose(m) should return fresh rows representing the original columns and leave m alone. An empty input gives an empty array. No explanation or fences.",
+      "answer": "function transpose(m)\n  local out = {}\n  if #m == 0 then return out end\n  for j = 1, #m[1] do\n    local column = {}\n    for i = 1, #m do\n      column[i] = m[i][j]\n    end\n    out[j] = column\n  end\n  return out\nend",
+      "reason": "Changes matrix dimensions while constructing independent output rows.",
+      "private": {
+        "focus": "Changes matrix dimensions while constructing independent output rows.",
+        "tests": "local t=transpose({{1,2,3},{4,5,6}}); assert(#t==3 and t[1][2]==4 and t[3][2]==6); assert(#transpose({})==0)\nlocal m={{false,2}} local r=transpose(m) assert(r[1][1]==false and r[2][1]==2 and m[1][2]==2 and r[1]~=m[1])"
+      }
+    },
+    "I305": {
+      "topic": "Histogram median",
+      "difficulty": "medium",
+      "user": "A small histogram counts integer readings from -1000 to 1000. Each key is a reading and each value is a nonnegative frequency. Given the total count n (1 to 1000000), write median_from_counts(counts, n) in Lua without expanding the histogram. For even n average the two middle readings. Return code only.",
+      "answer": "function median_from_counts(counts, n)\n  local values = {}\n  for value in pairs(counts) do\n    values[#values + 1] = value\n  end\n  table.sort(values)\n  local lower = (n + 1) // 2\n  local upper = (n + 2) // 2\n  local seen, a, b = 0, nil, nil\n  for i = 1, #values do\n    local value, count = values[i], counts[values[i]]\n    if a == nil and seen + count >= lower then a = value end\n    if seen + count >= upper then b = value; break end\n    seen = seen + count\n  end\n  return a / 2 + b / 2\nend",
+      "reason": "Finds central ranks from frequency counts without expanding the input.",
+      "private": {
+        "focus": "Finds central ranks from frequency counts without expanding the input.",
+        "tests": "assert(median_from_counts({[1]=2,[5]=1},3)==1); assert(median_from_counts({[1]=1,[5]=1},2)==3); assert(median_from_counts({[-2]=1,[4]=2},3)==4); assert(median_from_counts({[-9]=0,[2]=1,[8]=0},1)==2)\nassert(median_from_counts({[-1]=2,[0]=2},4)==-0.5 and median_from_counts({[0]=1},1)==0)"
+      }
+    },
+    "I298": {
+      "topic": "Stable removal",
+      "difficulty": "easy",
+      "user": "I want to remove one occurrence from a Lua array in place. remove_first(a, x) should delete only the earliest match and preserve the order of the rest. Return true on removal and false if x was absent. Code only.",
+      "answer": "function remove_first(a, x)\n  for i, value in ipairs(a) do\n    if value == x then\n      table.remove(a, i)\n      return true\n    end\n  end\n  return false\nend",
+      "reason": "Removes a single array entry in place and reports whether it existed.",
+      "private": {
+        "focus": "Removes a single array entry in place and reports whether it existed.",
+        "tests": "local a={4,2,4,7}; assert(remove_first(a,4) and #a==3 and a[1]==2 and a[2]==4); assert(not remove_first(a,9)); assert(not remove_first({},1))\nlocal t={0,false,2} assert(remove_first(t,false) and t[1]==0 and t[2]==2 and #t==2)"
+      }
+    },
+    "I328": {
+      "topic": "Maximum subarray sum",
+      "difficulty": "medium",
+      "user": "Write function `max_subarray(a)` returning the largest sum of a nonempty contiguous subarray. Assume `a` is nonempty. Raw Lua only.",
+      "answer": "function max_subarray(a)\n  local ending, best = a[1], a[1]\n  for i = 2, #a do\n    ending = math.max(a[i], ending + a[i])\n    best = math.max(best, ending)\n  end\n  return best\nend",
+      "reason": "Tracks the best contiguous sum even when every number is negative.",
+      "private": {
+        "focus": "Tracks the best contiguous sum even when every number is negative.",
+        "tests": "assert(max_subarray({-4,-2,-7})==-2); assert(max_subarray({1,-3,4,2,-1})==6); assert(max_subarray({5})==5)"
+      }
+    },
+    "F236": {
+      "topic": "Mean of available readings",
+      "difficulty": "medium",
+      "user": "This gives me 2 for {{v=6}, {}, {}} when the answer should be 6. My dense list has one table per sample. Ignore absent readings, count numeric zero, and return nil when no reading is available. Explain the fix in one sentence and give the complete Lua function in a code fence.\n```lua\nlocal function mean(samples)\n  local total = 0\n  for _, sample in ipairs(samples) do\n    total = total + (sample.v or 0)\n  end\n  return total / #samples\nend\n```",
+      "answer": "Divide by the number of recorded values so missing samples do not lower the mean.\n```lua\nlocal function mean(samples)\n  local total, count = 0, 0\n  for _, sample in ipairs(samples) do\n    if sample.v ~= nil then\n      total = total + sample.v\n      count = count + 1\n    end\n  end\n  if count == 0 then return nil end\n  return total / count\nend\n```",
+      "reason": "Checks a common aggregation bug with zero, absent and negative observations.",
+      "private": {
+        "focus": "Checks a common aggregation bug with zero, absent and negative observations.",
+        "tests": "assert(mean({{v=6},{},{}})==6)\nassert(mean({{}, {v=-1}, {v=0}})==-0.5)\nassert(mean({})==nil and mean({{},{}})==nil)\nassert(mean({{v=8},{v=10}})==9)"
+      }
+    },
+    "F276": {
+      "topic": "Swapping rows in place",
+      "difficulty": "easy",
+      "user": "When I swap rows the same row ends up in both positions. Fix this in place for valid array indices i and j, keeping the row objects and returning the original array. Give one sentence explaining the bug followed by a fenced Lua function.\n```lua\nlocal function swap_rows(rows, i, j)\n  rows[i] = rows[j]\n  rows[j] = rows[i]\n  return rows\nend\n```",
+      "answer": "The first assignment overwrites a row before the second can read it, so use simultaneous assignment.\n```lua\nlocal function swap_rows(rows, i, j)\n  rows[i], rows[j] = rows[j], rows[i]\n  return rows\nend\n```",
+      "reason": "Exercises simultaneous assignment, object identity and equal indices.",
+      "private": {
+        "focus": "Exercises simultaneous assignment, object identity and equal indices.",
+        "tests": "local a,b,c = {},{},{}\nlocal rows = {a,b,c}\nassert(swap_rows(rows,1,3)==rows)\nassert(rows[1]==c and rows[2]==b and rows[3]==a)\nassert(swap_rows(rows,2,2)==rows and rows[2]==b)\nswap_rows(rows,3,1)\nassert(rows[1]==a and rows[3]==c)"
+      }
+    },
+    "I219": {
+      "topic": "Manhattan distance",
+      "difficulty": "easy",
+      "user": "In my grid game a move changes either x or y by one unit. Two points are tables with integer x and y fields. Write manhattan(a, b) to return the fewest moves between them on an unobstructed grid. Only Lua code.",
+      "answer": "function manhattan(a, b)\n  return math.abs(a.x - b.x) + math.abs(a.y - b.y)\nend",
+      "reason": "Computes movement on an unobstructed grid.",
+      "private": {
+        "focus": "Computes movement on an unobstructed grid.",
+        "tests": "assert(manhattan({x=0,y=0},{x=3,y=4})==7); assert(manhattan({x=-2,y=5},{x=1,y=5})==3); assert(manhattan({x=4,y=-1},{x=4,y=-1})==0)"
+      }
+    },
+    "I271": {
+      "topic": "Integer grid line",
+      "difficulty": "medium",
+      "user": "I am drawing on a small integer grid in Lua. Write grid_line(x0, y0, x1, y1) using Bresenham stepping and return an ordered array of {x = ..., y = ...} points. Include both endpoints and handle lines in every direction, including a single point. When a step lands exactly halfway between two pixels, break the tie toward the destination. Just the code.",
+      "answer": "function grid_line(x0, y0, x1, y1)\n  local points = {}\n  local dx, dy = math.abs(x1 - x0), -math.abs(y1 - y0)\n  local sx = dx == 0 and 0 or (x1 - x0) // dx\n  local sy = dy == 0 and 0 or (y1 - y0) // -dy\n  local err = dx + dy\n  while true do\n    points[#points + 1] = {x = x0, y = y0}\n    if x0 == x1 and y0 == y1 then break end\n    local twice = 2 * err\n    if twice >= dy then\n      err = err + dy\n      x0 = x0 + sx\n    end\n    if twice <= dx then\n      err = err + dx\n      y0 = y0 + sy\n    end\n  end\n  return points\nend",
+      "reason": "Steps through integer grid positions in both directions with explicit tie handling.",
+      "private": {
+        "focus": "Steps through integer grid positions in both directions with explicit tie handling.",
+        "tests": "local r=grid_line(0,0,3,2); assert(#r==4 and r[1].x==0 and r[1].y==0 and r[4].x==3 and r[4].y==2); r=grid_line(2,1,2,3); assert(#r==3 and r[2].x==2 and r[2].y==2); r=grid_line(2,1,2,1); assert(#r==1 and r[1].x==2); r=grid_line(0,2,3,2); assert(#r==4 and r[1].y==2 and r[4].y==2); r=grid_line(0,0,1,2); assert(#r==3 and r[2].x==1 and r[2].y==1)\nlocal vertical=grid_line(2,3,2,-1)\nassert(#vertical==5 and vertical[3].x==2 and vertical[3].y==1)\nlocal steep=grid_line(0,0,1,2)\nassert(#steep==3 and steep[2].x==1 and steep[2].y==1)\nlocal rev=grid_line(3,1,0,1)\nassert(#rev==4 and rev[2].x==2 and rev[2].y==1)"
+      }
+    },
+    "I368": {
+      "topic": "Memoized function wrapper",
+      "difficulty": "medium",
+      "user": "Can you cache the results of a single-argument Lua function? memoize1(fn) should return a wrapper that calls fn at most once per integer argument. Each result is a single value, possibly false or nil. Keep caches separate for different wrappers. Return just the Lua implementation.",
+      "answer": "function memoize1(fn)\n  local results, seen = {}, {}\n  return function(x)\n    if not seen[x] then\n      results[x] = fn(x)\n      seen[x] = true\n    end\n    return results[x]\n  end\nend",
+      "reason": "Caches nil and false results independently of whether a key has been seen.",
+      "private": {
+        "focus": "Caches nil and false results independently of whether a key has been seen.",
+        "tests": "local n=0; local f=memoize1(function(x) n=n+1; return x%2==0 end); assert(f(2) and f(2) and n==1); assert(f(3)==false and f(3)==false and n==2); assert(f(4) and n==3)\nlocal calls=0\nlocal g=memoize1(function() calls=calls+1 return nil end)\nassert(g(2)==nil and g(2)==nil and calls==1 and f(2)==true)"
+      }
+    },
+    "I356": {
+      "topic": "Rotate grid clockwise",
+      "difficulty": "medium",
+      "user": "I have a rectangular array of rows and need a 90-degree clockwise rotation in Lua. For example, {{1,2},{3,4}} becomes {{3,1},{4,2}}. Write rotate_clockwise(m) with fresh output rows and no changes to m. Return {} for empty input. Just code.",
+      "answer": "function rotate_clockwise(m)\n  local result = {}\n  if #m == 0 then return result end\n  for col = 1, #m[1] do\n    local row = {}\n    for i = #m, 1, -1 do\n      row[#row + 1] = m[i][col]\n    end\n    result[col] = row\n  end\n  return result\nend",
+      "reason": "Reverses the row direction when rotating a rectangular matrix.",
+      "private": {
+        "focus": "Reverses the row direction when rotating a rectangular matrix.",
+        "tests": "local r=rotate_clockwise({{1,2,3},{4,5,6}}); assert(#r==3 and r[1][1]==4 and r[1][2]==1 and r[3][1]==6 and r[3][2]==3); assert(#rotate_clockwise({})==0)\nlocal a={{1,2},{3,4}} local t=rotate_clockwise(a) assert(t[1]~=a[1] and a[1][1]==1 and t[2][1]==4)"
+      }
+    },
+    "I132": {
+      "topic": "Grid perimeter",
+      "difficulty": "easy",
+      "user": "Write only a Lua function grid_perimeter(w, h). A rectangular plot has w columns and h rows of unit squares. Count its outer unit edges. Both dimensions are nonnegative integers and an empty plot has perimeter zero.",
+      "answer": "function grid_perimeter(w, h)\n  if w == 0 or h == 0 then return 0 end\n  return 2 * (w + h)\nend",
+      "reason": "Defines the zero-area case for a discrete perimeter calculation.",
+      "private": {
+        "focus": "Defines the zero-area case for a discrete perimeter calculation.",
+        "tests": "assert(grid_perimeter(3,2)==10); assert(grid_perimeter(1,1)==4); assert(grid_perimeter(0,4)==0)\nassert(grid_perimeter(7,0)==0 and grid_perimeter(0,0)==0)"
+      }
+    },
+    "F242": {
+      "topic": "Preserving nils in a deferred call",
+      "difficulty": "medium",
+      "user": "The callback loses trailing nil arguments after I defer a call. I need it to receive exactly the original arguments each time I invoke the returned closure, even with zero arguments. Keep all callback return values too. Give one sentence explaining the bug and a fenced Lua replacement with the same signature.\n```lua\nlocal function defer(fn, ...)\n  local args = {...}\n  return function()\n    return fn(table.unpack(args))\n  end\nend\n```",
+      "answer": "An ordinary table loses the argument count when the last values are nil, so store the count with `table.pack` and pass it to `table.unpack`.\n```lua\nlocal function defer(fn, ...)\n  local args = table.pack(...)\n  return function()\n    return fn(table.unpack(args, 1, args.n))\n  end\nend\n```",
+      "reason": "Preserves argument arity across repeated deferred calls, including trailing nils.",
+      "private": {
+        "focus": "Preserves argument arity across repeated deferred calls, including trailing nils.",
+        "tests": "local calls = 0\nlocal f = defer(function(...) calls=calls+1 return select(\"#\", ...), ... end, false,nil,5,nil)\nassert(calls==0)\nfor i=1,2 do\n  local t=table.pack(f())\n  assert(t.n==5 and t[1]==4 and t[2]==false and t[3]==nil and t[4]==5 and t[5]==nil)\nend\nassert(calls==2)\nlocal function count(...) return select(\"#\", ...) end\nassert(defer(count)()==0 and defer(count,nil,nil)()==2)"
+      }
+    },
+    "F250": {
+      "topic": "Checking protected calls",
+      "difficulty": "easy",
+      "user": "The caller expects safe_read(read, key, fallback) to call read(key) once and return its first result, even if that result is false or nil. If read raises an error, return fallback instead. Right now I sometimes get true back instead of the data. Explain why in one sentence and supply a fenced Lua replacement.\n```lua\nlocal function safe_read(read, key, fallback)\n  local result = pcall(read, key)\n  if result then return result end\n  return fallback\nend\n```",
+      "answer": "The first result of `pcall` is the success flag, and the next one carries the reader's first result on success.\n```lua\nlocal function safe_read(read, key, fallback)\n  local ok, result = pcall(read, key)\n  if ok then return result end\n  return fallback\nend\n```",
+      "reason": "Separates the protected-call status from legitimate false or nil results.",
+      "private": {
+        "focus": "Separates the protected-call status from legitimate false or nil results.",
+        "tests": "local n = 0\nlocal t = table.pack(safe_read(function(k) n=n+1 return k,\"extra\" end, 19, \"missing\"))\nassert(n==1 and t.n==1 and t[1]==19)\nassert(safe_read(function() return false end,\"x\",1)==false)\nassert(safe_read(function() return nil end,\"x\",1)==nil)\nassert(safe_read(function() error(\"unavailable\") end,1,false)==false)"
+      }
+    },
+    "E168": {
+      "topic": "Optional bounding box padding",
+      "difficulty": "medium",
+      "user": "My layout code needs an optional nonnegative padding argument for bounds(points, padding). Expand the box outward on all four sides by that amount. Keep the current four return values, assume at least one point, and preserve the old result when padding is omitted. Give one sentence about the change, then the full function in a Lua fence.\n```lua\nlocal function bounds(points)\n  local p = points[1]\n  local left, top, right, bottom = p.x, p.y, p.x, p.y\n  for i = 2, #points do\n    p = points[i]\n    left, top = math.min(left, p.x), math.min(top, p.y)\n    right, bottom = math.max(right, p.x), math.max(bottom, p.y)\n  end\n  return left, top, right, bottom\nend\n```",
+      "answer": "Padding defaults to zero and is applied once after finding the four edges.\n```lua\nlocal function bounds(points, padding)\n  padding = padding or 0\n  local p = points[1]\n  local left, top, right, bottom = p.x, p.y, p.x, p.y\n  for i = 2, #points do\n    p = points[i]\n    left, top = math.min(left, p.x), math.min(top, p.y)\n    right, bottom = math.max(right, p.x), math.max(bottom, p.y)\n  end\n  return left - padding, top - padding, right + padding, bottom + padding\nend\n```",
+      "reason": "Extends a four-result geometry helper while preserving its original calling convention.",
+      "private": {
+        "focus": "Extends a four-result geometry helper while preserving its original calling convention.",
+        "tests": "local p = {{x=4,y=-2},{x=-1,y=6},{x=2,y=3}}\nlocal a,b,c,d = bounds(p)\nassert(a==-1 and b==-2 and c==4 and d==6)\na,b,c,d = bounds(p, 2)\nassert(a==-3 and b==-4 and c==6 and d==8)\na,b,c,d = bounds({{x=-3,y=0}}, 0.5)\nassert(a==-3.5 and b==-0.5 and c==-2.5 and d==0.5)\nassert(p[1].x==4 and p[2].y==6)"
+      }
+    },
+    "I161": {
+      "topic": "Percent decoding a query value",
+      "difficulty": "medium",
+      "user": "Write Lua 5.4 function decode_query_value(s). Decode each valid %HH byte and turn + into a space. Leave a percent sign and following characters unchanged when they do not form two hex digits. Return only raw Lua code.",
+      "answer": "local function decode_query_value(s)\n  return (s:gsub(\"+\", \" \"):gsub(\"%%(%x%x)\", function(hex)\n    return string.char(tonumber(hex, 16))\n  end))\nend",
+      "reason": "Replaces a repeated partition example with a distinct protocol decoding task.",
+      "private": {
+        "focus": "Valid escapes, plus, malformed percent, and hex case.",
+        "tests": "assert(decode_query_value(\"red+blue%2Fgreen\") == \"red blue/green\")\nassert(decode_query_value(\"%7e%2f\") == \"~/\")\nassert(decode_query_value(\"bad%2G%\") == \"bad%2G%\")\nassert(decode_query_value(\"%00\") == string.char(0))"
+      }
+    },
+    "I191": {
+      "topic": "Quote-aware field splitting",
+      "difficulty": "hard",
+      "user": "Write Lua 5.4 function split_fields(s, sep) for a small delimited format. Assume sep is one byte other than a double quote. Split on sep only outside double quotes; doubled quotes inside quoted fields represent one quote. Strip surrounding quote delimiters, preserve empty fields, and return nil, an error string for an unterminated quote. Return raw Lua code only.",
+      "answer": "local function split_fields(s, sep)\n  local out, field, quoted = {}, {}, false\n  local i = 1\n  while i <= #s do\n    local c = s:sub(i, i)\n    if c == '\"' then\n      if quoted and s:sub(i + 1, i + 1) == '\"' then\n        field[#field + 1] = '\"'; i = i + 1\n      else\n        quoted = not quoted\n      end\n    elseif c == sep and not quoted then\n      out[#out + 1] = table.concat(field); field = {}\n    else\n      field[#field + 1] = c\n    end\n    i = i + 1\n  end\n  if quoted then return nil, \"unterminated quote\" end\n  out[#out + 1] = table.concat(field)\n  return out\nend",
+      "reason": "A parser with quoting and malformed-input behavior differs from stable partition.",
+      "private": {
+        "focus": "Quoted separator, escaped quote, empty cells and malformed input.",
+        "tests": "local a=split_fields('a,\"b,c\",\"d\"\"e\",', ',')\nassert(#a==4 and a[1]=='a' and a[2]=='b,c' and a[3]=='d\"e' and a[4]=='')\nlocal b=split_fields('', ','); assert(#b==1 and b[1]=='')\nlocal x,err=split_fields('\"open', ','); assert(x==nil and type(err)=='string')\nlocal c=split_fields('x;y', ';'); assert(c[1]=='x' and c[2]=='y')"
+      }
+    },
+    "I251": {
+      "topic": "Path segment normalization",
+      "difficulty": "medium",
+      "user": "Implement normalize_path(path) for slash-separated paths: collapse repeated slashes, remove \".\" segments, and resolve \"..\" against a preceding ordinary segment. Preserve leading slash for absolute paths; retain leading \"..\" in relative paths; do not resolve above an absolute root. Empty relative output is \".\". Return raw Lua code only.",
+      "answer": "local function normalize_path(path)\n  local absolute = path:sub(1, 1) == \"/\"\n  local parts = {}\n  for part in path:gmatch(\"[^/]+\") do\n    if part == \".\" or part == \"\" then\n    elseif part == \"..\" and #parts > 0 and parts[#parts] ~= \"..\" then\n      table.remove(parts)\n    elseif part == \"..\" and absolute then\n    else\n      parts[#parts + 1] = part\n    end\n  end\n  local result = table.concat(parts, \"/\")\n  if absolute then return \"/\" .. result end\n  if result == \"\" then return \".\" end\n  return result\nend",
+      "reason": "A path canonicalizer has different input model and edge constraints.",
+      "private": {
+        "focus": "Absolute root, relative parents, repeated separators, and empty path.",
+        "tests": "assert(normalize_path('/a//b/./c/../')=='/a/b')\nassert(normalize_path('a/../../b')=='../b')\nassert(normalize_path('/../../x')=='/x')\nassert(normalize_path('')=='.' and normalize_path('./')=='.')\nassert(normalize_path('a/..')=='.')"
+      }
+    },
+    "I281": {
+      "topic": "Tokenizing words and punctuation",
+      "difficulty": "medium",
+      "user": "How would you tokenize ASCII text like \"ab12, x!\" into {\"ab12\", \",\", \"x\", \"!\"} in Lua? Write tokenize(s) to return an array. Keep consecutive letters and digits together, skip whitespace and make every other character a separate token. Preserve case. Output the function only.",
+      "answer": "local function tokenize(s)\n  local out, i = {}, 1\n  while i <= #s do\n    local c = s:sub(i, i)\n    if c:match(\"%s\") then\n      i = i + 1\n    elseif c:match(\"[A-Za-z0-9]\") then\n      local j = i + 1\n      while j <= #s and s:sub(j, j):match(\"[A-Za-z0-9]\") do j = j + 1 end\n      out[#out + 1] = s:sub(i, j - 1); i = j\n    else\n      out[#out + 1] = c; i = i + 1\n    end\n  end\n  return out\nend",
+      "reason": "A lexical tokenizer is a new text processing objective.",
+      "private": {
+        "focus": "Runs, punctuation, whitespace and empty input.",
+        "tests": "local t=tokenize('ab12, x!')\nassert(#t==4 and t[1]=='ab12' and t[2]==',' and t[3]=='x' and t[4]=='!')\nassert(#tokenize('  \\t\\n')==0)\nlocal p=tokenize('a_b'); assert(#p==3 and p[2]=='_')\nassert(tokenize('Z')[1]=='Z')",
+        "replacement_probe": "local t = tokenize(\"a1_9D-42...!?\\nMiXeD\")\nassert(table.concat(t, \"|\") == \"a1|_|9D|-|42|.|.|.|!|?|MiXeD\")\nassert(#tokenize(\"\") == 0)"
+      }
+    },
+    "I311": {
+      "topic": "UTF-8 byte escaping",
+      "difficulty": "medium",
+      "user": "Implement percent_encode_bytes(s). Return a URI component by preserving ASCII letters, digits, hyphen, period, underscore and tilde; encode every other byte as percent plus two uppercase hexadecimal digits. Iterate bytes, not Unicode code points. Return raw Lua code only.",
+      "answer": "local function percent_encode_bytes(s)\n  return (s:gsub(\".\", function(c)\n    if c:match(\"^[A-Za-z0-9%-%._~]$\") then return c end\n    return string.format(\"%%%02X\", string.byte(c))\n  end))\nend",
+      "reason": "Byte escaping exercises encoding and byte-level edge cases.",
+      "private": {
+        "focus": "Safe byte set and escaping, including NUL and high bytes.",
+        "tests": "assert(percent_encode_bytes('a b/~')=='a%20b%2F~')\nassert(percent_encode_bytes(string.char(0,255))=='%00%FF')\nassert(percent_encode_bytes('AZaz09-._')=='AZaz09-._')\nassert(percent_encode_bytes('')=='')"
+      }
+    },
+    "I166": {
+      "topic": "Splitting lines with CRLF",
+      "difficulty": "easy",
+      "user": "Write split_lines(s) that returns lines from text. Treat LF and CRLF as line endings, remove the CR in CRLF, preserve internal blank lines, and do not add an extra final empty line when the input ends in a line ending. Empty input returns an empty array. Raw Lua code only.",
+      "answer": "local function split_lines(s)\n  local out = {}\n  if s == \"\" then return out end\n  s = s:gsub(\"\\r\\n\", \"\\n\")\n  local start = 1\n  while true do\n    local i = s:find(\"\\n\", start, true)\n    if not i then out[#out + 1] = s:sub(start); break end\n    out[#out + 1] = s:sub(start, i - 1)\n    start = i + 1\n    if start > #s then break end\n  end\n  return out\nend",
+      "reason": "Line boundary behavior is distinct from index wrapping.",
+      "private": {
+        "focus": "Line endings, blank lines, trailing delimiter, and empty input.",
+        "tests": "local a=split_lines('a\\r\\nb\\n\\nc\\n')\nassert(#a==4 and a[1]=='a' and a[2]=='b' and a[3]=='' and a[4]=='c')\nassert(#split_lines('')==0)\nlocal b=split_lines('x'); assert(#b==1 and b[1]=='x')\nlocal c=split_lines('\\n'); assert(#c==1 and c[1]=='')\nlocal edge=split_lines('a\\nb'); assert(#edge==2 and edge[2]=='b')"
+      }
+    },
+    "I256": {
+      "topic": "Fixed-width hexadecimal encoding",
+      "difficulty": "medium",
+      "user": "Write hex_encode(s) returning two uppercase hexadecimal digits per input byte. Do not interpret text as Unicode code points. Return raw Lua code only.",
+      "answer": "local function hex_encode(s)\n  return (s:gsub(\".\", function(c) return string.format(\"%02X\", c:byte()) end))\nend",
+      "reason": "Encoding bytes rather than wrapping indices creates a distinct target.",
+      "private": {
+        "focus": "Empty input and representative low/high bytes.",
+        "tests": "assert(hex_encode('')=='')\nassert(hex_encode('Lua')=='4C7561')\nassert(hex_encode(string.char(0,15,255))=='000FFF')"
+      }
+    },
+    "I316": {
+      "topic": "Joining tokens with a length prefix",
+      "difficulty": "medium",
+      "user": "Implement encode_tokens(tokens) as a file-free protocol: concatenate each token as decimal byte length, colon, then token, with no separator. Empty tokens are allowed. Return raw Lua code only.",
+      "answer": "local function encode_tokens(tokens)\n  local out = {}\n  for i = 1, #tokens do\n    local token = tokens[i]\n    out[#out + 1] = tostring(#token) .. \":\" .. token\n  end\n  return table.concat(out)\nend",
+      "reason": "Length-prefixed framing is a protocol task with distinct constraints.",
+      "private": {
+        "focus": "Empty token, multibyte bytes, and sequence order.",
+        "tests": "assert(encode_tokens({'ab','','c'})=='2:ab0:1:c')\nassert(encode_tokens({})=='')\nassert(encode_tokens({'a:b','x'})=='3:a:b1:x')"
+      }
+    },
+    "I346": {
+      "topic": "Parsing a length-prefixed stream",
+      "difficulty": "hard",
+      "user": "I receive strings like \"2:ab0:1:c\", which represents {\"ab\", \"\", \"c\"}. Write decode_tokens(s) in Lua. Each token starts with its decimal byte count, then a colon and exactly that many bytes. Frames are concatenated without separators. Return the array, or nil and an error string for a missing colon, invalid length or incomplete payload. Empty input gives an empty array. Just code.",
+      "answer": "local function decode_tokens(s)\n  local out, i = {}, 1\n  while i <= #s do\n    local colon = s:find(\":\", i, true)\n    if not colon then return nil, \"missing colon\" end\n    local digits = s:sub(i, colon - 1)\n    if digits == \"\" or not digits:match(\"^%d+$\") then return nil, \"invalid length\" end\n    local n = tonumber(digits)\n    if n > #s - colon then return nil, \"truncated payload\" end\n    local first, last = colon + 1, colon + n\n    out[#out + 1] = s:sub(first, last)\n    i = last + 1\n  end\n  return out\nend",
+      "reason": "Framing parser adds validation and error paths beyond index wrapping.",
+      "private": {
+        "focus": "Complete parse, empty fields, malformed framing and truncation.",
+        "tests": "local a=decode_tokens('2:ab0:1:c')\nassert(#a==3 and a[1]=='ab' and a[2]=='' and a[3]=='c')\nassert(#decode_tokens('')==0)\nlocal x,e=decode_tokens('2:a'); assert(x==nil and type(e)=='string')\nlocal y=decode_tokens('x:a'); assert(y==nil)\nlocal z=decode_tokens('1a'); assert(z==nil)\nlocal bad,err=decode_tokens('?'); assert(bad==nil and type(err)=='string')\nassert(decode_tokens(\"9223372036854775807:x\")==nil)"
+      }
+    },
+    "I202": {
+      "topic": "Formatting a byte count",
+      "difficulty": "easy",
+      "user": "I need a Lua function format_bytes(n) for nonnegative integer byte counts. Below 1024 use whole bytes, like \"37 B\". Otherwise use the largest applicable binary unit among KiB, MiB and GiB with one decimal place, as in \"1.5 KiB\". Return just the code.",
+      "answer": "local function format_bytes(n)\n  local units = {{\"B\", 1}, {\"KiB\", 1024}, {\"MiB\", 1024^2}, {\"GiB\", 1024^3}}\n  local i = 1\n  while i < #units and n >= units[i + 1][2] do i = i + 1 end\n  if i == 1 then return string.format(\"%d B\", n) end\n  return string.format(\"%.1f %s\", n / units[i][2], units[i][1])\nend",
+      "reason": "A numeric text formatter differs from map preserving false.",
+      "private": {
+        "focus": "Unit thresholds and formatting around boundaries.",
+        "tests": "assert(format_bytes(0)=='0 B' and format_bytes(1023)=='1023 B')\nassert(format_bytes(1024)=='1.0 KiB')\nassert(format_bytes(1536)=='1.5 KiB')\nassert(format_bytes(1048576)=='1.0 MiB')\nassert(format_bytes(1073741824)=='1.0 GiB')"
+      }
+    },
+    "I232": {
+      "topic": "Escaping a Lua quoted string",
+      "difficulty": "medium",
+      "user": "Implement quote_lua_string(s) returning a double-quoted Lua string literal. Escape backslash, double quote, newline, carriage return and tab with standard escapes; encode other control bytes 0..31 and 127 as three decimal digits; preserve other bytes. Return raw Lua code only.",
+      "answer": "local function quote_lua_string(s)\n  local out = {'\"'}\n  for i = 1, #s do\n    local b = s:byte(i)\n    local c = s:sub(i, i)\n    if c == \"\\\\\" then out[#out + 1] = \"\\\\\\\\\"\n    elseif c == '\"' then out[#out + 1] = '\\\\\"'\n    elseif c == \"\\n\" then out[#out + 1] = \"\\\\n\"\n    elseif c == \"\\r\" then out[#out + 1] = \"\\\\r\"\n    elseif c == \"\\t\" then out[#out + 1] = \"\\\\t\"\n    elseif b < 32 or b == 127 then out[#out + 1] = string.format(\"\\\\%03d\", b)\n    else out[#out + 1] = c end\n  end\n  out[#out + 1] = '\"'\n  return table.concat(out)\nend",
+      "reason": "Produces valid source literals with byte-sensitive escaping.",
+      "private": {
+        "focus": "Quote and slash escaping, controls, adjacent digits and empty string.",
+        "tests": "assert(quote_lua_string('a\"b\\\\c')=='\"a\\\\\"b\\\\\\\\c\"')\nassert(quote_lua_string('x\\ny')=='\"x\\\\ny\"')\nassert(quote_lua_string(string.char(1)..'2')=='\"\\\\0012\"')\nassert(quote_lua_string('')=='\"\"')"
+      }
+    },
+    "I322": {
+      "topic": "Removing a suffix safely",
+      "difficulty": "easy",
+      "user": "Write remove_suffix(s, suffix) that removes one exact suffix only when it occurs at the end; otherwise return s unchanged. An empty suffix leaves s unchanged. Return raw Lua code only.",
+      "answer": "local function remove_suffix(s, suffix)\n  if suffix == \"\" or #suffix > #s then return s end\n  if s:sub(-#suffix) == suffix then return s:sub(1, #s - #suffix) end\n  return s\nend",
+      "reason": "Suffix editing is a new string operation.",
+      "private": {
+        "focus": "Matching suffix, nonmatch, longer and empty suffix.",
+        "tests": "assert(remove_suffix('file.txt','.txt')=='file')\nassert(remove_suffix('file.txt','.csv')=='file.txt')\nassert(remove_suffix('x','long')=='x')\nassert(remove_suffix('x','')=='x')\nassert(remove_suffix('.x','.x')=='')"
+      }
+    },
+    "F172": {
+      "topic": "Replacing a file extension",
+      "difficulty": "medium",
+      "user": "I get the old extension back instead of the filename stem. Fix replace_ext(name, ext) for bare filenames. The new extension includes its leading dot. Replace everything from the last dot onward, or append ext when there is no dot or the only dot is at the start (like .profile). Give one sentence and a fenced Lua replacement.\n```lua\nlocal function replace_ext(name, ext)\n  return (name:gsub(\"(.+)(%..+)$\", \"%2\" .. ext))\nend\n```",
+      "answer": "The replacement keeps the stem before the last dot and appends the requested extension.\n```lua\nlocal function replace_ext(name, ext)\n  local stem = name:match(\"^(.*)%.[^%.]*$\")\n  if not stem or stem == \"\" then stem = name end\n  return stem .. ext\nend\n```",
+      "reason": "Fixes a capture-group bug in filename formatting, distinct from per-key aggregation.",
+      "private": {
+        "focus": "Last extension replacement, extensionless names and dotfiles.",
+        "tests": "assert(replace_ext('report.old','.txt')=='report.txt')\nassert(replace_ext('archive.tar.gz','.zip')=='archive.tar.zip')\nassert(replace_ext('README','.md')=='README.md')\nassert(replace_ext('.profile','.cfg')=='.profile.cfg')"
+      }
+    },
+    "F252": {
+      "topic": "Trimming a byte-order mark",
+      "difficulty": "easy",
+      "user": "This text import helper should remove a UTF-8 BOM only when it is the first three bytes, but currently removes any matching byte sequence anywhere. Give one sentence and a drop-in replacement.\n```lua\nlocal function strip_bom(s)\n  return (s:gsub(\"\\239\\187\\191\", \"\"))\nend\n```",
+      "answer": "The replacement checks only the prefix, so embedded bytes remain untouched.\n```lua\nlocal function strip_bom(s)\n  local bom = \"\\239\\187\\191\"\n  if s:sub(1, 3) == bom then return s:sub(4) end\n  return s\nend\n```",
+      "reason": "Fixes a boundary bug in text import handling.",
+      "private": {
+        "focus": "Prefix-only removal and unchanged nonprefix input.",
+        "tests": "local bom='\\239\\187\\191'\nassert(strip_bom(bom..'abc')=='abc')\nassert(strip_bom('a'..bom..'b')=='a'..bom..'b')\nassert(strip_bom('')=='')\nassert(strip_bom('plain')=='plain')",
+        "replacement_probe": "local bom = string.char(239,187,191)\nassert(strip_bom(bom .. bom .. \"z\") == bom .. \"z\")\nassert(strip_bom(bom:sub(1,2)) == bom:sub(1,2))\nassert(strip_bom(\" \" .. bom) == \" \" .. bom)"
+      }
+    },
+    "I168": {
+      "topic": "Escaping a delimited field",
+      "difficulty": "easy",
+      "user": "Write escape_field(s) for a CSV-like field: if it contains comma, quote, CR or LF, wrap it in double quotes and double each quote; otherwise return it unchanged. Return raw Lua code.",
+      "answer": "local function escape_field(s)\n  if s:find('[,\"\\r\\n]') then\n    return '\"' .. s:gsub('\"', '\"\"') .. '\"'\n  end\n  return s\nend",
+      "reason": "CSV field formatting is independent of copying tables.",
+      "private": {
+        "focus": "Plain and quoted values, doubled quotes, newline.",
+        "tests": "assert(escape_field('plain')=='plain')\nassert(escape_field('a,b')=='\"a,b\"')\nassert(escape_field('say \"hi\"')=='\"say \"\"hi\"\"\"')\nassert(escape_field('a\\nb')=='\"a\\nb\"')"
+      }
+    },
+    "E215": {
+      "topic": "Normalizing a file suffix",
+      "difficulty": "easy",
+      "user": "Can you make the suffix an optional second argument to ensure_suffix? Use \".txt\" by default and append the suffix only if the name does not already end in it. An empty suffix leaves the name alone. Send the full Lua replacement without Markdown.\n```lua\nlocal function ensure_suffix(name)\n  return name .. \".txt\"\nend\n```",
+      "answer": "local function ensure_suffix(name, suffix)\n  suffix = suffix or \".txt\"\n  if suffix == \"\" or name:sub(-#suffix) == suffix then return name end\n  return name .. suffix\nend",
+      "reason": "Edits filename formatting with a default and idempotent behavior.",
+      "private": {
+        "focus": "Default suffix and exact suffix detection.",
+        "tests": "assert(ensure_suffix('note')=='note.txt')\nassert(ensure_suffix('note.txt')=='note.txt')\nassert(ensure_suffix('note','.md')=='note.md')\nassert(ensure_suffix('note','')=='note')"
+      }
+    },
+    "F228": {
+      "topic": "Removing one leading marker",
+      "difficulty": "easy",
+      "user": "This formatter should remove one leading # marker and at most one following space, but currently strips every # throughout the text. Give one explanatory sentence and a drop-in replacement.\n```lua\nlocal function unmark(s)\n  return (s:gsub(\"#\", \"\"))\nend\n```",
+      "answer": "The replacement checks the prefix and removes only the first marker plus one optional space.\n```lua\nlocal function unmark(s)\n  if s:sub(1, 2) == \"# \" then return s:sub(3) end\n  if s:sub(1, 1) == \"#\" then return s:sub(2) end\n  return s\nend\n```",
+      "reason": "Repairs overbroad marker deletion, a different text-editing bug from table inversion.",
+      "private": {
+        "focus": "One leading marker is removed; later markers and unmarked strings survive.",
+        "tests": "assert(unmark('# title')=='title')\nassert(unmark('## title')=='# title')\nassert(unmark('x#y')=='x#y')\nassert(unmark('#')=='')",
+        "replacement_probe": "assert(unmark(\"#  keep # inside\") == \" keep # inside\")\nassert(unmark(\"##\") == \"#\" and unmark(\"#\\tq\") == \"\\tq\")\nassert(unmark(\" # entry\") == \" # entry\")"
+      }
+    },
+    "F239": {
+      "topic": "Replacing a magic whitespace pattern",
+      "difficulty": "easy",
+      "user": "I want to collapse runs of spaces and tabs inside a line to one space but keep the indentation at the start of each line exactly as typed. My code also eats newlines. Lines are separated by LF. Preserve all line breaks, including a final one if present. A whitespace-only line is all indentation. Return just the corrected Lua function.\n```lua\nlocal function collapse_horizontal(s)\n  return (s:gsub(\"%s+\", \" \"))\nend\n```",
+      "answer": "local function collapse_horizontal(s)\n  return (s:gsub(\"[^\\n]+\", function(line)\n    local indent, rest = line:match(\"^([ \\t]*)(.*)$\")\n    return indent .. rest:gsub(\"[ \\t]+\", \" \")\n  end))\nend",
+      "reason": "Fixes an overly broad whitespace class with precise horizontal behavior.",
+      "private": {
+        "focus": "Distinguish indentation from whitespace inside lines and keep blank lines intact.",
+        "tests": "assert(collapse_horizontal(\"  x  y\\n\\t a\\tb\\n\") == \"  x y\\n\\t a b\\n\")\nassert(collapse_horizontal(\"\\t  \\n\\n  \") == \"\\t  \\n\\n  \")\nassert(collapse_horizontal(\"a \\t \\tb  \") == \"a b \")\nassert(collapse_horizontal(\"\") == \"\")"
+      }
+    },
+    "I230": {
+      "topic": "Comparing dotted numeric versions",
+      "difficulty": "medium",
+      "user": "In Lua 5.4, implement compare_version(a, b) for valid dotted versions such as 1.10 and 1.2. Each component fits in a nonnegative Lua integer. Compare components numerically from left to right, treating missing trailing components as zero. Return -1 if a comes first, 1 if b comes first and 0 for a tie. Code only.",
+      "answer": "local function compare_version(a, b)\n  local function parts(s)\n    local t = {}\n    for n in s:gmatch(\"%d+\") do t[#t + 1] = tonumber(n) end\n    return t\n  end\n  local x, y = parts(a), parts(b)\n  for i = 1, math.max(#x, #y) do\n    local p, q = x[i] or 0, y[i] or 0\n    if p < q then return -1 elseif p > q then return 1 end\n  end\n  return 0\nend",
+      "reason": "Version ordering tests parsing and numeric tuple comparison.",
+      "private": {
+        "focus": "Numeric (not lexical) ordering and zero-padded equivalence.",
+        "tests": "assert(compare_version('1.10','1.2')==1)\nassert(compare_version('2.0','2')==0)\nassert(compare_version('1.2.1','1.2')==1)\nassert(compare_version('0.9','1.0')==-1)\nassert(compare_version('3.0','3.0.0')==0)"
+      }
+    },
+    "I310": {
+      "topic": "Parsing a key-value header",
+      "difficulty": "medium",
+      "user": "Implement parse_header(s), parsing semicolon-separated key=value pairs. Trim ASCII spaces/tabs around keys and values; split each pair at its first equals sign. For a missing equals sign, an empty key or a duplicate key, return nil and an error string. Empty input returns an empty table. Return raw Lua code only.",
+      "answer": "local function parse_header(s)\n  local function trim(x) return (x:gsub(\"^[ \\t]+\", \"\"):gsub(\"[ \\t]+$\", \"\")) end\n  local out = {}\n  if s == \"\" then return out end\n  for item in (s .. \";\"):gmatch(\"(.-);\") do\n    local eq = item:find(\"=\", 1, true)\n    if not eq then return nil, \"missing equals\" end\n    local key, value = trim(item:sub(1, eq - 1)), trim(item:sub(eq + 1))\n    if key == \"\" then return nil, \"empty key\" end\n    if out[key] ~= nil then return nil, \"duplicate key\" end\n    out[key] = value\n  end\n  return out\nend",
+      "reason": "Key-value parsing differs from set intersection while serving protocol metadata.",
+      "private": {
+        "focus": "Trimmed fields, equals inside values, duplicate and empty handling.",
+        "tests": "local a=parse_header(' name =Ada; note=x=y ')\nassert(a.name=='Ada' and a.note=='x=y')\nassert(next(parse_header(''))==nil)\nlocal b,e=parse_header('a=1;a=2'); assert(b==nil and type(e)=='string')\nlocal c=parse_header('=x'); assert(c==nil)\nlocal d=parse_header('x='); assert(d.x=='')"
+      }
+    },
+    "I255": {
+      "topic": "Sorting text by case-folded key",
+      "difficulty": "medium",
+      "user": "Can you write sort_words(words) for a list of ASCII words? I need a new array, with the original untouched. Sort by lowercase spelling, breaking ties by the original spelling in ascending byte order. Just the Lua code, please.",
+      "answer": "local function sort_words(words)\n  local out = {}\n  for i, word in ipairs(words) do out[i] = word end\n  table.sort(out, function(a, b)\n    local x, y = a:lower(), b:lower()\n    return x < y or (x == y and a < b)\n  end)\n  return out\nend",
+      "reason": "Text collation creates a distinct sorting objective.",
+      "private": {
+        "focus": "Case folding, deterministic tie, unchanged input, empty case.",
+        "tests": "local w={'b','A','a','B'}\nlocal r=sort_words(w)\nassert(table.concat(r,',')=='A,a,B,b')\nassert(w[1]=='b' and w[2]=='A')\nassert(#sort_words({})==0)\nassert(sort_words({'Z'})[1]=='Z')\nlocal ordered=sort_words({'z','a'}); assert(ordered[1]=='a' and ordered[2]=='z')\nlocal t=sort_words({\"a\",\"A\"})\nassert(t[1]==\"A\" and t[2]==\"a\" and r~=w)"
+      }
+    },
+    "I269": {
+      "topic": "Extracting a file extension",
+      "difficulty": "easy",
+      "user": "Write file_extension(path) for slash-separated paths, returning the final extension without the dot, or nil if the basename has no extension. A leading dot alone is not an extension; a trailing dot gives an empty extension. Ignore dots in parent directories. Return raw Lua code only.",
+      "answer": "local function file_extension(path)\n  local base = path:match(\"([^/]+)$\") or \"\"\n  local dot = base:match(\"^.*()%.\")\n  if not dot or dot == 1 then return nil end\n  return base:sub(dot + 1)\nend",
+      "reason": "Filename parsing is a separate path/text task.",
+      "private": {
+        "focus": "Directory dots, dotfiles and trailing dot.",
+        "tests": "assert(file_extension('/tmp/a.tar.gz')=='gz')\nassert(file_extension('/a.b/name')==nil)\nassert(file_extension('.profile')==nil)\nassert(file_extension('name.')=='')\nassert(file_extension('x.lua')=='lua')\nassert(file_extension('/dir.with.dots/')==nil)"
+      }
+    },
+    "I369": {
+      "topic": "Slugifying a label",
+      "difficulty": "easy",
+      "user": "Write slugify(s): lowercase ASCII letters, replace each run of non-ASCII-alphanumeric bytes with one hyphen, and trim hyphens at both ends. Return an empty string when no ASCII letters or digits remain. Raw Lua code only.",
+      "answer": "local function slugify(s)\n  local x = s:lower():gsub(\"[^a-z0-9]+\", \"-\")\n  return (x:gsub(\"^-\", \"\"):gsub(\"-$\", \"\"))\nend",
+      "reason": "Slug generation gives a distinct normalization target.",
+      "private": {
+        "focus": "Punctuation runs, edges, case and empty result.",
+        "tests": "assert(slugify(' Hello, Lua! ')=='hello-lua')\nassert(slugify('A__B')=='a-b')\nassert(slugify('---')=='')\nassert(slugify('V2')=='v2')"
+      }
+    },
+    "I228": {
+      "topic": "Escaping a Lua pattern literal",
+      "difficulty": "medium",
+      "user": "Write escape_pattern(s) for Lua patterns. Prefix every Lua pattern magic character with a percent sign so the returned pattern matches s literally. Return raw Lua code only.",
+      "answer": "local function escape_pattern(s)\n  return (s:gsub('([%%%^%$%(%)%.%[%]%*%+%-%?])', '%%%1'))\nend",
+      "reason": "Replaces duplicate shallow copying with a distinct pattern text editing task.",
+      "private": {
+        "focus": "All Lua pattern magic characters, plain text, and empty string.",
+        "tests": "assert(escape_pattern('a.b')=='a%.b')\nassert(escape_pattern('x[1]+y')=='x%[1%]%+y')\nassert(escape_pattern('plain')=='plain')\nassert(escape_pattern('')=='')\nassert(escape_pattern('100%')=='100%%')",
+        "replacement_probe": "local s = \"^$()%.[]*+-? abc\"\nlocal pattern = \"^\" .. escape_pattern(s) .. \"$\"\nassert(s:match(pattern) == s)\nassert((\"x\" .. s):match(pattern) == nil)\nassert(escape_pattern(\"az09\") == \"az09\")"
+      }
+    },
+    "I198": {
+      "topic": "Stateful closure snapshots",
+      "difficulty": "medium",
+      "user": "Write make_history() returning push(value) and snapshot() closures. push appends non-nil values; nil is ignored. snapshot returns a new array of current history. Later pushes must not change earlier snapshots. Return raw Lua code only.",
+      "answer": "function make_history()\n  local values = {}\n  local function push(value)\n    if value ~= nil then values[#values + 1] = value end\n  end\n  local function snapshot()\n    local copy = {}\n    for i, value in ipairs(values) do\n      copy[i] = value\n    end\n    return copy\n  end\n  return push, snapshot\nend",
+      "reason": "I108 is the strongest nested-array copy exemplar; this introduces genuinely stateful closure behavior and independent snapshots.",
+      "private": {
+        "focus": "Check closure isolation, nil pushes, snapshot independence, empty state.",
+        "tests": "local push, snap = make_history()\nassert(#snap() == 0)\npush(\"a\"); push(nil); push(\"b\")\nlocal first = snap()\nassert(#first == 2 and first[1] == \"a\" and first[2] == \"b\")\npush(\"c\")\nassert(#snap() == 3 and #first == 2)\nlocal p2, s2 = make_history(); p2(\"x\")\nassert(#s2() == 1 and s2()[1] == \"x\")",
+        "replacement_probe": "local put, snapshot = make_history()\nlocal other, view = make_history()\nlocal t = {}\nput(false)\nput(t)\nlocal copy = snapshot()\ncopy[1] = true\nother(\"separate\")\nlocal next_copy = snapshot()\nassert(next_copy ~= copy and #next_copy == 2 and next_copy[1] == false and next_copy[2] == t)\nassert(#view() == 1 and view()[1] == \"separate\")"
+      }
+    },
+    "I288": {
+      "topic": "Generic iterator with Lua closure state",
+      "difficulty": "medium",
+      "user": "Write a Lua function `values_from(list)` that returns an iterator closure yielding each array value in order, then nil after exhaustion. The iterator must keep its own position so two iterators over the same list advance independently. Return only raw Lua code.",
+      "answer": "function values_from(list)\n  local index = 0\n  return function()\n    index = index + 1\n    return list[index]\n  end\nend",
+      "reason": "Replaces another shallow nested-array copy with a stateful iterator closure using private position state.",
+      "private": {
+        "focus": "Check independent iterator positions and exhaustion.",
+        "tests": "local values = {\"north\", \"south\"}\nlocal a, b = values_from(values), values_from(values)\nassert(a() == \"north\")\nassert(a() == \"south\")\nassert(a() == nil)\nassert(b() == \"north\")\nassert(b() == \"south\")\nassert(b() == nil)\nlocal empty = values_from({})\nassert(empty() == nil)"
+      }
+    },
+    "I318": {
+      "topic": "Nested table path lookup",
+      "difficulty": "easy",
+      "user": "Write a Lua function `get_path(root, path)` that follows a dense array of keys through nested tables and returns the final value, or nil as soon as a key is missing or an intermediate value is not a table. An empty path returns root. Return raw Lua code only.",
+      "answer": "function get_path(root, path)\n  local value = root\n  for i = 1, #path do\n    if type(value) ~= \"table\" then\n      return nil\n    end\n    value = value[path[i]]\n    if value == nil then\n      return nil\n    end\n  end\n  return value\nend",
+      "reason": "Keeps the implementation intent while replacing duplicate copying with robust nested table traversal that preserves false values.",
+      "private": {
+        "focus": "Check ordinary nested lookup, absent keys, non-table intermediate values, and empty path.",
+        "tests": "local root = {a = {b = {answer = 42}}, zero = 0, off = false}\nassert(get_path(root, {\"a\", \"b\", \"answer\"}) == 42)\nassert(get_path(root, {\"zero\"}) == 0)\nassert(get_path(root, {\"off\"}) == false)\nassert(get_path(root, {\"missing\"}) == nil)\nassert(get_path(root, {\"zero\", \"x\"}) == nil)\nassert(get_path(root, {}) == root)"
+      }
+    },
+    "I348": {
+      "topic": "Metatable-backed read-only view",
+      "difficulty": "hard",
+      "user": "Write a Lua function `readonly_view(source)` that returns an empty proxy table whose reads fall through to `source` and whose writes raise an error. The source table must remain unchanged. Return raw Lua code only.",
+      "answer": "function readonly_view(source)\n  return setmetatable({}, {\n    __index = source,\n    __newindex = function()\n      error(\"read-only table\", 2)\n    end\n  })\nend",
+      "reason": "Replaces redundant copies with a distinctly Lua-specific metatable proxy and write protection.",
+      "private": {
+        "focus": "Check proxy reads, blocked writes, and source stability.",
+        "tests": "local source = {name = \"oak\", count = 2}\nlocal view = readonly_view(source)\nassert(view.name == \"oak\" and view.count == 2)\nlocal ok = pcall(function() view.count = 3 end)\nassert(not ok)\nassert(source.count == 2)\nsource.name = \"pine\"\nassert(view.name == \"pine\")\nlocal nested = {item = false}\nassert(readonly_view(nested).item == false)"
+      }
+    },
+    "I179": {
+      "topic": "Iterator over map entries",
+      "difficulty": "medium",
+      "user": "Write a Lua function `sorted_keys(map)` returning a new array of all keys in a map, sorted in ascending order. Keys are strings. Do not modify the map. Return raw Lua code only.",
+      "answer": "function sorted_keys(map)\n  local keys = {}\n  for key in pairs(map) do\n    keys[#keys + 1] = key\n  end\n  table.sort(keys)\n  return keys\nend",
+      "reason": "Replaces a repeated-seen scan with deterministic map iteration and ordering, a different table idiom.",
+      "private": {
+        "focus": "Check ordering, empty maps, and that values are irrelevant.",
+        "tests": "local map = {z = 1, a = 9, m = 0}\nlocal keys = sorted_keys(map)\nassert(#keys == 3 and keys[1] == \"a\" and keys[2] == \"m\" and keys[3] == \"z\")\nassert(map.a == 9 and map.m == 0 and map.z == 1)\nassert(#sorted_keys({}) == 0)\nlocal one = sorted_keys({only = false})\nassert(#one == 1 and one[1] == \"only\")"
+      }
+    },
+    "I299": {
+      "topic": "Case-normalizing metatable view",
+      "difficulty": "hard",
+      "user": "Write casefold_view(source) returning an empty proxy table whose string-key reads are case-insensitive. Source keys are lowercase ASCII strings; non-string keys return nil. Writes raise an error. Return raw Lua code only.",
+      "answer": "function casefold_view(source)\n return setmetatable({}, {\n  __index = function(_, key) if type(key) ~= \"string\" then return nil end; return source[string.lower(key)] end,\n  __newindex = function() error(\"read-only view\", 2) end\n })\nend",
+      "reason": "Replaces a duplicate seen-set scan with a read-only, case-normalizing metatable view, distinct from I335 nested path mutation.",
+      "private": {
+        "focus": "Check case normalization, false values, missing and non-string keys, blocked writes.",
+        "tests": "local source = {name = \"Luna\", active = false}\nlocal view = casefold_view(source)\nassert(view.NAME == \"Luna\" and view.Active == false)\nassert(view.missing == nil and view[1] == nil)\nlocal ok = pcall(function() view.name = \"Mira\" end)\nassert(not ok and source.name == \"Luna\")"
+      }
+    },
+    "I329": {
+      "topic": "Table-backed record construction",
+      "difficulty": "easy",
+      "user": "Write `make_point(x, y)` returning a Lua table with named fields `x` and `y`, plus a method `translate(dx, dy)` that updates those fields and returns the same point table. Return raw Lua code only.",
+      "answer": "function make_point(x, y)\n  local point = {x = x, y = y}\n  function point:translate(dx, dy)\n    self.x = self.x + dx\n    self.y = self.y + dy\n    return self\n  end\n  return point\nend",
+      "reason": "Replaces another repeat scan with a compact object-style record and colon method.",
+      "private": {
+        "focus": "Check named record fields, method receiver use, chaining identity, and zero deltas.",
+        "tests": "local p = make_point(2, 5)\nassert(p.x == 2 and p.y == 5)\nlocal result = p:translate(-1, 3)\nassert(result == p and p.x == 1 and p.y == 8)\np:translate(0, 0)\nassert(p.x == 1 and p.y == 8)\nlocal q = make_point(0, 0)\nassert(q ~= p and q.x == 0 and q.y == 0)"
+      }
+    },
+    "I359": {
+      "topic": "Event handler registry",
+      "difficulty": "hard",
+      "user": "Write a Lua function `new_dispatcher()` returning `on(name, handler)` and `emit(name, ...)`. Handlers registered for an event run in registration order and receive all emitted arguments. Emitting an unknown event does nothing. Return raw Lua code only.",
+      "answer": "function new_dispatcher()\n  local handlers = {}\n  local function on(name, handler)\n    local list = handlers[name]\n    if list == nil then\n      list = {}\n      handlers[name] = list\n    end\n    list[#list + 1] = handler\n  end\n  local function emit(name, ...)\n    local list = handlers[name]\n    if list then\n      for i = 1, #list do\n        list[i](...)\n      end\n    end\n  end\n  return on, emit\nend",
+      "reason": "Replaces duplicate identifier scanning with stateful event registration and ordered callback dispatch.",
+      "private": {
+        "focus": "Check registration order, argument forwarding, repeated emission, and unknown event handling.",
+        "tests": "local on, emit = new_dispatcher()\nlocal seen = {}\non(\"tick\", function(a, b) seen[#seen + 1] = a + b end)\non(\"tick\", function(a, b) seen[#seen + 1] = a * b end)\nemit(\"missing\", 2, 3)\nassert(#seen == 0)\nemit(\"tick\", 2, 3)\nassert(#seen == 2 and seen[1] == 5 and seen[2] == 6)\nemit(\"tick\", 1, 4)\nassert(seen[3] == 5 and seen[4] == 4)"
+      }
+    },
+    "I220": {
+      "topic": "Bounded integer range iterator",
+      "difficulty": "medium",
+      "user": "I need an inclusive integer iterator for Lua 5.4. Return only the code for range(first, last, step). Each argument must have the Lua integer subtype and step must be nonzero. Invalid arguments give an iterator that always returns nil. Count in the direction of step, stop before passing last or overflowing, and keep returning nil after exhaustion.",
+      "answer": "function range(first, last, step)\n  if math.type(first) ~= \"integer\" or math.type(last) ~= \"integer\"\n      or math.type(step) ~= \"integer\" or step == 0 then\n    return function() return nil end\n  end\n  local current = first\n  return function()\n    if current == nil then return nil end\n    if current > last and step > 0 then return nil end\n    if current < last and step < 0 then return nil end\n    local value = current\n    if (step > 0 and value > math.maxinteger - step)\n        or (step < 0 and value < math.mininteger - step) then\n      current = nil\n    else\n      current = value + step\n    end\n    return value\n  end\nend",
+      "reason": "Replaces a duplicate set intersection with a closure iterator and direction-aware boundary handling.",
+      "private": {
+        "focus": "Check required nonzero step, integer subtype validation, inclusive endpoints, and overflow stopping.",
+        "tests": "local it = range(2, 6, 2)\nassert(it() == 2 and it() == 4 and it() == 6 and it() == nil)\nlocal down = range(3, 1, -1)\nassert(down() == 3 and down() == 2 and down() == 1 and down() == nil)\nassert(range(4, 4, 1)() == 4)\nassert(range(1, 3, 0)() == nil and range(1, 3, 1.5)() == nil)\nassert(range(math.maxinteger, math.maxinteger, 1)() == math.maxinteger)\nlocal edge = range(math.maxinteger - 1, math.maxinteger, 1)\nassert(edge() == math.maxinteger - 1 and edge() == math.maxinteger and edge() == nil)\nlocal up=range(math.maxinteger,math.maxinteger,1)\nassert(up()==math.maxinteger and up()==nil and up()==nil)\nlocal low=range(math.mininteger,math.mininteger,-1)\nassert(low()==math.mininteger and low()==nil)"
+      }
+    },
+    "I280": {
+      "topic": "Nested table schema defaults",
+      "difficulty": "easy",
+      "user": "Write `ensure_record(records, id)` in Lua. Return the existing table at records[id] if it is a table; otherwise create and store a new empty table there, then return it. Return raw Lua code only.",
+      "answer": "function ensure_record(records, id)\n  local record = records[id]\n  if type(record) ~= \"table\" then\n    record = {}\n    records[id] = record\n  end\n  return record\nend",
+      "reason": "Moves from set intersection to in-place record initialization with identity and type constraints.",
+      "private": {
+        "focus": "Check creation, reuse by identity, and replacement of non-table entries.",
+        "tests": "local records = {}\nlocal a = ensure_record(records, \"x\")\nassert(type(a) == \"table\" and records.x == a)\na.value = 7\nassert(ensure_record(records, \"x\") == a and records.x.value == 7)\nrecords.y = false\nlocal b = ensure_record(records, \"y\")\nassert(type(b) == \"table\" and b ~= a and records.y == b)\nassert(ensure_record(records, \"x\") ~= ensure_record(records, \"y\"))"
+      }
+    },
+    "I370": {
+      "topic": "Metatable default lookup",
+      "difficulty": "medium",
+      "user": "Write `with_defaults(values, defaults)` returning a new empty Lua proxy table. Reads of keys present in values use values, including false; missing keys fall through to defaults. Writes to the proxy should update values. Return raw Lua code only.",
+      "answer": "function with_defaults(values, defaults)\n  return setmetatable({}, {\n    __index = function(_, key)\n      local value = values[key]\n      if value ~= nil then\n        return value\n      end\n      return defaults[key]\n    end,\n    __newindex = function(_, key, value)\n      values[key] = value\n    end\n  })\nend",
+      "reason": "Replaces another set intersection with a Lua metatable-backed defaults view, testing false-value lookup.",
+      "private": {
+        "focus": "Check explicit false precedence, fallback reads, writes-through behavior, and missing keys.",
+        "tests": "local values = {enabled = false, size = 0}\nlocal defaults = {enabled = true, size = 10, color = \"blue\"}\nlocal config = with_defaults(values, defaults)\nassert(config.enabled == false and config.size == 0 and config.color == \"blue\")\nassert(config.unknown == nil)\nconfig.color = \"red\"\nconfig.enabled = true\nassert(values.color == \"red\" and values.enabled == true)"
+      }
+    },
+    "I164": {
+      "topic": "Index records by unique ID",
+      "difficulty": "medium",
+      "user": "Write `index_by_id(records)` in Lua. Each record has a unique non-nil `id`. Return a new table mapping each id to its original record; do not modify records or the record tables. Return raw Lua code only.",
+      "answer": "function index_by_id(records)\n  local by_id = {}\n  for i = 1, #records do\n    local record = records[i]\n    by_id[record.id] = record\n  end\n  return by_id\nend",
+      "reason": "Replaces another grouping implementation with direct keyed record indexing, a distinct nested-table operation.",
+      "private": {
+        "focus": "Check reference identity, empty input, and replacement of duplicate IDs according to later record.",
+        "tests": "local a = {id = \"a\", value = 1}\nlocal b = {id = \"b\", value = 2}\nlocal result = index_by_id({a, b})\nassert(result.a == a and result.b == b)\nassert(index_by_id({}).missing == nil)\nlocal latest = {id = \"a\", value = 3}\nassert(index_by_id({a, latest}).a == latest)\nassert(a.value == 1 and b.value == 2)"
+      }
+    },
+    "I194": {
+      "topic": "Event bubbling through parent records",
+      "difficulty": "hard",
+      "user": "Write `bubble(event, parents, handle)` in Lua. Starting from event.target, call handle(node, event) for that node and each parent in the parents map until there is no parent or handle returns false. Return the node where propagation stopped, or nil if it reached the top. Return only raw Lua code.",
+      "answer": "function bubble(event, parents, handle)\n  local node = event.target\n  while node ~= nil do\n    if handle(node, event) == false then\n      return node\n    end\n    node = parents[node]\n  end\n  return nil\nend",
+      "reason": "Replaces record bucketing with tree-like event propagation over parent links, a distinct event model.",
+      "private": {
+        "focus": "Check target-first order, propagation stop, event identity, and reaching root.",
+        "tests": "local parents = {button = \"panel\", panel = \"window\"}\nlocal visited, same = {}, {}\nlocal event = {target = \"button\", kind = \"click\"}\nlocal stopped = bubble(event, parents, function(node, e)\n  visited[#visited + 1] = node\n  same[#same + 1] = e == event\n  return node ~= \"panel\"\nend)\nassert(stopped == \"panel\")\nassert(table.concat(visited, \",\") == \"button,panel\")\nassert(same[1] and same[2])\nlocal all = {}\nassert(bubble(event, parents, function(node) all[#all + 1] = node end) == nil)\nassert(table.concat(all, \",\") == \"button,panel,window\")"
+      }
+    },
+    "I285": {
+      "topic": "Array-backed stack",
+      "difficulty": "easy",
+      "user": "I want an independent Lua stack each time I call new_stack(). Support stack:push(value) for non-nil values, returning the stack for chaining. stack:pop() removes and returns the top, stack:peek() reads it, and both return nil on an empty stack. stack:size() returns the item count. Send Lua code only.",
+      "answer": "function new_stack()\n  local items, stack = {}, {}\n  function stack:push(value)\n    items[#items + 1] = value\n    return self\n  end\n  function stack:pop()\n    if #items == 0 then return nil end\n    return table.remove(items)\n  end\n  function stack:peek()\n    return items[#items]\n  end\n  function stack:size()\n    return #items\n  end\n  return stack\nend",
+      "reason": "Checks LIFO behavior, independent instances and method chaining.",
+      "private": {
+        "focus": "Check empty behavior, LIFO order, peek without removal, chainable push, independent stacks.",
+        "tests": "local s = new_stack()\nassert(s:size() == 0 and s:peek() == nil and s:pop() == nil)\nassert(s:push(\"a\"):push(\"b\") == s)\nassert(s:size() == 2 and s:peek() == \"b\" and s:size() == 2)\nassert(s:pop() == \"b\" and s:pop() == \"a\" and s:pop() == nil)\nlocal t = new_stack():push(4)\nassert(t:peek() == 4 and s:size() == 0)\nlocal a,b=new_stack(),new_stack() a:push(false) assert(a:pop()==false and b:size()==0)"
+      }
+    },
+    "I315": {
+      "topic": "Flattening an array of rows",
+      "difficulty": "easy",
+      "user": "Write `flatten_rows(rows)` in Lua to return a new array containing each value from each row in order. Empty rows contribute nothing. Do not modify the input. Return only raw Lua code.",
+      "answer": "function flatten_rows(rows)\n  local out = {}\n  for i = 1, #rows do\n    local row = rows[i]\n    for j = 1, #row do\n      out[#out + 1] = row[j]\n    end\n  end\n  return out\nend",
+      "reason": "Replaces another merge implementation with ordered traversal of nested tables and empty-row handling.",
+      "private": {
+        "focus": "Check row order, empty inner rows, and input immutability.",
+        "tests": "local rows = {{1, 2}, {}, {3}, {4, 5}}\nlocal flat = flatten_rows(rows)\nassert(#flat == 5 and flat[1] == 1 and flat[2] == 2 and flat[3] == 3 and flat[4] == 4 and flat[5] == 5)\nassert(#rows == 4 and #rows[2] == 0 and rows[4][2] == 5)\nassert(#flatten_rows({}) == 0)\nassert(#flatten_rows({{}, {9}}) == 1)"
+      }
+    },
+    "F235": {
+      "topic": "Forward all Lua varargs",
+      "difficulty": "medium",
+      "user": "My wrapper only forwards the first argument. Fix it so render_tokens gets every argument in order and the caller gets all of its return values, even when some are nil. Keep the signature. Lua code only.\n```lua\nfunction render_page(...)\n  return render_tokens((...))\nend\n```",
+      "answer": "function render_page(...)\n  return render_tokens(...)\nend",
+      "reason": "Replaces a duplicate quotient fix with a distinct Lua vararg forwarding bug.",
+      "private": {
+        "focus": "Check multiple arguments including an interior nil, and multiple return values.",
+        "tests": "local seen\nrender_tokens = function(...) seen = table.pack(...); return \"ok\", nil, 3 end\nlocal a, b, c = render_page(\"head\", nil, \"tail\")\nassert(seen.n == 3 and seen[1] == \"head\" and seen[2] == nil and seen[3] == \"tail\")\nassert(a == \"ok\" and b == nil and c == 3)\nrender_tokens = function(...) return select(\"#\", ...), ... end\nlocal n, x, y = render_page(\"one\", \"two\")\nassert(n == 2 and x == \"one\" and y == \"two\")"
+      }
+    },
+    "F222": {
+      "topic": "Lua nil-only defaults",
+      "difficulty": "medium",
+      "user": "This helper should use `default` only when the supplied value is nil; false, zero, and the empty string are valid values. Please give me a drop-in replacement with the same signature and exactly one explanatory sentence followed by the complete code.\n```lua\nlocal function choose(value, default)\n  return value or default\nend\n```",
+      "answer": "The `or` operator replaces every falsey value, so test explicitly for nil instead.\n```lua\nlocal function choose(value, default)\n  if value == nil then\n    return default\n  end\n  return value\nend\n```",
+      "reason": "Preserves the sentence_and_code format and replaces a near-duplicate false-only default task with a nil-only Lua defaulting distinction.",
+      "private": {
+        "focus": "Check false, zero, empty string, nil, and an ordinary truthy value.",
+        "tests": "assert(choose(false, \"d\") == false)\nassert(choose(0, 9) == 0)\nassert(choose(\"\", \"d\") == \"\")\nassert(choose(nil, \"d\") == \"d\")\nassert(choose(\"x\", \"d\") == \"x\")"
+      }
+    },
+    "F269": {
+      "topic": "Capture each loop value",
+      "difficulty": "medium",
+      "user": "When I call these functions they all give me the final layer label. I need one closure for each entry in the labels array, each returning the label at that position when the array was read. Keep the signature and give me only the corrected Lua code.\n```lua\nfunction label_readers(labels)\n  local readers, label = {}, nil\n  for i = 1, #labels do\n    label = labels[i]\n    readers[i] = function() return label end\n  end\n  return readers\nend\n```",
+      "answer": "function label_readers(labels)\n  local readers = {}\n  for i = 1, #labels do\n    local label = labels[i]\n    readers[i] = function() return label end\n  end\n  return readers\nend",
+      "reason": "Replaces another clamp bug with a genuinely different Lua closure upvalue-capture bug.",
+      "private": {
+        "focus": "Check independent captures for each position, duplicates, and empty input.",
+        "tests": "local r = label_readers({\"base\", \"fill\", \"stroke\"})\nassert(r[1]() == \"base\" and r[2]() == \"fill\" and r[3]() == \"stroke\")\nlocal same = label_readers({\"x\", \"x\"})\nassert(same[1]() == \"x\" and same[2]() == \"x\")\nassert(#label_readers({}) == 0)\nlocal labels={\"sky\"} local readers=label_readers(labels) labels[1]=\"ink\" assert(readers[1]()==\"sky\")"
+      }
+    },
+    "I128": {
+      "topic": "Coroutine-backed event stream",
+      "difficulty": "hard",
+      "user": "Write event_stream(events) returning a closure that yields each event table in order, then nil forever. Use a coroutine for iteration. Return raw Lua code only.",
+      "answer": "function event_stream(events)\n local co = coroutine.create(function() for i = 1, #events do coroutine.yield(events[i]) end end)\n local done = false\n return function()\n  if done then return nil end\n  local ok, value = coroutine.resume(co)\n  if not ok then error(value) end\n  if coroutine.status(co) == \"dead\" then done = true end\n  return value\n end\nend",
+      "reason": "I03 is the strongest independent counter closure; this replaces the duplicate counter with a coroutine-backed event iterator.",
+      "private": {
+        "focus": "Check event identity, order, empty input, and repeated nil after exhaustion.",
+        "tests": "local a, b = {}, {}\nlocal it = event_stream({a, b})\nassert(it() == a and it() == b and it() == nil and it() == nil)\nlocal empty = event_stream({})\nassert(empty() == nil and empty() == nil)"
+      }
+    },
+    "I342": {
+      "topic": "Lua iterator for paginated records",
+      "difficulty": "medium",
+      "user": "Write `pages(items, page_size)` returning an iterator closure that yields a fresh array for each consecutive page. The final page may be shorter. If page_size is not a positive Lua integer (as reported by math.type), return an iterator that immediately yields nil. Return raw Lua code only.",
+      "answer": "function pages(items, page_size)\n  if math.type(page_size) ~= \"integer\" or page_size < 1 then\n    return function() return nil end\n  end\n  local start = 1\n  return function()\n    if start > #items then\n      return nil\n    end\n    local page = {}\n    local count = math.min(page_size, #items - start + 1)\n    local finish = start + count - 1\n    for i = start, finish do\n      page[#page + 1] = items[i]\n    end\n    start = finish + 1\n    return page\n  end\nend",
+      "reason": "Replaces another consecutive-run encoder with a stateful paginated iterator, a separate list-processing objective.",
+      "private": {
+        "focus": "Check normal and short final pages, fresh page tables, exhaustion, and invalid size.",
+        "tests": "local next_page = pages({1, 2, 3, 4, 5}, 2)\nlocal a, b, c = next_page(), next_page(), next_page()\nassert(#a == 2 and a[1] == 1 and a[2] == 2)\nassert(#b == 2 and b[1] == 3 and b[2] == 4)\nassert(#c == 1 and c[1] == 5 and a ~= b and b ~= c)\nassert(next_page() == nil)\nassert(pages({}, 1)() == nil)\nassert(pages({1}, 0)() == nil)\nassert(pages({1}, 1.5)() == nil)\nassert(pages({1}, math.maxinteger)()[1] == 1)\nlocal big=pages({1,2},math.maxinteger) assert(#big()==2 and big()==nil)"
+      }
+    },
+    "I275": {
+      "topic": "Record methods and object model",
+      "difficulty": "medium",
+      "user": "Write `new_meter(initial)` in Lua, returning an object with field `value` and methods `add(amount)` and `read()`. `add` updates value and returns the object for chaining; `read` returns current value. Return raw Lua code only.",
+      "answer": "function new_meter(initial)\n  local meter = {value = initial}\n  function meter:add(amount)\n    self.value = self.value + amount\n    return self\n  end\n  function meter:read()\n    return self.value\n  end\n  return meter\nend",
+      "reason": "Replaces redundant zip construction with a small object model using colon-defined methods and per-instance state.",
+      "private": {
+        "focus": "Check initialization, chained updates, method receiver behavior, and independent objects.",
+        "tests": "local a = new_meter(4)\nassert(a:read() == 4)\nassert(a:add(3):add(-2) == a and a:read() == 5)\nlocal b = new_meter(0)\nassert(b:read() == 0 and a:read() == 5)\nassert(b:add(0) == b)",
+        "replacement_probe": "local a, b = new_meter(2), new_meter(-2)\nassert(a:add(-4):add(2) == a and a:read() == 0 and a.value == 0)\nassert(b:add(0) == b and b:read() == -2 and b ~= a)"
+      }
+    },
+    "I286": {
+      "topic": "Nested-table metatable prototype",
+      "difficulty": "hard",
+      "user": "Write `new_record(prototype)` in Lua. Return an empty table whose missing-key reads fall back to prototype; assigning a key on the new record must store it on that record and shadow the prototype. Return raw Lua code only.",
+      "answer": "function new_record(prototype)\n  return setmetatable({}, {__index = prototype})\nend",
+      "reason": "I196 retains its explicit integer validation and modulo wrapping behavior; this duplicate index wrapper becomes a prototype-backed record idiom.",
+      "private": {
+        "focus": "Check inherited reads, per-instance shadowing, false values, and prototype stability.",
+        "tests": "local proto = {kind = \"base\", enabled = true, count = 2}\nlocal a = new_record(proto)\nlocal b = new_record(proto)\nassert(a.kind == \"base\" and b.count == 2)\na.kind = \"custom\"\na.enabled = false\nassert(a.kind == \"custom\" and a.enabled == false)\nassert(b.kind == \"base\" and b.enabled == true and proto.kind == \"base\")\na.extra = 0\nassert(a.extra == 0 and b.extra == nil)"
+      }
+    },
+    "I335": {
+      "topic": "Nested table construction from path",
+      "difficulty": "medium",
+      "user": "Write `set_path(root, path, value)` in Lua. Create missing nested tables along the path, assign value at the final key, and return root. Existing tables are reused; a non-table intermediate value is replaced with a new table. Assume path is nonempty. Return raw Lua code only.",
+      "answer": "function set_path(root, path, value)\n  local current = root\n  for i = 1, #path - 1 do\n    local key = path[i]\n    if type(current[key]) ~= \"table\" then\n      current[key] = {}\n    end\n    current = current[key]\n  end\n  current[path[#path]] = value\n  return root\nend",
+      "reason": "Replaces another zip objective with nested configuration table construction and replacement rules.",
+      "private": {
+        "focus": "Check creation, reuse, replacing scalar intermediate, and false final value.",
+        "tests": "local root = {config = {mode = \"fast\"}, stale = 3}\nassert(set_path(root, {\"config\", \"enabled\"}, false) == root)\nassert(root.config.mode == \"fast\" and root.config.enabled == false)\nset_path(root, {\"new\", \"deep\", \"value\"}, 7)\nassert(root.new.deep.value == 7)\nset_path(root, {\"stale\", \"child\"}, \"ok\")\nassert(root.stale.child == \"ok\")"
+      }
+    },
+    "T114": {
+      "topic": "Lua ipairs iteration boundary tests",
+      "difficulty": "medium",
+      "user": "Write executable plain Lua 5.4 assertions only, no fences, for a supplied collect_values(t) helper. It is specified to return an array of values from t using ipairs traversal, stopping at the first missing integer key. Cover ordinary values, an early hole, and an empty table. Do not define the function.",
+      "answer": "assert(table.concat(collect_values({\"a\", \"b\", \"c\"}), \",\") == \"a,b,c\")\nassert(table.concat(collect_values({[1] = \"x\", [3] = \"z\"}), \",\") == \"x\")\nassert(#collect_values({}) == 0)\nlocal values = collect_values({[1] = false, [2] = \"next\"})\nassert(#values == 2 and values[1] == false and values[2] == \"next\")",
+      "reason": "T104 is the stronger literal-replacement test exemplar; this row now covers Lua sequence iteration behavior and the ipairs hole boundary.",
+      "private": {
+        "focus": "Use a plausible pairs-for-ipairs mutant that includes keys after a hole; cover ordinary and boundary inputs.",
+        "reference": "function collect_values(t)\n  local out = {}\n  for _, value in ipairs(t) do\n    out[#out + 1] = value\n  end\n  return out\nend",
+        "alternate": "function collect_values(t)\n  local out = {}\n  local i = 1\n  while t[i] ~= nil do\n    out[#out + 1] = t[i]\n    i = i + 1\n  end\n  return out\nend",
+        "mutant": "function collect_values(t)\n local out = {}\n for _, value in pairs(t) do out[#out + 1] = value end\n return out\nend"
+      }
+    },
+    "E153": {
+      "topic": "Early exit from a visitor",
+      "difficulty": "medium",
+      "user": "This is the visitor we use for an array of checkpoints. A visitor should now be able to stop the walk by returning exactly false. Return the index where it stopped, or nil if it finished. Existing visitors that return nothing must still see every checkpoint. Keep the callback arguments and give me just the replacement Lua code.\n```lua\nlocal function visit(points, callback)\n  for i, point in ipairs(points) do\n    callback(point, i)\n  end\nend\n```",
+      "answer": "local function visit(points, callback)\n  for i, point in ipairs(points) do\n    if callback(point, i) == false then\n      return i\n    end\n  end\n  return nil\nend",
+      "reason": "Checks the difference between an explicit stop and an omitted return value.",
+      "private": {
+        "focus": "Checks the difference between an explicit stop and an omitted return value.",
+        "tests": "local seen = {}\nlocal stop = visit({\"a\",\"b\",\"c\"}, function(point, i)\n  seen[i] = point\n  if i == 2 then return false end\nend)\nassert(stop == 2 and table.concat(seen) == \"ab\")\nlocal n = 0\nassert(visit({false, true}, function() n = n + 1 end) == nil and n == 2)\nassert(visit({}, function() error(\"unexpected call\") end) == nil)\nassert(visit({12}, function() return false end) == 1)"
+      }
+    }
+  },
+  "codex_authored": [
+    "F236",
+    "F276",
+    "E153",
+    "E168",
+    "F242",
+    "F250",
+    "F239",
+    "I235"
+  ]
+}

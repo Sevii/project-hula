@@ -1,0 +1,14 @@
+batch: mantis_raptor_split_preflight
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 3
+jobs:
+  - name: mantis_raptor_split_preflight
+    description: "Raptor-Split BF16 checks on v3 data, per-slot dispatch parity, peak memory at 6/9/12 cycles, document isolation and decode"
+    est_min: 6
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    artifact: runs/mantis_raptor_split/preflight_v1.json
+    cmd: [python, -m, models.mantis_raptor_split.preflight, --output, runs/mantis_raptor_split/preflight_v1.json]

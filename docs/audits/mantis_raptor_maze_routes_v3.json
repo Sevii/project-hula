@@ -1,0 +1,1608 @@
+{
+  "batch": "20261228_093837_mantis_raptor_maze_routes_v3",
+  "routes_retry_batch": "20261228_095013_mantis_raptor_maze_routes_v3_retry1",
+  "jobs": {
+    "routes": [
+      155,
+      156
+    ],
+    "pairs": [
+      153,
+      154
+    ],
+    "parent": [
+      147,
+      148
+    ]
+  },
+  "excluded_attempt": {
+    "job": 151,
+    "eval_skipped": 152,
+    "completed_steps": 595,
+    "reason": "CUDA launch timeout during backward, watchdog Xid 8, no checkpoint",
+    "directory": "runs/mantis_raptor/raptor_maze_routes_v3",
+    "updates_sha256": "052a2f653ce41677d7d6992ffcafef9fc450cd4c37f16a6e91f70ee23a2312a5",
+    "matched_schedule_steps": 595
+  },
+  "queue": "queues/mantis_raptor_maze_routes_v3.yaml",
+  "version": "raptor_maze_routes_v3",
+  "held_out_roster": "0a5a9cabee220401c5c61f8ba1dd0fb6",
+  "route_pool_sha256": "86d7228d966c287d9a20e5c62d329cc0d1c8c02880dbb3691d8b9091c4be5de9",
+  "overlapping_route_layouts": 0,
+  "evaluation": {
+    "mode": "direct",
+    "decoding": "greedy",
+    "cycles": 9,
+    "microbatch": 8,
+    "choices": [
+      "N",
+      "E",
+      "S",
+      "W"
+    ],
+    "replayed_per_model": 1056
+  },
+  "runs": {
+    "parent": {
+      "train": {
+        "arch": "mantis_raptor",
+        "kernels": "custom",
+        "arm": "direct",
+        "seed": 20261225,
+        "tokenizer_sha256": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+        "initial_ckpt": "runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt",
+        "initial": "f5fd1da730aea563e7c7c2befc5066a9262fa5f83dc94742ab1e669a2df03fdc",
+        "corpus": "834e898dc8be078373253980f3dec7922397933b87534044fbf496e673f322b3",
+        "release": "028340e7e6853a7b761e099826a5a79e9cbc5133ef964afde156dc0dd0fb59bf",
+        "replay": "/home/nsledgianowski/Projects/hula_shards/shards_8k",
+        "steps": 1000
+      },
+      "summary": {
+        "run": "runs/mantis_raptor/mantis_raptor_1b_m5_maze_direct_1k_v1",
+        "arch": "mantis_raptor",
+        "arm": "direct",
+        "kernels": "custom",
+        "seconds": 693.291441133013,
+        "tokens": 10888845,
+        "peak_vram_bytes": 9605650944,
+        "final_ema_ckpt": "runs/mantis_raptor/mantis_raptor_1b_m5_maze_direct_1k_v1/ckpt_final_ema.pt"
+      },
+      "totals": {
+        "inputs": 10888845,
+        "padded": 20012800,
+        "flops": 7670326151402496.0
+      },
+      "updates_sha256": "deef7bb432655efcdb1dd6499bd7ba87c8cb54ccf0383c0dbb7629ad166ee7b0",
+      "checkpoint_sha256": "4fd4695ddccfe8bf6d4294c59c9fb8408554b36e259503992f7b12f51ab62519",
+      "episodes_sha256": "cc6b28f2088b6cd1f2835ddb9d107e7111272a2164101389b0bb20f62eb28db3",
+      "report_sha256": "01fcd05358c63d6e64323a4f479c662880512eebaab20502a1e2e1d0bd69e0c6",
+      "scores": {
+        "fresh": {
+          "episodes": 36,
+          "stops": {
+            "loop": 36
+          },
+          "solved": 0,
+          "steps": 215,
+          "wall_hits": 106,
+          "efficiency": 0.0,
+          "reward": 0.016515949328449332,
+          "wall_rate": 0.4930232558139535,
+          "success": 0.0,
+          "batch_id": "0a5a9cabee220401c5c61f8ba1dd0fb6"
+        },
+        "tiny": {
+          "episodes": 20,
+          "stops": {
+            "loop": 18,
+            "goal": 2
+          },
+          "solved": 2,
+          "steps": 100,
+          "wall_hits": 54,
+          "efficiency": 0.1,
+          "reward": 0.13,
+          "wall_rate": 0.54,
+          "success": 0.1,
+          "batch_id": "4e8ff8ebf280118e4de79f8d15bcabe0"
+        },
+        "val": {
+          "episodes": 600,
+          "stops": {
+            "loop": 546,
+            "goal": 54
+          },
+          "solved": 54,
+          "steps": 2750,
+          "wall_hits": 1197,
+          "efficiency": 0.086625,
+          "reward": 0.5329062499999999,
+          "wall_rate": 0.43527272727272726,
+          "success": 0.09,
+          "first_correct": 591,
+          "both": 291,
+          "pairs": 300,
+          "same_first": 9,
+          "batch_id": "f66d38e1eaa61f399275f1966ee4813c"
+        },
+        "long": {
+          "episodes": 300,
+          "stops": {
+            "loop": 292,
+            "goal": 8
+          },
+          "solved": 8,
+          "steps": 1467,
+          "wall_hits": 640,
+          "efficiency": 0.02438235294117647,
+          "reward": 0.39526225490196076,
+          "wall_rate": 0.43626448534423995,
+          "success": 0.02666666666666667,
+          "first_correct": 247,
+          "both": 106,
+          "pairs": 150,
+          "same_first": 29,
+          "batch_id": "a578b19b8d1a3c33de472ff192f16b42"
+        },
+        "control": {
+          "episodes": 100,
+          "stops": {
+            "loop": 100
+          },
+          "solved": 0,
+          "steps": 489,
+          "wall_hits": 179,
+          "efficiency": 0.0,
+          "reward": 0.3975,
+          "wall_rate": 0.3660531697341513,
+          "success": 0.0,
+          "first_correct": 81,
+          "both": 39,
+          "pairs": 50,
+          "same_first": 47,
+          "batch_id": "d9a22eb62b11a01cdfac1274c273c304"
+        }
+      },
+      "fresh_by_size": {
+        "4": {
+          "episodes": 12,
+          "stops": {
+            "loop": 12
+          },
+          "solved": 0,
+          "steps": 65,
+          "wall_hits": 34,
+          "efficiency": 0.0,
+          "reward": 0.013541666666666669,
+          "wall_rate": 0.5230769230769231,
+          "success": 0.0
+        },
+        "5": {
+          "episodes": 12,
+          "stops": {
+            "loop": 12
+          },
+          "solved": 0,
+          "steps": 64,
+          "wall_hits": 36,
+          "efficiency": 0.0,
+          "reward": 0.015426587301587302,
+          "wall_rate": 0.5625,
+          "success": 0.0
+        },
+        "6": {
+          "episodes": 12,
+          "stops": {
+            "loop": 12
+          },
+          "solved": 0,
+          "steps": 86,
+          "wall_hits": 36,
+          "efficiency": 0.0,
+          "reward": 0.02057959401709402,
+          "wall_rate": 0.4186046511627907,
+          "success": 0.0
+        }
+      },
+      "fresh_diagnostics": {
+        "directions": {
+          "N": 29,
+          "E": 100,
+          "S": 6,
+          "W": 80
+        },
+        "opening_directions": {
+          "N": 3,
+          "E": 17,
+          "S": 1,
+          "W": 15
+        },
+        "multiple_exit_steps": 176,
+        "first_open_agreement": 46,
+        "two_exit_openings": 27,
+        "first_open_agreement_at_opening": 8,
+        "teacher_agreement": 73
+      }
+    },
+    "routes": {
+      "train": {
+        "arch": "mantis_raptor",
+        "kernels": "custom",
+        "arm": "rollout_mix",
+        "seed": 20261227,
+        "steps": 1000,
+        "lr_scale": 0.6,
+        "rollout_frac": 0.5,
+        "tokenizer_sha256": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+        "initial_ckpt": "runs/mantis_raptor/mantis_raptor_1b_m5_maze_direct_1k_v1/ckpt_final_ema.pt",
+        "initial": "4fd4695ddccfe8bf6d4294c59c9fb8408554b36e259503992f7b12f51ab62519",
+        "pilot_corpus": "834e898dc8be078373253980f3dec7922397933b87534044fbf496e673f322b3",
+        "rollout_corpus": "86d7228d966c287d9a20e5c62d329cc0d1c8c02880dbb3691d8b9091c4be5de9",
+        "release": "028340e7e6853a7b761e099826a5a79e9cbc5133ef964afde156dc0dd0fb59bf",
+        "replay": "/home/nsledgianowski/Projects/hula_shards/shards_8k"
+      },
+      "summary": {
+        "run": "runs/mantis_raptor/raptor_maze_routes_v3_retry1",
+        "arch": "mantis_raptor",
+        "arm": "rollout_mix",
+        "kernels": "custom",
+        "steps": 1000,
+        "rollout_presentations": 10000,
+        "distinct_rollout_rows": 10000,
+        "distinct_rollout_boards": 746,
+        "fully_sampled_boards": 1,
+        "lr_scale": 0.6,
+        "seconds": 867.567597516987,
+        "tokens": 12734390,
+        "peak_vram_bytes": 9605650944,
+        "final_ema_ckpt": "runs/mantis_raptor/raptor_maze_routes_v3_retry1/ckpt_final_ema.pt"
+      },
+      "totals": {
+        "inputs": 12734390,
+        "padded": 27354240,
+        "flops": 1.0490706334040064e+16
+      },
+      "updates_sha256": "b609f98a1f0c35427a6ed03fa095fd43eeb642915c76a3270330fd3a6bbf2d60",
+      "checkpoint_sha256": "e685e3d2a5ad7924424a502af8a18a7afef3dbce65e75e82bb54c9dfed484bd5",
+      "episodes_sha256": "e543c1889abbee9d0c8b99cf382b41063fbd1c223911dbf0b7c9a5cf113bef68",
+      "report_sha256": "cdfe3361bcbb422d864025c69c64266ab2d7d45d6ad4ec4fcf96a053f08e138f",
+      "scores": {
+        "fresh": {
+          "episodes": 36,
+          "stops": {
+            "goal": 33,
+            "budget": 1,
+            "loop": 2
+          },
+          "solved": 33,
+          "steps": 682,
+          "wall_hits": 0,
+          "efficiency": 0.6375220458553792,
+          "reward": 0.8663139329805996,
+          "wall_rate": 0.0,
+          "success": 0.9166666666666666,
+          "batch_id": "0a5a9cabee220401c5c61f8ba1dd0fb6"
+        },
+        "tiny": {
+          "episodes": 20,
+          "stops": {
+            "goal": 19,
+            "loop": 1
+          },
+          "solved": 19,
+          "steps": 156,
+          "wall_hits": 0,
+          "efficiency": 0.7531818181818182,
+          "reward": 0.9112613636363636,
+          "wall_rate": 0.0,
+          "success": 0.95,
+          "batch_id": "4e8ff8ebf280118e4de79f8d15bcabe0"
+        },
+        "val": {
+          "episodes": 600,
+          "stops": {
+            "loop": 309,
+            "goal": 290,
+            "budget": 1
+          },
+          "solved": 290,
+          "steps": 13626,
+          "wall_hits": 2,
+          "efficiency": 0.36695897605169225,
+          "reward": 0.7050730773462563,
+          "wall_rate": 0.0001467782181124321,
+          "success": 0.48333333333333334,
+          "first_correct": 594,
+          "both": 294,
+          "pairs": 300,
+          "same_first": 6,
+          "batch_id": "f66d38e1eaa61f399275f1966ee4813c"
+        },
+        "long": {
+          "episodes": 300,
+          "stops": {
+            "loop": 206,
+            "goal": 94
+          },
+          "solved": 94,
+          "steps": 5550,
+          "wall_hits": 0,
+          "efficiency": 0.24139687419129618,
+          "reward": 0.46368255188115737,
+          "wall_rate": 0.0,
+          "success": 0.31333333333333335,
+          "first_correct": 216,
+          "both": 87,
+          "pairs": 150,
+          "same_first": 32,
+          "batch_id": "a578b19b8d1a3c33de472ff192f16b42"
+        },
+        "control": {
+          "episodes": 100,
+          "stops": {
+            "loop": 67,
+            "goal": 33
+          },
+          "solved": 33,
+          "steps": 1476,
+          "wall_hits": 0,
+          "efficiency": 0.21608237621067236,
+          "reward": 0.4815205940526681,
+          "wall_rate": 0.0,
+          "success": 0.33,
+          "first_correct": 72,
+          "both": 33,
+          "pairs": 50,
+          "same_first": 44,
+          "batch_id": "d9a22eb62b11a01cdfac1274c273c304"
+        }
+      },
+      "fresh_by_size": {
+        "4": {
+          "episodes": 12,
+          "stops": {
+            "goal": 12
+          },
+          "solved": 12,
+          "steps": 162,
+          "wall_hits": 0,
+          "efficiency": 0.5877314814814815,
+          "reward": 0.9175462962962962,
+          "wall_rate": 0.0,
+          "success": 1.0
+        },
+        "5": {
+          "episodes": 12,
+          "stops": {
+            "goal": 11,
+            "budget": 1
+          },
+          "solved": 11,
+          "steps": 214,
+          "wall_hits": 0,
+          "efficiency": 0.7010912698412698,
+          "reward": 0.8810515873015873,
+          "wall_rate": 0.0,
+          "success": 0.9166666666666666
+        },
+        "6": {
+          "episodes": 12,
+          "stops": {
+            "goal": 10,
+            "loop": 2
+          },
+          "solved": 10,
+          "steps": 306,
+          "wall_hits": 0,
+          "efficiency": 0.6237433862433862,
+          "reward": 0.8003439153439152,
+          "wall_rate": 0.0,
+          "success": 0.8333333333333334
+        }
+      },
+      "fresh_diagnostics": {
+        "directions": {
+          "N": 186,
+          "E": 157,
+          "S": 183,
+          "W": 156
+        },
+        "opening_directions": {
+          "N": 15,
+          "E": 11,
+          "S": 8,
+          "W": 2
+        },
+        "multiple_exit_steps": 632,
+        "first_open_agreement": 321,
+        "two_exit_openings": 27,
+        "first_open_agreement_at_opening": 27,
+        "teacher_agreement": 646,
+        "backtrack_steps_with_choice": 115,
+        "correct_backtracks_with_choice": 98,
+        "teacher_disagreements_by_type": {
+          "rollout_explore": 1,
+          "rollout_visible": 18,
+          "rollout_backtrack": 17
+        },
+        "teacher_differs_from_first_open": {
+          "decisions": 331,
+          "chose_teacher": 301,
+          "chose_first_open": 26
+        }
+      }
+    },
+    "pairs": {
+      "train": {
+        "arch": "mantis_raptor",
+        "kernels": "custom",
+        "arm": "rollout_mix",
+        "seed": 20261227,
+        "steps": 1000,
+        "lr_scale": 0.6,
+        "rollout_frac": 0.0,
+        "tokenizer_sha256": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+        "initial_ckpt": "runs/mantis_raptor/mantis_raptor_1b_m5_maze_direct_1k_v1/ckpt_final_ema.pt",
+        "initial": "4fd4695ddccfe8bf6d4294c59c9fb8408554b36e259503992f7b12f51ab62519",
+        "pilot_corpus": "834e898dc8be078373253980f3dec7922397933b87534044fbf496e673f322b3",
+        "rollout_corpus": "86d7228d966c287d9a20e5c62d329cc0d1c8c02880dbb3691d8b9091c4be5de9",
+        "release": "028340e7e6853a7b761e099826a5a79e9cbc5133ef964afde156dc0dd0fb59bf",
+        "replay": "/home/nsledgianowski/Projects/hula_shards/shards_8k"
+      },
+      "summary": {
+        "run": "runs/mantis_raptor/raptor_maze_pairs_control_v3",
+        "arch": "mantis_raptor",
+        "arm": "rollout_mix",
+        "kernels": "custom",
+        "steps": 1000,
+        "rollout_presentations": 0,
+        "distinct_rollout_rows": 0,
+        "distinct_rollout_boards": 0,
+        "fully_sampled_boards": 0,
+        "lr_scale": 0.6,
+        "seconds": 668.5681047899998,
+        "tokens": 12333785,
+        "peak_vram_bytes": 9605650944,
+        "final_ema_ckpt": "runs/mantis_raptor/raptor_maze_pairs_control_v3/ckpt_final_ema.pt"
+      },
+      "totals": {
+        "inputs": 12333785,
+        "padded": 22520960,
+        "flops": 8509305014697984.0
+      },
+      "updates_sha256": "bf443114d519d63d93f185dca04f8147aa8a7759c20b34104a7566df6e5d660c",
+      "checkpoint_sha256": "3c1a851efe26d6a1137ae0d19e5e995d506ce1f604861c02454061effde9f96e",
+      "episodes_sha256": "e7df36a750356cbbc03ba309a4a8871f8e56f45d8e860ffdc0a7a008feb6465d",
+      "report_sha256": "f2797d6e884fcc943536d194f51a3ee815520db61f4dc65793f53f07c7c8abb7",
+      "scores": {
+        "fresh": {
+          "episodes": 36,
+          "stops": {
+            "loop": 36
+          },
+          "solved": 0,
+          "steps": 213,
+          "wall_hits": 108,
+          "efficiency": 0.0,
+          "reward": 0.01706158424908425,
+          "wall_rate": 0.5070422535211268,
+          "success": 0.0,
+          "batch_id": "0a5a9cabee220401c5c61f8ba1dd0fb6"
+        },
+        "tiny": {
+          "episodes": 20,
+          "stops": {
+            "goal": 4,
+            "loop": 16
+          },
+          "solved": 4,
+          "steps": 100,
+          "wall_hits": 48,
+          "efficiency": 0.18333333333333332,
+          "reward": 0.22229166666666664,
+          "wall_rate": 0.48,
+          "success": 0.2,
+          "batch_id": "4e8ff8ebf280118e4de79f8d15bcabe0"
+        },
+        "val": {
+          "episodes": 600,
+          "stops": {
+            "loop": 543,
+            "goal": 57
+          },
+          "solved": 57,
+          "steps": 2743,
+          "wall_hits": 1235,
+          "efficiency": 0.09127777777777778,
+          "reward": 0.5415694444444444,
+          "wall_rate": 0.45023696682464454,
+          "success": 0.095,
+          "first_correct": 596,
+          "both": 296,
+          "pairs": 300,
+          "same_first": 4,
+          "batch_id": "f66d38e1eaa61f399275f1966ee4813c"
+        },
+        "long": {
+          "episodes": 300,
+          "stops": {
+            "loop": 297,
+            "goal": 3
+          },
+          "solved": 3,
+          "steps": 1557,
+          "wall_hits": 713,
+          "efficiency": 0.009444444444444445,
+          "reward": 0.39069444444444446,
+          "wall_rate": 0.457931920359666,
+          "success": 0.01,
+          "first_correct": 247,
+          "both": 108,
+          "pairs": 150,
+          "same_first": 27,
+          "batch_id": "a578b19b8d1a3c33de472ff192f16b42"
+        },
+        "control": {
+          "episodes": 100,
+          "stops": {
+            "loop": 100
+          },
+          "solved": 0,
+          "steps": 512,
+          "wall_hits": 191,
+          "efficiency": 0.0,
+          "reward": 0.4,
+          "wall_rate": 0.373046875,
+          "success": 0.0,
+          "first_correct": 82,
+          "both": 39,
+          "pairs": 50,
+          "same_first": 46,
+          "batch_id": "d9a22eb62b11a01cdfac1274c273c304"
+        }
+      },
+      "fresh_by_size": {
+        "4": {
+          "episodes": 12,
+          "stops": {
+            "loop": 12
+          },
+          "solved": 0,
+          "steps": 62,
+          "wall_hits": 36,
+          "efficiency": 0.0,
+          "reward": 0.014583333333333335,
+          "wall_rate": 0.5806451612903226,
+          "success": 0.0
+        },
+        "5": {
+          "episodes": 12,
+          "stops": {
+            "loop": 12
+          },
+          "solved": 0,
+          "steps": 68,
+          "wall_hits": 36,
+          "efficiency": 0.0,
+          "reward": 0.015426587301587302,
+          "wall_rate": 0.5294117647058824,
+          "success": 0.0
+        },
+        "6": {
+          "episodes": 12,
+          "stops": {
+            "loop": 12
+          },
+          "solved": 0,
+          "steps": 83,
+          "wall_hits": 36,
+          "efficiency": 0.0,
+          "reward": 0.021174832112332117,
+          "wall_rate": 0.43373493975903615,
+          "success": 0.0
+        }
+      },
+      "fresh_diagnostics": {
+        "directions": {
+          "N": 35,
+          "E": 96,
+          "S": 6,
+          "W": 76
+        },
+        "opening_directions": {
+          "N": 3,
+          "E": 17,
+          "S": 1,
+          "W": 15
+        },
+        "multiple_exit_steps": 171,
+        "first_open_agreement": 47,
+        "two_exit_openings": 27,
+        "first_open_agreement_at_opening": 8,
+        "teacher_agreement": 73,
+        "same_first_move_as_parent": 36,
+        "same_sequence_as_parent": 29
+      }
+    }
+  },
+  "shared_cycles_replay_domain_lr_schedule": "497be657f7dea33b2acaa18877239d67",
+  "fresh_controls": {
+    "N": {
+      "episodes": 36,
+      "stops": {
+        "loop": 36
+      },
+      "solved": 0,
+      "steps": 142,
+      "wall_hits": 108,
+      "efficiency": 0.0,
+      "reward": 0.0037003968253968254,
+      "wall_rate": 0.7605633802816901,
+      "success": 0.0
+    },
+    "E": {
+      "episodes": 36,
+      "stops": {
+        "loop": 36
+      },
+      "solved": 0,
+      "steps": 152,
+      "wall_hits": 108,
+      "efficiency": 0.0,
+      "reward": 0.006453118640618641,
+      "wall_rate": 0.7105263157894737,
+      "success": 0.0
+    },
+    "S": {
+      "episodes": 36,
+      "stops": {
+        "loop": 36
+      },
+      "solved": 0,
+      "steps": 150,
+      "wall_hits": 108,
+      "efficiency": 0.0,
+      "reward": 0.00736441798941799,
+      "wall_rate": 0.72,
+      "success": 0.0
+    },
+    "W": {
+      "episodes": 36,
+      "stops": {
+        "loop": 36
+      },
+      "solved": 0,
+      "steps": 140,
+      "wall_hits": 108,
+      "efficiency": 0.0,
+      "reward": 0.004738756613756614,
+      "wall_rate": 0.7714285714285715,
+      "success": 0.0
+    },
+    "first_open": {
+      "episodes": 36,
+      "stops": {
+        "loop": 36
+      },
+      "solved": 0,
+      "steps": 278,
+      "wall_hits": 0,
+      "efficiency": 0.0,
+      "reward": 0.013737535612535613,
+      "wall_rate": 0.0,
+      "success": 0.0
+    },
+    "dfs": {
+      "episodes": 36,
+      "stops": {
+        "goal": 36
+      },
+      "solved": 36,
+      "steps": 618,
+      "wall_hits": 0,
+      "efficiency": 0.7272537647537648,
+      "reward": 0.9454507529507529,
+      "wall_rate": 0.0,
+      "success": 1.0
+    }
+  },
+  "fresh_episodes": [
+    {
+      "index": 1,
+      "size": 4,
+      "seed": 41729,
+      "rotation": 0,
+      "layout": "8e7c50a4a1b98832fed79fb472f2d53e",
+      "shortest_path": 6,
+      "parent": {
+        "moves": "EEEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "EEEWWWSEEESS",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "EEEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 2,
+      "size": 5,
+      "seed": 41730,
+      "rotation": 1,
+      "layout": "b965b5b086fc01e18bb0b1f71192dcf4",
+      "shortest_path": 10,
+      "parent": {
+        "moves": "WWWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "SSSWNWSSWW",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "WWWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 3,
+      "size": 6,
+      "seed": 41731,
+      "rotation": 2,
+      "layout": "0f2e9b3fc4cd442cc68d123daa08af66",
+      "shortest_path": 12,
+      "parent": {
+        "moves": "WEWEWNWNNNNWNNN",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "NNWNSESSWNWNNNNESNWWSWNW",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "WNWNNNNWNNN",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 4,
+      "size": 4,
+      "seed": 41732,
+      "rotation": 3,
+      "layout": "afd53b2bf6ab71768af79266e5a818cd",
+      "shortest_path": 6,
+      "parent": {
+        "moves": "EEEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "NENWNSESWSEENNEN",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "EEEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 5,
+      "size": 5,
+      "seed": 41733,
+      "rotation": 0,
+      "layout": "edd01adf009fe45edf68cd05c762d0ad",
+      "shortest_path": 14,
+      "parent": {
+        "moves": "EEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "EESSNWSWSSENEESE",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "EEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 6,
+      "size": 6,
+      "seed": 41734,
+      "rotation": 1,
+      "layout": "f6bb510c3baa734fce153daeb49f3844",
+      "shortest_path": 12,
+      "parent": {
+        "moves": "WWWWWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "SSSSWSEWWNWWSW",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "WWWWWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 7,
+      "size": 4,
+      "seed": 41735,
+      "rotation": 2,
+      "layout": "95eb4602eeaf90f4b6506af348f8991d",
+      "shortest_path": 6,
+      "parent": {
+        "moves": "WWWWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "NNNSWSNWEESSWWNWNN",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "WWWWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 8,
+      "size": 5,
+      "seed": 41736,
+      "rotation": 3,
+      "layout": "05191f901cffd7e747a0388ec68059f0",
+      "shortest_path": 10,
+      "parent": {
+        "moves": "EEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "NSENESENNENN",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "EEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 9,
+      "size": 6,
+      "seed": 41737,
+      "rotation": 0,
+      "layout": "e55d031455f90c57da6ce04117dfab70",
+      "shortest_path": 10,
+      "parent": {
+        "moves": "EEEEEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "EEEEESSSSS",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "EEEEEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 10,
+      "size": 4,
+      "seed": 41738,
+      "rotation": 1,
+      "layout": "16df6f81a939e0e4dc7fe2f520e0c6db",
+      "shortest_path": 8,
+      "parent": {
+        "moves": "WWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "WSESSWNWNNSSESWW",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "WSWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 11,
+      "size": 5,
+      "seed": 41739,
+      "rotation": 2,
+      "layout": "b2c6b73d061a3353eb3a3369cf211876",
+      "shortest_path": 10,
+      "parent": {
+        "moves": "WWWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "NNNNWSWWNEWSEENESSSSWWNENWWWNN",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "WWWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 12,
+      "size": 6,
+      "seed": 41740,
+      "rotation": 3,
+      "layout": "9a11958858b974cb99b9701ab55d52e7",
+      "shortest_path": 16,
+      "parent": {
+        "moves": "EEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "NNENNESSNNWSSWSSENEESENNENWNWNEE",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "EEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 13,
+      "size": 4,
+      "seed": 41741,
+      "rotation": 0,
+      "layout": "621a172f7e0644923442dbafb62aaf81",
+      "shortest_path": 8,
+      "parent": {
+        "moves": "EEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "ESEWNWSSSENEENNWESSS",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "EEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 14,
+      "size": 5,
+      "seed": 41742,
+      "rotation": 1,
+      "layout": "9692ce1bbbc0231787e11c6c2adc6460",
+      "shortest_path": 8,
+      "parent": {
+        "moves": "WWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "SSSWWWSEEEWWWW",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "WEWSWWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 15,
+      "size": 6,
+      "seed": 41743,
+      "rotation": 2,
+      "layout": "74e4b78cf7a64494db5ab745a627002b",
+      "shortest_path": 14,
+      "parent": {
+        "moves": "NNNNNNNN",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "NNNNNWSSWWWNNW",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "NNNNNNNN",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 16,
+      "size": 4,
+      "seed": 41744,
+      "rotation": 3,
+      "layout": "8be6a8ce6cbab452c1fb5246fcf5b6ee",
+      "shortest_path": 8,
+      "parent": {
+        "moves": "EEEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "ENWNNEWSEEEN",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "EEEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 17,
+      "size": 5,
+      "seed": 41745,
+      "rotation": 0,
+      "layout": "00a1d7b6141180e9f31e73744fd2ea5f",
+      "shortest_path": 10,
+      "parent": {
+        "moves": "EEEEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "EEEEWWSNWSSWSEESENENNWSWENESSWSWNWWSEWNEESENENNWSW",
+        "stop": "budget",
+        "wall_hits": 0,
+        "first_teacher_divergence": {
+          "turn": 18,
+          "position": [
+            3,
+            4
+          ],
+          "visit": 1,
+          "exits": "NEW",
+          "new_exits": "NE",
+          "teacher": "E",
+          "kind": "rollout_visible",
+          "chosen": "N"
+        },
+        "divergences": 13
+      },
+      "pairs": {
+        "moves": "EEEEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "goal": [
+        4,
+        4
+      ]
+    },
+    {
+      "index": 18,
+      "size": 6,
+      "seed": 41746,
+      "rotation": 1,
+      "layout": "202220879d2b2a01e4c30fc4f9f14f8c",
+      "shortest_path": 12,
+      "parent": {
+        "moves": "WWWWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "SSSSWWSEEWWWNWWS",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "WWWWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 19,
+      "size": 4,
+      "seed": 41747,
+      "rotation": 2,
+      "layout": "02d814d0af21185fc3f51b930fc28618",
+      "shortest_path": 8,
+      "parent": {
+        "moves": "WEWNWWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "NNSSWNWSWNNN",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "WNWNNN",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 20,
+      "size": 5,
+      "seed": 41748,
+      "rotation": 3,
+      "layout": "d679fdba1192356a5c3627d2a1658217",
+      "shortest_path": 12,
+      "parent": {
+        "moves": "NNNNNNN",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "NNNNEESESENN",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "NNNNNNN",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 21,
+      "size": 6,
+      "seed": 41749,
+      "rotation": 0,
+      "layout": "e17681d56d6cc64451f02c511f1f8efa",
+      "shortest_path": 14,
+      "parent": {
+        "moves": "EEEEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "EEEESSENNSSWWNSWSNENS",
+        "stop": "loop",
+        "wall_hits": 0,
+        "first_teacher_divergence": {
+          "turn": 20,
+          "position": [
+            3,
+            2
+          ],
+          "visit": 3,
+          "exits": "NEW",
+          "new_exits": "",
+          "teacher": "E",
+          "kind": "rollout_backtrack",
+          "chosen": "N"
+        },
+        "divergences": 1
+      },
+      "pairs": {
+        "moves": "EEEEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "goal": [
+        5,
+        5
+      ]
+    },
+    {
+      "index": 22,
+      "size": 4,
+      "seed": 41750,
+      "rotation": 1,
+      "layout": "de8aeb6fa977c48caa21341315146385",
+      "shortest_path": 8,
+      "parent": {
+        "moves": "WWWWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "SSSWENWNWSWS",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "WWWWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 23,
+      "size": 5,
+      "seed": 41751,
+      "rotation": 2,
+      "layout": "687b0fdc0677fbef81a08ebf33f83092",
+      "shortest_path": 8,
+      "parent": {
+        "moves": "WWWWWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "NSWWWNWNNN",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "WWWWWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 24,
+      "size": 6,
+      "seed": 41752,
+      "rotation": 3,
+      "layout": "91d6081776d83d4e5ec59926668222fa",
+      "shortest_path": 16,
+      "parent": {
+        "moves": "EEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "NNSSENNNWNNEEEEWWWWSSESSSENESEENWNENWNEN",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "EEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 25,
+      "size": 4,
+      "seed": 41753,
+      "rotation": 0,
+      "layout": "6f8e35d91e7a4ef144d3fd970e0e7f22",
+      "shortest_path": 6,
+      "parent": {
+        "moves": "EEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "EESSSE",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "EEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 26,
+      "size": 5,
+      "seed": 41754,
+      "rotation": 1,
+      "layout": "a3ed48c58d5db7e72b16ce07405c14f7",
+      "shortest_path": 8,
+      "parent": {
+        "moves": "WWWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "SSNNWWSSWSWS",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "WWWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 27,
+      "size": 6,
+      "seed": 41755,
+      "rotation": 2,
+      "layout": "90fa0fe80ab3b6d29b3427171b29db03",
+      "shortest_path": 14,
+      "parent": {
+        "moves": "WWWWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "WWNNESENNNNSSWNNWESSESSWNWSSWNNWSWNNENNESSENSWNNWSSWSSSEWNENESSENNESENN",
+        "stop": "loop",
+        "wall_hits": 0,
+        "first_teacher_divergence": {
+          "turn": 40,
+          "position": [
+            1,
+            0
+          ],
+          "visit": 1,
+          "exits": "ESW",
+          "new_exits": "EW",
+          "teacher": "W",
+          "kind": "rollout_visible",
+          "chosen": "E"
+        },
+        "divergences": 10
+      },
+      "pairs": {
+        "moves": "WWWWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "goal": [
+        0,
+        0
+      ]
+    },
+    {
+      "index": 28,
+      "size": 4,
+      "seed": 41756,
+      "rotation": 3,
+      "layout": "90bffa9ae8d550a61af1682a37338803",
+      "shortest_path": 6,
+      "parent": {
+        "moves": "EEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "NNNEWSSENENE",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "EEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 29,
+      "size": 5,
+      "seed": 41757,
+      "rotation": 0,
+      "layout": "8835f1efd19801308172b5a537cf0f39",
+      "shortest_path": 20,
+      "parent": {
+        "moves": "EEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "EESENESSWWSWWSEEENES",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "EEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 30,
+      "size": 6,
+      "seed": 41758,
+      "rotation": 1,
+      "layout": "428ca441997bcf59178564722a5f074d",
+      "shortest_path": 14,
+      "parent": {
+        "moves": "SSSSSS",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "SSSWENWNNWSWWWSSSS",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "SSWWWSS",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 31,
+      "size": 4,
+      "seed": 41759,
+      "rotation": 2,
+      "layout": "6ef2a2240b3e1224a676748f8219faaf",
+      "shortest_path": 8,
+      "parent": {
+        "moves": "WEWWW",
+        "stop": "loop",
+        "wall_hits": 2
+      },
+      "routes": {
+        "moves": "NWNENWWSSWSEWNENNW",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "WNNN",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 32,
+      "size": 5,
+      "seed": 41760,
+      "rotation": 3,
+      "layout": "bd0c445cb97d77fdf6ed80f62d892d36",
+      "shortest_path": 10,
+      "parent": {
+        "moves": "EEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "NENNSWNNEEEE",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "EEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 33,
+      "size": 6,
+      "seed": 41761,
+      "rotation": 0,
+      "layout": "e8d05951bc72474f80eec6288252798d",
+      "shortest_path": 14,
+      "parent": {
+        "moves": "EEEEEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "EEEEEWWWSESSENNESSSS",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "EEEEEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 34,
+      "size": 4,
+      "seed": 41762,
+      "rotation": 1,
+      "layout": "db0cb224909392100c3916218a910987",
+      "shortest_path": 8,
+      "parent": {
+        "moves": "WEWWW",
+        "stop": "loop",
+        "wall_hits": 2
+      },
+      "routes": {
+        "moves": "SSSWNWSW",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "WWWW",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 35,
+      "size": 5,
+      "seed": 41763,
+      "rotation": 2,
+      "layout": "ba179a6338d96e834fa7a6b733882a88",
+      "shortest_path": 8,
+      "parent": {
+        "moves": "NNNNN",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "NNWWNNEESWENWWWW",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "NNNNN",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    },
+    {
+      "index": 36,
+      "size": 6,
+      "seed": 41764,
+      "rotation": 3,
+      "layout": "9b0f83e46e6285bd95719d881a239a40",
+      "shortest_path": 26,
+      "parent": {
+        "moves": "EEEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      },
+      "routes": {
+        "moves": "EEENWNWSWNNNNEEEESSSSENNNN",
+        "stop": "goal",
+        "wall_hits": 0
+      },
+      "pairs": {
+        "moves": "EEEEEE",
+        "stop": "loop",
+        "wall_hits": 3
+      }
+    }
+  ],
+  "routes_minus_pairs": {
+    "routes_only": 33,
+    "pairs_only": 0,
+    "both": 0,
+    "neither": 3,
+    "solve_rate_gain": 0.9166666666666666,
+    "paired_bootstrap_95": [
+      0.8055555555555556,
+      1
+    ],
+    "unit": "fresh_layout",
+    "resamples": 2000,
+    "seed": 1729
+  },
+  "verified_checkpoint_hashes_on_popos": true
+}

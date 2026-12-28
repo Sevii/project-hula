@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Project Hula — Runs</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cg fill='none' stroke='%2356dbc1' stroke-width='2.4' transform='rotate(-30 18 18)'%3E%3Cellipse cx='18' cy='13' rx='15' ry='7'/%3E%3Cellipse cx='18' cy='22' rx='15' ry='7'/%3E%3C/g%3E%3C/svg%3E" />
+<link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="tune" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></symbol>
+  <symbol id="stack" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+  <symbol id="graph" viewBox="0 0 24 24"><path d="M3 4v17h18M6 15l5-6 4 3 6-8"/></symbol>
+</svg>
+<header>
+  <div class="brand"><svg viewBox="0 0 36 36" width="34" height="34" aria-hidden="true">
+    <g fill="none" stroke="currentColor" stroke-width="2.2" transform="rotate(-30 18 18)">
+      <ellipse cx="18" cy="13" rx="15" ry="7"/><ellipse cx="18" cy="22" rx="15" ry="7"/>
+    </g>
+  </svg>Project Hula</div>
+  <nav class="nav-tabs" aria-label="Primary views">
+    <button class="nav-tab active" id="tab-btn-runs"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#graph"/></svg>Runs</button>
+    <button class="nav-tab" id="tab-btn-queue"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#stack"/></svg>Queue <span class="tab-count" id="tab-queue-badge"></span></button>
+    <a class="nav-tab" href="/xray">X-Ray <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 18 12-12M6 6h12v12"/></svg></a>
+    <a class="nav-tab" href="/research">Research</a>
+  </nav>
+  <div class="hdr-right">
+    <details id="system">
+      <summary><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg><span id="host-label">Host</span></summary>
+      <div class="popup">
+        <h2 id="host-name">Host</h2>
+        <div id="sys-gpu"></div><div id="sys-mem"></div><div id="sys-disk"></div>
+        <button id="sys-queue">Checking queue…</button>
+      </div>
+    </details>
+    <label class="switch" title="Refresh every three seconds"><input type="checkbox" id="auto-refresh" checked />Live</label>
+    <button id="refresh-btn" class="icon-btn" title="Refresh now" aria-label="Refresh now"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 10a9 9 0 1 0-1.5 7M21 4v6h-6"/></svg></button>
+  </div>
+</header>
+
+<main>
+  <!-- ===================== QUEUE VIEW ===================== -->
+  <section id="view-queue" class="view-section" style="display:none;">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Job queue <span class="sub" id="q-host"></span></h2>
+          <div class="sub" id="q-summary-line">Loading pueue status...</div>
+        </div>
+        <div class="controls">
+          <button id="q-pause-all">Pause All</button>
+          <button id="q-resume-all">Resume All</button>
+          <button id="q-clean-done">Clean Done</button>
+        </div>
+      </div>
+      <div id="q-unavailable" class="warn-box" style="display:none;"></div>
+      <div id="q-groups" class="q-groups"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Recent jobs</h2>
+        <div class="controls">
+          <select id="q-filter-phase" aria-label="Training phase">
+            <option value="all">All jobs</option>
+            <option value="pretrain">Pretraining</option>
+            <option value="posttrain">Post-training</option>
+          </select>
+          <label>Group
+            <select id="q-filter-group">
+              <option value="all">All</option>
+              <option value="gpu">gpu</option>
+              <option value="cpu">cpu</option>
+            </select>
+          </label>
+          <label>State
+            <select id="q-filter-state">
+              <option value="all">All</option>
+              <option value="active">Active (Running/Queued/Stashed)</option>
+              <option value="failed">Failed</option>
+              <option value="done">Done</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div id="q-tasks-box"></div>
+    </div>
+  </section>
+
+  <section id="view-runs">
+    <aside id="browser" aria-label="Run browser">
+      <div class="browser-top">
+        <div class="card-head">
+          <h2>Runs <span id="run-count"></span></h2>
+          <button id="compare" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h9v13H3zM12 8h9v13h-9z"/></svg><span>Compare</span></button>
+        </div>
+        <div id="phases" role="group" aria-label="Training phase">
+          <button data-phase="all" aria-pressed="true">All</button>
+          <button data-phase="pretrain" aria-pressed="false">Pretraining <span></span></button>
+          <button data-phase="posttrain" aria-pressed="false">Post-training <span></span></button>
+        </div>
+        <div class="search-line">
+          <label class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+            <input type="search" id="run-search" placeholder="Search all runs" aria-label="Search runs" autocomplete="off" />
+          </label>
+          <button class="icon-btn" id="filter-btn" aria-label="Filter runs" title="Filter runs" aria-expanded="false" aria-controls="filters"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#tune"/></svg></button>
+        </div>
+        <div id="filters" hidden>
+          <select id="filter-arch" aria-label="Architecture"></select>
+          <select id="filter-method" aria-label="Training method"></select>
+          <select id="filter-status" aria-label="Status"></select>
+          <button class="plain" id="clear-filters">Reset</button>
+        </div>
+        <div class="sub" id="compare-hint" hidden>Select runs to overlay their curves.</div>
+      </div>
+      <div id="run-list" aria-label="Matching runs"></div>
+    </aside>
+
+    <article id="workspace">
+      <div id="runs-error" role="alert" hidden></div>
+      <div id="empty" class="sub" role="status">Loading runs…</div>
+      <div id="run-view" hidden>
+        <div class="card-head">
+          <div id="run-meta"></div>
+          <div class="controls">
+            <button id="view-logs" hidden>Logs</button>
+            <label class="switch"><input type="checkbox" id="follow-live" checked />Follow live</label>
+          </div>
+        </div>
+        <h1 id="run-title"></h1>
+        <div id="progress"></div>
+        <div id="stats"></div>
+        <nav id="run-tabs" aria-label="Selected run">
+          <button data-panel="overview" class="active">Overview</button>
+          <button data-panel="diagnostics" hidden>Diagnostics</button>
+          <button data-panel="evaluation" hidden>Evaluation</button>
+          <button data-panel="details">Run details</button>
+        </nav>
+        <div id="overview">
+          <div class="card" id="curve">
+            <div class="card-head">
+              <h2><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#graph"/></svg><span id="chart-label">Learning curve</span></h2>
+              <div class="controls">
+                <select id="loss-metric" aria-label="Metric"></select>
+                <select id="x-axis" aria-label="Horizontal axis"></select>
+                <button class="icon-btn" id="chart-settings" aria-controls="chart-options" aria-expanded="false" aria-label="Chart settings" title="Chart settings"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#tune"/></svg></button>
+              </div>
+            </div>
+            <div class="controls" id="chart-options" hidden>
+              <label>Smoothing <input type="range" id="smooth" min="0" max="0.92" step="0.04" value="0" /><span id="smooth-val">0.00</span></label>
+              <label><input type="checkbox" id="clip-step0" checked /> Clip step 0 outliers</label>
+            </div>
+            <div class="canvas-wrap"><canvas id="c-loss" aria-label="Run metrics over training"></canvas><div class="tooltip" id="tt-loss"></div></div>
+            <div class="legend" id="leg-loss"></div>
+          </div>
+          <div class="card" id="comparison" hidden></div>
+          <div class="card" id="outcome" hidden></div>
+        </div>
+        <div id="diagnostics" hidden>
+    <div class="grid2">
+      <div class="card" id="card-exits" style="display:none;">
+        <div class="card-head"><h2>Multi-exit validation loss</h2><span class="sub" id="exits-sub">Primary run exit curves</span></div>
+        <div class="canvas-wrap"><canvas id="c-exits"></canvas><div class="tooltip" id="tt-exits"></div></div>
+        <div class="legend" id="leg-exits"></div>
+      </div>
+      <div class="card" id="card-local-mass">
+        <div class="card-head"><h2>Pass-2 Local Attention Mass vs. Context Position</h2><span class="sub">vs. uniform drowning-out curve</span></div>
+        <div class="canvas-wrap"><canvas id="c-local-mass"></canvas><div class="tooltip" id="tt-local-mass"></div></div>
+        <div class="legend" id="leg-local-mass"></div>
+      </div>
+    </div>
+
+    <div class="grid2" id="row-loop30-gates">
+      <div class="card">
+        <div class="card-head">
+          <h2>Gate Openness &mdash; Mean &sigma;(w&top;z + b)</h2>
+          <select id="gate-filter" aria-label="Gate filter">
+            <option value="p2">Pass 2 Only</option>
+            <option value="all">All Gates (P1 + P2)</option>
+            <option value="p1">Pass 1 Only</option>
+          </select>
+        </div>
+        <div class="canvas-wrap"><canvas id="c-gates"></canvas><div class="tooltip" id="tt-gates"></div></div>
+        <div class="legend" id="leg-gates"></div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>Pass-2 Relative Residual Update &amp; Cross-Pass Cosine</h2>
+          <select id="upd-mode" aria-label="Update metric">
+            <option value="rel_update">Relative Update: RMS(gF(z)) / RMS(x)</option>
+            <option value="p1_p2_cos">Cross-Pass Cosine: cos(u1, u2)</option>
+            <option value="std">Gate Selectivity: Std Across Tokens</option>
+            <option value="w_norm">Gate Vector Norm: ||w||&#8322;</option>
+            <option value="bias">Gate Scalar Bias: b</option>
+          </select>
+        </div>
+        <div class="canvas-wrap"><canvas id="c-rel-upd"></canvas><div class="tooltip" id="tt-rel-upd"></div></div>
+        <div class="legend" id="leg-rel-upd"></div>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <div class="card-head"><h2>Residual Stream RMS Norms Across Blocks &amp; Passes</h2><span class="sub">Detects recurrent blowup or collapse</span></div>
+        <div class="canvas-wrap"><canvas id="c-resid"></canvas><div class="tooltip" id="tt-resid"></div></div>
+        <div class="legend" id="leg-resid"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Optimization Stability (Per-Group Grad Norms)</h2><span class="sub">embed / in_out / core / gates / controllers</span></div>
+        <div class="canvas-wrap"><canvas id="c-grads"></canvas><div class="tooltip" id="tt-grads"></div></div>
+        <div class="legend" id="leg-grads"></div>
+      </div>
+    </div>
+
+        </div>
+        <div id="evaluation" hidden>
+          <label id="baseline-control">Baseline <select id="baseline-run"></select></label>
+          <div class="card" id="eval-record" hidden></div>
+    <div class="grid2">
+      <div class="card">
+        <div class="card-head"><h2>Evaluation</h2>
+          <select id="eval-suite" aria-label="Evaluation suite">
+            <option value="">Latest</option><option value="quick">Quick</option><option value="mid">Mid</option>
+          </select>
+        </div>
+        <div id="suite-scores" class="sub"></div>
+        <h2>Gate ablation</h2>
+        <div id="ablation-box" class="sub">No eval results logged yet.</div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>Pointer-chasing accuracy</h2>
+          <select id="hm-mode" aria-label="Heatmap display">
+            <option value="delta">Delta (Primary &minus; Baseline)</option>
+            <option value="raw">Primary Raw Accuracy</option>
+          </select>
+        </div>
+        <div id="heatmap-box" class="sub">No pointer-chasing grid eval logged yet.</div>
+      </div>
+    </div>
+        </div>
+        <div class="card" id="details" hidden>
+          <h2>Run details</h2>
+          <dl id="detail-fields"></dl>
+          <details><summary>Configuration</summary><pre id="config"></pre></details>
+          <details id="summary-block"><summary>Training summary</summary><pre id="summary"></pre></details>
+        </div>
+      </div>
+    </article>
+  </section>
+</main>
+
+<!-- Slide-out Log Drawer -->
+<aside id="log-drawer" class="log-drawer" style="display:none;">
+  <div class="log-drawer-head">
+    <div>
+      <b id="log-drawer-title">Job Logs</b>
+      <span class="sub" id="log-drawer-sub"></span>
+    </div>
+    <div class="controls">
+      <button id="log-copy-btn">Copy</button>
+      <button id="log-refresh-btn">Refresh</button>
+      <button id="log-close-btn">&times; Close</button>
+    </div>
+  </div>
+  <pre id="log-drawer-body" class="log-drawer-body">Loading...</pre>
+</aside>
+
+<script src="/static/app.js"></script>
+<script src="/static/queue.js"></script>
+<script src="/static/charts.js"></script>
+<script src="/static/runs.js"></script>
+</body>
+</html>

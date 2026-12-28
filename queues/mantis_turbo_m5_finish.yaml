@@ -1,0 +1,182 @@
+# Finish scoring Mantis-Turbo Stage 2 Path A + run M5 Alignment SFT + M5 Lua WASM RLOO + math_lua_v1 Evals
+batch: mantis_turbo_m5_finish
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 25
+
+jobs:
+  - name: mantis_1B_v2_stage2_pathA_score
+    group: gpu
+    est_min: 4
+    description: Run §7 release_v1_eval scoring on completed mantis_turbo_1B_v2_stage2_pathA EMA checkpoint
+    run_dir: "runs/mantis_turbo/mantis_turbo_1B_v2_stage2_pathA"
+    artifact: "runs/mantis_turbo/mantis_turbo_1B_v2_stage2_pathA/release_v1_eval.json"
+    requires_paths:
+      - "runs/mantis_turbo/mantis_turbo_1B_v2_stage2_pathA/ckpt_final_ema.pt"
+      - "data/loop_fuel/release_v1/audit.json"
+    cmd:
+      - python
+      - scripts/run_loop_fuel_release.py
+      - --score-only
+      - --verify-sha-only
+      - --runs-dir
+      - runs/mantis_turbo
+      - --run-name
+      - mantis_turbo_1B_v2_stage2_pathA
+      - --checkpoint
+      - runs/mantis_turbo/mantis_turbo_1B_v2_stage2_pathA/ckpt_final_ema.pt
+
+  - name: mantis_1B_v2_pathA_math_lua
+    group: gpu
+    depends_on: [mantis_1B_v2_stage2_pathA_score]
+    est_min: 5
+    description: math_lua_v1 pilot eval (WASM, C=9) on mantis_turbo_1B_v2_stage2_pathA
+    run_dir: "runs/mantis_turbo/mantis_turbo_1B_v2_stage2_pathA"
+    cmd:
+      - python
+      - -m
+      - shared.evaluation.math_lua
+      - run
+      - --ckpt
+      - runs/mantis_turbo/mantis_turbo_1B_v2_stage2_pathA/ckpt_final_ema.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --tokenizer-sha256
+      - de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d
+      - --split
+      - pilot
+      - --lua
+      - wasm
+      - --kernels
+      - custom
+      - --depth
+      - "9"
+
+  - name: mantis_1B_v2_m5_align_sft
+    group: gpu
+    depends_on: [mantis_1B_v2_stage2_pathA_score]
+    est_min: 2
+    description: M5 Part 1 plain-prompt alignment SFT (1 epoch, lr=3e-5, C in {9,12}) on Mantis Path A
+    run_dir: "runs/mantis_turbo/mantis_turbo_1B_v2_m5_align_sft"
+    artifact: "runs/mantis_turbo/mantis_turbo_1B_v2_m5_align_sft/ckpt_final_ema.pt"
+    requires_paths:
+      - "data/loop_fuel/m5_sft_v1/sft_train.jsonl"
+    cmd:
+      - python
+      - scripts/run_m5_alignment_sft.py
+      - --init-from
+      - runs/mantis_turbo/mantis_turbo_1B_v2_stage2_pathA/ckpt_final_ema.pt
+      - --sft-jsonl
+      - data/loop_fuel/m5_sft_v1/sft_train.jsonl
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --run-dir
+      - runs/mantis_turbo/mantis_turbo_1B_v2_m5_align_sft
+      - --epochs
+      - "1"
+      - --batch-size
+      - "16"
+      - --micro-batch-size
+      - "8"
+      - --peak-lr
+      - "3e-5"
+      - --kernels
+      - custom
+
+  - name: mantis_1B_v2_m5_sft_math_lua
+    group: gpu
+    depends_on: [mantis_1B_v2_m5_align_sft]
+    est_min: 4
+    description: math_lua_v1 pilot eval (WASM, C=9) on mantis_turbo_1B_v2_m5_align_sft
+    run_dir: "runs/mantis_turbo/mantis_turbo_1B_v2_m5_align_sft"
+    cmd:
+      - python
+      - -m
+      - shared.evaluation.math_lua
+      - run
+      - --ckpt
+      - runs/mantis_turbo/mantis_turbo_1B_v2_m5_align_sft/ckpt_final_ema.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --tokenizer-sha256
+      - de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d
+      - --split
+      - pilot
+      - --lua
+      - wasm
+      - --kernels
+      - custom
+      - --depth
+      - "9"
+
+  - name: mantis_1B_v2_m5_rloo_lua
+    group: gpu
+    depends_on: [mantis_1B_v2_m5_align_sft]
+    est_min: 6
+    description: M5 Part 2 verifiable Lua 5.4 WASM RLOO (60 steps, 3,840 rollouts) on Mantis M5-SFT
+    run_dir: "runs/mantis_turbo/mantis_turbo_1B_v2_m5_rloo_lua"
+    artifact: "runs/mantis_turbo/mantis_turbo_1B_v2_m5_rloo_lua/ckpt_final.pt"
+    requires_paths:
+      - "data/loop_fuel/m5_sft_v1/rloo_lua_code.jsonl"
+    cmd:
+      - python
+      - -m
+      - shared.posttrain
+      - rloo
+      - --task
+      - lua_code
+      - --ckpt
+      - runs/mantis_turbo/mantis_turbo_1B_v2_m5_align_sft/ckpt_final_ema.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --data-path
+      - data/loop_fuel/m5_sft_v1/rloo_lua_code.jsonl
+      - --run-dir
+      - runs/mantis_turbo/mantis_turbo_1B_v2_m5_rloo_lua
+      - --wasm
+      - data/lua_sft/lua.wasm
+      - --steps
+      - "60"
+      - --prompts-per-step
+      - "8"
+      - --group-size
+      - "8"
+      - --max-new-tokens
+      - "128"
+      - --temperature
+      - "0.7"
+      - --peak-lr
+      - "5e-6"
+      - --kl-coeff
+      - "0.02"
+      - --score-microbatch-size
+      - "8"
+      - --kernels
+      - custom
+
+  - name: mantis_1B_v2_m5_rloo_math_lua
+    group: gpu
+    depends_on: [mantis_1B_v2_m5_rloo_lua]
+    est_min: 4
+    description: math_lua_v1 pilot eval (WASM, C=9) on mantis_turbo_1B_v2_m5_rloo_lua
+    run_dir: "runs/mantis_turbo/mantis_turbo_1B_v2_m5_rloo_lua"
+    cmd:
+      - python
+      - -m
+      - shared.evaluation.math_lua
+      - run
+      - --ckpt
+      - runs/mantis_turbo/mantis_turbo_1B_v2_m5_rloo_lua/ckpt_final.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --tokenizer-sha256
+      - de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d
+      - --split
+      - pilot
+      - --lua
+      - wasm
+      - --kernels
+      - custom
+      - --depth
+      - "9"

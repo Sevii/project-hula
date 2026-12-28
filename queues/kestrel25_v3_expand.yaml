@@ -1,0 +1,15 @@
+batch: kestrel25_v3_expand
+defaults:
+  group: cpu
+  snapshot: true
+  min_free_disk_gb: 15
+jobs:
+  - name: kestrel25_v3_expand
+    est_min: 8
+    artifact: "~/Projects/hula_shards/kestrel_v3_train/BUILD.json"
+    requires_paths:
+      - "~/Projects/hula/target/release/hula-synth"
+      - "~/Projects/hula/target/release/hula-pack"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+      - "~/Projects/trainingdata/OpenFrontier-10K/data/default/train-00000-of-00001.parquet"
+    cmd: [python, -m, scripts.prepare_kestrel_data]

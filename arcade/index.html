@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f4e9">
+  <title>Hula Arcade</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="levels.js"></script>
+  <script defer src="rules.js"></script>
+  <script defer src="shrew16.js"></script>
+  <script defer src="art.js"></script>
+  <script defer src="player.js"></script>
+</head>
+<body>
+  <header>
+    <h1>
+      <svg class="mark" viewBox="0 0 40 34" aria-hidden="true">
+        <path fill="currentColor" d="M6 0h6v5H6zm22 0h6v5h-6zM12 5h16v4h7v5h5v14h-5v-5h-4v6h-5v-5H14v5H9v-6H5v5H0V14h5V9h7zM4 29h5v5H4zm27 0h5v5h-5z"/>
+        <path fill="#fff" d="M10 13h6v6h-6zm14 0h6v6h-6z"/>
+      </svg>
+      Hula <span>Arcade</span>
+    </h1>
+    <a class="islandLink" href="chance/index.html">Chance games ↗</a>
+    <a class="islandLink" href="expedition/index.html">Play Expedition ↗</a>
+    <div class="source">
+      <label for="mode">Player</label>
+      <select id="mode">
+        <option value="human">You</option>
+        <option value="sample">Shrew16 v9</option>
+      </select>
+      <input type="file" id="file" accept="application/json,.json" hidden>
+      <button id="import">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M4 14v6h16v-6"/></svg>
+        Load replay
+      </button>
+    </div>
+  </header>
+  <nav aria-label="Choose game"></nav>
+  <main>
+    <section class="screen" aria-label="Game display">
+      <div class="topline">
+        <div class="switch" role="group" aria-label="Display">
+          <button id="board" aria-pressed="true">Board</button>
+          <button id="text" aria-pressed="false">Model input</button>
+        </div>
+        <span id="budget"></span>
+      </div>
+      <div id="scene"></div>
+      <pre id="prompt" hidden></pre>
+      <div id="legend"></div>
+    </section>
+    <section class="panel" aria-labelledby="title">
+      <div class="heading">
+        <div>
+          <div id="skill" class="eyebrow"></div>
+          <h2 id="title"></h2>
+        </div>
+        <button id="retry" title="Restart round (R)" aria-label="Restart round">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M4 10a8.5 8.5 0 1 1 .5 5"/></svg>
+        </button>
+      </div>
+      <div id="rounds" role="group" aria-label="Round">
+        <button data-stage="0">Warm-up</button><button data-stage="1">Twin A</button><button data-stage="2">Twin B</button>
+      </div>
+      <p id="goal"></p>
+      <div class="console">
+        <div id="keys" role="group" aria-label="Actions"></div>
+        <div id="outcome" hidden>
+          <h3 id="result"></h3>
+          <p id="detail"></p>
+          <div class="buttons">
+            <button id="again">Retry</button>
+            <button id="next" class="primary">Next round →</button>
+          </div>
+        </div>
+        <div id="watch" hidden>
+          <div class="transport">
+            <button id="play" class="primary">Play replay</button>
+            <button id="step">Step →</button>
+          </div>
+          <input type="range" min="0" value="0" id="scrub" aria-label="Replay position">
+          <div id="frame"></div>
+        </div>
+        <div id="hint"></div>
+      </div>
+      <div class="trace">
+        <div class="eyebrow" id="logTitle">Moves</div>
+        <div id="log"></div>
+      </div>
+    </section>
+  </main>
+  <div class="sr" role="status" id="announce"></div>
+  <footer>
+    <span>Each twin changes one clue, rule setting, or board detail.</span>
+    <a href="README.md">Game notes ↗</a>
+  </footer>
+</body>
+</html>

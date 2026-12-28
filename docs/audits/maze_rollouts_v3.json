@@ -1,0 +1,243 @@
+{
+  "version": "maze-rollouts-v3",
+  "source": "queues/maze_rollouts_v3.yaml",
+  "host": "popos",
+  "batch": "20261228_092003_maze_rollouts_v3",
+  "jobs": [
+    149,
+    150
+  ],
+  "local_manifests_and_row_files_match": true,
+  "arcade_cases": {
+    "dev": 10,
+    "test": 40
+  },
+  "datasets": {
+    "maze_rollouts_v1": {
+      "manifest": {
+        "seed": 20261227,
+        "target_rows": 16000,
+        "rows": 16000,
+        "distinct_boards": 834,
+        "excluded_layouts": 12039,
+        "fresh_holdout": 128,
+        "overlaps_with_excluded": 0,
+        "kinds": {
+          "rollout_backtrack": 3258,
+          "rollout_explore": 10183,
+          "rollout_forced": 320,
+          "rollout_visible": 2021,
+          "rollout_wall_recovery": 218
+        },
+        "sizes": {
+          "3": 68,
+          "4": 2565,
+          "5": 5414,
+          "6": 7953
+        },
+        "tokenizer_sha256": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+        "pilot_manifest_sha256": "834e898dc8be078373253980f3dec7922397933b87534044fbf496e673f322b3",
+        "train_rollouts_sha256": "6513e936eddc2f194eea282df2bd6ae193075293955ab74a1fdbd828c14afbc7"
+      },
+      "manifest_sha256": "67011138474dc2f8c2421dfae63f5f5e1f9ad454be2b40f0ad2f70c5c0a54e0d",
+      "affected_decisions": 169,
+      "affected_cases": {
+        "test/maze/2/7": 6,
+        "test/maze/2/4": 18,
+        "test/maze/2/6": 15,
+        "dev/maze/2/0": 16,
+        "dev/maze/1/1": 4,
+        "test/maze/1/7": 8,
+        "test/maze/2/2": 10,
+        "test/maze/2/3": 8,
+        "dev/maze/2/1": 17,
+        "test/maze/1/6": 11,
+        "test/maze/1/5": 4,
+        "test/maze/1/2": 6,
+        "test/maze/2/5": 11,
+        "dev/maze/1/0": 4,
+        "test/maze/1/4": 8,
+        "test/maze/1/3": 9,
+        "test/maze/1/0": 6,
+        "test/maze/1/1": 8
+      }
+    },
+    "maze_rollouts_v2_hard": {
+      "manifest": {
+        "mode": "hard_fork_mining",
+        "seed": 20261327,
+        "target_rows": 12000,
+        "rows": 12000,
+        "distinct_boards": 5690,
+        "excluded_layouts": 12873,
+        "fresh_holdout": 128,
+        "overlaps_with_excluded": 0,
+        "kinds": {
+          "general_episode": 3600,
+          "hard_exhausted_fork": 4800,
+          "hard_remaining_branch": 3600
+        },
+        "sizes": {
+          "4": 504,
+          "5": 4315,
+          "6": 7181
+        },
+        "tokenizer_sha256": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+        "pilot_manifest_sha256": "834e898dc8be078373253980f3dec7922397933b87534044fbf496e673f322b3",
+        "train_rollouts_sha256": "12a2e1639b272cf3f8bb8b3a19d4ddf3c9e865f1a73a55af9d3d361a218048c9"
+      },
+      "manifest_sha256": "d285f55caee84755465a7f8fdffcefa00a9efb47d4082cd918510accaf2888c0",
+      "affected_decisions": 1,
+      "affected_cases": {
+        "test/maze/2/0": 1
+      }
+    },
+    "maze_rollouts_v3": {
+      "manifest": {
+        "version": "maze-rollouts-v3",
+        "mode": "routes",
+        "seed": 20261227,
+        "target_rows": 16000,
+        "rows": 16000,
+        "distinct_boards": 746,
+        "fresh_holdout": 128,
+        "arcade_version": "arcade-benchmark-v1",
+        "arcade_checksum": "173de41700ad16788bfe0db44e1ad20255c72df4d49a0c76d20fb849214fcaac",
+        "arcade_layouts": 50,
+        "excluded_layouts": 12089,
+        "excluded_openings": 133,
+        "exclusion_digest": "66d536c4cc95f4d0d835381e5cec724a",
+        "extra_exclude_sha256": null,
+        "overlaps_with_excluded": 0,
+        "kinds": {
+          "rollout_backtrack": 3355,
+          "rollout_explore": 10379,
+          "rollout_forced": 256,
+          "rollout_visible": 1824,
+          "rollout_wall_recovery": 186
+        },
+        "sizes": {
+          "4": 1117,
+          "5": 5569,
+          "6": 9314
+        },
+        "tokenizer_sha256": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+        "pilot_manifest_sha256": "834e898dc8be078373253980f3dec7922397933b87534044fbf496e673f322b3",
+        "train_rollouts_sha256": "85387bfa1c5e07c888d3d42f5270bb9ce0c1453f30c7207fef1011539586c87d"
+      },
+      "manifest_sha256": "86d7228d966c287d9a20e5c62d329cc0d1c8c02880dbb3691d8b9091c4be5de9",
+      "affected_decisions": 0,
+      "affected_cases": {}
+    },
+    "maze_rollouts_v3_hard": {
+      "manifest": {
+        "version": "maze-rollouts-v3",
+        "mode": "hard_fork_mining",
+        "seed": 20261327,
+        "target_rows": 12000,
+        "rows": 12000,
+        "distinct_boards": 5623,
+        "fresh_holdout": 128,
+        "arcade_version": "arcade-benchmark-v1",
+        "arcade_checksum": "173de41700ad16788bfe0db44e1ad20255c72df4d49a0c76d20fb849214fcaac",
+        "arcade_layouts": 50,
+        "excluded_layouts": 12835,
+        "excluded_openings": 133,
+        "exclusion_digest": "1dc50ee82365e1781d150b42eb181950",
+        "extra_exclude_sha256": "85387bfa1c5e07c888d3d42f5270bb9ce0c1453f30c7207fef1011539586c87d",
+        "overlaps_with_excluded": 0,
+        "kinds": {
+          "general_episode": 3600,
+          "hard_exhausted_fork": 4800,
+          "hard_remaining_branch": 3600
+        },
+        "sizes": {
+          "4": 315,
+          "5": 4293,
+          "6": 7392
+        },
+        "tokenizer_sha256": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+        "pilot_manifest_sha256": "834e898dc8be078373253980f3dec7922397933b87534044fbf496e673f322b3",
+        "train_rollouts_sha256": "c2bffc558f00bcb5c5eae816d8bf7712fb84e283faf3050969b34888273851a5"
+      },
+      "manifest_sha256": "ff9b6e2ca016099fb799632e7715bb24c8e9e61467fa8c48245adaa1839e9ad8",
+      "affected_decisions": 0,
+      "affected_cases": {}
+    }
+  },
+  "shared_v3_layouts": 0,
+  "decision_audits": {
+    "maze_rollouts_v3": {
+      "verified": 16000,
+      "boards": 746,
+      "distinct_prompts": 14372,
+      "answers": {
+        "all": {
+          "N": 4317,
+          "E": 3623,
+          "S": 4248,
+          "W": 3812
+        },
+        "multiple_exits": {
+          "N": 4054,
+          "E": 3388,
+          "S": 3902,
+          "W": 3498
+        },
+        "opening_with_multiple_exits": {
+          "N": 244,
+          "E": 106,
+          "S": 140,
+          "W": 0
+        }
+      },
+      "first_open_matches_on_multiple_exits": 7299,
+      "opening_exit_pairs": {
+        "SW": 140,
+        "NE": 132,
+        "NW": 112,
+        "ES": 106
+      }
+    },
+    "maze_rollouts_v3_hard": {
+      "verified": 12000,
+      "boards": 5623,
+      "distinct_prompts": 11355,
+      "answers": {
+        "all": {
+          "N": 2238,
+          "E": 2333,
+          "S": 3525,
+          "W": 3904
+        },
+        "multiple_exits": {
+          "N": 2172,
+          "E": 2274,
+          "S": 3437,
+          "W": 3829
+        },
+        "opening_with_multiple_exits": {
+          "N": 62,
+          "E": 16,
+          "S": 32,
+          "W": 0
+        }
+      },
+      "first_open_matches_on_multiple_exits": 3149,
+      "opening_exit_pairs": {
+        "NE": 35,
+        "SW": 32,
+        "NW": 27,
+        "ES": 16
+      }
+    }
+  },
+  "rl": {
+    "seed": 1729,
+    "starts_per_group": 2,
+    "groups": 30,
+    "source": "mixed",
+    "prior_schedule": "8b6978e38c074afbb99360c17472253f",
+    "new_schedule": "a9c2a1e385cb658ec5ef83f20f6895c4"
+  }
+}

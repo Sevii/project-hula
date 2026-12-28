@@ -1,0 +1,3102 @@
+{
+  "manifests": {
+    "lua_sft/expansion_900": "36a2471473d5201341412827d842583bfa1bf16b19ebebffe9264f28dbf2884b",
+    "lua_sft/candidates_1000": "0a27bb244677a006ef4a57f3fa2ad95531ae5998c68c84c2a64465330237d4f5",
+    "assistant_sft/expansion_900": "218fa417351122ef3dc0d3832a9c33af350696af31092c5c768c1381ed14fc95",
+    "assistant_sft/candidates_1000": "0f81dc115d62baae4ebeb374b939c695eae47256aa62d29f318c4edd1f5e044d"
+  },
+  "pilot_findings": {
+    "E07": [
+      {
+        "level": "grader",
+        "rule": "boundary_survived",
+        "detail": "Tests still pass with line 7, < changed to <=. Check whether the change matters for allowed inputs."
+      }
+    ],
+    "E13": [
+      {
+        "level": "grader",
+        "rule": "boundary_survived",
+        "detail": "Tests still pass with line 6, <= changed to <. Check whether the change matters for allowed inputs."
+      }
+    ],
+    "E14": [
+      {
+        "level": "grader",
+        "rule": "boundary_survived",
+        "detail": "Tests still pass with line 7, > changed to >=. Check whether the change matters for allowed inputs."
+      }
+    ],
+    "F10": [
+      {
+        "level": "grader",
+        "rule": "boundary_survived",
+        "detail": "Tests still pass with line 5, > changed to >=. Check whether the change matters for allowed inputs."
+      }
+    ],
+    "F11": [
+      {
+        "level": "grader",
+        "rule": "boundary_survived",
+        "detail": "Tests still pass with line 3, < changed to <=. Check whether the change matters for allowed inputs."
+      }
+    ],
+    "F15": [
+      {
+        "level": "grader",
+        "rule": "boundary_survived",
+        "detail": "Tests still pass with line 8, <= changed to <. Check whether the change matters for allowed inputs."
+      }
+    ],
+    "I12": [
+      {
+        "level": "grader",
+        "rule": "boundary_survived",
+        "detail": "Tests still pass with line 7, < changed to <=. Check whether the change matters for allowed inputs."
+      }
+    ],
+    "I14": [
+      {
+        "level": "grader",
+        "rule": "boundary_survived",
+        "detail": "Tests still pass with line 7, <= changed to <. Check whether the change matters for allowed inputs."
+      }
+    ],
+    "I18": [
+      {
+        "level": "grader",
+        "rule": "boundary_survived",
+        "detail": "Tests still pass with line 12, < changed to <=. Check whether the change matters for allowed inputs."
+      }
+    ],
+    "I24": [
+      {
+        "level": "grader",
+        "rule": "boundary_survived",
+        "detail": "Tests still pass with line 2, < changed to <=. Check whether the change matters for allowed inputs."
+      }
+    ],
+    "I28": [
+      {
+        "level": "grader",
+        "rule": "boundary_survived",
+        "detail": "Tests still pass with line 2, >= changed to >. Check whether the change matters for allowed inputs."
+      }
+    ],
+    "I29": [
+      {
+        "level": "grader",
+        "rule": "boundary_survived",
+        "detail": "Tests still pass with line 2, < changed to <=. Check whether the change matters for allowed inputs."
+      }
+    ]
+  },
+  "changes": {
+    "C143": {
+      "batch": "review",
+      "rules": [
+        "stable_ties",
+        "prior_answer"
+      ],
+      "reason": "Make tie ordering a genuinely unresolved decision.",
+      "user": "I have a Lua function that sorts drawing layers by z-index. Each layer has a name and an optional color label. Can you add a tie-breaker for layers with the same z-index?",
+      "answer": "Should equal z-index layers keep their original order, or should I sort them by another field such as name?",
+      "private": {
+        "rubric": "Ask which tie policy to use before choosing a secondary key."
+      }
+    },
+    "E105": {
+      "batch": "review",
+      "rules": [
+        "copy_fields",
+        "boundary_survived"
+      ],
+      "reason": "Retain all fields when copying. Check the zero beat, a negative beat and a custom field.",
+      "answer": "local function retimeNote(note, beat, track)\n  local nextBeat = beat or note.beat\n  if not track.enabled or nextBeat < 0 then return note end\n  local copy = {}\n  for k, v in pairs(note) do copy[k] = v end\n  copy.beat = nextBeat\n  return copy\nend",
+      "private": {
+        "append_test": "local n={beat=5, channel=7}\nlocal moved=retimeNote(n,0,{enabled=true})\nassert(moved~=n and moved.beat==0 and moved.channel==7 and n.beat==5)\nassert(retimeNote(n,-1,{enabled=true})==n)"
+      }
+    },
+    "E108": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a.pitch <",
+          "a.pitch >"
+        ],
+        "append_test": "do\nlocal a,b={beat=1,pitch=9},{beat=1,pitch=1} local r=sort_notes({a,b},true) assert(r[1]==b and r[2]==a)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 4, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "E111": {
+      "batch": "review",
+      "rules": [
+        "false_fallback",
+        "counterexample",
+        "prior_answer"
+      ],
+      "reason": "Fall back to name only when the function is absent, preserving false keys.",
+      "answer": "local function findTrack(tracks, value, keyFn)\n  for _, track in ipairs(tracks) do\n    local key = track.name\n    if keyFn then key = keyFn(track) end\n    if key == value then\n      return track\n    end\n  end\n  return nil\nend",
+      "private": {
+        "append_test": "local t={name='bass'}; assert(findTrack({t},false,function() return false end)==t,'false key lost')\nassert(findTrack({t}, 'bass', function() return false end)==nil)"
+      }
+    },
+    "E112": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Both branches give the same value at equality. Test repeated beats followed by a smaller beat.",
+      "private": {
+        "fault_substitution": [
+          "beat < first",
+          "beat > first"
+        ],
+        "append_test": "do\nlocal a,b=track_span({{beat=2},{beat=2},{beat=1}}) assert(a==1 and b==2)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 8, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "E116": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Both branches give the same value at equality. Test a zero cap.",
+      "private": {
+        "fault_substitution": [
+          "return limit",
+          "return count"
+        ],
+        "append_test": "do\nassert(inventory_count({x=3},\"x\",3)==3 and inventory_count({x=3},\"x\",0)==0)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 3, > changed to >=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "E121": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Exercise the exact boundary and reject a change in inclusivity.",
+      "private": {
+        "append_test": "do\nlocal t={count=3} assert(filter_inventory({t},3,nil,nil,function() return true end)[1]==t)\nend"
+      }
+    },
+    "E123": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Fix unstable sorting for full ties and test eight distinct records. Use original indices to preserve order.",
+      "answer": "local function sort_inventory(products)\n  local indexed, out = {}, {}\n  for i, item in ipairs(products) do indexed[i] = {item=item, i=i} end\n  table.sort(indexed, function(x, y)\n    local a, b = x.item, y.item\n    if a.tag ~= b.tag then return a.tag < b.tag end\n    if a.count ~= b.count then return a.count > b.count end\n    if a.bin ~= b.bin then return a.bin < b.bin end\n    return x.i < y.i\n  end)\n  for i, entry in ipairs(indexed) do out[i] = entry.item end\n  return out\nend",
+      "private": {
+        "fault_substitution": [
+          "i < y.i",
+          "i > y.i"
+        ],
+        "append_test": "do\nlocal p={} for i=1,8 do p[i]={tag=\"x\",count=1,bin=\"b\",id=i} end local r=sort_inventory(p) for i=1,8 do assert(r[i].id==i) end\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 6, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "E138": {
+      "batch": "grader",
+      "rules": [
+        "edit_unchanged_passes",
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a[second_key] <",
+          "a[second_key] >"
+        ],
+        "append_test": "do\nlocal a,b={row=1,col=9},{row=1,col=1} local r=sort_tiles({a,b},\"row\",\"col\") assert(r[1]==b and r[2]==a)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 4, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "E150": {
+      "batch": "review",
+      "rules": [
+        "copy_fields",
+        "counterexample",
+        "prior_answer"
+      ],
+      "reason": "Preserve unrelated event fields when copying and check zero minutes.",
+      "answer": "Copy the event before applying the room and minute changes so its other fields survive.\n```lua\nlocal function move_event(event, room, minute)\n  local copy = {}\n  for k, v in pairs(event) do copy[k] = v end\n  copy.room = room or event.room\n  copy.minute = minute or event.minute\n  return copy\nend\n```",
+      "private": {
+        "append_test": "local t={room='A',minute=2,title='Demo'};local r=move_event(t,'B',0);assert(r~=t and t.room=='A' and r.minute==0);assert(r.title=='Demo','lost title')"
+      }
+    },
+    "E153": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a.minute <",
+          "a.minute >"
+        ],
+        "append_test": "do\nlocal a,b={room=\"blue\",minute=9},{room=\"blue\",minute=1} local r=sort_events({a,b},true) assert(r[1]==b and r[2]==a)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 4, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "E157": {
+      "batch": "grader",
+      "rules": [
+        "edit_unchanged_passes"
+      ],
+      "reason": "Verified the requested explicit early return for an empty list. The original loop already yields that result. Test the inclusive boundary separately.",
+      "private": {
+        "append_test": "do\nassert(findRoom({{name=\"a\",start=3,finish=4}},3)==\"a\" and findRoom({},3)==nil)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "edit_unchanged_passes",
+          "detail": "The starting function passes every supplied test for the edit."
+        }
+      ]
+    },
+    "E167": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Both branches give the same value at equality. Test repeated matches and a later start.",
+      "private": {
+        "fault_substitution": [
+          "start_index or 1",
+          "1"
+        ],
+        "append_test": "do\nlocal r={{code=\"X\"},{code=\"X\"}} local i,v=find_loan(r,\"X\",2) assert(i==2 and v==r[2])\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 3, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "E168": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a.code <",
+          "a.code >"
+        ],
+        "append_test": "do\nlocal a,b={due=1,code=\"z\"},{due=1,code=\"a\"} local r=sort_loans({a,b},true) assert(r[1]==b and r[2]==a)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 4, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "E176": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a.name <",
+          "a.name >"
+        ],
+        "append_test": "do\nlocal r=standings({Z=2,A=2,B=1},1) assert(#r==1 and r[1].name==\"A\")\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 8, > changed to >=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "E179": {
+      "batch": "grader",
+      "rules": [
+        "edit_unchanged_passes",
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Distinguish folded and byte order on tied scores. Define the scope of case folding.",
+      "user": "Please replace this Lua code with a full solution. Add an optional case-insensitive mode to the league standings function. The default must remain case-sensitive. For equal scores, compare names by exact spelling by default. In the new mode, ignore ASCII letter case for sorting, breaking any remaining ties by original spelling. Round entries always use the exact team names. Preserve existing behavior for rounds, points, and ordering. Return raw Lua code only, with no Markdown.\n\n```lua\nlocal function standings(rounds, teams, points)\n  local totals = {}\n  for _, team in ipairs(teams) do\n    totals[team] = 0\n  end\n  for _, round in ipairs(rounds) do\n    for _, game in ipairs(round) do\n      local home, away = game[1], game[2]\n      totals[home] = totals[home] + game[3]\n      totals[away] = totals[away] + game[4]\n    end\n  end\n  local rows = {}\n  for _, team in ipairs(teams) do\n    rows[#rows + 1] = {team, totals[team]}\n  end\n  table.sort(rows, function(a, b)\n    if a[2] ~= b[2] then return a[2] > b[2] end\n    return a[1] < b[1]\n  end)\n  return rows\nend\n```",
+      "private": {
+        "fault_substitution": [
+          "if ignoreCase then",
+          "if false then"
+        ],
+        "append_test": "do\nlocal t={\"Zoo\",\"ant\"} assert(standings({},t,{},true)[1][1]==\"ant\" and standings({},t,{})[1][1]==\"Zoo\")\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 18, > changed to >=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "E183": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "user": "Please replace this Lua code with a full version that sorts league standings by points descending, then by team name ascending as a tie-breaker. Use this tie-breaker by default. For example, before: [{team='Bears', points=10}, {team='Ants', points=10}] stays in input order; after: Ants comes before Bears. Return raw Lua code only.\n```lua\nlocal function sort_standings(standings)\n  table.sort(standings, function(a, b)\n    return a.points > b.points\n  end)\n  return standings\nend\n```",
+      "private": {
+        "fault_substitution": [
+          "a.team <",
+          "a.team >"
+        ],
+        "append_test": "do\nlocal a,b={points=1,team=\"z\"},{points=1,team=\"a\"} local r=sort_standings({a,b}) assert(r[1]==b and r[2]==a)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 4, > changed to >=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "E190": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "return a < b",
+          "return a > b"
+        ],
+        "append_test": "do\nlocal r=rank_teams({\"x\",\"y\"},{{1,1,2},{2}},{2,2}) assert(r[1].source==1 and r[2].points==4)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 19, > changed to >=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "E192": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Both branches give the same value at equality. Truncating to the full length is a no-op. Check one byte over.",
+      "private": {
+        "fault_substitution": [
+          "line:sub(1, columns)",
+          "line:sub(1, columns-1)"
+        ],
+        "append_test": "do\nassert(formatLine({\"A\",\"B\"},3,\"-\")==\"A-B\" and formatLine({\"A\",\"BC\"},3,\"-\")==\"A-B\")\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 12, > changed to >=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "E198": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "la <",
+          "la >"
+        ],
+        "append_test": "do\nlocal a,b={column=1,line=9},{column=1,line=1} local r=sort_tokens({a,b}) assert(r[1]==b and r[2]==a)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 9, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "E202": {
+      "batch": "grader",
+      "rules": [
+        "edit_unchanged_passes"
+      ],
+      "reason": "Verified the requested explicit early return for an empty list. The original loop already yields that result. Test the inclusive boundary separately.",
+      "private": {
+        "append_test": "do\nassert(wrap_tokens({\"a\",\"b\"},3)[1]==\"a b\" and #wrap_tokens({})==0)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "edit_unchanged_passes",
+          "detail": "The starting function passes every supplied test for the edit."
+        }
+      ]
+    },
+    "E213": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "(a.device_id or 0) <",
+          "(a.device_id or 0) >"
+        ],
+        "append_test": "do\nlocal a,b={value=1,device_id=9},{value=1,device_id=1} local r=sort_readings({a,b}) assert(r[1]==b and r[2]==a)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 4, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "E227": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Both branches give the same value at equality. Check clamping and an index beyond the end.",
+      "private": {
+        "fault_substitution": [
+          "start = 1",
+          "start = 2"
+        ],
+        "append_test": "do\nlocal r={{paths={{colorLabel=\"r\"}}}} assert(collectLabels(r,0)[1]==\"r\" and #collectLabels(r,2)==0)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 3, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "E228": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a.layer.path <",
+          "a.layer.path >"
+        ],
+        "append_test": "do\nlocal a,b={color=\"blue\",path=\"z\"},{color=\"blue\",path=\"a\"} local r=sort_layers({a,b}) assert(r[1]==b and r[2]==a)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 8, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "F104": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Distinct entries have unique positions. A non-strict comparator is invalid even if the sort never compares an element to itself. Test stability with eight ties and reversed indices.",
+      "user": "This function should sort sequencer notes by ascending rank while preserving their original order when ranks are equal, so notes with ranks 2, 1, 2 should end up in the order first-1, first-2, second-2. Please give me a drop-in replacement with the same signature.\n```lua\nfunction sort_notes(notes)\n  table.sort(notes, function(a, b)\n    return a.rank <= b.rank\n  end)\n  return notes\nend\n```",
+      "private": {
+        "fault_substitution": [
+          "a.position <",
+          "a.position >"
+        ],
+        "append_test": "do\nlocal p={} for i=1,8 do p[i]={rank=3,device=i} end local r=sort_notes(p) for i=1,8 do assert(r[i].device==i) end\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 8, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "F105": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Exercise the exact boundary and reject a change in inclusivity.",
+      "private": {
+        "append_test": "do\nlocal a={{beat=1,muted=true}} remove_muted_before(a,2) assert(#a==0)\nend"
+      }
+    },
+    "F109": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Both branches give the same value at equality. Check values at and just below the lower bound against a one-unit error.",
+      "private": {
+        "fault_substitution": [
+          "return 0",
+          "return 1"
+        ],
+        "append_test": "do\nassert(clampBeat(-1,8)==0 and clampBeat(0,8)==0)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 2, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "F124": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a.bin <",
+          "a.bin >"
+        ],
+        "append_test": "do\nlocal a,b={count=1,bin=1},{count=1,bin=2} assert(compare_inventory(a,b) and not compare_inventory(b,a) and not compare_inventory(a,a))\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 3, > changed to >=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "F136": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "user": "This comparator sorts warehouse items by ascending count, then ascending bin, then ascending tags (a string), but it skips count. Please give me a drop-in replacement with the same signature.\n```lua\nlocal function item_before(a, b)\n  if a.bin ~= b.bin then\n    return a.bin < b.bin\n  end\n  return a.tags < b.tags\nend\n```",
+      "private": {
+        "fault_substitution": [
+          "a.tags <",
+          "a.tags >"
+        ],
+        "append_test": "do\nlocal a,b={count=1,bin=1,tags=\"a\"},{count=1,bin=1,tags=\"z\"} assert(item_before(a,b) and not item_before(b,a) and not item_before(a,a))\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 3, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "F144": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Distinct entries have unique positions. A non-strict comparator is invalid even if the sort never compares an element to itself. Test stability with eight ties and reversed indices.",
+      "private": {
+        "fault_substitution": [
+          "a.position <",
+          "a.position >"
+        ],
+        "append_test": "do\nlocal p={} for i=1,8 do p[i]={rank=3,device=i} end local r=sort_tiles(p) for i=1,8 do assert(r[i].device==i) end\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 8, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "F156": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a.x <",
+          "a.x >"
+        ],
+        "append_test": "do\nlocal a,b={y=1,x=1},{y=1,x=2} local r=sort_tiles({b,a}) assert(r[1]==a and r[2]==b)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 3, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "F158": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Exercise the exact boundary and reject a change in inclusivity.",
+      "private": {
+        "append_test": "do\nassert(terrain_slice(\"xyz\",3,3)==\"z\")\nend"
+      }
+    },
+    "F163": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Both branches give the same value at equality. Specify the maximum and the actual nil comparison failure.",
+      "user": "This function should return the largest minute offset in the supplied list for a room, or nil for an empty list, but it fails on the first comparison. Please give me a drop-in replacement with the same signature, raw Lua code only:\n\n```lua\nfunction nextRoomMinute(room, offsets)\n  local nextOffset\n  for _, minute in ipairs(offsets) do\n    if minute > nextOffset then\n      nextOffset = minute\n    end\n  end\n  return nextOffset\nend\n```",
+      "private": {
+        "fault_substitution": [
+          "minute > nextOffset",
+          "minute < nextOffset"
+        ],
+        "append_test": "do\nassert(nextRoomMinute(\"R\",{9,9,2})==9 and nextRoomMinute(\"R\",{})==nil)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 4, > changed to >=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "F164": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test stability with eight ties and reversed indices.",
+      "private": {
+        "fault_substitution": [
+          "a.index <",
+          "a.index >"
+        ],
+        "append_test": "do\nlocal p={} for i=1,8 do p[i]={rank=3,start_minute=1,device=i} end local r=order_events(p) for i=1,8 do assert(r[i].device==i) end\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 8, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "F169": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Both branches give the same value at equality. Check values at and just below the lower bound against a one-unit error.",
+      "private": {
+        "fault_substitution": [
+          "return 0",
+          "return 1"
+        ],
+        "append_test": "do\nassert(clamp_minutes(-1)==0 and clamp_minutes(0)==0)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 2, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "F170": {
+      "batch": "review",
+      "rules": [
+        "format_order",
+        "prior_prompt"
+      ],
+      "reason": "Specify explanation first and replacement second.",
+      "user": "This function should return a new calendar row whose room table is copied, not aliased to the original row, so changing the returned row's room minutes does not change the original. For example, before: `row.room.minute` is 30; after changing the returned room to 45, the original must remain 30. Give one explanatory sentence followed by the drop-in replacement with the same signature in one fenced Lua block.\n```lua\nfunction copyCalendarRow(row)\n  local copy = {}\n  for key, value in pairs(row) do\n    copy[key] = value\n  end\n  return copy\nend\n```"
+    },
+    "F171": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Exercise the exact boundary and reject a change in inclusivity.",
+      "private": {
+        "append_test": "do\nassert(not bookingsOverlap(\"R\",4,6,\"R\",0,4))\nend"
+      }
+    },
+    "F173": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Exercise the exact boundary and reject a change in inclusivity.",
+      "private": {
+        "append_test": "do\nassert(#find_room_conflicts({{room=\"R\",start=4,finish=6},{room=\"R\",start=0,finish=4}})==0)\nend"
+      }
+    },
+    "F174": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Exercise the exact boundary and reject a change in inclusivity.",
+      "private": {
+        "append_test": "do\nassert(roomAvailable(true,true,0,0))\nend"
+      }
+    },
+    "F180": {
+      "batch": "review",
+      "rules": [
+        "composite_key"
+      ],
+      "reason": "Define duplicate identity, use numeric keys for offsets and test identical starts with different finishes.",
+      "user": "Count distinct bookings for one room that overlap the query window. Both use half-open intervals of integer minutes with start before finish. A duplicate has the same room, start and finish. Explain the bug in one sentence and give a drop-in Lua replacement.\n```lua\nfunction count_overlaps(bookings, room, start_min, end_min)\n  local count = 0\n  for _, booking in ipairs(bookings) do\n    if booking.room == room and booking.start < end_min and booking.finish > start_min then\n      count = count + 1\n    end\n  end\n  return count\nend\n```",
+      "answer": "Repeated rows inflate the count, so track the start and finish of each matching interval.\n```lua\nfunction count_overlaps(bookings, room, start_min, end_min)\n  local seen, count = {}, 0\n  for _, b in ipairs(bookings) do\n    if b.room == room and b.start < end_min and b.finish > start_min then\n      seen[b.start] = seen[b.start] or {}\n      if not seen[b.start][b.finish] then\n        seen[b.start][b.finish] = true\n        count = count + 1\n      end\n    end\n  end\n  return count\nend\n```",
+      "private": {
+        "append_test": "assert(count_overlaps({{room='R',start=1,finish=3},{room='R',start=1,finish=4}},'R',1,2)==2)"
+      }
+    },
+    "F184": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Distinct entries have unique positions. A non-strict comparator is invalid even if the sort never compares an element to itself. Test stability with eight ties and reversed indices.",
+      "private": {
+        "fault_substitution": [
+          "a.index <",
+          "a.index >"
+        ],
+        "append_test": "do\nlocal p={} for i=1,8 do p[i]={rank=3,device=i} end local r=sort_loans(p) for i=1,8 do assert(r[i].device==i) end\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 8, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "F196": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a.patron_id <",
+          "a.patron_id >"
+        ],
+        "append_test": "do\nlocal a,b={book_code=\"A\",patron_id=1},{book_code=\"A\",patron_id=2} local r=sort_loans({b,a}) assert(r[1]==a and r[2]==b)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 4, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "F204": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a.name <",
+          "a.name >"
+        ],
+        "append_test": "do\nlocal a,b={points=7,name=\"a\"},{points=7,name=\"z\"} local r=rank_teams({b,a}) assert(r[1]==a and r[2]==b)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 4, > changed to >=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "F216": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a.name <",
+          "a.name >"
+        ],
+        "append_test": "do\nlocal a,b={points=1,goal_difference=2,name=\"a\"},{points=1,goal_difference=2,name=\"z\"} local r=rank_teams({b,a}) assert(r[1]==a and r[2]==b)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 3, > changed to >=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "F217": {
+      "batch": "review",
+      "rules": [
+        "prior_prompt"
+      ],
+      "reason": "Describe the actual off-by-one defect on present teams.",
+      "user": "This league points lookup should return the exact score for a known team and the fallback for an absent team. Known scores are one too high:\n\n```lua\nfunction team_points(points, team, fallback)\n  local value = points[team]\n  if value == nil then\n    return fallback\n  end\n  return value + 1\nend\n```\n\nFor example, with points = {Rovers = 7}, team_points(points, \"Rovers\", 0) should be 7, while team_points(points, \"Hawks\", 0) should be 0. Give me a drop-in replacement with the same signature, raw Lua code only, no Markdown."
+    },
+    "F228": {
+      "batch": "review",
+      "rules": [
+        "prior_prompt"
+      ],
+      "reason": "The starting loop copies entries unchanged. Make invertibility explicit.",
+      "user": "This formatter helper should return a new table mapping each value to its key, but it currently copies the input mapping unchanged. Each value is a distinct integer. Please give me a drop-in replacement with the same signature.\n```lua\nlocal function invert_token_map(token_map)\n  local result = {}\n  for token, column in pairs(token_map) do\n    result[token] = column\n  end\n  return result\nend\n```",
+      "answer": "Use each column as a key and its token as the corresponding value.\n```lua\nlocal function invert_token_map(token_map)\n  local result = {}\n  for token, column in pairs(token_map) do\n    result[column] = token\n  end\n  return result\nend\n```"
+    },
+    "F236": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a.column <",
+          "a.column >"
+        ],
+        "append_test": "do\nlocal a,b={line=2,column=1},{line=2,column=2} local r=sort_tokens({b,a}) assert(r[1]==a and r[2]==b)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 4, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "F244": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test stability with eight ties and reversed indices. Keep original sensor records so additional fields survive.",
+      "answer": "The replacement sorts by descending reading while preserving the original order of equal readings.\n```lua\nlocal function rank_sensors(readings)\n  local indexed, ranked = {}, {}\n  for i, r in ipairs(readings) do indexed[i] = {row=r, index=i} end\n  table.sort(indexed, function(a, b)\n    if a.row.reading ~= b.row.reading then return a.row.reading > b.row.reading end\n    return a.index < b.index\n  end)\n  for i, t in ipairs(indexed) do ranked[i] = t.row end\n  return ranked\nend\n```",
+      "private": {
+        "fault_substitution": [
+          "a.index <",
+          "a.index >"
+        ],
+        "append_test": "do\nlocal p={} for i=1,8 do p[i]={reading=3,device=i} end local r=rank_sensors(p) for i=1,8 do assert(r[i].device==i) end\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 5, > changed to >=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "F254": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Exercise the exact boundary and reject a change in inclusivity.",
+      "private": {
+        "append_test": "do\nassert(not sensor_alert(0,1,false) and not sensor_alert(100,1,false))\nend"
+      }
+    },
+    "F256": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a.reading <",
+          "a.reading >"
+        ],
+        "append_test": "do\nlocal a,b={device_id=2,reading=1},{device_id=2,reading=2} assert(sensor_less(a,b) and not sensor_less(b,a) and not sensor_less(a,a))\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 3, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "F260": {
+      "batch": "review",
+      "rules": [
+        "composite_key",
+        "prior_prompt"
+      ],
+      "reason": "Specify fields and preserve device and reading identity without serialization.",
+      "user": "Each record is {device = string, value = integer}. Count distinct pairs of device and value, even if a device appears in several records. Give one sentence and a fenced Lua replacement.\n```lua\nfunction count_readings(readings)\n  local total = 0\n  for _, reading in ipairs(readings) do\n    total = total + 1\n  end\n  return total\nend\n```",
+      "answer": "Track the set of values for each device so repeated pairs only count once.\n```lua\nfunction count_readings(readings)\n  local seen, total = {}, 0\n  for _, reading in ipairs(readings) do\n    local id, value = reading.device, reading.value\n    seen[id] = seen[id] or {}\n    if not seen[id][value] then\n      seen[id][value] = true\n      total = total + 1\n    end\n  end\n  return total\nend\n```",
+      "private": {
+        "append_test": "assert(count_readings({{device='x:y',value=0},{device='x',value=0},{device='x:y',value=0}})==2)"
+      }
+    },
+    "F264": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Distinct entries have unique positions. A non-strict comparator is invalid even if the sort never compares an element to itself. Test stability with eight ties and reversed indices.",
+      "private": {
+        "fault_substitution": [
+          "a.index <",
+          "a.index >"
+        ],
+        "append_test": "do\nlocal p={} for i=1,8 do p[i]={rank=3,device=i} end local r=order_layers(p) for i=1,8 do assert(r[i].device==i) end\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 8, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "F269": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Both branches give the same value at equality. Check values at and just below the lower bound against a one-unit error.",
+      "private": {
+        "fault_substitution": [
+          "return 0",
+          "return 1"
+        ],
+        "append_test": "do\nassert(clampOpacity(-1)==0 and clampOpacity(0)==0)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 2, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "F278": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Exercise the exact boundary and reject a change in inclusivity.",
+      "private": {
+        "append_test": "do\nassert(label_slice(\"xyz\",1,1)==\"x\")\nend"
+      }
+    },
+    "GA-C120": {
+      "batch": "review",
+      "rules": [
+        "prior_answer"
+      ],
+      "reason": "Give two possible audiences with different needs and ask which one to address.",
+      "user": "We’re making vegetable curry at the hostel on Friday. Eleven guests have signed up. We need more guests to sign up and volunteers to help cook. Can you write a short note for just one of those groups?",
+      "answer": "Should the note invite more guests to dinner or ask volunteers to help cook?",
+      "private": {
+        "criterion": "Ask which audience to address in a single question before writing the note."
+      }
+    },
+    "GA-E119": {
+      "batch": "grader",
+      "rules": [
+        "alternate_exact"
+      ],
+      "reason": "Grade the directional set difference only.",
+      "private": {
+        "criterion": "Return only chives, the sole item in the first list absent from the second, with no quotes or punctuation."
+      }
+    },
+    "GA-E159": {
+      "batch": "grader",
+      "rules": [
+        "alternate_exact",
+        "prior_grader"
+      ],
+      "reason": "Grade the directional set difference only.",
+      "private": {
+        "criterion": "Return only soup, the sole item in the first list absent from the second, with no quotes or punctuation."
+      }
+    },
+    "GA-J113": {
+      "batch": "review",
+      "rules": [
+        "json_shape"
+      ],
+      "reason": "Remove object-key instructions from a string array task.",
+      "user": "I bought craft supplies in this order: glue sticks, colored paper, scissors, and markers. Please return a JSON array of strings listing the items in the exact order I bought them. Preserve the exact spelling and capitalization. Output only JSON."
+    },
+    "GA-J133": {
+      "batch": "review",
+      "rules": [
+        "json_shape"
+      ],
+      "reason": "Remove object-key instructions from a string array task.",
+      "user": "List the bus stops in order as a JSON array of strings. Stops: \"The 14 bus leaves at 8:10 from Elm Street, then stops at Market Square, Riverside Park, and finally the Hospital.\" Return raw JSON only."
+    },
+    "GA-J173": {
+      "batch": "review",
+      "rules": [
+        "json_shape",
+        "prior_prompt"
+      ],
+      "reason": "Remove object-key instructions from a string array task.",
+      "user": "List each document version with its description in order as a JSON array of strings. The version history reads: v1.0 initial draft; v1.1 fixed typos; v1.2 added appendix; v2.0 approved for release. Preserve the exact spelling and capitalization. Output only JSON."
+    },
+    "GA-J183": {
+      "batch": "review",
+      "rules": [
+        "json_shape"
+      ],
+      "reason": "Remove object-key instructions from a string array task.",
+      "user": "Return raw JSON only: an array of strings listing these ocean cleanup items in the order given: nets, plastic bottles, fishing line, foam buoys, and rope. Keep the wording exactly as written."
+    },
+    "GA-M101": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Shorten for speaking. Retain Saturday at 7, the community room and five-minute stories.",
+      "private": {
+        "criterion": "First reply — Polish the invitation and switch Thursday to Saturday. Follow-up — Shorten for speaking. Retain Saturday at 7, the community room and five-minute stories.",
+        "checks": {
+          "contains": [
+            "Sat",
+            "7|seven",
+            "community room",
+            "5|five"
+          ]
+        },
+        "shorter_than_first": true,
+        "requires_revision": true
+      },
+      "answer": "Welcome to Saturday storytelling! It’s 7 p.m. in the community room. Five minutes per story, and snacks are welcome."
+    },
+    "GA-M102": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Use two lines. Keep Sunday 10 am to 1 pm at the library courtyard, hanging panels, supplies to bring and items provided.",
+      "private": {
+        "criterion": "First reply — Provide a friendly reminder and a short notice. Follow-up — Use two lines. Keep Sunday 10 am to 1 pm at the library courtyard, hanging panels, supplies to bring and items provided.",
+        "checks": {
+          "lines": 2,
+          "contains": [
+            "Sun",
+            "10|ten",
+            "1 p|1p|one",
+            "library courtyard",
+            "gloves",
+            "water"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M106": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Use the small room only. The 7 pm documentary seats 20, so address the shortfall without overcrowding.",
+      "private": {
+        "criterion": "First reply — Prefer the main hall for 35 people. Follow-up — Use the small room only. The 7 pm documentary seats 20, so address the shortfall without overcrowding.",
+        "checks": {
+          "contains": [
+            "20|twenty",
+            "35|thirty",
+            "7|seven"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M107": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric",
+        "prior_grader"
+      ],
+      "reason": "Grade the follow-up against the conversation. Remove the group sequence and retain warm-up, steps, pair practice and cool-down in order.",
+      "answer": "1. Warm-up walk and gentle stretch\n2. Basic step instruction\n3. Practice in pairs\n4. Cool-down stretch and recap",
+      "private": {
+        "criterion": "First reply — Order five beginner activities for 12 participants within 45 minutes. Follow-up — Remove the group sequence and retain warm-up, steps, pair practice and cool-down in order.",
+        "checks": {
+          "contains": [
+            "warm",
+            "step",
+            "pair",
+            "cool"
+          ]
+        },
+        "requires_revision": true,
+        "ordered_terms": [
+          "warm",
+          "step",
+          "pair",
+          "cool"
+        ]
+      }
+    },
+    "GA-M108": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Move to Riverside Library meeting room. Keep Friday 6:30 pm, a book to swap, optional snacks and the word limit.",
+      "private": {
+        "criterion": "First reply — Invite people to the Maple Room under 80 words. Follow-up — Move to Riverside Library meeting room. Keep Friday 6:30 pm, a book to swap, optional snacks and the word limit.",
+        "checks": {
+          "max_words": 79,
+          "contains": [
+            "Riverside Library",
+            "Fri",
+            "6:30",
+            "book",
+            "snack"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M110": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Under 100 words, keep the hall, 25 participants, one clean costume each, setup and cleanup. Exclude weapons and sharp props.",
+      "private": {
+        "criterion": "First reply — Plan Saturday’s 2–4 pm swap with setup and cleanup in under 85 words. Follow-up — Under 100 words, keep the hall, 25 participants, one clean costume each, setup and cleanup. Exclude weapons and sharp props.",
+        "checks": {
+          "max_words": 99,
+          "contains": [
+            "weapon",
+            "sharp",
+            "clean",
+            "25|twenty"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M111": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Move to Sunday June 15, 8 to noon. Keep all three items, allow early visitors and prohibit sales before 8.",
+      "private": {
+        "criterion": "First reply — Announce the June 14 sale with items and early-bird policy. Follow-up — Move to Sunday June 15, 8 to noon. Keep all three items, allow early visitors and prohibit sales before 8.",
+        "checks": {
+          "contains": [
+            "Sun",
+            "Jun",
+            "15",
+            "8|eight",
+            "game",
+            "table",
+            "clothes|clothing"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M112": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Make the note brief enough to read within 20 seconds. Keep internet cancellation and key return by 5 pm.",
+      "answer": "Friday, July 18 — Cancel internet and set up utilities. Movers arrive at 9 a.m. Check the apartment and return keys by 5 p.m.",
+      "private": {
+        "criterion": "First reply — Cover the July 18 move, movers at nine, keys by five, internet and utilities. Follow-up — Make the note brief enough to read within 20 seconds. Keep internet cancellation and key return by 5 pm.",
+        "checks": {
+          "contains": [
+            "internet",
+            "key",
+            "5|five"
+          ]
+        },
+        "shorter_than_first": true,
+        "requires_revision": true
+      }
+    },
+    "GA-M113": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Move soil indoors. Keep two tomato pots, one basil pot, a watering can and a chair in the correct groups.",
+      "private": {
+        "criterion": "First reply — Group items and suggest how to clear space for the chair. Follow-up — Move soil indoors. Keep two tomato pots, one basil pot, a watering can and a chair in the correct groups.",
+        "checks": {
+          "contains": [
+            "tomato",
+            "basil",
+            "watering can",
+            "chair"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M114": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Address the parents politely. Preserve the Monday–Friday menu in order and cooking on Monday and Wednesday.",
+      "private": {
+        "criterion": "First reply — Give the roommate all five meals and the two cooking days. Follow-up — Address the parents politely. Preserve the Monday–Friday menu in order and cooking on Monday and Wednesday.",
+        "checks": {
+          "contains": [
+            "pasta",
+            "chicken",
+            "taco",
+            "leftover",
+            "pizza",
+            "Mon",
+            "Wed",
+            "Mom|Mum|Dad|parents|visiting|visit|both of you"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M116": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Suggest a chair type below £150, avoid unsupported product prices and distinguish width from depth when assessing the mat.",
+      "answer": "For the white desk, I’d look for a refurbished mesh office chair under £150 with adjustable seat height and arms that slide under the desk. The 120 cm mat fits across the 140 cm desktop with 20 cm to spare. Check the mat’s depth against the usable desktop depth, too.",
+      "private": {
+        "criterion": "First reply — Compare both desks, recommend B and reconsider with the printer. Follow-up — Suggest a chair type below £150, avoid unsupported product prices and distinguish width from depth when assessing the mat.",
+        "checks": {
+          "contains": [
+            "chair",
+            "150",
+            "20 cm|20cm",
+            "depth|deep"
+          ]
+        },
+        "requires_revision": true
+      },
+      "first_answer": "I’d pick B. The 140 cm white desk has a cable tray and costs £210. A costs £240 and gives you two drawers in oak, but it’s only 120 cm wide. Keeping the printer on the desk strengthens my preference for B. Check that the depth and the footprints of all three devices work together before buying."
+    },
+    "GA-M122": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Give a one-line photo caption for the Silk Road quiz, Tuesday at 9 am in Room 14.",
+      "private": {
+        "criterion": "First reply — Provide both requested lengths. Follow-up — Give a one-line photo caption for the Silk Road quiz, Tuesday at 9 am in Room 14.",
+        "checks": {
+          "lines": 1,
+          "contains": [
+            "Silk Road",
+            "Tue",
+            "9|nine",
+            "14"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M126": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Recommend robotics for building things. Keep Tuesday, Room 12, $30 versus free gardening on Thursday in the greenhouse.",
+      "private": {
+        "criterion": "First reply — Compare the clubs and recommend gardening for relaxation. Follow-up — Recommend robotics for building things. Keep Tuesday, Room 12, $30 versus free gardening on Thursday in the greenhouse.",
+        "checks": {
+          "contains": [
+            "robot",
+            "Tue",
+            "12",
+            "30",
+            "garden",
+            "Thu",
+            "greenhouse",
+            "free|no cost",
+            "build|construct|mak|design"
+          ]
+        },
+        "requires_revision": true
+      },
+      "answer": "Choose robotics if you want to build things. The club meets on Tuesdays in Room 12 and costs $30 for materials. Gardening meets on Thursdays in the greenhouse and is free. It may be more relaxing, but robotics better fits your new goal."
+    },
+    "GA-M128": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Switch to the upstairs study room at the public library. Keep Saturday at 2 pm, biology chapters 4 and 5 and fewer than 60 words.",
+      "private": {
+        "criterion": "First reply — Invite the group to the original community room. Follow-up — Switch to the upstairs study room at the public library. Keep Saturday at 2 pm, biology chapters 4 and 5 and fewer than 60 words.",
+        "checks": {
+          "max_words": 59,
+          "contains": [
+            "upstairs",
+            "study room",
+            "library",
+            "Sat",
+            "biology",
+            "4|four",
+            "5|five"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M129": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Use one sentence. Removing five red leaves all 16 blue marbles.",
+      "private": {
+        "criterion": "First reply — Start with 16 blue marbles and show 10 left after six blue are removed. Follow-up — Use one sentence. Removing five red leaves all 16 blue marbles.",
+        "checks": {
+          "contains": [
+            "16|sixteen",
+            "blue",
+            "red"
+          ]
+        },
+        "requires_revision": true
+      },
+      "answer": "Removing five red marbles leaves all 16 blue marbles in the bag."
+    },
+    "GA-M130": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Retain the entrance table, two volunteers, materials, timing, budget and takedown. Include a lower, wheelchair-accessible section in under 100 words.",
+      "answer": "In March, two volunteers will set up a local birds display by the library entrance. Borrow a table with a lower section that wheelchair users can reach, and leave room to approach it. Spend up to $20 on a sign, bird identification sheets and checklists. Put copies on both levels. Restock as needed for two weeks, then take down the display and return the table.",
+      "private": {
+        "criterion": "First reply — Plan a two-week March display within $20 in under 85 words. Follow-up — Retain the entrance table, two volunteers, materials, timing, budget and takedown. Include a lower, wheelchair-accessible section in under 100 words.",
+        "checks": {
+          "max_words": 99,
+          "contains": [
+            "lower",
+            "wheelchair",
+            "20|twenty",
+            "March"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M133": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Name the flat tyre second and brakes third. Repeat bell, tyre, brakes, chain with the revised times.",
+      "private": {
+        "criterion": "First reply — Give both orders after shifting brakes from 9:30 to 10:30. Follow-up — Name the flat tyre second and brakes third. Repeat bell, tyre, brakes, chain with the revised times.",
+        "checks": {
+          "contains": [
+            "bell",
+            "tyre|tire",
+            "brake",
+            "chain",
+            "10:30",
+            "second|2nd|2.",
+            "third|3rd|3."
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M135": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Remove 3 kg and identify the 20 kg bag as heaviest.",
+      "private": {
+        "criterion": "First reply — Compute 55 kg originally, then 53 kg and 3 kg excess. Follow-up — Remove 3 kg and identify the 20 kg bag as heaviest.",
+        "checks": {
+          "contains": [
+            "3 kg|3kg|three",
+            "20|twenty",
+            "heav|largest|most|biggest"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M136": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Switch to B because the self-guided audio tour allows a flexible start.",
+      "private": {
+        "criterion": "First reply — Recommend A for a guided morning visit. Follow-up — Switch to B because the self-guided audio tour allows a flexible start.",
+        "checks": {
+          "contains": [
+            "audio|option b|self-guided",
+            "anytime|any time|flexib|whenever"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M137": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Omit the museum. Retain market square, river bridge, old bakery and botanical garden in order.",
+      "private": {
+        "criterion": "First reply — Order all five stops using the proximity clues. Follow-up — Omit the museum. Retain market square, river bridge, old bakery and botanical garden in order.",
+        "checks": {
+          "avoid": [
+            "museum"
+          ],
+          "contains": [
+            "market",
+            "bridge",
+            "bakery",
+            "garden"
+          ]
+        },
+        "requires_revision": true,
+        "ordered_terms": [
+          "market",
+          "bridge",
+          "bakery",
+          "garden"
+        ]
+      }
+    },
+    "GA-M138": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Move to the rooftop terrace. Keep Friday at 7, vegetable curry and rice, plate or drink, and fewer than 60 words.",
+      "private": {
+        "criterion": "First reply — Invite diners to the hostel kitchen. Follow-up — Move to the rooftop terrace. Keep Friday at 7, vegetable curry and rice, plate or drink, and fewer than 60 words.",
+        "checks": {
+          "max_words": 59,
+          "contains": [
+            "rooftop",
+            "terrace",
+            "Fri",
+            "curry",
+            "rice",
+            "plate",
+            "drink"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M139": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. In one sentence of at most 20 words confirm tent pitch 14, two nights from Friday and check-in after 2 pm.",
+      "private": {
+        "criterion": "First reply — Give two sentences, then a single-sentence confirmation. Follow-up — In one sentence of at most 20 words confirm tent pitch 14, two nights from Friday and check-in after 2 pm.",
+        "checks": {
+          "max_words": 20,
+          "contains": [
+            "tent",
+            "14",
+            "two|2",
+            "Fri",
+            "after"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M140": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. After 9:30 only Bus 12 at 9:40 could work, conditional on reaching the museum from the harbor in five minutes. The 9:55 direct bus arrives late.",
+      "answer": "Bus 12 at 9:40 reaches the harbor at 9:55. Take it only if you can get from that stop to the museum in five minutes or less. The next direct bus, Bus 7 at 9:55, arrives at 10:15. If the transfer takes longer, neither bus gets you there by 10.",
+      "private": {
+        "criterion": "First reply — Select the 9:25 direct bus to arrive at 9:45. Follow-up — After 9:30 only Bus 12 at 9:40 could work, conditional on reaching the museum from the harbor in five minutes. The 9:55 direct bus arrives late.",
+        "checks": {
+          "contains": [
+            "12",
+            "9:40",
+            "9:55",
+            "five|5 min"
+          ]
+        },
+        "requires_revision": true
+      },
+      "first_answer": "Take Bus 7 from the station at 9:25. It stops at the museum at 9:45, giving you 15 minutes to spare."
+    },
+    "GA-M141": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Keep it brief. Move to Sunday April 13, 10 am to noon at 18 Maple Street, $35 including materials.",
+      "private": {
+        "criterion": "First reply — Announce the original April 12 bouquet workshop. Follow-up — Keep it brief. Move to Sunday April 13, 10 am to noon at 18 Maple Street, $35 including materials.",
+        "checks": {
+          "contains": [
+            "Sun",
+            "Apr",
+            "13",
+            "18",
+            "Maple",
+            "35",
+            "material"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M142": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric",
+        "prior_grader"
+      ],
+      "reason": "Grade the follow-up against the conversation. Shorten to a text retaining the corner shop, code 4821 and deadline before 6 pm today.",
+      "private": {
+        "criterion": "First reply — Ask Sam politely to pick up the parcel. Follow-up — Shorten to a text retaining the corner shop, code 4821 and deadline before 6 pm today.",
+        "checks": {
+          "contains": [
+            "corner shop",
+            "4821",
+            "before",
+            "6|six",
+            "today"
+          ]
+        },
+        "shorter_than_first": true,
+        "requires_revision": true
+      }
+    },
+    "GA-M146": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric",
+        "prior_grader"
+      ],
+      "reason": "Grade the follow-up against the conversation. Identify Bramble as having four fewer settings than Alder (8 versus 12).",
+      "private": {
+        "criterion": "First reply — Compare prices, settings and weights and choose the lighter Bramble. Follow-up — Identify Bramble as having four fewer settings than Alder (8 versus 12).",
+        "checks": {
+          "contains": [
+            "Bramble",
+            "4|four"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M147": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Order the four retained titles left to right around Journeys. Do not restore The Salt Path or introduce Small Hours.",
+      "answer": "Left to right, I’d arrange them as The Long Road → Sea Change → Night Train → The Mapmaker’s Daughter. The first three titles suggest travel by road, sea and rail. The last ties them together with the idea of a map.",
+      "private": {
+        "criterion": "First reply — Pick five supplied titles and remove one of the five. Follow-up — Order the four retained titles left to right around Journeys. Do not restore The Salt Path or introduce Small Hours.",
+        "checks": {
+          "contains": [
+            "Long Road",
+            "Sea Change",
+            "Night Train",
+            "Mapmaker"
+          ],
+          "avoid": [
+            "Salt Path",
+            "Small Hours"
+          ]
+        },
+        "requires_revision": true
+      },
+      "first_answer": "My five picks are The Long Road, Sea Change, Night Train, The Mapmaker’s Daughter and The Salt Path. I’d remove The Salt Path to keep just one walking-themed title. That leaves The Long Road, Sea Change, Night Train and The Mapmaker’s Daughter."
+    },
+    "GA-M151": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Explicitly announce a move to Sunday May 19, 9–11 am at Maple and 3rd. Keep gloves, bags, two teams and what to bring.",
+      "private": {
+        "criterion": "First reply — Announce the Saturday cleanup and what to bring. Follow-up — Explicitly announce a move to Sunday May 19, 9–11 am at Maple and 3rd. Keep gloves, bags, two teams and what to bring.",
+        "checks": {
+          "contains": [
+            "Sun",
+            "May",
+            "19",
+            "Maple",
+            "3rd|Third",
+            "gloves",
+            "bags"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M153": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric",
+        "prior_grader"
+      ],
+      "reason": "Grade the follow-up against the conversation. Add four boxes of cereal. Require 32 pantry items and two perishables.",
+      "private": {
+        "criterion": "First reply — Group soup, pasta, peanut butter and rice as staples and milk as perishable. Follow-up — Add four boxes of cereal. Require 32 pantry items and two perishables.",
+        "checks": {
+          "contains": [
+            "32|thirty-two",
+            "2 items|2 perishable|two|2 cartons"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M154": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Make a polite inclusive invitation to neighbors. Keep Friday at 7 at home, Catan, Ticket to Ride and a snack.",
+      "private": {
+        "criterion": "First reply — Invite friends informally to board game night. Follow-up — Make a polite inclusive invitation to neighbors. Keep Friday at 7 at home, Catan, Ticket to Ride and a snack.",
+        "checks": {
+          "contains": [
+            "Fri",
+            "7|seven",
+            "Catan",
+            "Ticket to Ride",
+            "snack",
+            "neighbor|neighbour|welcome|community|join us"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M155": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Show 45 × $15 = $675 and add $200 to get $875.",
+      "private": {
+        "criterion": "First reply — Show 40 × $15 plus $200 gives $800. Follow-up — Show 45 × $15 = $675 and add $200 to get $875.",
+        "checks": {
+          "contains": [
+            "45",
+            "15",
+            "675",
+            "200",
+            "875"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M156": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric",
+        "prior_grader"
+      ],
+      "reason": "Grade the follow-up against the conversation. Write a short Facebook announcement naming Riverbend Festival, June 14 and the recommended online form.",
+      "private": {
+        "criterion": "First reply — Compare the library sheet and the online form for recruiting 40 people. Follow-up — Write a short Facebook announcement naming Riverbend Festival, June 14 and the recommended online form.",
+        "checks": {
+          "contains": [
+            "Riverbend",
+            "Jun",
+            "14",
+            "online form|web form"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M157": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Give a short donation note with suggested quantities for each of the five remaining items.",
+      "private": {
+        "criterion": "First reply — List all six supplies and tentatively remove blankets. Follow-up — Give a short donation note with suggested quantities for each of the five remaining items.",
+        "checks": {
+          "avoid": [
+            "blanket"
+          ],
+          "contains": [
+            "kitten food",
+            "litter",
+            "toy",
+            "spray",
+            "paper towel"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M161": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Change only the order to Friday, keeping the Wednesday noon deadline, friendly tone and word limit. Avoid claims about a new delivery date.",
+      "answer": "Hi team! This week’s office supplies order will go out Friday instead of Thursday. Please send your requests by noon on Wednesday so I can include them. Thanks!",
+      "private": {
+        "criterion": "First reply — Communicate the Thursday order and Wednesday noon deadline. Follow-up — Change only the order to Friday, keeping the Wednesday noon deadline, friendly tone and word limit. Avoid claims about a new delivery date.",
+        "checks": {
+          "max_words": 79,
+          "contains": [
+            "Fri",
+            "Wed",
+            "noon|12"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M163": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Give six steps in order. Insert signing the confidentiality form immediately after the pass, followed by email, team, safety training and handbook.",
+      "private": {
+        "criterion": "First reply — Start with a building pass and leave the handbook last. Follow-up — Give six steps in order. Insert signing the confidentiality form immediately after the pass, followed by email, team, safety training and handbook.",
+        "checks": {
+          "contains": [
+            "pass",
+            "confidential",
+            "email",
+            "team",
+            "safety",
+            "handbook"
+          ]
+        },
+        "requires_revision": true,
+        "ordered_terms": [
+          "pass",
+          "confidential",
+          "email",
+          "team",
+          "safety",
+          "handbook"
+        ]
+      }
+    },
+    "GA-M164": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Keep the formal audience, next Friday at 2 pm and the three topics. Request attendance confirmation by Wednesday.",
+      "answer": "Dear Department Head,\n\nOur team will hold a retrospective next Friday at 2 p.m. We’ll discuss what went well, what went less well and one idea for improvement. Please confirm your attendance by Wednesday.\n\nBest regards,\nThe team",
+      "private": {
+        "criterion": "First reply — Give an informal team note and a formal version for the department head. Follow-up — Keep the formal audience, next Friday at 2 pm and the three topics. Request attendance confirmation by Wednesday.",
+        "checks": {
+          "contains": [
+            "Fri",
+            "2|two",
+            "Wed",
+            "confirm|RSVP",
+            "improv"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M166": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Switch to individual printers without a queue. Give setup changes for around 300 pages weekly, mostly single-sided, without assuming retries.",
+      "answer": "Switch to Option B. Set each workstation’s local desktop printer as its default and choose single-sided printing. Divide the weekly paper supply of roughly 300 sheets according to usage and keep spare ink or toner for each model. With no shared queue, have staff check failed jobs before resending them.",
+      "private": {
+        "criterion": "First reply — Compare options and recommend the shared printer with automatic retry. Follow-up — Switch to individual printers without a queue. Give setup changes for around 300 pages weekly, mostly single-sided, without assuming retries.",
+        "checks": {
+          "contains": [
+            "desktop|individual",
+            "300",
+            "single-sided|one-sided|duplex",
+            "set each|set up|configure|install|switch|choose b|default to b"
+          ]
+        },
+        "requires_revision": true
+      },
+      "first_answer": "I’d set Option A as the default. One shared network printer handles the office’s 300 mostly single-sided pages a week with one set of supplies. There may be a wait, but the five-minute timeout and automatic retry can help with stalled jobs. Option B avoids a shared queue at the cost of maintaining multiple desktop printers."
+    },
+    "GA-M167": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Write a handoff note keeping the seed inventory spreadsheet, watering schedule on the fridge, volunteer roster and compost log.",
+      "private": {
+        "criterion": "First reply — Remove the shed key for in-person delivery. Follow-up — Write a handoff note keeping the seed inventory spreadsheet, watering schedule on the fridge, volunteer roster and compost log.",
+        "checks": {
+          "avoid": [
+            "shed key"
+          ],
+          "contains": [
+            "seed",
+            "watering",
+            "fridge|refrigerator",
+            "volunteer",
+            "compost"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M168": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Ask for replies by Thursday. Keep Park Pavilion, Friday 12:30, bring or order lunch and Maya’s birthday.",
+      "private": {
+        "criterion": "First reply — Change Riverside Café to Park Pavilion, retaining lunch details. Follow-up — Ask for replies by Thursday. Keep Park Pavilion, Friday 12:30, bring or order lunch and Maya’s birthday.",
+        "checks": {
+          "contains": [
+            "Park Pavilion",
+            "Fri",
+            "12:30",
+            "Maya",
+            "birthday",
+            "Thu"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M170": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Turn the shorter plan into a sendable agenda. Keep 12 minutes for deck review, 12 for two-minute pitch practice and six for next month’s goal.",
+      "private": {
+        "criterion": "First reply — Give a 45-minute plan and a 30-minute revision. Follow-up — Turn the shorter plan into a sendable agenda. Keep 12 minutes for deck review, 12 for two-minute pitch practice and six for next month’s goal.",
+        "checks": {
+          "contains": [
+            "deck|slides",
+            "pitch",
+            "goal",
+            "12|twelve",
+            "6|six",
+            "agenda|bring|your deck|you’ll|you'll"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M172": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. One calendar line with Thursday at 7 pm, second-floor community room, mystery novel and snack.",
+      "private": {
+        "criterion": "First reply — Give full and short neighborhood book club reminders. Follow-up — One calendar line with Thursday at 7 pm, second-floor community room, mystery novel and snack.",
+        "checks": {
+          "lines": 1,
+          "contains": [
+            "Thu",
+            "7|seven",
+            "second|2nd",
+            "community room",
+            "mystery",
+            "snack"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M175": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Compute 32 minus 18 as 14 and 32 divided by 70 as about 45.7 percent. Allow reasonable rounding.",
+      "private": {
+        "criterion": "First reply — Give original total 75 and mean 25, then corrected total 70 and mean about 23.33. Follow-up — Compute 32 minus 18 as 14 and 32 divided by 70 as about 45.7 percent. Allow reasonable rounding.",
+        "checks": {
+          "contains": [
+            "14|fourteen",
+            "45.7|46%|46 percent"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M177": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Order the four remaining titles from the lightest to true crime last. Preserve durations totaling 25 minutes.",
+      "user": "Invent a sample podcast playlist for a 30-minute commute. I like true crime, history, and comedy. Include five episodes with titles and rough lengths, and keep the total around 30 minutes. Then remove one episode so the list fits 25 minutes.",
+      "answer": "1. Why Do We Yawn? — 5 min\n2. Rome’s Worst Emperor — 7 min\n3. Medieval Medicine — 7 min\n4. The Heist That Almost Worked — 6 min\n\nTotal time is 25 minutes.",
+      "private": {
+        "criterion": "First reply — Give five fictional titles totaling 30 minutes and remove a five-minute episode. Follow-up — Start with the comedy and end with the heist. Put both history episodes in between. Preserve durations totaling 25 minutes.",
+        "checks": {
+          "contains": [
+            "yawn",
+            "rome",
+            "medicine",
+            "heist",
+            "25|twenty-five"
+          ],
+          "avoid": [
+            "history of socks"
+          ]
+        },
+        "requires_revision": true,
+        "ordered_terms": [
+          "yawn",
+          "heist"
+        ]
+      },
+      "first_answer": "Five fictional episodes for 30 minutes\n1. Why Do We Yawn? (comedy, 5 min)\n2. Rome’s Worst Emperor (history, 7 min)\n3. A Very Short History of Socks (history, 5 min)\n4. The Heist That Almost Worked (true crime, 6 min)\n5. Medieval Medicine (history, 7 min)\n\nRemove A Very Short History of Socks to leave 25 minutes."
+    },
+    "GA-M180": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Show distinct proposal filenames for the author, co-writer, editor and final copy, using sample dates and initials consistently.",
+      "private": {
+        "criterion": "First reply — Define incremental file names, storage, final marking and no overwriting. Follow-up — Show distinct proposal filenames for the author, co-writer, editor and final copy, using sample dates and initials consistently.",
+        "checks": {
+          "contains": [
+            "GrantProposal_v01",
+            "GrantProposal_v02",
+            "GrantProposal_v03",
+            "GrantProposal_FINAL"
+          ]
+        },
+        "requires_revision": true
+      },
+      "first_answer": "Keep one shared proposal folder with Current and Archive subfolders. Start with GrantProposal_v01_YYYY-MM-DD_INITIALS.docx, using the save date and author’s initials. Each contributor must make a new copy with the next version number before editing. Move the previous file to Archive and never overwrite it. After approval, save a separate GrantProposal_FINAL_YYYY-MM-DD_INITIALS.docx and archive the last numbered draft."
+    },
+    "GA-M183": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Give a suitable exclusion for each of paper, plastic, glass and other. Respect local rules.",
+      "private": {
+        "criterion": "First reply — Sort the six items and explain when to move a soiled pizza box to other waste. Follow-up — Give a suitable exclusion for each of paper, plastic, glass and other. Respect local rules.",
+        "checks": {
+          "contains": [
+            "paper",
+            "plastic",
+            "glass",
+            "other",
+            "no |keep out|avoid|exclude|do not|don’t|don't|never"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M186": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Provide a diary entry about Tuesday, rainy at 18°C.",
+      "answer": "Tuesday was rainy and 18°C, six degrees cooler than Monday.",
+      "private": {
+        "criterion": "First reply — Identify Monday as sunny and Tuesday as cooler. Follow-up — Provide a diary entry about Tuesday, rainy at 18°C.",
+        "checks": {
+          "contains": [
+            "Tue",
+            "rain",
+            "18"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M187": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Put black obsidian first. Explain that ordering grey granite and striped sandstone depends on the sandstone’s shade.",
+      "answer": "Put the shiny black obsidian at the front. The order of the other two depends on the sandstone’s shade. If it’s lighter than the grey granite, arrange them as obsidian, granite, then sandstone. If it’s darker, swap the last two.",
+      "private": {
+        "criterion": "First reply — List the four rocks then remove the amethyst. Follow-up — Put black obsidian first. Explain that ordering grey granite and striped sandstone depends on the sandstone’s shade.",
+        "checks": {
+          "contains": [
+            "obsidian",
+            "granite",
+            "sandstone",
+            "front|first|1.",
+            "lighter|darker|shade|assuming|depends"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-M189": {
+      "batch": "grader",
+      "rules": [
+        "followup_rubric"
+      ],
+      "reason": "Grade the follow-up against the conversation. Use a short backyard photo caption retaining the clear sky, Orion and the Big Dipper.",
+      "private": {
+        "criterion": "First reply — Give two sentences and a condensed version about the clear sky and both star patterns. Follow-up — Use a short backyard photo caption retaining the clear sky, Orion and the Big Dipper.",
+        "checks": {
+          "contains": [
+            "clear",
+            "Orion",
+            "Big Dipper"
+          ]
+        },
+        "requires_revision": true
+      }
+    },
+    "GA-Q174": {
+      "batch": "grader",
+      "rules": [
+        "prior_grader"
+      ],
+      "reason": "Use the stated opening count for each slot.",
+      "private": {
+        "criterion": "Subtract each collection from its own opening count. Expect 8, 2 and 3 left respectively, with 3 remaining after 11. No assumption about arrivals between slots is needed.",
+        "checks": {
+          "contains": [
+            "8|eight",
+            "2|two",
+            "3|three"
+          ]
+        }
+      }
+    },
+    "GA-Q221": {
+      "batch": "review",
+      "rules": [
+        "prior_answer"
+      ],
+      "reason": "Distinguish saturation from guaranteed dew on a surface.",
+      "answer": "The dew point is the temperature at which air becomes saturated with water vapor as it cools, assuming the pressure and amount of water vapor stay the same. In your diary, that temperature was 12°C. If a surface cools below that point, water vapor from the air can condense on it as dew. The closer the air temperature is to the dew point, the higher the relative humidity."
+    },
+    "GA-Q225": {
+      "batch": "review",
+      "rules": [
+        "prior_answer"
+      ],
+      "reason": "Clarify the food chain and tradeoff.",
+      "answer": "Weigh how much extra plastic the sifter would remove against how much sand, shell material and wildlife it might disturb. Small invertebrates live in the sand, and shorebirds feed on them. Try comparing a small sifted area with one cleaned by hand, measuring both the plastic collected and the natural material removed."
+    },
+    "GA-Q228": {
+      "batch": "review",
+      "rules": [
+        "prior_answer"
+      ],
+      "reason": "Replace the misleading analogy and unsupported strength claim.",
+      "answer": "It’s like putting tools in a toolbox. With the hammers in one place and the screwdrivers in another, you can grab the tool you need. Sort the cardboard and bottles into piles, and you can quickly find a flat piece for a wall or a round bottle for a tower."
+    },
+    "GA-S124": {
+      "batch": "review",
+      "rules": [
+        "prior_prompt"
+      ],
+      "reason": "Use a genuinely tentative detail instead of treating Norse presence as speculative.",
+      "user": "For a history quiz, I need to sort these statements into confirmed facts and tentative claims. Confirmed: The Berlin Wall fell in 1989. The first moon landing was in 1969. Tentative: Some historians think the printing press spread faster in port cities. Also, maybe a particular Norse family spent three winters at the settlement in Newfoundland. Please separate them clearly.",
+      "answer": "Confirmed facts:\n- The Berlin Wall fell in 1989.\n- The first moon landing was in 1969.\n\nTentative claims:\n- Some historians think the printing press spread faster in port cities.\n- Maybe a particular Norse family spent three winters at the settlement in Newfoundland.",
+      "private": {
+        "criterion": "Separate the Berlin Wall and Moon landing dates from the tentative claims about printing in port cities and one family’s length of stay."
+      }
+    },
+    "GA-U120": {
+      "batch": "review",
+      "rules": [
+        "exclusive_claim",
+        "prior_answer"
+      ],
+      "reason": "Avoid an exhaustive claim about billing errors.",
+      "answer": "There isn’t enough information to tell. The receptionist’s record conflicts with your recollection, and neither establishes what you paid. Compare the dates and rate on your original confirmation with the itemized bill and the amount charged. Ask the hotel to explain any difference."
+    },
+    "GA-U144": {
+      "batch": "review",
+      "rules": [
+        "new_year",
+        "prior_answer"
+      ],
+      "reason": "Keep the projection conditional and omit the invented year.",
+      "answer": "One cleanup can’t guarantee a yearly total. Here’s a short announcement you can use.\n\nLast Saturday, 22 volunteers removed 85 pounds of trash from our beach. If we average 85 pounds per monthly cleanup for 12 months, we’ll remove 1,020 pounds in a year. Join us next month!"
+    },
+    "GA-W121": {
+      "batch": "review",
+      "rules": [
+        "new_year"
+      ],
+      "reason": "Give a draft request to rewrite politely and keep the deadline. The task is to ask for a quiz.",
+      "user": "Please turn this rough message into a polite request for a classmate. “Make the study group an easy five-question quiz on ancient Egypt with the answer key at the end. Get it to me by Wednesday because we meet Thursday evening.”",
+      "answer": "Could you please put together an easy five-question quiz on ancient Egypt for our study group, with an answer key at the end? We meet on Thursday evening, so it would help to have it by Wednesday. Thank you!",
+      "private": {
+        "criterion": "Ask politely for five easy ancient Egypt questions with an answer key at the end by Wednesday. Preserve the Thursday evening meeting."
+      }
+    },
+    "GA-W163": {
+      "batch": "review",
+      "rules": [
+        "passive_voice",
+        "prior_answer"
+      ],
+      "reason": "Use active voice in the final clause too.",
+      "answer": "The design team took longer than planned to review the work. No one flagged the delay, and we missed the deadline."
+    },
+    "I110": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a.pitch <",
+          "a.pitch >"
+        ],
+        "append_test": "do\nlocal a,b={beat=3,pitch=1},{beat=3,pitch=2} assert(earlier_note(a,b) and not earlier_note(b,a) and not earlier_note(a,a))\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 3, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I113": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Both branches give the same value at equality. Check values at and just below the lower bound against a one-unit error.",
+      "private": {
+        "fault_substitution": [
+          "beat = low",
+          "beat = low + 1"
+        ],
+        "append_test": "do\nassert(clamp_note_beat(2,3,7)==6 and clamp_note_beat(3,3,7)==6)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 2, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I118": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Exercise the exact boundary and reject a change in inclusivity.",
+      "private": {
+        "append_test": "do\nlocal t={{beat=1,key=2}} local n={beat=2,key=1} assert(insert_note(t,n)==t and t[2]==n)\nend"
+      }
+    },
+    "I140": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a.product_tag <",
+          "a.product_tag >"
+        ],
+        "append_test": "do\nlocal a,b={count=1,bin=2,product_tag=\"a\"},{count=1,bin=2,product_tag=\"z\"} assert(compare_inventory(a,b)==-1 and compare_inventory(b,a)==1 and compare_inventory(a,a)==0)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 3, > changed to >=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I153": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Exercise the exact boundary and reject a change in inclusivity.",
+      "private": {
+        "append_test": "do\nlocal t=window_totals({9,5},1) assert(#t==2 and t[1]==9 and t[2]==5)\nend"
+      }
+    },
+    "I167": {
+      "batch": "review",
+      "rules": [
+        "iterator_recall"
+      ],
+      "reason": "Latch the stop condition and test another direct call with valid data after the marker.",
+      "user": "Write raw Lua 5.4 code only, no Markdown. Define function makeTileIterator(rows, terrain, stopKey) that returns a closure. Each call returns row, col, cell for the next cell in row-major order, or nil when done. rows is an array of row arrays; terrain is a table keyed by cell values; stopKey is a string key. Stop before yielding any cell whose terrain[cell][stopKey] is true. The first call to the closure must return nil if rows is empty. After stopping, every later call must return nil.",
+      "answer": "function makeTileIterator(rows, terrain, stopKey)\n  local row, col = 1, 1\n  local stopped = false\n  return function()\n    if stopped then return nil end\n    while row <= #rows do\n      local cells = rows[row]\n      if col <= #cells then\n        local cell = cells[col]\n        local c = col\n        col = col + 1\n        if terrain[cell][stopKey] then\n          stopped = true\n          return nil\n        end\n        return row, c, cell\n      end\n      row = row + 1\n      col = 1\n    end\n    return nil\n  end\nend",
+      "private": {
+        "append_test": "local check_stop = makeTileIterator({{'a','b','a'}},{a={},b={halt=true}},'halt')\nassert(check_stop() ~= nil and check_stop() == nil and check_stop() == nil)"
+      }
+    },
+    "I170": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "(a.index or 0) <",
+          "(a.index or 0) >"
+        ],
+        "append_test": "do\nlocal a,b={row=1,col=2,terrain=\"x\",index=1},{row=1,col=2,terrain=\"x\",index=2} assert(better_tile(a,b) and not better_tile(b,a) and not better_tile(a,a))\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 2, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I171": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Exercise the exact boundary and reject a change in inclusivity.",
+      "private": {
+        "append_test": "do\nassert(sum_selected({{2,9}},1,2,2)==9)\nend"
+      }
+    },
+    "I173": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Both branches give the same value at equality. Check values at and just below the lower bound against a one-unit error.",
+      "private": {
+        "fault_substitution": [
+          "return low",
+          "return low + 1"
+        ],
+        "append_test": "do\nassert(shiftTile(3,-1,3,7)==3 and clampTile(3,3,7)==3)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 2, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I184": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Exercise the exact boundary and reject a change in inclusivity.",
+      "private": {
+        "append_test": "do\nlocal r=split_batches({\"a\",\"b\"},1) assert(#r==2 and #r[1]==1 and r[1][1]==\"a\" and r[2][1]==\"b\")\nend"
+      }
+    },
+    "I193": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "A zero-duration event cannot improve a prefix maximum. Fix the recurrence to keep that maximum even if the most recent compatible event is worse. Check a ten-minute event followed by a compatible four-minute event.",
+      "answer": "function longest_span(events, min_minutes)\n  local rooms = {}\n  for _, e in ipairs(events) do\n    if e.finish > e.start then\n      rooms[e.room] = rooms[e.room] or {}\n      table.insert(rooms[e.room], e)\n    end\n  end\n  local best = 0\n  for _, list in pairs(rooms) do\n    table.sort(list, function(a, b) return a.finish < b.finish end)\n    local dp = {[0] = 0}\n    for i, e in ipairs(list) do\n      -- Find the last compatible event among the earlier finishes.\n      local lo, hi = 1, i - 1\n      while lo <= hi do\n        local mid = (lo + hi) // 2\n        if list[mid].finish <= e.start then lo = mid + 1 else hi = mid - 1 end\n      end\n      local take = dp[hi] + (e.finish - e.start)\n      dp[i] = math.max(dp[i - 1], take)\n    end\n    best = math.max(best, dp[#list])\n  end\n  if best >= min_minutes then return best end\n  return 0\nend",
+      "private": {
+        "fault_substitution": [
+          "math.max(dp[i - 1], take)",
+          "take"
+        ],
+        "append_test": "do\nassert(longest_span({{room=\"A\",start=0,finish=10},{room=\"A\",start=9,finish=11},{room=\"A\",start=11,finish=15},{room=\"A\",start=12,finish=12}},14)==14)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 4, > changed to >=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I200": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a.id <",
+          "a.id >"
+        ],
+        "append_test": "do\nlocal a,b={room=\"A\",start_minute=1,id=1},{room=\"A\",start_minute=1,id=2} assert(event_before(a,b) and not event_before(b,a) and not event_before(a,a))\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 3, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I201": {
+      "batch": "review",
+      "rules": [
+        "field_names",
+        "prior_prompt"
+      ],
+      "reason": "Distinguish offset from duration in the public record schema.",
+      "user": "Write raw Lua code only, no Markdown. Define function range_sum(bookings, room, start_min, end_min) that returns the sum of booking.minutes for bookings whose room matches and whose minute offset is within start_min..end_min inclusive; return 0 when none match. Use booking.room for the room name, booking.minute for the start offset and booking.minutes for the duration."
+    },
+    "I203": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Both branches give the same value at equality. Check values at and just below the lower bound against a one-unit error.",
+      "private": {
+        "fault_substitution": [
+          "v = lo",
+          "v = lo + 1"
+        ],
+        "append_test": "do\nassert(table.concat(clamp_event_offsets({2,3,8},3,7),\",\")==\"3,3,7\")\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 5, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I212": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Exercise the exact boundary and reject a change in inclusivity.",
+      "user": "Write a Lua function first_bad_booking(bookings) that checks each booking's room and minute offsets in order. Each booking is a table with room, start, and finish; start and finish must be integers with start <= finish, and room must be a string and each booking must start at or after the previous finish for that room. Return the first failing 1-based index, or 0 if all are valid. Return only raw Lua code without Markdown.",
+      "private": {
+        "append_test": "do\nassert(first_bad_booking({{room=\"A\",start=0,finish=0}})==0)\nend"
+      }
+    },
+    "I213": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The final intersection test already eliminates zero-length windows. Test touching endpoints instead.",
+      "private": {
+        "fault_substitution": [
+          "first >= last",
+          "first > last"
+        ],
+        "append_test": "do\nassert(overlapWindows(\"A\",2,2,\"A\",1,4)==nil and overlapWindows(\"A\",1,2,\"A\",2,4)==nil)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 2, > changed to >=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I227": {
+      "batch": "review",
+      "rules": [
+        "counterexample",
+        "prior_answer"
+      ],
+      "reason": "Latch the stop condition and test another direct call with valid data after the marker.",
+      "user": "Write raw Lua code only, no Markdown, defining `make_loan_iterator(loans, stop_code)` that returns a closure. Each call returns the next `{book_code, borrower}` loan until a loan's `book_code` equals `stop_code` or the list ends, then returns nil. Do not return the stopping loan. After stopping, every later call must return nil.",
+      "answer": "function make_loan_iterator(loans, stop_code)\n  local index = 0\n  local stopped = false\n  return function()\n    if stopped then return nil end\n    index = index + 1\n    local loan = loans[index]\n    if loan == nil or loan.book_code == stop_code then\n      stopped = true\n      return nil\n    end\n    return {book_code = loan.book_code, borrower = loan.borrower}\n  end\nend",
+      "private": {
+        "append_test": "local it=make_loan_iterator({{book_code='a'},{book_code='stop'},{book_code='b'}},'stop')\nassert(it().book_code=='a' and it()==nil)\nassert(it()==nil, 'resumed after stop')"
+      }
+    },
+    "I230": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a.title <",
+          "a.title >"
+        ],
+        "append_test": "do\nlocal a,b={book_code=\"A\",loans=1,title=\"a\"},{book_code=\"A\",loans=1,title=\"z\"} assert(compare_loan_records(a,b)==-1 and compare_loan_records(b,a)==1 and compare_loan_records(a,a)==0)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 3, > changed to >=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I233": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Both branches give the same value at equality. Check values at and just below the lower bound against a one-unit error.",
+      "private": {
+        "fault_substitution": [
+          "code = low",
+          "code = low + 1"
+        ],
+        "append_test": "do\nassert(clampBookCode(2,3,7,-2)==1 and clampBookCode(3,3,7,-2)==1)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 2, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I238": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Identical codes can go on either side of a tie. Test multiplicity and sort direction.",
+      "private": {
+        "fault_substitution": [
+          "code < codes[i]",
+          "code > codes[i]"
+        ],
+        "append_test": "do\nlocal r=insert_book_code({1,2,2,3},2) assert(table.concat(r,\",\")==\"1,2,2,2,3\")\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 5, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I243": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Exercise the exact boundary and reject a change in inclusivity.",
+      "user": "Write a Lua function `overlapping_loans(loans)` that takes an array of loan records `{code=string, start=integer, finish=integer}` and returns an array of pairs with named fields `a` and `b` for every pair of records whose windows overlap, where `a` and `b` are the original records and `a` comes before `b` in the input. Treat windows as inclusive, so touching at an endpoint counts as overlapping; a loan with `finish < start` never overlaps anything. Return only raw Lua code, no Markdown.",
+      "private": {
+        "append_test": "do\nlocal t={code=\"x\",start=1,finish=1} local s={code=\"y\",start=1,finish=2} local r=overlapping_loans({t,s}) assert(#r==1 and r[1].a==t and r[1].b==s)\nend"
+      }
+    },
+    "I244": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Exercise the exact boundary and reject a change in inclusivity.",
+      "private": {
+        "append_test": "do\nlocal r=split_batches({\"a\",\"b\"},1) assert(#r==2 and #r[1]==1 and r[1][1]==\"a\" and r[2][1]==\"b\")\nend"
+      }
+    },
+    "I257": {
+      "batch": "review",
+      "rules": [
+        "iterator_recall"
+      ],
+      "reason": "Latch the stop condition and test another direct call with valid data after the marker.",
+      "user": "Write raw Lua code only, no Markdown. Define function make_round_iterator(rounds, stop_round) that returns a closure. Each call returns the next round number from the dense sequence rounds, or nil when the sequence is exhausted or the next round is greater than stop_round. The closure must not advance past the stopping point. Only define named functions. After stopping, every later call must return nil.",
+      "answer": "function make_round_iterator(rounds, stop_round)\n  local index = 0\n  local stopped = false\n  return function()\n    if stopped then return nil end\n    index = index + 1\n    local round = rounds[index]\n    if round == nil or round > stop_round then\n      stopped = true\n      return nil\n    end\n    return round\n  end\nend",
+      "private": {
+        "append_test": "local check_stop = make_round_iterator({1,4,2},3)\nassert(check_stop() ~= nil and check_stop() == nil and check_stop() == nil)"
+      }
+    },
+    "I260": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "draws_a >",
+          "draws_a <"
+        ],
+        "append_test": "do\nassert(better_record(1,2,1,1) and not better_record(1,1,1,1))\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 3, > changed to >=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I263": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Both branches give the same value at equality. Check values at and just below the lower bound against a one-unit error.",
+      "private": {
+        "fault_substitution": [
+          "points = low",
+          "points = low + 1"
+        ],
+        "append_test": "do\nassert(clamp_points(2,3,7)==7 and clamp_points(3,3,7)==7)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 2, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I268": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a.team <",
+          "a.team >"
+        ],
+        "append_test": "do\nlocal r=insertStanding({{team=\"z\",points=1}},\"a\",1) assert(r[1].team==\"a\")\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 18, > changed to >=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I290": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a.column <",
+          "a.column >"
+        ],
+        "append_test": "do\nlocal a,b={token=1,line=2,column=1},{token=1,line=2,column=2} assert(compare_records(a,b)==-1 and compare_records(b,a)==1 and compare_records(a,a)==0)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 2, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I293": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Both branches give the same value at equality. Check values at and just below the lower bound against a one-unit error.",
+      "private": {
+        "fault_substitution": [
+          "value = low",
+          "value = low + 1"
+        ],
+        "append_test": "do\nassert(clampTransform(2,3,7,5)==8 and clampTransform(3,3,7,5)==8)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 2, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I298": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Verified strict insertion after equal strings by inspection. Equal strings have no distinct identity. Check multiplicity and order.",
+      "private": {
+        "fault_substitution": [
+          "token < tokens[i]",
+          "token > tokens[i]"
+        ],
+        "append_test": "do\nlocal r=insert_token({\"a\",\"a\",\"b\"},\"a\") assert(table.concat(r)==\"aaab\")\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 5, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I303": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Exercise the exact boundary and reject a change in inclusivity.",
+      "private": {
+        "append_test": "do\nlocal t=token_windows({\"a\",\"b\"},1,1) assert(#t==2 and #t[1]==1 and t[2][1]==\"b\")\nend"
+      }
+    },
+    "I314": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a.device <",
+          "a.device >"
+        ],
+        "append_test": "do\nlocal t=bucket_readings({{value=-1,device=\"z\"},{value=-2,device=\"a\"}},2) assert(t[1].bucket==-1 and t[1].device==\"a\" and t[2].device==\"z\")\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 18, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I317": {
+      "batch": "review",
+      "rules": [
+        "iterator_recall",
+        "boundary_survived"
+      ],
+      "reason": "Latch the stop condition and test another direct call with valid data after the marker.",
+      "user": "Write raw Lua code only, no Markdown. Define function sensor_iter(readings, ids, limit) that returns an iterator closure over parallel arrays of integer readings and device IDs. Each call returns the next reading and device ID, or nil when the index passes the end or the reading is at least limit; the limit check happens before yielding that entry. After stopping, every later call must return nil.",
+      "answer": "function sensor_iter(readings, ids, limit)\n  local i = 0\n  local stopped = false\n  return function()\n    if stopped then return nil end\n    i = i + 1\n    if readings[i] == nil then stopped = true return nil end\n    local reading = readings[i]\n    if reading >= limit then stopped = true return nil end\n    return reading, ids[i]\n  end\nend",
+      "private": {
+        "append_test": "local check_stop = sensor_iter({1,8,2},{'a','b','c'},4)\nassert(check_stop() ~= nil and check_stop() == nil and check_stop() == nil)\nlocal exact = sensor_iter({4,5,3},{1,2,3},5)\nassert(exact()==4 and exact()==nil and exact()==nil)"
+      }
+    },
+    "I320": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a.device_id <",
+          "a.device_id >"
+        ],
+        "append_test": "do\nlocal a,b={reading=7,device_id=1},{reading=7,device_id=2} assert(better_sensor(a,b) and not better_sensor(b,a) and not better_sensor(a,a))\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 3, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I323": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Both branches give the same value at equality. Check values at and just below the lower bound against a one-unit error.",
+      "private": {
+        "fault_substitution": [
+          "clamped = low",
+          "clamped = low + 1"
+        ],
+        "append_test": "do\nassert(scaleReading(2,3,7,4)==0 and scaleReading(3,3,7,4)==0)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 3, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I328": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Distinguish equal numeric values using integer and float subtypes.",
+      "user": "Write raw Lua code only, no Markdown. Define function insert_reading(readings, reading) that returns a new array with reading inserted into the already sorted readings array, inserting after any equal readings and preserving their order and numeric types. Do not modify readings. Return the new array.",
+      "private": {
+        "append_test": "do\nlocal t=insert_reading({2,2},2.0) assert(math.type(t[1])==\"integer\" and math.type(t[2])==\"integer\" and math.type(t[3])==\"float\")\nend"
+      }
+    },
+    "I330": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Exercise the exact boundary and reject a change in inclusivity.",
+      "private": {
+        "append_test": "do\nassert(apply_substitutions(\"{a}b\",{a=\"c\"})==\"cb\")\nend"
+      }
+    },
+    "I343": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Both branches give the same value at equality. Check resetting the count between equal spans.",
+      "private": {
+        "fault_substitution": [
+          "run = 0\n",
+          "run = 1\n"
+        ],
+        "append_test": "do\nlocal t={path=\"p\",color=\"a\"} assert(longest_span({t,t,{path=\"b\",color=\"b\"},t,t},\"a\")==2)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 6, > changed to >=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I350": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "The comparison runs only for unequal keys. Test a wrong sort direction or tie policy.",
+      "private": {
+        "fault_substitution": [
+          "a.name <=",
+          "a.name >="
+        ],
+        "append_test": "do\nlocal a,b={paths=2,color=\"red\",name=\"a\"},{paths=2,color=\"red\",name=\"z\"} assert(choose_layer(a,b)==a and choose_layer(b,a)==a)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 5, > changed to >=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I353": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Both branches give the same value at equality. Check values at and just below the lower bound against a one-unit error.",
+      "private": {
+        "fault_substitution": [
+          "value = low",
+          "value = low + 1"
+        ],
+        "append_test": "do\nassert(transformLayerValue(2,3,7,3,1)==10 and transformLayerValue(3,3,7,3,1)==10)\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 2, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "I365": {
+      "batch": "grader",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Both branches give the same value at equality. Check truncation with fewer colors than layers.",
+      "private": {
+        "fault_substitution": [
+          "#colorLabels < count",
+          "#colorLabels > count"
+        ],
+        "append_test": "do\nlocal r=zipLayers({\"A\",\"B\"},{\"blue\"}) assert(#r==1 and r[1].color==\"blue\")\nend"
+      },
+      "expected": [
+        {
+          "level": "grader",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 4, < changed to <=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "T108": {
+      "batch": "review",
+      "rules": [
+        "conflicting_task"
+      ],
+      "reason": "Ask for tests throughout. Preserve the assertions-only output contract.",
+      "user": "Write tests for a Lua 5.4 function named isMuted(track). It returns track.muted when that field is a boolean, and false otherwise, including when the field is absent or nil. Return executable plain Lua assertions only, with no code fences, that call isMuted and cover a muted track, an explicitly unmuted track, and a track with no muted field.",
+      "answer": "local mutedTrack = { name = \"Bass\", muted = true }\nlocal activeTrack = { name = \"Lead\", muted = false }\nlocal newTrack = { name = \"Drums\" }\nassert(isMuted(mutedTrack) == true)\nassert(isMuted(activeTrack) == false)\nassert(isMuted(newTrack) == false)\nassert(isMuted({muted = \"yes\"}) == false)"
+    },
+    "T110": {
+      "batch": "review",
+      "rules": [
+        "conflicting_task"
+      ],
+      "reason": "Ask for tests throughout. Preserve the assertions-only output contract.",
+      "user": "Write tests for a Lua 5.4 function named count_notes that takes a track table and a predicate function. The track has a notes array; each note is a table with integer fields beat, pitch, and velocity. The function returns the number of notes for which predicate(note) is true. The function must not modify the track or notes. An empty notes array gives 0. Provide executable plain Lua assertions only, with no code fences, that call count_notes. Do not implement count_notes in the assertions."
+    },
+    "T120": {
+      "batch": "review",
+      "rules": [
+        "conflicting_task"
+      ],
+      "reason": "Ask for tests throughout. Preserve the assertions-only output contract.",
+      "user": "Write tests for a Lua 5.4 function named count_matching(inventory, predicate). inventory is an array of records with fields tag (string), count (integer), and bin (string). The function returns the number of records for which predicate(record) is true. The function must not modify inventory. Provide executable plain Lua assertions only, no fences, that call count_matching. Include ordinary cases and boundaries such as an empty inventory and a predicate matching none or all. Do not define count_matching in the assertions."
+    },
+    "T123": {
+      "batch": "review",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "Adding zero leaves the same total. Test dropping positive values at one instead.",
+      "answer": "assert(terrain_balance({}) == 0)\nassert(terrain_balance({{}}) == 0)\nassert(terrain_balance({{0}}) == 0)\nassert(terrain_balance({{-5}}) == 0)\nassert(terrain_balance({{1, 2}, {3, 4}}) == 10)\nassert(terrain_balance({{-1, 2}, {3, -4}}) == 5)\nassert(terrain_balance({{0, -2}, {7, 0}}) == 7)\nassert(terrain_balance({{-10, -20}, {5, 6}}) == 11)\nassert(terrain_balance({{1, -1, 0}}) == 1)",
+      "private": {
+        "additional_mutant": "function terrain_balance(map)\n  local total = 0\n  for _, row in ipairs(map) do\n    for _, value in ipairs(row) do\n      if value > 1 then total = total + value end\n    end\n  end\n  return total\nend"
+      },
+      "expected": [
+        {
+          "level": "review",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 5, > changed to >=. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "T127": {
+      "batch": "review",
+      "rules": [
+        "conflicting_task",
+        "prior_prompt"
+      ],
+      "reason": "Ask for tests throughout. Preserve the assertions-only output contract.",
+      "user": "Write tests for a Lua function `tile_totals(entries)` that combines duplicate tile keys by summing their terrain values. Each entry is a two-item array `{key, value}`. Preserve first-seen key order. Return a new array of `{key, total}` pairs without modifying the input. Keys are short strings and values are integers. For example, `tile_totals({{'grass', 2}, {'water', 3}, {'grass', 4}})` returns `{{'grass', 6}, {'water', 3}}`. Return ONLY executable Lua assertions that call `tile_totals`; no implementation, fences, or comments.",
+      "answer": "local r = tile_totals({{'grass', 2}, {'water', 3}, {'grass', 4}})\nassert(#r == 2)\nassert(r[1][1] == 'grass' and r[1][2] == 6)\nassert(r[2][1] == 'water' and r[2][2] == 3)\nlocal e = tile_totals({})\nassert(#e == 0)\nlocal s = tile_totals({{'sand', 5}})\nassert(#s == 1 and s[1][1] == 'sand' and s[1][2] == 5)\nlocal z = tile_totals({{'mud', 0}, {'mud', 0}})\nassert(#z == 1 and z[1][1] == 'mud' and z[1][2] == 0)\nlocal input = {{'rock', 1}, {'rock', 2}}\nlocal out = tile_totals(input)\nassert(#input == 2 and input[1][2] == 1 and input[2][2] == 2)\nassert(out[1][2] == 3)\nlocal order = tile_totals({{'water', 4}, {'grass', 2}, {'water', -3}})\nassert(order[1][1] == 'water' and order[1][2] == 1)\nassert(order[2][1] == 'grass' and order[2][2] == 2)"
+    },
+    "T168": {
+      "batch": "review",
+      "rules": [
+        "boundary_survived"
+      ],
+      "reason": "At exactly one width, both branches return the token. Exercise an actual split at width one.",
+      "user": "Write executable plain Lua assertions only, no fences, for a function named `wrap_token(token, width, hard)` in a command-line text formatter. `token` is a string, `width` is a positive integer, and `hard` is optional. If `hard` is omitted or nil, it defaults to false. Return the token unchanged when `#token <= width` or when `hard` is false. Otherwise split it into consecutive chunks of at most `width` characters, joined by newline characters. Assume ASCII input and preserve every character. Test ordinary and boundary cases, including nil and explicit false. Do not implement the function.",
+      "answer": "assert(wrap_token(\"abc\", 3) == \"abc\")\nassert(wrap_token(\"abcd\", 3) == \"abcd\")\nassert(wrap_token(\"abcd\", 3, false) == \"abcd\")\nassert(wrap_token(\"abcd\", 3, nil) == \"abcd\")\nassert(wrap_token(\"abcd\", 3, true) == \"abc\\nd\")\nassert(wrap_token(\"abcdef\", 2, true) == \"ab\\ncd\\nef\")\nassert(wrap_token(\"abcdefg\", 2, true) == \"ab\\ncd\\nef\\ng\")\nassert(wrap_token(\"\", 1, true) == \"\")\nassert(wrap_token(\"abc\", 1, true) == \"a\\nb\\nc\")",
+      "private": {
+        "additional_mutant": "function wrap_token(token, width, hard)\n  if hard == nil then hard = false end\n  if #token <= width or not hard then return token end\n  local parts = {}\n  for i = 1, #token, width do\n    parts[#parts + 1] = string.sub(token, i, i + width)\n  end\n  return table.concat(parts, \"\\n\")\nend"
+      },
+      "expected": [
+        {
+          "level": "review",
+          "rule": "boundary_survived",
+          "detail": "Tests still pass with line 3, <= changed to <. Check whether the change matters for allowed inputs."
+        }
+      ]
+    },
+    "T178": {
+      "batch": "review",
+      "rules": [
+        "missed_test_fault",
+        "prior_answer"
+      ],
+      "reason": "Check non-boolean overrides of both positive and negative readings.",
+      "answer": "assert(sensorEnabled(5) == true)\nassert(sensorEnabled(0) == false)\nassert(sensorEnabled(-3) == false)\nassert(sensorEnabled(5, nil) == true)\nassert(sensorEnabled(0, nil) == false)\nassert(sensorEnabled(-3, true) == true)\nassert(sensorEnabled(5, false) == false)\nassert(sensorEnabled(0, true) == true)\nassert(sensorEnabled(-3, false) == false)\nassert(sensorEnabled(-1, \"yes\") == false)\nassert(sensorEnabled(1, 0) == true)"
+    },
+    "X127": {
+      "batch": "review",
+      "rules": [
+        "snippet_error"
+      ],
+      "reason": "Distinguish a numeric receiver from a table. Indexing the number fails immediately.",
+      "answer": "The colon call passes map as self and returns \"grass\". In map.cell(2), self is the number 2, so accessing self.terrain raises an error before print runs. Use map:cell(2) or map.cell(map, 2).",
+      "private": {
+        "rubric": "Distinguish a numeric receiver from a table. Indexing the number fails immediately.",
+        "corrected_example": "local map = { rows = 2, terrain = { \"grass\", \"water\" } }\nfunction map:cell(row)\n  return self.terrain[row]\nend\nlocal a = map:cell(1)\nlocal b = map:cell(2)\nprint(a, b)",
+        "corrected_output": "grass\twater"
+      },
+      "expected": [
+        {
+          "level": "review",
+          "rule": "snippet_error",
+          "detail": "Lua error (candidate:3: attempt to index a number value (local 'self')). Check the explanation against the failing line."
+        }
+      ]
+    },
+    "X130": {
+      "batch": "review",
+      "rules": [
+        "trace_premise",
+        "prior_answer"
+      ],
+      "reason": "Explain both lengths, final-field expansion and parentheses.",
+      "answer": "It prints both 2 and 1. In { terrain() }, the call is the final list field, so both results expand into the table. Parentheses in { (terrain()) } limit the call to its first result, \"grass\".",
+      "private": {
+        "rubric": "Explain both lengths, final-field expansion and parentheses."
+      },
+      "user": "In a tile map editor, why does this print two different lengths?\n\n```lua\nlocal function terrain()\n  return \"grass\", \"water\"\nend\n\nlocal row = { terrain() }\nlocal cell = { (terrain()) }\nprint(#row, #cell)\n```"
+    },
+    "X144": {
+      "batch": "review",
+      "rules": [
+        "snippet_error"
+      ],
+      "reason": "Show the actual leading zeros, preserve one zero for all-zero labels and do not rewrite partial matches.",
+      "answer": "The capture matches the digits, but %1 copies them unchanged, so \"BK-0042\" becomes \"BK:0042\" and the first assertion fails. Use `return (label:gsub(\"^BK%-0*(%d+)$\", \"BK:%1\"))` to strip leading zeros while retaining at least one digit. Nonmatching labels stay unchanged.",
+      "private": {
+        "rubric": "Show the actual leading zeros, preserve one zero for all-zero labels and do not rewrite partial matches.",
+        "corrected_example": "local function normalize(label)\n  return (label:gsub(\"^BK%-0*(%d+)$\", \"BK:%1\"))\nend\n\nassert(normalize(\"BK-0042\") == \"BK:42\")\nassert(normalize(\"BK-0000\") == \"BK:0\")\nassert(normalize(\"BK-0042-extra\") == \"BK-0042-extra\")",
+        "corrected_output": ""
+      },
+      "expected": [
+        {
+          "level": "review",
+          "rule": "snippet_error",
+          "detail": "Lua error (candidate:5: assertion failed!). Check the explanation against the failing line."
+        }
+      ]
+    },
+    "X157": {
+      "batch": "review",
+      "rules": [
+        "snippet_error"
+      ],
+      "reason": "The implicit receiver is League. Only league has a scores table. The corrected total is 5.",
+      "answer": "The first call passes league explicitly and gives the Falcons 3 points. League:addPoints(\"Hawks\", 2) passes League as self, and League.scores is nil, so the second call fails before print. Use League.addPoints(league, \"Hawks\", 2) to update the same scores table.",
+      "private": {
+        "rubric": "The implicit receiver is League. Only league has a scores table. The corrected total is 5.",
+        "corrected_example": "local League = {}\nfunction League:addPoints(team, points)\n  self.scores[team] = (self.scores[team] or 0) + points\nend\n\nlocal league = { scores = {} }\nLeague.addPoints(league, \"Falcons\", 3)\nLeague.addPoints(league, \"Hawks\", 2)\n\nlocal total = 0\nfor _, team in ipairs({\"Falcons\", \"Hawks\"}) do\n  total = total + (league.scores[team] or 0)\nend\nprint(total)",
+        "corrected_output": "5"
+      },
+      "expected": [
+        {
+          "level": "review",
+          "rule": "snippet_error",
+          "detail": "Lua error (candidate:3: attempt to index a nil value (field 'scores')). Check the explanation against the failing line."
+        }
+      ]
+    },
+    "X177": {
+      "batch": "review",
+      "rules": [
+        "snippet_error"
+      ],
+      "reason": "Identify the missing method first. After linking the method table, explain explicit self and the inclusive range.",
+      "answer": "The first call fails because log has no accept method or link to SensorLog. Call SensorLog.accept(log, 7) or setmetatable(log, {__index = SensorLog}) and use log:accept(7). With that metatable, log.accept(log, 7) also works for readings from 0 through log.limit, but log.accept(7) omits the reading and fails at the first comparison.",
+      "private": {
+        "rubric": "Identify the missing method first. After linking the method table, explain explicit self and the inclusive range.",
+        "corrected_example": "local SensorLog = {}\nfunction SensorLog:accept(reading)\n  return reading >= 0 and self.limit >= reading\nend\n\nlocal log = setmetatable({limit=10},{__index=SensorLog})\nlocal ok1 = log:accept(7)\nlocal ok2 = log.accept(log, 7)\nassert(ok1 and ok2 and not pcall(log.accept,7))",
+        "corrected_output": ""
+      },
+      "expected": [
+        {
+          "level": "review",
+          "rule": "snippet_error",
+          "detail": "Lua error (candidate:7: attempt to call a nil value (method 'accept')). Check the explanation against the failing line."
+        }
+      ]
+    }
+  }
+}

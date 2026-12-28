@@ -1,0 +1,244 @@
+# 3-Arm Maze Loop-Fuel Pilot on Mantis-Turbo 1B (Stage 2 Path A parent)
+# Baseline score -> continued arm + score -> direct arm + score -> drop arm + score
+# Each score runs cycle sweep (0/3/6/9/12/15), 36 fresh episodes, trace check, and all 7 Gear B causal probes.
+batch: mantis_turbo_maze_pilot
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 20
+
+jobs:
+  - name: mantis_maze_baseline_score
+    group: gpu
+    est_min: 3
+    description: Pre-maze baseline score on Stage 2 Path A EMA (cycle sweep 0/3/6/9/12/15 + 36 episodes + Gear B causal probe)
+    run_dir: "runs/mantis_turbo/maze_pilot_baseline_score"
+    artifact: "runs/mantis_turbo/maze_pilot_baseline_score/report.json"
+    requires_paths:
+      - "~/Projects/hula/runs/mantis_turbo/mantis_turbo_1B_v2_stage2_pathA/ckpt_final_ema.pt"
+      - "~/Projects/hula/maze_loop_fuel/outputs/pilot/manifest.json"
+      - "~/Projects/hula/data/loop_fuel/release_v1/manifest.json"
+    cmd:
+      - python
+      - -m
+      - maze_loop_fuel
+      - --corpus
+      - /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      - score
+      - --ckpt
+      - runs/mantis_turbo/mantis_turbo_1B_v2_stage2_pathA/ckpt_final_ema.pt
+      - --device
+      - cuda
+      - --depths
+      - "0"
+      - "3"
+      - "6"
+      - "9"
+      - "12"
+      - "15"
+      - --eval-depth
+      - "9"
+      - --episodes
+      - "36"
+      - --trace-pairs
+      - "10"
+      - --kernels
+      - custom
+      - --causal-probe
+      - --out-dir
+      - runs/mantis_turbo/maze_pilot_baseline_score
+
+  - name: mantis_maze_arm_continued
+    group: gpu
+    depends_on: [mantis_maze_baseline_score]
+    est_min: 10
+    description: "Arm 1 (continued) — 1,000-step Stage 2 continuation control from Mantis-Turbo Path A EMA"
+    run_dir: "runs/mantis_turbo/maze_pilot_continued"
+    artifact: "runs/mantis_turbo/maze_pilot_continued/ckpt_final_ema.pt"
+    requires_paths:
+      - "~/Projects/hula/runs/mantis_turbo/mantis_turbo_1B_v2_stage2_pathA/ckpt_final_ema.pt"
+      - "~/Projects/hula/maze_loop_fuel/outputs/pilot/manifest.json"
+      - "~/Projects/hula/data/loop_fuel/release_v1/manifest.json"
+      - "~/Projects/hula_shards/shards_8k/lua_exec_pairs_2048"
+      - "~/Projects/hula_shards/shards_8k/lua_exec_2048"
+    cmd:
+      - python
+      - -m
+      - maze_loop_fuel
+      - --corpus
+      - /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      - train
+      - continued
+      - --ckpt
+      - runs/mantis_turbo/mantis_turbo_1B_v2_stage2_pathA/ckpt_final_ema.pt
+      - --release
+      - data/loop_fuel/release_v1
+      - --shards
+      - /home/nsledgianowski/Projects/hula_shards/shards_8k
+      - --kernels
+      - custom
+      - --out-dir
+      - runs/mantis_turbo/maze_pilot_continued
+
+  - name: mantis_maze_score_continued
+    group: gpu
+    depends_on: [mantis_maze_arm_continued]
+    est_min: 3
+    description: Score continued arm (cycle sweep 0/3/6/9/12/15 + 36 episodes + Gear B causal probe)
+    run_dir: "runs/mantis_turbo/maze_pilot_continued/score_c9"
+    artifact: "runs/mantis_turbo/maze_pilot_continued/score_c9/report.json"
+    cmd:
+      - python
+      - -m
+      - maze_loop_fuel
+      - --corpus
+      - /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      - score
+      - --ckpt
+      - runs/mantis_turbo/maze_pilot_continued/ckpt_final_ema.pt
+      - --device
+      - cuda
+      - --depths
+      - "0"
+      - "3"
+      - "6"
+      - "9"
+      - "12"
+      - "15"
+      - --eval-depth
+      - "9"
+      - --episodes
+      - "36"
+      - --trace-pairs
+      - "10"
+      - --kernels
+      - custom
+      - --causal-probe
+      - --out-dir
+      - runs/mantis_turbo/maze_pilot_continued/score_c9
+
+  - name: mantis_maze_arm_direct
+    group: gpu
+    depends_on: [mantis_maze_score_continued]
+    est_min: 10
+    description: "Arm 2 (direct) — 1,000-step direct-answer maze continuation from Mantis-Turbo Path A EMA"
+    run_dir: "runs/mantis_turbo/maze_pilot_direct"
+    artifact: "runs/mantis_turbo/maze_pilot_direct/ckpt_final_ema.pt"
+    cmd:
+      - python
+      - -m
+      - maze_loop_fuel
+      - --corpus
+      - /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      - train
+      - direct
+      - --ckpt
+      - runs/mantis_turbo/mantis_turbo_1B_v2_stage2_pathA/ckpt_final_ema.pt
+      - --release
+      - data/loop_fuel/release_v1
+      - --shards
+      - /home/nsledgianowski/Projects/hula_shards/shards_8k
+      - --kernels
+      - custom
+      - --out-dir
+      - runs/mantis_turbo/maze_pilot_direct
+
+  - name: mantis_maze_score_direct
+    group: gpu
+    depends_on: [mantis_maze_arm_direct]
+    est_min: 3
+    description: Score direct arm (cycle sweep 0/3/6/9/12/15 + 36 episodes + Gear B causal probe)
+    run_dir: "runs/mantis_turbo/maze_pilot_direct/score_c9"
+    artifact: "runs/mantis_turbo/maze_pilot_direct/score_c9/report.json"
+    cmd:
+      - python
+      - -m
+      - maze_loop_fuel
+      - --corpus
+      - /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      - score
+      - --ckpt
+      - runs/mantis_turbo/maze_pilot_direct/ckpt_final_ema.pt
+      - --device
+      - cuda
+      - --depths
+      - "0"
+      - "3"
+      - "6"
+      - "9"
+      - "12"
+      - "15"
+      - --eval-depth
+      - "9"
+      - --episodes
+      - "36"
+      - --trace-pairs
+      - "10"
+      - --kernels
+      - custom
+      - --causal-probe
+      - --out-dir
+      - runs/mantis_turbo/maze_pilot_direct/score_c9
+
+  - name: mantis_maze_arm_drop
+    group: gpu
+    depends_on: [mantis_maze_score_direct]
+    est_min: 12
+    description: "Arm 3 (drop) — 1,000-step progressive trace-drop maze iCoT from Mantis-Turbo Path A EMA"
+    run_dir: "runs/mantis_turbo/maze_pilot_drop"
+    artifact: "runs/mantis_turbo/maze_pilot_drop/ckpt_final_ema.pt"
+    cmd:
+      - python
+      - -m
+      - maze_loop_fuel
+      - --corpus
+      - /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      - train
+      - drop
+      - --ckpt
+      - runs/mantis_turbo/mantis_turbo_1B_v2_stage2_pathA/ckpt_final_ema.pt
+      - --release
+      - data/loop_fuel/release_v1
+      - --shards
+      - /home/nsledgianowski/Projects/hula_shards/shards_8k
+      - --kernels
+      - custom
+      - --out-dir
+      - runs/mantis_turbo/maze_pilot_drop
+
+  - name: mantis_maze_score_drop
+    group: gpu
+    depends_on: [mantis_maze_arm_drop]
+    est_min: 3
+    description: Score drop arm (cycle sweep 0/3/6/9/12/15 + 36 episodes + Gear B causal probe)
+    run_dir: "runs/mantis_turbo/maze_pilot_drop/score_c9"
+    artifact: "runs/mantis_turbo/maze_pilot_drop/score_c9/report.json"
+    cmd:
+      - python
+      - -m
+      - maze_loop_fuel
+      - --corpus
+      - /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      - score
+      - --ckpt
+      - runs/mantis_turbo/maze_pilot_drop/ckpt_final_ema.pt
+      - --device
+      - cuda
+      - --depths
+      - "0"
+      - "3"
+      - "6"
+      - "9"
+      - "12"
+      - "15"
+      - --eval-depth
+      - "9"
+      - --episodes
+      - "36"
+      - --trace-pairs
+      - "10"
+      - --kernels
+      - custom
+      - --causal-probe
+      - --out-dir
+      - runs/mantis_turbo/maze_pilot_drop/score_c9

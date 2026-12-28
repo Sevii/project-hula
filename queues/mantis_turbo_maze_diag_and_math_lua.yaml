@@ -1,0 +1,61 @@
+# Diagnostic cycle sweep (C=6,9,12,15) + episode-level causal ablations + math_lua_v1 pilot on maze_rollout_v1
+batch: mantis_turbo_maze_diag_and_math_lua
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 15
+
+jobs:
+  - name: mantis_maze_rollout_cycle_sweep
+    group: gpu
+    est_min: 2
+    description: "Sweep C=6,9,12,15 and C=9 causal ablations on Tiny MazeEval (20) + fresh (36) for maze_rollout_v1"
+    run_dir: "runs/mantis_turbo/maze_rollout_v1"
+    artifact: "runs/mantis_turbo/maze_rollout_v1/cycle_episode_sweep.json"
+    requires_paths:
+      - "~/Projects/hula/runs/mantis_turbo/maze_rollout_v1/ckpt_final_ema.pt"
+      - "~/Projects/hula/maze_loop_fuel/outputs/pilot/boards.jsonl"
+    cmd:
+      - python
+      - scripts/eval_maze_cycle_sweep.py
+      - --ckpt
+      - runs/mantis_turbo/maze_rollout_v1/ckpt_final_ema.pt
+      - --pilot
+      - /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      - --cycles
+      - "6"
+      - "9"
+      - "12"
+      - "15"
+      - --fresh-n
+      - "36"
+      - --kernels
+      - custom
+      - --out-json
+      - runs/mantis_turbo/maze_rollout_v1/cycle_episode_sweep.json
+
+  - name: mantis_maze_rollout_math_lua
+    group: gpu
+    depends_on: [mantis_maze_rollout_cycle_sweep]
+    est_min: 4
+    description: "math_lua_v1 pilot eval (WASM, C=9) on maze_rollout_v1 to measure BBH/swap/mbpp-lua transfer"
+    run_dir: "runs/mantis_turbo/maze_rollout_v1"
+    cmd:
+      - python
+      - -m
+      - shared.evaluation.math_lua
+      - run
+      - --ckpt
+      - runs/mantis_turbo/maze_rollout_v1/ckpt_final_ema.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --tokenizer-sha256
+      - de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d
+      - --split
+      - pilot
+      - --lua
+      - wasm
+      - --kernels
+      - custom
+      - --depth
+      - "9"

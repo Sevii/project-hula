@@ -1,0 +1,2069 @@
+{
+  "depth": {
+    "device": "NVIDIA GeForce RTX 5070 Ti",
+    "torch": "2.14.1+cu130",
+    "precision": "bf16",
+    "kernels": "custom",
+    "tokenizer": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+    "inputs": {
+      "prontoqa_test_in_range_pairs.jsonl": "5c85110e4eea257458097eee20b340e33857b4f66dbbc7572c90da5b5749cefb",
+      "prontoqa_test_depth_pairs.jsonl": "c5666cf77f43906cb82252749423334aec013f9e994806cda93f06e9fff2b90d",
+      "val_id.jsonl": "ed7d089c7710495ccb8c64a9449d5c373c2ef523610073d57e4d25c4972c08bb",
+      "test_ood.jsonl": "2da7ce26c6a3190d02c0f55043584dc84e8b227c73fe56f179f01041441513d3",
+      "boards.jsonl": "08ffce1cd6e29cb8d318206efb826d66e204010e3c7b9c9a3042be659d1cd3bf",
+      "boards.js": "04a0610ff6b72a1cccbd661c5569e5c971e835a49b92912ac0c3fbb43c97e210"
+    },
+    "limit": 200,
+    "maze": "maze_v1",
+    "maze_baselines": {
+      "random_four": {
+        "episodes": 2560,
+        "solved": 212,
+        "success": 0.0828125,
+        "pairs": 1024,
+        "pairs_solved": 2,
+        "loops": 2348,
+        "budget_stops": 0,
+        "wall_rate": 0.5928134438163092,
+        "mean_revisits": 0.7859375,
+        "mean_best_progress": 0.23720703125,
+        "mean_efficiency": 0.6390388437558249
+      },
+      "random_legal": {
+        "episodes": 2560,
+        "solved": 735,
+        "success": 0.287109375,
+        "pairs": 1024,
+        "pairs_solved": 36,
+        "loops": 1825,
+        "budget_stops": 0,
+        "wall_rate": 0.0,
+        "mean_revisits": 4.58203125,
+        "mean_best_progress": 0.544140625,
+        "mean_efficiency": 0.7177949186112451
+      },
+      "dfs": {
+        "episodes": 20,
+        "solved": 20,
+        "success": 1.0,
+        "pairs": 8,
+        "pairs_solved": 8,
+        "loops": 0,
+        "budget_stops": 0,
+        "wall_rate": 0.0,
+        "mean_revisits": 1.85,
+        "mean_best_progress": 1.0,
+        "mean_efficiency": 0.7467532467532467
+      }
+    },
+    "models": [
+      {
+        "arch": "mantis_prime",
+        "ckpt": "runs/mantis_prime/mantis_prime_continue_1b_v1/ckpt_final.pt",
+        "checkpoint_hash": "7c4a0047b4cb9f9fb96324ae00cf38ccc962ff32574c6e01d506c8f0fc0b3883",
+        "params": 50068592,
+        "step": 15717,
+        "tokens_seen": 1000013824,
+        "sweep": {
+          "6": {
+            "prontoqa": {
+              "test_in_range": {
+                "n_pairs": 200,
+                "paired_acc": 0.01,
+                "single_acc": 0.505,
+                "paired_acc_by_hop": {
+                  "1": 0.015151515151515152,
+                  "2": 0.013888888888888888,
+                  "3": 0.0
+                },
+                "paired_acc_4_and_5_hop": null,
+                "n_4_and_5_hop_pairs": 0
+              },
+              "test_depth": {
+                "n_pairs": 200,
+                "paired_acc": 0.0,
+                "single_acc": 0.495,
+                "paired_acc_by_hop": {
+                  "4": 0.0,
+                  "5": 0.0
+                },
+                "paired_acc_4_and_5_hop": 0.0,
+                "n_4_and_5_hop_pairs": 200
+              }
+            },
+            "lua_exec": {
+              "val_id": {
+                "n_items": 200,
+                "grading_version": "lua-exec-strict-v2",
+                "first_line_accuracy": 0.51,
+                "d4_depth_items": 0,
+                "d4_depth_exact_match": null,
+                "exact_match": 0.51,
+                "by_family": {
+                  "local_functions": 0.2647058823529412,
+                  "local_state": 0.029411764705882353,
+                  "lua_builtins": 0.6060606060606061,
+                  "lua_truthiness": 0.8484848484848485,
+                  "numeric_for": 0.7575757575757576,
+                  "table_pointer": 0.5757575757575758
+                }
+              },
+              "test_ood": {
+                "n_items": 200,
+                "grading_version": "lua-exec-strict-v2",
+                "first_line_accuracy": 0.155,
+                "d4_depth_items": 148,
+                "d4_depth_exact_match": 0.10135135135135136,
+                "exact_match": 0.155,
+                "by_family": {
+                  "local_functions": 0.058823529411764705,
+                  "local_state": 0.058823529411764705,
+                  "lua_builtins": 0.48484848484848486,
+                  "lua_truthiness": 0.15151515151515152,
+                  "numeric_for": 0.030303030303030304,
+                  "table_pointer": 0.15151515151515152
+                }
+              }
+            },
+            "navigation": {
+              "four": {
+                "episodes": 20,
+                "solved": 0,
+                "success": 0.0,
+                "pairs": 8,
+                "pairs_solved": 0,
+                "loops": 20,
+                "budget_stops": 0,
+                "wall_rate": 0.8450704225352113,
+                "mean_revisits": 0,
+                "mean_best_progress": 0.0875,
+                "mean_efficiency": null
+              },
+              "four_actions": {
+                "E": 71
+              },
+              "legal": {
+                "episodes": 20,
+                "solved": 4,
+                "success": 0.2,
+                "pairs": 8,
+                "pairs_solved": 0,
+                "loops": 16,
+                "budget_stops": 0,
+                "wall_rate": 0.0,
+                "mean_revisits": 4,
+                "mean_best_progress": 0.45625,
+                "mean_efficiency": 1.0
+              },
+              "recovery": {
+                "correct": 8,
+                "questions": 16,
+                "both_correct": 0,
+                "pairs": 8
+              },
+              "fixed_priority_tiny": {
+                "best_order": "ESWN",
+                "matched": 219,
+                "total": 219,
+                "match_rate": 1.0,
+                "exact_shortcut": true
+              },
+              "fresh": {
+                "episodes": 36,
+                "solved": 0,
+                "success": 0.0,
+                "loops": 36,
+                "budget_stops": 0,
+                "wall_rate": 0.7105263157894737,
+                "mean_revisits": 0,
+                "mean_best_progress": 0.06453118640618641,
+                "mean_efficiency": null
+              }
+            },
+            "profile": {
+              "kv_mib": 12.0,
+              "prefill_ms": {
+                "512": 10.347726987674832
+              },
+              "decode_ms": {
+                "1024": 4.713590984465554
+              },
+              "peak_mib": 385.2470703125
+            },
+            "elapsed_s": 128.43
+          },
+          "9": {
+            "prontoqa": {
+              "test_in_range": {
+                "n_pairs": 200,
+                "paired_acc": 0.01,
+                "single_acc": 0.505,
+                "paired_acc_by_hop": {
+                  "1": 0.0,
+                  "2": 0.027777777777777776,
+                  "3": 0.0
+                },
+                "paired_acc_4_and_5_hop": null,
+                "n_4_and_5_hop_pairs": 0
+              },
+              "test_depth": {
+                "n_pairs": 200,
+                "paired_acc": 0.0,
+                "single_acc": 0.5,
+                "paired_acc_by_hop": {
+                  "4": 0.0,
+                  "5": 0.0
+                },
+                "paired_acc_4_and_5_hop": 0.0,
+                "n_4_and_5_hop_pairs": 200
+              }
+            },
+            "lua_exec": {
+              "val_id": {
+                "n_items": 200,
+                "grading_version": "lua-exec-strict-v2",
+                "first_line_accuracy": 0.565,
+                "d4_depth_items": 0,
+                "d4_depth_exact_match": null,
+                "exact_match": 0.565,
+                "by_family": {
+                  "local_functions": 0.29411764705882354,
+                  "local_state": 0.11764705882352941,
+                  "lua_builtins": 0.6363636363636364,
+                  "lua_truthiness": 0.8787878787878788,
+                  "numeric_for": 0.7575757575757576,
+                  "table_pointer": 0.7272727272727273
+                }
+              },
+              "test_ood": {
+                "n_items": 200,
+                "grading_version": "lua-exec-strict-v2",
+                "first_line_accuracy": 0.155,
+                "d4_depth_items": 148,
+                "d4_depth_exact_match": 0.0945945945945946,
+                "exact_match": 0.155,
+                "by_family": {
+                  "local_functions": 0.058823529411764705,
+                  "local_state": 0.058823529411764705,
+                  "lua_builtins": 0.5151515151515151,
+                  "lua_truthiness": 0.12121212121212122,
+                  "numeric_for": 0.030303030303030304,
+                  "table_pointer": 0.15151515151515152
+                }
+              }
+            },
+            "navigation": {
+              "four": {
+                "episodes": 20,
+                "solved": 0,
+                "success": 0.0,
+                "pairs": 8,
+                "pairs_solved": 0,
+                "loops": 20,
+                "budget_stops": 0,
+                "wall_rate": 0.8450704225352113,
+                "mean_revisits": 0,
+                "mean_best_progress": 0.0875,
+                "mean_efficiency": null
+              },
+              "four_actions": {
+                "E": 71
+              },
+              "legal": {
+                "episodes": 20,
+                "solved": 4,
+                "success": 0.2,
+                "pairs": 8,
+                "pairs_solved": 0,
+                "loops": 16,
+                "budget_stops": 0,
+                "wall_rate": 0.0,
+                "mean_revisits": 4,
+                "mean_best_progress": 0.45625,
+                "mean_efficiency": 1.0
+              },
+              "recovery": {
+                "correct": 8,
+                "questions": 16,
+                "both_correct": 0,
+                "pairs": 8
+              },
+              "fixed_priority_tiny": {
+                "best_order": "ESWN",
+                "matched": 219,
+                "total": 219,
+                "match_rate": 1.0,
+                "exact_shortcut": true
+              },
+              "fresh": {
+                "episodes": 36,
+                "solved": 0,
+                "success": 0.0,
+                "loops": 36,
+                "budget_stops": 0,
+                "wall_rate": 0.7105263157894737,
+                "mean_revisits": 0,
+                "mean_best_progress": 0.06453118640618641,
+                "mean_efficiency": null
+              }
+            },
+            "profile": {
+              "kv_mib": 12.0,
+              "prefill_ms": {
+                "512": 14.147354988381267
+              },
+              "decode_ms": {
+                "1024": 5.951296509010717
+              },
+              "peak_mib": 385.2470703125
+            },
+            "elapsed_s": 32.15
+          },
+          "12": {
+            "prontoqa": {
+              "test_in_range": {
+                "n_pairs": 200,
+                "paired_acc": 0.01,
+                "single_acc": 0.5,
+                "paired_acc_by_hop": {
+                  "1": 0.0,
+                  "2": 0.027777777777777776,
+                  "3": 0.0
+                },
+                "paired_acc_4_and_5_hop": null,
+                "n_4_and_5_hop_pairs": 0
+              },
+              "test_depth": {
+                "n_pairs": 200,
+                "paired_acc": 0.0,
+                "single_acc": 0.4975,
+                "paired_acc_by_hop": {
+                  "4": 0.0,
+                  "5": 0.0
+                },
+                "paired_acc_4_and_5_hop": 0.0,
+                "n_4_and_5_hop_pairs": 200
+              }
+            },
+            "lua_exec": {
+              "val_id": {
+                "n_items": 200,
+                "grading_version": "lua-exec-strict-v2",
+                "first_line_accuracy": 0.54,
+                "d4_depth_items": 0,
+                "d4_depth_exact_match": null,
+                "exact_match": 0.54,
+                "by_family": {
+                  "local_functions": 0.29411764705882354,
+                  "local_state": 0.08823529411764706,
+                  "lua_builtins": 0.6060606060606061,
+                  "lua_truthiness": 0.9090909090909091,
+                  "numeric_for": 0.7575757575757576,
+                  "table_pointer": 0.6060606060606061
+                }
+              },
+              "test_ood": {
+                "n_items": 200,
+                "grading_version": "lua-exec-strict-v2",
+                "first_line_accuracy": 0.14,
+                "d4_depth_items": 148,
+                "d4_depth_exact_match": 0.08783783783783784,
+                "exact_match": 0.14,
+                "by_family": {
+                  "local_functions": 0.058823529411764705,
+                  "local_state": 0.058823529411764705,
+                  "lua_builtins": 0.45454545454545453,
+                  "lua_truthiness": 0.12121212121212122,
+                  "numeric_for": 0.0,
+                  "table_pointer": 0.15151515151515152
+                }
+              }
+            },
+            "navigation": {
+              "four": {
+                "episodes": 20,
+                "solved": 0,
+                "success": 0.0,
+                "pairs": 8,
+                "pairs_solved": 0,
+                "loops": 20,
+                "budget_stops": 0,
+                "wall_rate": 0.8450704225352113,
+                "mean_revisits": 0,
+                "mean_best_progress": 0.0875,
+                "mean_efficiency": null
+              },
+              "four_actions": {
+                "E": 71
+              },
+              "legal": {
+                "episodes": 20,
+                "solved": 4,
+                "success": 0.2,
+                "pairs": 8,
+                "pairs_solved": 0,
+                "loops": 16,
+                "budget_stops": 0,
+                "wall_rate": 0.0,
+                "mean_revisits": 4,
+                "mean_best_progress": 0.45625,
+                "mean_efficiency": 1.0
+              },
+              "recovery": {
+                "correct": 8,
+                "questions": 16,
+                "both_correct": 0,
+                "pairs": 8
+              },
+              "fixed_priority_tiny": {
+                "best_order": "ESWN",
+                "matched": 219,
+                "total": 219,
+                "match_rate": 1.0,
+                "exact_shortcut": true
+              },
+              "fresh": {
+                "episodes": 36,
+                "solved": 0,
+                "success": 0.0,
+                "loops": 36,
+                "budget_stops": 0,
+                "wall_rate": 0.7105263157894737,
+                "mean_revisits": 0,
+                "mean_best_progress": 0.06453118640618641,
+                "mean_efficiency": null
+              }
+            },
+            "profile": {
+              "kv_mib": 12.0,
+              "prefill_ms": {
+                "512": 18.003189004957676
+              },
+              "decode_ms": {
+                "1024": 7.162126014009118
+              },
+              "peak_mib": 385.2470703125
+            },
+            "elapsed_s": 38.65
+          }
+        }
+      },
+      {
+        "arch": "mantis_turbo",
+        "ckpt": "runs/mantis_turbo/mantis_turbo_1B_v2/ckpt_final.pt",
+        "checkpoint_hash": "27988e8b5d79cccb55c516296328df127988c73b9d6e1a5316c616437d3cd5b5",
+        "params": 25652976,
+        "step": 19837,
+        "tokens_seen": 1000013824,
+        "sweep": {
+          "6": {
+            "prontoqa": {
+              "test_in_range": {
+                "n_pairs": 200,
+                "paired_acc": 0.01,
+                "single_acc": 0.5,
+                "paired_acc_by_hop": {
+                  "1": 0.030303030303030304,
+                  "2": 0.0,
+                  "3": 0.0
+                },
+                "paired_acc_4_and_5_hop": null,
+                "n_4_and_5_hop_pairs": 0
+              },
+              "test_depth": {
+                "n_pairs": 200,
+                "paired_acc": 0.0,
+                "single_acc": 0.4925,
+                "paired_acc_by_hop": {
+                  "4": 0.0,
+                  "5": 0.0
+                },
+                "paired_acc_4_and_5_hop": 0.0,
+                "n_4_and_5_hop_pairs": 200
+              }
+            },
+            "lua_exec": {
+              "val_id": {
+                "n_items": 200,
+                "grading_version": "lua-exec-strict-v2",
+                "first_line_accuracy": 0.655,
+                "d4_depth_items": 0,
+                "d4_depth_exact_match": null,
+                "exact_match": 0.655,
+                "by_family": {
+                  "local_functions": 0.35294117647058826,
+                  "local_state": 0.47058823529411764,
+                  "lua_builtins": 0.5454545454545454,
+                  "lua_truthiness": 0.9090909090909091,
+                  "numeric_for": 0.9696969696969697,
+                  "table_pointer": 0.696969696969697
+                }
+              },
+              "test_ood": {
+                "n_items": 200,
+                "grading_version": "lua-exec-strict-v2",
+                "first_line_accuracy": 0.17,
+                "d4_depth_items": 148,
+                "d4_depth_exact_match": 0.11486486486486487,
+                "exact_match": 0.17,
+                "by_family": {
+                  "local_functions": 0.029411764705882353,
+                  "local_state": 0.058823529411764705,
+                  "lua_builtins": 0.5151515151515151,
+                  "lua_truthiness": 0.18181818181818182,
+                  "numeric_for": 0.06060606060606061,
+                  "table_pointer": 0.18181818181818182
+                }
+              }
+            },
+            "navigation": {
+              "four": {
+                "episodes": 20,
+                "solved": 0,
+                "success": 0.0,
+                "pairs": 8,
+                "pairs_solved": 0,
+                "loops": 20,
+                "budget_stops": 0,
+                "wall_rate": 0.8450704225352113,
+                "mean_revisits": 0,
+                "mean_best_progress": 0.0875,
+                "mean_efficiency": null
+              },
+              "four_actions": {
+                "E": 71
+              },
+              "legal": {
+                "episodes": 20,
+                "solved": 5,
+                "success": 0.25,
+                "pairs": 8,
+                "pairs_solved": 0,
+                "loops": 15,
+                "budget_stops": 0,
+                "wall_rate": 0.0,
+                "mean_revisits": 4.15,
+                "mean_best_progress": 0.46875,
+                "mean_efficiency": 0.8
+              },
+              "recovery": {
+                "correct": 8,
+                "questions": 16,
+                "both_correct": 1,
+                "pairs": 8
+              },
+              "fixed_priority_tiny": {
+                "best_order": "ESWN",
+                "matched": 216,
+                "total": 226,
+                "match_rate": 0.9557522123893806,
+                "exact_shortcut": false
+              },
+              "fresh": {
+                "episodes": 36,
+                "solved": 1,
+                "success": 0.027777777777777776,
+                "loops": 35,
+                "budget_stops": 0,
+                "wall_rate": 0.6858974358974359,
+                "mean_revisits": 0,
+                "mean_best_progress": 0.0784200752950753,
+                "mean_efficiency": 0.8333333333333334
+              }
+            },
+            "profile": {
+              "kv_mib": 12.0,
+              "prefill_ms": {
+                "512": 8.705865999218076
+              },
+              "decode_ms": {
+                "1024": 4.652814997825772
+              },
+              "peak_mib": 235.607421875
+            },
+            "elapsed_s": 25.3
+          },
+          "9": {
+            "prontoqa": {
+              "test_in_range": {
+                "n_pairs": 200,
+                "paired_acc": 0.01,
+                "single_acc": 0.5,
+                "paired_acc_by_hop": {
+                  "1": 0.015151515151515152,
+                  "2": 0.013888888888888888,
+                  "3": 0.0
+                },
+                "paired_acc_4_and_5_hop": null,
+                "n_4_and_5_hop_pairs": 0
+              },
+              "test_depth": {
+                "n_pairs": 200,
+                "paired_acc": 0.0,
+                "single_acc": 0.49,
+                "paired_acc_by_hop": {
+                  "4": 0.0,
+                  "5": 0.0
+                },
+                "paired_acc_4_and_5_hop": 0.0,
+                "n_4_and_5_hop_pairs": 200
+              }
+            },
+            "lua_exec": {
+              "val_id": {
+                "n_items": 200,
+                "grading_version": "lua-exec-strict-v2",
+                "first_line_accuracy": 0.68,
+                "d4_depth_items": 0,
+                "d4_depth_exact_match": null,
+                "exact_match": 0.68,
+                "by_family": {
+                  "local_functions": 0.35294117647058826,
+                  "local_state": 0.47058823529411764,
+                  "lua_builtins": 0.6060606060606061,
+                  "lua_truthiness": 0.9393939393939394,
+                  "numeric_for": 0.9696969696969697,
+                  "table_pointer": 0.7575757575757576
+                }
+              },
+              "test_ood": {
+                "n_items": 200,
+                "grading_version": "lua-exec-strict-v2",
+                "first_line_accuracy": 0.17,
+                "d4_depth_items": 148,
+                "d4_depth_exact_match": 0.11486486486486487,
+                "exact_match": 0.17,
+                "by_family": {
+                  "local_functions": 0.029411764705882353,
+                  "local_state": 0.058823529411764705,
+                  "lua_builtins": 0.5151515151515151,
+                  "lua_truthiness": 0.15151515151515152,
+                  "numeric_for": 0.06060606060606061,
+                  "table_pointer": 0.21212121212121213
+                }
+              }
+            },
+            "navigation": {
+              "four": {
+                "episodes": 20,
+                "solved": 0,
+                "success": 0.0,
+                "pairs": 8,
+                "pairs_solved": 0,
+                "loops": 20,
+                "budget_stops": 0,
+                "wall_rate": 0.8450704225352113,
+                "mean_revisits": 0,
+                "mean_best_progress": 0.0875,
+                "mean_efficiency": null
+              },
+              "four_actions": {
+                "E": 71
+              },
+              "legal": {
+                "episodes": 20,
+                "solved": 5,
+                "success": 0.25,
+                "pairs": 8,
+                "pairs_solved": 0,
+                "loops": 15,
+                "budget_stops": 0,
+                "wall_rate": 0.0,
+                "mean_revisits": 4.05,
+                "mean_best_progress": 0.45625,
+                "mean_efficiency": 0.9
+              },
+              "recovery": {
+                "correct": 7,
+                "questions": 16,
+                "both_correct": 0,
+                "pairs": 8
+              },
+              "fixed_priority_tiny": {
+                "best_order": "ESNW",
+                "matched": 214,
+                "total": 224,
+                "match_rate": 0.9553571428571429,
+                "exact_shortcut": false
+              },
+              "fresh": {
+                "episodes": 36,
+                "solved": 0,
+                "success": 0.0,
+                "loops": 36,
+                "budget_stops": 0,
+                "wall_rate": 0.7105263157894737,
+                "mean_revisits": 0,
+                "mean_best_progress": 0.06453118640618641,
+                "mean_efficiency": null
+              }
+            },
+            "profile": {
+              "kv_mib": 12.0,
+              "prefill_ms": {
+                "512": 12.072185985744
+              },
+              "decode_ms": {
+                "1024": 5.942308984231204
+              },
+              "peak_mib": 235.607421875
+            },
+            "elapsed_s": 31.65
+          },
+          "12": {
+            "prontoqa": {
+              "test_in_range": {
+                "n_pairs": 200,
+                "paired_acc": 0.005,
+                "single_acc": 0.4875,
+                "paired_acc_by_hop": {
+                  "1": 0.015151515151515152,
+                  "2": 0.0,
+                  "3": 0.0
+                },
+                "paired_acc_4_and_5_hop": null,
+                "n_4_and_5_hop_pairs": 0
+              },
+              "test_depth": {
+                "n_pairs": 200,
+                "paired_acc": 0.005,
+                "single_acc": 0.4925,
+                "paired_acc_by_hop": {
+                  "4": 0.0,
+                  "5": 0.010416666666666666
+                },
+                "paired_acc_4_and_5_hop": 0.005,
+                "n_4_and_5_hop_pairs": 200
+              }
+            },
+            "lua_exec": {
+              "val_id": {
+                "n_items": 200,
+                "grading_version": "lua-exec-strict-v2",
+                "first_line_accuracy": 0.68,
+                "d4_depth_items": 0,
+                "d4_depth_exact_match": null,
+                "exact_match": 0.68,
+                "by_family": {
+                  "local_functions": 0.35294117647058826,
+                  "local_state": 0.4411764705882353,
+                  "lua_builtins": 0.6060606060606061,
+                  "lua_truthiness": 0.9393939393939394,
+                  "numeric_for": 0.9696969696969697,
+                  "table_pointer": 0.7878787878787878
+                }
+              },
+              "test_ood": {
+                "n_items": 200,
+                "grading_version": "lua-exec-strict-v2",
+                "first_line_accuracy": 0.165,
+                "d4_depth_items": 148,
+                "d4_depth_exact_match": 0.11486486486486487,
+                "exact_match": 0.165,
+                "by_family": {
+                  "local_functions": 0.029411764705882353,
+                  "local_state": 0.058823529411764705,
+                  "lua_builtins": 0.48484848484848486,
+                  "lua_truthiness": 0.15151515151515152,
+                  "numeric_for": 0.06060606060606061,
+                  "table_pointer": 0.21212121212121213
+                }
+              }
+            },
+            "navigation": {
+              "four": {
+                "episodes": 20,
+                "solved": 0,
+                "success": 0.0,
+                "pairs": 8,
+                "pairs_solved": 0,
+                "loops": 20,
+                "budget_stops": 0,
+                "wall_rate": 0.8450704225352113,
+                "mean_revisits": 0,
+                "mean_best_progress": 0.0875,
+                "mean_efficiency": null
+              },
+              "four_actions": {
+                "E": 71
+              },
+              "legal": {
+                "episodes": 20,
+                "solved": 5,
+                "success": 0.25,
+                "pairs": 8,
+                "pairs_solved": 0,
+                "loops": 15,
+                "budget_stops": 0,
+                "wall_rate": 0.0,
+                "mean_revisits": 3.95,
+                "mean_best_progress": 0.45625,
+                "mean_efficiency": 0.9333333333333333
+              },
+              "recovery": {
+                "correct": 7,
+                "questions": 16,
+                "both_correct": 0,
+                "pairs": 8
+              },
+              "fixed_priority_tiny": {
+                "best_order": "ESNW",
+                "matched": 212,
+                "total": 220,
+                "match_rate": 0.9636363636363636,
+                "exact_shortcut": false
+              },
+              "fresh": {
+                "episodes": 36,
+                "solved": 0,
+                "success": 0.0,
+                "loops": 36,
+                "budget_stops": 0,
+                "wall_rate": 0.7105263157894737,
+                "mean_revisits": 0,
+                "mean_best_progress": 0.06453118640618641,
+                "mean_efficiency": null
+              }
+            },
+            "profile": {
+              "kv_mib": 12.0,
+              "prefill_ms": {
+                "512": 15.261218999512494
+              },
+              "decode_ms": {
+                "1024": 7.137989508919418
+              },
+              "peak_mib": 235.607421875
+            },
+            "elapsed_s": 37.88
+          }
+        }
+      }
+    ]
+  },
+  "lua_pairs": {
+    "cycles": 9,
+    "source": "f08d28e7a925be84e23a0a21ded95415a945e148c6ecd0b9a0700e6643943a7d",
+    "pair_ids_hash": "591952ded6c7e2ce10b44535a217c12c7d4eacb6773d86e743fe87017190f195",
+    "tokenizer": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+    "grading_version": "lua-exec-strict-v2",
+    "models": [
+      {
+        "arch": "mantis_prime",
+        "ckpt": "runs/mantis_prime/mantis_prime_continue_1b_v1/ckpt_final.pt",
+        "checkpoint_hash": "7c4a0047b4cb9f9fb96324ae00cf38ccc962ff32574c6e01d506c8f0fc0b3883",
+        "overall": {
+          "pairs": 600,
+          "both": 266,
+          "one": 122,
+          "neither": 212,
+          "paired_acc": 0.44333333333333336,
+          "single_acc": 0.545
+        },
+        "by_family": {
+          "local_functions": {
+            "pairs": 100,
+            "both": 18,
+            "one": 20,
+            "neither": 62,
+            "paired_acc": 0.18,
+            "single_acc": 0.28
+          },
+          "local_state": {
+            "pairs": 100,
+            "both": 4,
+            "one": 19,
+            "neither": 77,
+            "paired_acc": 0.04,
+            "single_acc": 0.135
+          },
+          "lua_builtins": {
+            "pairs": 100,
+            "both": 44,
+            "one": 7,
+            "neither": 49,
+            "paired_acc": 0.44,
+            "single_acc": 0.475
+          },
+          "lua_truthiness": {
+            "pairs": 100,
+            "both": 81,
+            "one": 17,
+            "neither": 2,
+            "paired_acc": 0.81,
+            "single_acc": 0.895
+          },
+          "numeric_for": {
+            "pairs": 100,
+            "both": 72,
+            "one": 22,
+            "neither": 6,
+            "paired_acc": 0.72,
+            "single_acc": 0.83
+          },
+          "table_pointer": {
+            "pairs": 100,
+            "both": 47,
+            "one": 37,
+            "neither": 16,
+            "paired_acc": 0.47,
+            "single_acc": 0.655
+          }
+        }
+      },
+      {
+        "arch": "mantis_turbo",
+        "ckpt": "runs/mantis_turbo/mantis_turbo_1B_v2/ckpt_final.pt",
+        "checkpoint_hash": "27988e8b5d79cccb55c516296328df127988c73b9d6e1a5316c616437d3cd5b5",
+        "overall": {
+          "pairs": 600,
+          "both": 332,
+          "one": 97,
+          "neither": 171,
+          "paired_acc": 0.5533333333333333,
+          "single_acc": 0.6341666666666667
+        },
+        "by_family": {
+          "local_functions": {
+            "pairs": 100,
+            "both": 21,
+            "one": 25,
+            "neither": 54,
+            "paired_acc": 0.21,
+            "single_acc": 0.335
+          },
+          "local_state": {
+            "pairs": 100,
+            "both": 16,
+            "one": 24,
+            "neither": 60,
+            "paired_acc": 0.16,
+            "single_acc": 0.28
+          },
+          "lua_builtins": {
+            "pairs": 100,
+            "both": 48,
+            "one": 10,
+            "neither": 42,
+            "paired_acc": 0.48,
+            "single_acc": 0.53
+          },
+          "lua_truthiness": {
+            "pairs": 100,
+            "both": 93,
+            "one": 7,
+            "neither": 0,
+            "paired_acc": 0.93,
+            "single_acc": 0.965
+          },
+          "numeric_for": {
+            "pairs": 100,
+            "both": 91,
+            "one": 6,
+            "neither": 3,
+            "paired_acc": 0.91,
+            "single_acc": 0.94
+          },
+          "table_pointer": {
+            "pairs": 100,
+            "both": 63,
+            "one": 25,
+            "neither": 12,
+            "paired_acc": 0.63,
+            "single_acc": 0.755
+          }
+        }
+      }
+    ]
+  },
+  "validation": {
+    "manifest_sha256": "2f623c4b590c17b8656b3f6cccf2d336e96b12e90d7a77c3a6449ac9d0a8832d",
+    "recipe": "mantis50_v1",
+    "tokenizer": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+    "weights": {
+      "prose_dclm": 0.2,
+      "prose": 0.12,
+      "finemath": 0.18,
+      "science": 0.06,
+      "code": 0.14,
+      "lua_starcoder": 0.09,
+      "lua_oss": 0.005,
+      "prontoqa": 0.045,
+      "synth": 0.075,
+      "lua_exec": 0.060000000000000005,
+      "loop_fuel": 0.025,
+      "openfrontier": 0.0
+    },
+    "rows": {
+      "prose_dclm": 48,
+      "prose": 48,
+      "finemath": 48,
+      "science": 48,
+      "code": 48,
+      "lua_starcoder": 48,
+      "lua_oss": 48,
+      "prontoqa": 48,
+      "synth": 48,
+      "lua_exec": 48,
+      "loop_fuel": 48,
+      "openfrontier": 48
+    },
+    "sequence_length": 2048,
+    "kernels": "custom",
+    "models": [
+      {
+        "arch": "mantis_prime",
+        "ckpt": "runs/mantis_prime/mantis_prime_continue_1b_v1/ckpt_final.pt",
+        "checkpoint_hash": "7c4a0047b4cb9f9fb96324ae00cf38ccc962ff32574c6e01d506c8f0fc0b3883",
+        "losses": {
+          "val_loss_c6": 1.91093301772927,
+          "val_loss_prose_dclm_c6": 2.8156290650367737,
+          "val_loss_prose_c6": 3.0266886353492737,
+          "val_loss_finemath_c6": 1.9993330935637157,
+          "val_loss_science_c6": 2.0688255230585733,
+          "val_loss_code_c6": 1.3289622863133748,
+          "val_loss_lua_starcoder_c6": 1.4219839175542195,
+          "val_loss_lua_oss_c6": 1.3100972672303517,
+          "val_loss_prontoqa_c6": 1.247555027959176,
+          "val_loss_synth_c6": 1.1146256846665437,
+          "val_loss_lua_exec_c6": 0.3988530051316395,
+          "val_loss_loop_fuel_c6": 0.653729533562525,
+          "val_loss_openfrontier_c6": 1.7160519477004248,
+          "val_loss_c9": 1.9053983208947762,
+          "val_loss_prose_dclm_c9": 2.8088546792666116,
+          "val_loss_prose_c9": 3.019066015879313,
+          "val_loss_finemath_c9": 1.9924067854881287,
+          "val_loss_science_c9": 2.063483198483785,
+          "val_loss_code_c9": 1.3263186117013295,
+          "val_loss_lua_starcoder_c9": 1.4184626340866089,
+          "val_loss_lua_oss_c9": 1.3060129980246227,
+          "val_loss_prontoqa_c9": 1.2255885010715095,
+          "val_loss_synth_c9": 1.1154040143521322,
+          "val_loss_lua_exec_c9": 0.3982427652716605,
+          "val_loss_loop_fuel_c9": 0.6527837040805846,
+          "val_loss_openfrontier_c9": 1.7060772875811907,
+          "val_loss_c12": 1.9051639301032042,
+          "val_loss_prose_dclm_c12": 2.808601756890615,
+          "val_loss_prose_c12": 3.0190062324206033,
+          "val_loss_finemath_c12": 1.9925008018811543,
+          "val_loss_science_c12": 2.0634133319060006,
+          "val_loss_code_c12": 1.3263281285762787,
+          "val_loss_lua_starcoder_c12": 1.418382594982783,
+          "val_loss_lua_oss_c12": 1.3061013619105022,
+          "val_loss_prontoqa_c12": 1.222144316374179,
+          "val_loss_synth_c12": 1.1149292939041866,
+          "val_loss_lua_exec_c12": 0.39833253814833686,
+          "val_loss_loop_fuel_c12": 0.6528345861762694,
+          "val_loss_openfrontier_c12": 1.7060075489968092
+        }
+      },
+      {
+        "arch": "mantis_turbo",
+        "ckpt": "runs/mantis_turbo/mantis_turbo_1B_v2/ckpt_final.pt",
+        "checkpoint_hash": "27988e8b5d79cccb55c516296328df127988c73b9d6e1a5316c616437d3cd5b5",
+        "losses": {
+          "val_loss_c6": 1.9502240155890285,
+          "val_loss_prose_dclm_c6": 2.852079669634501,
+          "val_loss_prose_c6": 3.054909646511078,
+          "val_loss_finemath_c6": 2.0523329277833304,
+          "val_loss_science_c6": 2.1121227741241455,
+          "val_loss_code_c6": 1.368683283527692,
+          "val_loss_lua_starcoder_c6": 1.4952955047289531,
+          "val_loss_lua_oss_c6": 1.5249707003434498,
+          "val_loss_prontoqa_c6": 1.3038910679598377,
+          "val_loss_synth_c6": 1.1253885643985615,
+          "val_loss_lua_exec_c6": 0.3954792166546148,
+          "val_loss_loop_fuel_c6": 0.657861144951567,
+          "val_loss_openfrontier_c6": 1.6155753215061288,
+          "val_loss_c9": 1.9475494966634002,
+          "val_loss_prose_dclm_c9": 2.848853329817454,
+          "val_loss_prose_c9": 3.0512431462605796,
+          "val_loss_finemath_c9": 2.04878822962443,
+          "val_loss_science_c9": 2.108591834704081,
+          "val_loss_code_c9": 1.3643880188465118,
+          "val_loss_lua_starcoder_c9": 1.4915437897046406,
+          "val_loss_lua_oss_c9": 1.5202336211999257,
+          "val_loss_prontoqa_c9": 1.3051835932858142,
+          "val_loss_synth_c9": 1.1285885257040877,
+          "val_loss_lua_exec_c9": 0.3945689566625033,
+          "val_loss_loop_fuel_c9": 0.6570516556260068,
+          "val_loss_openfrontier_c9": 1.6107490057353768,
+          "val_loss_c12": 1.9476596409716345,
+          "val_loss_prose_dclm_c12": 2.849569578965505,
+          "val_loss_prose_c12": 3.0516167084376016,
+          "val_loss_finemath_c12": 2.0488543609778085,
+          "val_loss_science_c12": 2.108526279528936,
+          "val_loss_code_c12": 1.3642651637395222,
+          "val_loss_lua_starcoder_c12": 1.4917006492614746,
+          "val_loss_lua_oss_c12": 1.5202313264211018,
+          "val_loss_prontoqa_c12": 1.3022435671023598,
+          "val_loss_synth_c12": 1.1291861309132487,
+          "val_loss_lua_exec_c12": 0.39466664886273994,
+          "val_loss_loop_fuel_c12": 0.6570040463697581,
+          "val_loss_openfrontier_c12": 1.6113317098883781
+        }
+      }
+    ]
+  },
+  "prime_validation_max_abs_difference_vs_saved": 0.0,
+  "top_ranked_labels": {
+    "mantis_prime": {
+      "boolean_expressions": {
+        "True": 53,
+        "False": 47
+      },
+      "logical_deduction_three_objects": {
+        "(A)": 98,
+        "(B)": 2
+      },
+      "tracking_shuffled_objects_three_objects": {
+        "(A)": 95,
+        "(B)": 5
+      }
+    },
+    "mantis_turbo": {
+      "boolean_expressions": {
+        "True": 93,
+        "False": 7
+      },
+      "logical_deduction_three_objects": {
+        "(A)": 95,
+        "(B)": 5
+      },
+      "tracking_shuffled_objects_three_objects": {
+        "(A)": 83,
+        "(B)": 17
+      }
+    }
+  },
+  "math_lua_v1": {
+    "mantis_prime": {
+      "arch": "mantis_prime",
+      "chat": false,
+      "checkpoint_hash": "7c4a0047b4cb9f9fb96324ae00cf38ccc962ff32574c6e01d506c8f0fc0b3883",
+      "ckpt": "runs/mantis_prime/mantis_prime_continue_1b_v1/ckpt_final.pt",
+      "code_hash": "f6e60392596236e7e069c3eda28fa9d96e039d72e16d7ff482d7e28c4beeb2f7",
+      "constant_logic": 0.38666666666666666,
+      "context_length": 2048,
+      "domains": {
+        "logic": 0.04,
+        "lua": 0.01,
+        "math": 0.0,
+        "overall": 0.016666666666666666
+      },
+      "elapsed_s": 285.80443668202497,
+      "environment": {
+        "device": "cuda",
+        "gpu": "NVIDIA GeForce RTX 5070 Ti",
+        "precision": "bf16",
+        "torch": "2.14.1+cu130"
+      },
+      "generation_id": "8af0e569f504474797e23b74ec0ae2f5",
+      "generation_s": 252.87749427300878,
+      "generations_hash": "35c65b41b2e696820d116484f4efea31099b346f049002359af00396079321e2",
+      "graders": {
+        "expression": {
+          "available": true,
+          "backend": "wasm",
+          "bridge": "c32769b57992691a59446ba31ac41c05eddb433ad851303c201414333b2318e9",
+          "lua": "5.4",
+          "luaunit": "3.4",
+          "node": "v22.23.5",
+          "unit_sha256": "a0167c67ab7c0f127480cf847920b032cc305cd67a4ecdfd1e342c66aa52ace2",
+          "wasm": "95f3f19ddb740125883bc41d5ec670cd0828e7b58c8bdad385323cbff497b55c",
+          "worker": "f85ea440514d18224504f29cecadd2ca16fe5730628cbb6e81d65958a5f1aa9a"
+        },
+        "public": {
+          "available": true,
+          "backend": "wasm",
+          "bridge": "c32769b57992691a59446ba31ac41c05eddb433ad851303c201414333b2318e9",
+          "lua": "5.4",
+          "luaunit": "3.4",
+          "node": "v22.23.5",
+          "unit_sha256": "a0167c67ab7c0f127480cf847920b032cc305cd67a4ecdfd1e342c66aa52ace2",
+          "wasm": "95f3f19ddb740125883bc41d5ec670cd0828e7b58c8bdad385323cbff497b55c",
+          "worker": "f85ea440514d18224504f29cecadd2ca16fe5730628cbb6e81d65958a5f1aa9a"
+        }
+      },
+      "grading_hash": "d547cf04e1c4c95b345027a9b8320fc9a6ffd69f075ee8aa316cedde96460cec",
+      "grading_s": 19.2625353190233,
+      "ids_hash": "09f85bd9f099a40de1ee68869e344e9d1a27fcd4409fa41d3994e00e948e1017",
+      "inference": {
+        "cycles": 9,
+        "intra_doc_mask": false
+      },
+      "inference_elapsed_s": 266.54190136300167,
+      "items_hash": "95db1e6ba367bdb28c91954b226180e69564f0bb8992669703751a9ea98d33f9",
+      "kernels": "custom",
+      "manifest_hash": "28ae86529cf083c994c089541713d6b72c1c7d8527665e64d5570825366847f8",
+      "model_mode": "mantis_prime",
+      "n_core": 500,
+      "n_diagnostics": 96,
+      "n_items": 596,
+      "peak_vram_bytes": 363642880,
+      "prompt_hash": "43f4c7f09dab395e7eca3280df2c909a53c448160dff38ddbeed762072b2690d",
+      "run_hash": "6d373c646c2e838b391a36612795938cf29535d316b58bb7d8db38e2099a12b1",
+      "samples": 1,
+      "split": "pilot",
+      "step": 15717,
+      "strip_think": false,
+      "swap_both": 0,
+      "tasks": {
+        "boolean_expressions": {
+          "answer_nll": 1.034036118189494,
+          "cap_rate": 0,
+          "constant": 0.56,
+          "decode_s": 2.1698004518984817,
+          "diagnostic_s": 2.8242293521761894,
+          "eos_rate": 0,
+          "grade_s": 0.00024186796508729458,
+          "hits": 12,
+          "n": 100,
+          "predictions": {
+            "False": 13,
+            "True": 12,
+            "invalid": 75
+          },
+          "prefill_s": 1.4818909580935724,
+          "projected_full_work_s": 16.190406575333327,
+          "rank_hit": 0.51,
+          "score": 0.12,
+          "status": {
+            "empty": 37,
+            "invalid": 38,
+            "pass": 12,
+            "wrong": 13
+          },
+          "tokens": 462,
+          "valid": 0.25
+        },
+        "gsm8k": {
+          "cap_rate": 0.97,
+          "decode_s": 176.5792565580341,
+          "diagnostic_s": 0.0,
+          "eos_rate": 0,
+          "grade_s": 0.0015210207784548402,
+          "hits": 0,
+          "last_number_hit": 0,
+          "n": 100,
+          "prefill_s": 1.7076305600930937,
+          "projected_full_work_s": 2351.6241033521655,
+          "score": 0.0,
+          "status": {
+            "invalid": 3,
+            "limit": 97
+          },
+          "tokens": 25162,
+          "upper_95_if_independent": 0.029513049607039932,
+          "valid": 0
+        },
+        "logical_deduction_three_objects": {
+          "answer_nll": 1.9575057089328767,
+          "cap_rate": 0,
+          "constant": 0.29,
+          "decode_s": 4.612471171247307,
+          "diagnostic_s": 4.277781421027612,
+          "eos_rate": 0,
+          "grade_s": 0.00027158024022355676,
+          "hits": 0,
+          "n": 100,
+          "predictions": {
+            "invalid": 100
+          },
+          "prefill_s": 1.440738374949433,
+          "projected_full_work_s": 25.82815636866144,
+          "rank_hit": 0.36,
+          "score": 0.0,
+          "status": {
+            "invalid": 100
+          },
+          "tokens": 868,
+          "upper_95_if_independent": 0.029513049607039932,
+          "valid": 0
+        },
+        "lua_expression": {
+          "answer_nll": 2.091608536243439,
+          "cap_rate": 0,
+          "decode_s": 0.40635849197860807,
+          "diagnostic_s": 0.22321660013403744,
+          "eos_rate": 0,
+          "grade_s": 0.5404046790208668,
+          "hits": 0,
+          "n": 16,
+          "prefill_s": 0.2230867631151341,
+          "score": 0.0,
+          "status": {
+            "assertion": 16
+          },
+          "tokens": 84,
+          "upper_95_if_independent": 0.17074972298248092,
+          "valid": 1
+        },
+        "lua_literal": {
+          "answer_nll": 2.7493715035287956,
+          "cap_rate": 0.0625,
+          "decode_s": 0.21564150298945606,
+          "diagnostic_s": 0.22573894396191463,
+          "eos_rate": 0.25,
+          "grade_s": 3.3643911592662334e-05,
+          "hits": 1,
+          "n": 16,
+          "prefill_s": 0.22547832207055762,
+          "score": 0.0625,
+          "status": {
+            "empty": 7,
+            "limit": 1,
+            "pass": 1,
+            "wrong": 7
+          },
+          "tokens": 52,
+          "valid": 0.5
+        },
+        "mbpp-lua": {
+          "cap_rate": 0.23,
+          "decode_s": 53.873602528416086,
+          "diagnostic_s": 0.0,
+          "eos_rate": 0,
+          "grade_s": 18.633570497273467,
+          "hits": 1,
+          "n": 100,
+          "pass_at_1": 0.01,
+          "prefill_s": 1.4259834848344326,
+          "projected_full_work_s": 293.5146313467802,
+          "score": 0.01,
+          "status": {
+            "assertion": 60,
+            "limit": 23,
+            "pass": 1,
+            "runtime": 13,
+            "syntax": 1,
+            "timeout": 2
+          },
+          "tokens": 9095,
+          "valid": 0.74
+        },
+        "sum2": {
+          "answer_nll": 1.9250935924296477,
+          "cap_rate": 0.25,
+          "decode_s": 0.7584694849792868,
+          "diagnostic_s": 0.22105520108016208,
+          "eos_rate": 0,
+          "grade_s": 0.0001923560630530119,
+          "hits": 0,
+          "n": 16,
+          "prefill_s": 0.22131132800132036,
+          "score": 0.0,
+          "status": {
+            "invalid": 9,
+            "limit": 4,
+            "wrong": 3
+          },
+          "tokens": 143,
+          "upper_95_if_independent": 0.17074972298248092,
+          "valid": 0.1875
+        },
+        "sum5": {
+          "answer_nll": 2.125998306274414,
+          "cap_rate": 0.6875,
+          "decode_s": 1.367198740132153,
+          "diagnostic_s": 0.22157215495826676,
+          "eos_rate": 0,
+          "grade_s": 3.089092206209898e-05,
+          "hits": 0,
+          "n": 16,
+          "prefill_s": 0.2217452740878798,
+          "score": 0.0,
+          "status": {
+            "invalid": 4,
+            "limit": 11,
+            "wrong": 1
+          },
+          "tokens": 246,
+          "upper_95_if_independent": 0.17074972298248092,
+          "valid": 0.0625
+        },
+        "swap1": {
+          "answer_nll": 2.062925525009632,
+          "cap_rate": 0,
+          "decode_s": 0.9312637389521115,
+          "diagnostic_s": 0.22398291900753975,
+          "eos_rate": 0,
+          "grade_s": 4.461390199139714e-05,
+          "hits": 0,
+          "n": 16,
+          "prefill_s": 0.22536286490503699,
+          "score": 0.0,
+          "status": {
+            "invalid": 15,
+            "wrong": 1
+          },
+          "tokens": 172,
+          "upper_95_if_independent": 0.17074972298248092,
+          "valid": 0.0625
+        },
+        "swap3": {
+          "answer_nll": 2.2014745697379112,
+          "cap_rate": 0,
+          "decode_s": 1.218850731907878,
+          "diagnostic_s": 0.22338489507092163,
+          "eos_rate": 0,
+          "grade_s": 3.2872892916202545e-05,
+          "hits": 0,
+          "n": 16,
+          "prefill_s": 0.22467315691756085,
+          "score": 0.0,
+          "status": {
+            "invalid": 16
+          },
+          "tokens": 220,
+          "upper_95_if_independent": 0.17074972298248092,
+          "valid": 0
+        },
+        "tracking_shuffled_objects_three_objects": {
+          "answer_nll": 1.7007712829113006,
+          "cap_rate": 0.03,
+          "constant": 0.31,
+          "decode_s": 1.8716063308529556,
+          "diagnostic_s": 4.297322059574071,
+          "eos_rate": 0,
+          "grade_s": 0.00024042691802605987,
+          "hits": 0,
+          "n": 100,
+          "predictions": {
+            "invalid": 100
+          },
+          "prefill_s": 1.4421302126720548,
+          "projected_full_work_s": 19.02824757504277,
+          "rank_hit": 0.33,
+          "score": 0.0,
+          "status": {
+            "empty": 38,
+            "invalid": 59,
+            "limit": 3
+          },
+          "tokens": 413,
+          "upper_95_if_independent": 0.029513049607039932,
+          "valid": 0
+        }
+      },
+      "tokenizer": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+      "tokenizer_provenance": "checkpoint",
+      "version": "math_lua_v1"
+    },
+    "mantis_turbo": {
+      "arch": "mantis_turbo",
+      "chat": false,
+      "checkpoint_hash": "27988e8b5d79cccb55c516296328df127988c73b9d6e1a5316c616437d3cd5b5",
+      "ckpt": "runs/mantis_turbo/mantis_turbo_1B_v2/ckpt_final.pt",
+      "code_hash": "f6e60392596236e7e069c3eda28fa9d96e039d72e16d7ff482d7e28c4beeb2f7",
+      "constant_logic": 0.38666666666666666,
+      "context_length": 2048,
+      "domains": {
+        "logic": 0.02666666666666667,
+        "lua": 0.0,
+        "math": 0.0,
+        "overall": 0.008888888888888889
+      },
+      "elapsed_s": 351.6275866199867,
+      "environment": {
+        "device": "cuda",
+        "gpu": "NVIDIA GeForce RTX 5070 Ti",
+        "precision": "bf16",
+        "torch": "2.14.1+cu130"
+      },
+      "generation_id": "4eba1a454fed4ed7a42b31f9887ae47a",
+      "generation_s": 337.57211379002547,
+      "generations_hash": "8eaa142b2e978ebf347548e5ad14ab231b818ca809961aa7a460a19c16c90837",
+      "graders": {
+        "expression": {
+          "available": true,
+          "backend": "wasm",
+          "bridge": "c32769b57992691a59446ba31ac41c05eddb433ad851303c201414333b2318e9",
+          "lua": "5.4",
+          "luaunit": "3.4",
+          "node": "v22.23.5",
+          "unit_sha256": "a0167c67ab7c0f127480cf847920b032cc305cd67a4ecdfd1e342c66aa52ace2",
+          "wasm": "95f3f19ddb740125883bc41d5ec670cd0828e7b58c8bdad385323cbff497b55c",
+          "worker": "f85ea440514d18224504f29cecadd2ca16fe5730628cbb6e81d65958a5f1aa9a"
+        },
+        "public": {
+          "available": true,
+          "backend": "wasm",
+          "bridge": "c32769b57992691a59446ba31ac41c05eddb433ad851303c201414333b2318e9",
+          "lua": "5.4",
+          "luaunit": "3.4",
+          "node": "v22.23.5",
+          "unit_sha256": "a0167c67ab7c0f127480cf847920b032cc305cd67a4ecdfd1e342c66aa52ace2",
+          "wasm": "95f3f19ddb740125883bc41d5ec670cd0828e7b58c8bdad385323cbff497b55c",
+          "worker": "f85ea440514d18224504f29cecadd2ca16fe5730628cbb6e81d65958a5f1aa9a"
+        }
+      },
+      "grading_hash": "d547cf04e1c4c95b345027a9b8320fc9a6ffd69f075ee8aa316cedde96460cec",
+      "grading_s": 2.984468940005172,
+      "ids_hash": "09f85bd9f099a40de1ee68869e344e9d1a27fcd4409fa41d3994e00e948e1017",
+      "inference": {
+        "cycles": 9,
+        "intra_doc_mask": false
+      },
+      "inference_elapsed_s": 348.6431176799815,
+      "items_hash": "765b6e7e81f4f464d345ffd63829108c0f94c5d63317841d7f894c3b4df04c3b",
+      "kernels": "custom",
+      "manifest_hash": "28ae86529cf083c994c089541713d6b72c1c7d8527665e64d5570825366847f8",
+      "model_mode": "mantis_turbo",
+      "n_core": 500,
+      "n_diagnostics": 96,
+      "n_items": 596,
+      "peak_vram_bytes": 206947328,
+      "prompt_hash": "43f4c7f09dab395e7eca3280df2c909a53c448160dff38ddbeed762072b2690d",
+      "run_hash": "fdb4bfbc18235de0c06b36fcc02d176530f81f3edc931796d6f764cbeb87efe4",
+      "samples": 1,
+      "split": "pilot",
+      "step": 19837,
+      "strip_think": false,
+      "swap_both": 0,
+      "tasks": {
+        "boolean_expressions": {
+          "answer_nll": 1.3252161582310995,
+          "cap_rate": 0.01,
+          "constant": 0.56,
+          "decode_s": 2.1918791279313155,
+          "diagnostic_s": 2.3532696216134354,
+          "eos_rate": 0.01,
+          "grade_s": 0.00023975252406671643,
+          "hits": 8,
+          "n": 100,
+          "predictions": {
+            "False": 1,
+            "True": 15,
+            "invalid": 84
+          },
+          "prefill_s": 1.1871869480819441,
+          "projected_full_work_s": 14.331438625376904,
+          "rank_hit": 0.55,
+          "score": 0.08,
+          "status": {
+            "empty": 28,
+            "invalid": 55,
+            "limit": 1,
+            "pass": 8,
+            "wrong": 8
+          },
+          "tokens": 470,
+          "valid": 0.16
+        },
+        "gsm8k": {
+          "cap_rate": 0.99,
+          "decode_s": 175.83952676405897,
+          "diagnostic_s": 0.0,
+          "eos_rate": 0,
+          "grade_s": 0.0013334601535461843,
+          "hits": 0,
+          "last_number_hit": 0,
+          "n": 100,
+          "prefill_s": 79.45523710822454,
+          "projected_full_work_s": 3367.3555238148447,
+          "score": 0.0,
+          "status": {
+            "empty": 1,
+            "limit": 99
+          },
+          "tokens": 25348,
+          "upper_95_if_independent": 0.029513049607039932,
+          "valid": 0
+        },
+        "logical_deduction_three_objects": {
+          "answer_nll": 2.0578366041183473,
+          "cap_rate": 0.13,
+          "constant": 0.29,
+          "decode_s": 4.688176270166878,
+          "diagnostic_s": 3.533917123975698,
+          "eos_rate": 0,
+          "grade_s": 0.0002553630620241165,
+          "hits": 0,
+          "n": 100,
+          "predictions": {
+            "invalid": 100
+          },
+          "prefill_s": 1.1904533111373894,
+          "projected_full_work_s": 23.532005170854973,
+          "rank_hit": 0.33,
+          "score": 0.0,
+          "status": {
+            "empty": 21,
+            "invalid": 66,
+            "limit": 13
+          },
+          "tokens": 889,
+          "upper_95_if_independent": 0.029513049607039932,
+          "valid": 0
+        },
+        "lua_expression": {
+          "answer_nll": 2.048556351661682,
+          "cap_rate": 0,
+          "decode_s": 0.5208728350698948,
+          "diagnostic_s": 0.18540618184488267,
+          "eos_rate": 0,
+          "grade_s": 0.5496878980193287,
+          "hits": 0,
+          "n": 16,
+          "prefill_s": 0.18531580083072186,
+          "score": 0.0,
+          "status": {
+            "assertion": 15,
+            "runtime": 1
+          },
+          "tokens": 104,
+          "upper_95_if_independent": 0.17074972298248092,
+          "valid": 1
+        },
+        "lua_literal": {
+          "answer_nll": 2.981003769657068,
+          "cap_rate": 0,
+          "decode_s": 0.6316456618369557,
+          "diagnostic_s": 0.18680896505247802,
+          "eos_rate": 0,
+          "grade_s": 2.828205469995737e-05,
+          "hits": 0,
+          "n": 16,
+          "prefill_s": 0.18745911109726876,
+          "score": 0.0,
+          "status": {
+            "invalid": 16
+          },
+          "tokens": 123,
+          "upper_95_if_independent": 0.17074972298248092,
+          "valid": 0
+        },
+        "mbpp-lua": {
+          "cap_rate": 0.31,
+          "decode_s": 65.2464110890869,
+          "diagnostic_s": 0.0,
+          "eos_rate": 0,
+          "grade_s": 2.355556391819846,
+          "hits": 0,
+          "n": 100,
+          "pass_at_1": 0.0,
+          "prefill_s": 1.176400049822405,
+          "projected_full_work_s": 273.05011909699476,
+          "score": 0.0,
+          "status": {
+            "assertion": 47,
+            "limit": 31,
+            "runtime": 21,
+            "syntax": 1
+          },
+          "tokens": 11088,
+          "valid": 0.68
+        },
+        "sum2": {
+          "answer_nll": 1.8752545677885717,
+          "cap_rate": 0,
+          "decode_s": 0.32047445699572563,
+          "diagnostic_s": 0.1852163378498517,
+          "eos_rate": 0,
+          "grade_s": 0.00017358089098706841,
+          "hits": 0,
+          "n": 16,
+          "prefill_s": 0.18609475588891655,
+          "score": 0.0,
+          "status": {
+            "invalid": 1,
+            "wrong": 15
+          },
+          "tokens": 70,
+          "upper_95_if_independent": 0.17074972298248092,
+          "valid": 0.9375
+        },
+        "sum5": {
+          "answer_nll": 1.8933642907576127,
+          "cap_rate": 0,
+          "decode_s": 0.28456953389104456,
+          "diagnostic_s": 0.1861319271265529,
+          "eos_rate": 0,
+          "grade_s": 7.005297811701894e-05,
+          "hits": 1,
+          "n": 16,
+          "prefill_s": 0.1871225541108288,
+          "score": 0.0625,
+          "status": {
+            "pass": 1,
+            "wrong": 15
+          },
+          "tokens": 64,
+          "valid": 1
+        },
+        "swap1": {
+          "answer_nll": 2.451098084449768,
+          "cap_rate": 0.4375,
+          "decode_s": 0.9630745457834564,
+          "diagnostic_s": 0.1866013199905865,
+          "eos_rate": 0,
+          "grade_s": 3.43850115314126e-05,
+          "hits": 0,
+          "n": 16,
+          "prefill_s": 0.18803028704132885,
+          "score": 0.0,
+          "status": {
+            "invalid": 9,
+            "limit": 7
+          },
+          "tokens": 179,
+          "upper_95_if_independent": 0.17074972298248092,
+          "valid": 0
+        },
+        "swap3": {
+          "answer_nll": 2.464514195919037,
+          "cap_rate": 0.375,
+          "decode_s": 1.2103804440121166,
+          "diagnostic_s": 0.18642682890640572,
+          "eos_rate": 0,
+          "grade_s": 2.5758985430002213e-05,
+          "hits": 0,
+          "n": 16,
+          "prefill_s": 0.1875475961714983,
+          "score": 0.0,
+          "status": {
+            "invalid": 10,
+            "limit": 6
+          },
+          "tokens": 221,
+          "upper_95_if_independent": 0.17074972298248092,
+          "valid": 0
+        },
+        "tracking_shuffled_objects_three_objects": {
+          "answer_nll": 2.025126461982727,
+          "cap_rate": 0,
+          "constant": 0.31,
+          "decode_s": 0.30985163134755567,
+          "diagnostic_s": 3.5622694232151844,
+          "eos_rate": 0,
+          "grade_s": 0.00021166022634133697,
+          "hits": 0,
+          "n": 100,
+          "predictions": {
+            "invalid": 100
+          },
+          "prefill_s": 1.2021010929020122,
+          "projected_full_work_s": 12.686084519227734,
+          "rank_hit": 0.36,
+          "score": 0.0,
+          "status": {
+            "empty": 93,
+            "invalid": 7
+          },
+          "tokens": 152,
+          "upper_95_if_independent": 0.029513049607039932,
+          "valid": 0
+        }
+      },
+      "tokenizer": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+      "tokenizer_provenance": "explicit",
+      "version": "math_lua_v1"
+    }
+  },
+  "reviewed_pilot": {
+    "mantis_prime": {
+      "view": "math_lua_v1_pilot_review_1",
+      "source_run": "runs/mantis_prime/mantis_prime_continue_1b_v1/benchmarks_v1/prime_math_lua_c9/eval/15717/math_lua_v1/pilot/1798423442691449773",
+      "checkpoint_hash": "7c4a0047b4cb9f9fb96324ae00cf38ccc962ff32574c6e01d506c8f0fc0b3883",
+      "chat": false,
+      "manifest_hash": "28ae86529cf083c994c089541713d6b72c1c7d8527665e64d5570825366847f8",
+      "items_hash": "95db1e6ba367bdb28c91954b226180e69564f0bb8992669703751a9ea98d33f9",
+      "n_core": 468,
+      "domains": {
+        "math": 0.0,
+        "logic": 0.04,
+        "lua": 0.013333333333333334,
+        "overall": 0.017777777777777778
+      },
+      "tasks": {
+        "gsm8k": {
+          "n": 93,
+          "hits": 0,
+          "score": 0.0,
+          "valid": 0,
+          "status": {
+            "limit": 90,
+            "invalid": 3
+          }
+        },
+        "boolean_expressions": {
+          "n": 100,
+          "hits": 12,
+          "score": 0.12,
+          "valid": 0.25,
+          "status": {
+            "empty": 37,
+            "wrong": 13,
+            "invalid": 38,
+            "pass": 12
+          }
+        },
+        "logical_deduction_three_objects": {
+          "n": 100,
+          "hits": 0,
+          "score": 0.0,
+          "valid": 0,
+          "status": {
+            "invalid": 100
+          }
+        },
+        "tracking_shuffled_objects_three_objects": {
+          "n": 100,
+          "hits": 0,
+          "score": 0.0,
+          "valid": 0,
+          "status": {
+            "invalid": 59,
+            "empty": 38,
+            "limit": 3
+          }
+        },
+        "mbpp-lua": {
+          "n": 75,
+          "hits": 1,
+          "score": 0.013333333333333334,
+          "valid": 0.7733333333333333,
+          "status": {
+            "assertion": 48,
+            "limit": 16,
+            "runtime": 9,
+            "syntax": 1,
+            "pass": 1
+          }
+        }
+      }
+    },
+    "mantis_turbo": {
+      "view": "math_lua_v1_pilot_review_1",
+      "source_run": "runs/mantis_prime/mantis_prime_continue_1b_v1/benchmarks_v1/turbo_math_lua_c9/eval/19837/math_lua_v1/pilot/1798424026012488587",
+      "checkpoint_hash": "27988e8b5d79cccb55c516296328df127988c73b9d6e1a5316c616437d3cd5b5",
+      "chat": false,
+      "manifest_hash": "28ae86529cf083c994c089541713d6b72c1c7d8527665e64d5570825366847f8",
+      "items_hash": "765b6e7e81f4f464d345ffd63829108c0f94c5d63317841d7f894c3b4df04c3b",
+      "n_core": 468,
+      "domains": {
+        "math": 0.0,
+        "logic": 0.02666666666666667,
+        "lua": 0.0,
+        "overall": 0.008888888888888889
+      },
+      "tasks": {
+        "gsm8k": {
+          "n": 93,
+          "hits": 0,
+          "score": 0.0,
+          "valid": 0,
+          "status": {
+            "limit": 92,
+            "empty": 1
+          }
+        },
+        "boolean_expressions": {
+          "n": 100,
+          "hits": 8,
+          "score": 0.08,
+          "valid": 0.16,
+          "status": {
+            "invalid": 55,
+            "wrong": 8,
+            "pass": 8,
+            "empty": 28,
+            "limit": 1
+          }
+        },
+        "logical_deduction_three_objects": {
+          "n": 100,
+          "hits": 0,
+          "score": 0.0,
+          "valid": 0,
+          "status": {
+            "empty": 21,
+            "invalid": 66,
+            "limit": 13
+          }
+        },
+        "tracking_shuffled_objects_three_objects": {
+          "n": 100,
+          "hits": 0,
+          "score": 0.0,
+          "valid": 0,
+          "status": {
+            "empty": 93,
+            "invalid": 7
+          }
+        },
+        "mbpp-lua": {
+          "n": 75,
+          "hits": 0,
+          "score": 0.0,
+          "valid": 0.7466666666666667,
+          "status": {
+            "assertion": 40,
+            "runtime": 16,
+            "limit": 18,
+            "syntax": 1
+          }
+        }
+      }
+    }
+  },
+  "prime_minus_turbo": {
+    "mode": "architecture",
+    "primary": "runs/mantis_prime/mantis_prime_continue_1b_v1/benchmarks_v1/prime_math_lua_c9/eval/15717/math_lua_v1/pilot/1798423442691449773",
+    "baseline": "runs/mantis_prime/mantis_prime_continue_1b_v1/benchmarks_v1/turbo_math_lua_c9/eval/19837/math_lua_v1/pilot/1798424026012488587",
+    "generation_seconds": [
+      252.87749427300878,
+      337.57211379002547
+    ],
+    "tasks": {
+      "boolean_expressions": {
+        "wins": 12,
+        "losses": 8,
+        "ties": 80,
+        "delta_pp": 4.0,
+        "ci95_pp": [
+          -5.0,
+          13.0
+        ]
+      },
+      "gsm8k": {
+        "wins": 0,
+        "losses": 0,
+        "ties": 100,
+        "no_discordant_pairs": true,
+        "delta_pp": 0,
+        "ci95_pp": [
+          0.0,
+          0.0
+        ]
+      },
+      "logical_deduction_three_objects": {
+        "wins": 0,
+        "losses": 0,
+        "ties": 100,
+        "no_discordant_pairs": true,
+        "delta_pp": 0,
+        "ci95_pp": [
+          0.0,
+          0.0
+        ]
+      },
+      "lua_expression": {
+        "wins": 0,
+        "losses": 0,
+        "ties": 16,
+        "no_discordant_pairs": true,
+        "delta_pp": 0,
+        "ci95_pp": [
+          0.0,
+          0.0
+        ]
+      },
+      "lua_literal": {
+        "wins": 1,
+        "losses": 0,
+        "ties": 15,
+        "delta_pp": 6.25,
+        "ci95_pp": [
+          0.0,
+          18.75
+        ]
+      },
+      "mbpp-lua": {
+        "wins": 1,
+        "losses": 0,
+        "ties": 99,
+        "delta_pp": 1.0,
+        "ci95_pp": [
+          0.0,
+          3.0303030303030303
+        ]
+      },
+      "sum2": {
+        "wins": 0,
+        "losses": 0,
+        "ties": 16,
+        "no_discordant_pairs": true,
+        "delta_pp": 0,
+        "ci95_pp": [
+          0.0,
+          0.0
+        ]
+      },
+      "sum5": {
+        "wins": 0,
+        "losses": 1,
+        "ties": 15,
+        "delta_pp": -6.25,
+        "ci95_pp": [
+          -18.75,
+          0.0
+        ]
+      },
+      "swap1": {
+        "wins": 0,
+        "losses": 0,
+        "ties": 16,
+        "no_discordant_pairs": true,
+        "delta_pp": 0,
+        "ci95_pp": [
+          0.0,
+          0.0
+        ]
+      },
+      "swap3": {
+        "wins": 0,
+        "losses": 0,
+        "ties": 16,
+        "no_discordant_pairs": true,
+        "delta_pp": 0,
+        "ci95_pp": [
+          0.0,
+          0.0
+        ]
+      },
+      "tracking_shuffled_objects_three_objects": {
+        "wins": 0,
+        "losses": 0,
+        "ties": 100,
+        "no_discordant_pairs": true,
+        "delta_pp": 0,
+        "ci95_pp": [
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "domains": {
+      "math": {
+        "delta_pp": 0.0,
+        "ci95_pp": [
+          0.0,
+          0.0
+        ]
+      },
+      "logic": {
+        "delta_pp": 1.3333333333333335,
+        "ci95_pp": [
+          -1.6666666666666667,
+          4.333333333333334
+        ]
+      },
+      "lua": {
+        "delta_pp": 1.0,
+        "ci95_pp": [
+          0.0,
+          3.0303030303030303
+        ]
+      },
+      "overall": {
+        "delta_pp": 0.7777777777777778,
+        "ci95_pp": [
+          -0.4444444444444444,
+          2.006734006734007
+        ]
+      }
+    }
+  }
+}

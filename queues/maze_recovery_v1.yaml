@@ -1,0 +1,34 @@
+batch: maze_recovery_v1
+defaults:
+  group: cpu
+  snapshot: true
+  min_free_disk_gb: 2
+
+jobs:
+  - name: build_maze_recovery_v1
+    est_min: 1
+    run_dir: data/loop_fuel/maze_recovery_v1
+    artifact: data/loop_fuel/maze_recovery_v1/manifest.json
+    requires_paths:
+      - ~/Projects/hula/maze_loop_fuel/outputs/pilot/boards.jsonl
+      - data/loop_fuel/maze_rollouts_v3/manifest.json
+      - data/loop_fuel/maze_rollouts_v3_hard/manifest.json
+    cmd: >-
+      python -m maze_loop_fuel.recovery build
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+
+  - name: score_maze_recovery_v1_dev
+    depends_on: [build_maze_recovery_v1]
+    est_min: 4
+    run_dir: runs/mantis_raptor/sft_v1/maze/recovery_baselines_01
+    artifact: runs/mantis_raptor/sft_v1/maze/recovery_baselines_01/dev.json
+    requires_paths:
+      - runs/mantis_raptor/raptor_maze_routes_v3_retry1/ckpt_final_ema.pt
+      - runs/mantis_raptor/raptor_maze_pairs_control_v3/ckpt_final_ema.pt
+    cmd: >-
+      python -m maze_loop_fuel.recovery_eval
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --checkpoint runs/mantis_raptor/raptor_maze_routes_v3_retry1/ckpt_final_ema.pt
+      --checkpoint runs/mantis_raptor/raptor_maze_pairs_control_v3/ckpt_final_ema.pt
+      --manifest-sha256 3c121f7cb0e727049a9f5002ac08a99ff593bb1c78be805ffb702387cb39d411
+      --out runs/mantis_raptor/sft_v1/maze/recovery_baselines_01/dev.json

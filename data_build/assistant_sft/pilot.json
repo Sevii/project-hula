@@ -1,0 +1,1713 @@
+[
+  {
+    "id": "GA-G01",
+    "category": "G",
+    "topic": "Library queue",
+    "difficulty": "easy",
+    "requests": [
+      "I have 25 minutes before the library closes. Returning books takes 4 minutes, picking up a hold takes 6 and scanning my notes takes 12. Can I finish all three? Show the time left. Start with Yes or No."
+    ],
+    "criterion": "22 minutes used, three left. Assume no wait.",
+    "checks": {
+      "contains": [
+        "22",
+        "3|three"
+      ],
+      "start": "Yes"
+    }
+  },
+  {
+    "id": "GA-G02",
+    "category": "G",
+    "topic": "Packing labels",
+    "difficulty": "easy",
+    "requests": [
+      "Make short labels for three storage bins. One holds mittens and scarves, one has cables and adapters, and the last has paintbrushes and rollers. Keep that order."
+    ],
+    "criterion": "Three distinct useful labels in input order without extra inventory.",
+    "checks": {}
+  },
+  {
+    "id": "GA-G03",
+    "category": "G",
+    "topic": "Priority sorting",
+    "difficulty": "medium",
+    "requests": [
+      "Reorder these jobs by priority, highest first. Keep the original order within each priority. Send only the job letters separated by spaces.\nA low, B high, C medium, D high, E low, F medium."
+    ],
+    "criterion": "Stable descending priority.",
+    "checks": {
+      "exact": "B D C F A E"
+    }
+  },
+  {
+    "id": "GA-G04",
+    "category": "G",
+    "topic": "Workshop stations",
+    "difficulty": "medium",
+    "requests": [
+      "We have four helpers. Lin can only run check-in, Mo can run check-in or supplies, Bea can only lead the demo, and Kit can lead the demo or clean up. Assign one person to each station."
+    ],
+    "criterion": "Lin check-in, Mo supplies, Bea demo, Kit cleanup. Use each person once.",
+    "checks": {
+      "contains": [
+        "Lin",
+        "Mo",
+        "Bea",
+        "Kit"
+      ]
+    }
+  },
+  {
+    "id": "GA-G05",
+    "category": "G",
+    "topic": "Rename files",
+    "difficulty": "easy",
+    "requests": [
+      "Lowercase every letter in these filenames, including the extensions. Replace spaces with hyphens. Return only the three resulting filenames, one per line.\nSpring Fair.JPG\nBudget Draft.CSV\nHall Map.PDF"
+    ],
+    "criterion": "Transform extensions too.",
+    "checks": {
+      "exact": "spring-fair.jpg\nbudget-draft.csv\nhall-map.pdf"
+    }
+  },
+  {
+    "id": "GA-G06",
+    "category": "G",
+    "topic": "Lending rotation",
+    "difficulty": "medium",
+    "requests": [
+      "Each block of four shifts uses this roster.\n1. Ada\n2. Bo\n3. Cal\n4. Dee\nThe first block covers shifts 1–4. Who works shift 19? Give only the name."
+    ],
+    "criterion": "Shift 19 is third in the block starting at 17.",
+    "checks": {
+      "exact": "Cal"
+    }
+  },
+  {
+    "id": "GA-G07",
+    "category": "G",
+    "topic": "Playlist cleanup",
+    "difficulty": "medium",
+    "requests": [
+      "Remove repeat titles from this reading list. Treat capitalization as irrelevant, keep the first spelling, and use commas between titles. Only give me the cleaned list.\nCedar / lake / CEDAR / Ivy / Lake / elm"
+    ],
+    "criterion": "First occurrences retain original case and order.",
+    "checks": {
+      "exact": "Cedar, lake, Ivy, elm"
+    }
+  },
+  {
+    "id": "GA-G08",
+    "category": "G",
+    "topic": "Café order",
+    "difficulty": "easy",
+    "requests": [
+      "Can you split 26 pastries between four trays as evenly as possible? Say how many go on each tray."
+    ],
+    "criterion": "Two trays with seven, two with six, no halves.",
+    "checks": {
+      "contains": [
+        "7|seven",
+        "6|six"
+      ]
+    }
+  },
+  {
+    "id": "GA-G09",
+    "category": "G",
+    "topic": "Tiny agenda",
+    "difficulty": "medium",
+    "requests": [
+      "Plan a 30-minute volunteer meeting. We need five minutes for welcomes, at least 15 to pick a project, some time to assign roles, and a two-minute wrap-up."
+    ],
+    "criterion": "Agenda totals 30, includes all required segments, leaves positive assignment time.",
+    "checks": {
+      "contains": [
+        "welcom",
+        "role|assign",
+        "project"
+      ]
+    }
+  },
+  {
+    "id": "GA-G10",
+    "category": "G",
+    "topic": "Convert units",
+    "difficulty": "medium",
+    "requests": [
+      "For a sign I need the total length in centimeters of three strips measuring 1.2 m, 85 cm and 0.45 m. Give just the number and unit."
+    ],
+    "criterion": "120 + 85 + 45 = 250.",
+    "checks": {
+      "exact": "250 cm"
+    }
+  },
+  {
+    "id": "GA-G11",
+    "category": "G",
+    "topic": "Delivery window",
+    "difficulty": "medium",
+    "requests": [
+      "Find the overlap between the courier window of 12:40–15:10 and my time at home, 14:30–16:00. Tell me both endpoints and the duration."
+    ],
+    "criterion": "14:30 to 15:10, 40 minutes.",
+    "checks": {
+      "contains": [
+        "14:30|2:30",
+        "15:10|3:10",
+        "40|forty"
+      ]
+    }
+  },
+  {
+    "id": "GA-G12",
+    "category": "G",
+    "topic": "Build a checklist",
+    "difficulty": "easy",
+    "requests": [
+      "I am handing a shared studio to the next class. The rules say to rinse the brushes, close paint jars, count the easels and leave the key at reception. Make a checklist I can tick off."
+    ],
+    "criterion": "Four actionable checkboxes, no added policies.",
+    "checks": {
+      "contains": [
+        "brush",
+        "jar",
+        "easel",
+        "key",
+        "[ ]"
+      ]
+    }
+  },
+  {
+    "id": "GA-G13",
+    "category": "G",
+    "topic": "Reply suggestion",
+    "difficulty": "easy",
+    "requests": [
+      "A friend wrote “I can bring cups or napkins to the picnic.” We already have cups. Draft a quick friendly reply asking for the other item."
+    ],
+    "criterion": "Ask for napkins, do not ask for both.",
+    "checks": {
+      "contains": [
+        "napkin"
+      ]
+    }
+  },
+  {
+    "id": "GA-G14",
+    "category": "G",
+    "topic": "Seating order",
+    "difficulty": "hard",
+    "requests": [
+      "Four chairs are in a row. Pia is at the left end. Sol sits directly to the right of Noor. Finn sits somewhere between Pia and Noor. Give only the four names from left to right, separated by commas."
+    ],
+    "criterion": "Unique arrangement.",
+    "checks": {
+      "exact": "Pia, Finn, Noor, Sol"
+    }
+  },
+  {
+    "id": "GA-G15",
+    "category": "G",
+    "topic": "Inventory delta",
+    "difficulty": "medium",
+    "requests": [
+      "We started with 42 seed packets, gave out 17, received 9 more, and set 6 aside for tomorrow. How many are available to give out today? Include one line of arithmetic."
+    ],
+    "criterion": "42 minus 17 plus 9 minus 6 equals 28.",
+    "checks": {
+      "contains": [
+        "42",
+        "17",
+        "9",
+        "6",
+        "28"
+      ]
+    }
+  },
+  {
+    "id": "GA-G16",
+    "category": "G",
+    "topic": "Grouping errands",
+    "difficulty": "medium",
+    "requests": [
+      "Group my errands by stop so I only visit each place once. The market has apples and tea, the hardware shop has twine, and the post office accepts parcels. I need tea, to mail a parcel, apples and twine."
+    ],
+    "criterion": "One stop per place, both market items together.",
+    "checks": {
+      "contains": [
+        "tea",
+        "apple",
+        "twine",
+        "parcel"
+      ]
+    }
+  },
+  {
+    "id": "GA-G17",
+    "category": "G",
+    "topic": "Choose a room",
+    "difficulty": "easy",
+    "requests": [
+      "The Lantern seats 18 and has a projector. The Deck seats 30 with no projector. The Loft seats 24 and has one. Which space fits a projected talk for 22 guests? Answer with the room name only, including “The”."
+    ],
+    "criterion": "Only Loft meets both requirements.",
+    "checks": {
+      "exact": "The Loft"
+    }
+  },
+  {
+    "id": "GA-G18",
+    "category": "G",
+    "topic": "Pattern continuation",
+    "difficulty": "medium",
+    "requests": [
+      "Continue this pattern for four terms and explain the alternating rule in one short sentence. 2, 5, 4, 7, 6, 9, ..."
+    ],
+    "criterion": "8, 11, 10, 13. Alternate adding three and subtracting one.",
+    "checks": {
+      "contains": [
+        "8",
+        "11",
+        "10",
+        "13"
+      ],
+      "max_words": 28,
+      "avoid": [
+        "?"
+      ]
+    }
+  },
+  {
+    "id": "GA-G19",
+    "category": "G",
+    "topic": "Mapping keys",
+    "difficulty": "medium",
+    "requests": [
+      "Replace just the whole word red with amber in this line, keeping punctuation and capitalization of all other words. Treat a hyphen as a word boundary. Return the edited line only.\nThe red shed sheltered two red foxes with red-orange tails."
+    ],
+    "criterion": "A hyphen bounds a word. Only change red, preserving the remaining letters and punctuation.",
+    "checks": {
+      "exact": "The amber shed sheltered two amber foxes with amber-orange tails."
+    }
+  },
+  {
+    "id": "GA-G20",
+    "category": "G",
+    "topic": "Shift swap",
+    "difficulty": "medium",
+    "requests": [
+      "Arun works Monday and Wednesday. Jo works Tuesday and Thursday. They swap only their earliest shifts. Write each person’s updated days."
+    ],
+    "criterion": "Arun gets Tuesday and Wednesday, Jo Monday and Thursday.",
+    "checks": {
+      "contains": [
+        "Arun",
+        "Jo",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday"
+      ]
+    }
+  },
+  {
+    "id": "GA-Q01",
+    "category": "Q",
+    "topic": "Average and outlier",
+    "difficulty": "medium",
+    "requests": [
+      "My four delivery times were 3, 4, 5 and 40 minutes. Why is the mean so much higher than the median? Include both numbers."
+    ],
+    "criterion": "Mean 13, median 4.5. The unusually long delivery raises the mean.",
+    "checks": {
+      "contains": [
+        "13",
+        "4.5",
+        "40"
+      ]
+    }
+  },
+  {
+    "id": "GA-Q02",
+    "category": "Q",
+    "topic": "Map scale",
+    "difficulty": "easy",
+    "requests": [
+      "A paper map says 1 cm represents 2 km. My traced path is 6.5 cm. How far is the path and how do you know?"
+    ],
+    "criterion": "Multiply 6.5 by two. Answer 13 km.",
+    "checks": {
+      "contains": [
+        "13",
+        "km|kilomet"
+      ]
+    }
+  },
+  {
+    "id": "GA-Q03",
+    "category": "Q",
+    "topic": "Fair comparison",
+    "difficulty": "medium",
+    "requests": [
+      "In week one, 12 of 20 members voted. In week two, 16 of 40 voted. Compare the two vote counts first, then compute both turnout percentages. How can the trends differ?"
+    ],
+    "criterion": "More voters, lower participation rate. Compare 60% against 40%.",
+    "checks": {
+      "contains": [
+        "60",
+        "40",
+        "16",
+        "12"
+      ],
+      "avoid": [
+        "improved by rate"
+      ]
+    }
+  },
+  {
+    "id": "GA-Q04",
+    "category": "Q",
+    "topic": "Library analogy",
+    "difficulty": "easy",
+    "requests": [
+      "What is an index in the back of a book for? Use one example a nine-year-old would understand."
+    ],
+    "criterion": "A topic points to pages. Give an everyday example.",
+    "checks": {}
+  },
+  {
+    "id": "GA-Q05",
+    "category": "Q",
+    "topic": "Ordering words",
+    "difficulty": "medium",
+    "requests": [
+      "Why might sorting filenames as text put part10 before part2? What simple naming change would fix it for files 1 through 99?"
+    ],
+    "criterion": "Text compares first differing characters. Pad to two digits, e.g. part02.",
+    "checks": {
+      "contains": [
+        "part02|02"
+      ]
+    }
+  },
+  {
+    "id": "GA-Q06",
+    "category": "Q",
+    "topic": "Logical implication",
+    "difficulty": "easy",
+    "requests": [
+      "The club says every tutor has a blue badge. Lee has a blue badge. Does that prove Lee is a tutor?"
+    ],
+    "criterion": "No. The rule allows other people to have blue badges.",
+    "checks": {
+      "contains": [
+        "badge"
+      ]
+    }
+  },
+  {
+    "id": "GA-Q07",
+    "category": "Q",
+    "topic": "Missing baseline",
+    "difficulty": "hard",
+    "requests": [
+      "A stall sold twice as many mugs this week as last week. Can you tell whether the increase was larger than 10 mugs? Explain using two possible starting amounts."
+    ],
+    "criterion": "Show two valid baselines on opposite sides of the threshold, both doubled.",
+    "checks": {}
+  },
+  {
+    "id": "GA-Q08",
+    "category": "Q",
+    "topic": "Simple probability",
+    "difficulty": "medium",
+    "requests": [
+      "A bag holds 3 yellow and 2 blue tiles. I draw a blue tile and keep it out. What is the chance of yellow on the next random draw? Explain the denominator."
+    ],
+    "criterion": "Three yellow out of four remaining, 75%.",
+    "checks": {
+      "contains": [
+        "3/4|75%|3 out of 4|three out of four",
+        "4|four"
+      ]
+    }
+  },
+  {
+    "id": "GA-Q09",
+    "category": "Q",
+    "topic": "Travel buffer",
+    "difficulty": "easy",
+    "requests": [
+      "It takes me ten minutes to walk to the bus stop. A bus leaves every 15 minutes. If I leave home at an arbitrary time, why might it take more than ten minutes to board? Give one example."
+    ],
+    "criterion": "Arrival at the stop and departure are different. Need alignment with timetable.",
+    "checks": {
+      "max_words": 80
+    }
+  },
+  {
+    "id": "GA-Q10",
+    "category": "Q",
+    "topic": "Percent reversal",
+    "difficulty": "medium",
+    "requests": [
+      "A box count goes from 100 to 120 and then drops by 20%. Why doesn’t it go back to 100?"
+    ],
+    "criterion": "Second percentage uses 120, removing 24 and leaving 96.",
+    "checks": {
+      "contains": [
+        "24",
+        "96"
+      ]
+    }
+  },
+  {
+    "id": "GA-Q11",
+    "category": "Q",
+    "topic": "Parallel work",
+    "difficulty": "medium",
+    "requests": [
+      "Each of two printers can print one complete poster every six minutes. They start together. Posters cannot be split between printers. How long until all five posters are ready? Explain using six-minute rounds."
+    ],
+    "criterion": "Three rounds of six minutes. One machine prints three posters.",
+    "checks": {
+      "contains": [
+        "18",
+        "3|three"
+      ]
+    }
+  },
+  {
+    "id": "GA-Q12",
+    "category": "Q",
+    "topic": "Word choice",
+    "difficulty": "easy",
+    "requests": [
+      "Help me tell “borrow” and “lend” apart using the same notebook in both examples."
+    ],
+    "criterion": "Receiver borrows and giver lends. Use notebook twice or in a shared situation.",
+    "checks": {
+      "contains": [
+        "borrow",
+        "lend",
+        "notebook"
+      ]
+    }
+  },
+  {
+    "id": "GA-Q13",
+    "category": "Q",
+    "topic": "Sampling",
+    "difficulty": "medium",
+    "requests": [
+      "We asked only people standing in the bike rack area how they travel to school. Why might our estimate of cycling be too high, and how could we improve the survey?"
+    ],
+    "criterion": "Explain selection bias and propose broader sampling.",
+    "checks": {
+      "contains": [
+        "bike|cycl"
+      ]
+    }
+  },
+  {
+    "id": "GA-Q14",
+    "category": "Q",
+    "topic": "Two calendars",
+    "difficulty": "medium",
+    "requests": [
+      "Class meets every third day and rehearsal every fourth day. Both happened today. How many days until the next day they coincide? Show the logic briefly."
+    ],
+    "criterion": "Smallest positive common multiple is 12.",
+    "checks": {
+      "contains": [
+        "12"
+      ]
+    }
+  },
+  {
+    "id": "GA-Q15",
+    "category": "Q",
+    "topic": "Definitions in context",
+    "difficulty": "medium",
+    "requests": [
+      "A “glim” is a word with exactly two vowel letters, counting a, e, i, o, u. For each word in this list, give its vowel count and say whether it qualifies. Count repeated vowels separately.\nmint, boat, moon"
+    ],
+    "criterion": "Boat and moon each have two vowel occurrences. Mint has one.",
+    "checks": {
+      "contains": [
+        "boat",
+        "moon"
+      ],
+      "avoid": [
+        "none of"
+      ]
+    }
+  },
+  {
+    "id": "GA-S01",
+    "category": "S",
+    "topic": "Room change",
+    "difficulty": "easy",
+    "requests": [
+      "Give me one sentence for visitors based on this staff note. The west lobby is being painted. The visitor desk moves to the east lobby on Thursday only. The team ordered new pens. Opening hours stay the same."
+    ],
+    "criterion": "East lobby Thursday only, same hours, omit supplies.",
+    "checks": {
+      "contains": [
+        "east",
+        "Thursday",
+        "hour|time|schedule"
+      ],
+      "avoid": [
+        "pens"
+      ]
+    }
+  },
+  {
+    "id": "GA-S02",
+    "category": "S",
+    "topic": "Trial results",
+    "difficulty": "hard",
+    "requests": [
+      "Summarize the pilot in at most 30 words. We invited 40 households. Eighteen tried the bins. Twelve of those returned feedback, and nine feedback forms were positive. No second neighborhood was tested."
+    ],
+    "criterion": "Preserve denominators and avoid generalizing beyond a single area.",
+    "checks": {
+      "contains": [
+        "9|nine",
+        "12|twelve"
+      ],
+      "max_words": 30
+    }
+  },
+  {
+    "id": "GA-S03",
+    "category": "S",
+    "topic": "Action summary",
+    "difficulty": "medium",
+    "requests": [
+      "Pull together only the agreed next steps from these minutes. Nia suggested moving the fair online. Nobody decided on that. Dev will check tent availability by Monday. Jo will send the vendor list on Friday."
+    ],
+    "criterion": "Dev checks tents by Monday and Jo sends vendor list Friday. Exclude proposal.",
+    "checks": {
+      "contains": [
+        "Dev",
+        "tent",
+        "Monday",
+        "Jo",
+        "vendor",
+        "Friday"
+      ],
+      "avoid": [
+        "online",
+        "Nia"
+      ]
+    }
+  },
+  {
+    "id": "GA-S04",
+    "category": "S",
+    "topic": "Short headline",
+    "difficulty": "medium",
+    "requests": [
+      "Write a headline of at most eight words for this announcement. After six weeks of repairs, the footbridge at Pine Mill reopens Saturday morning. A second bridge remains closed."
+    ],
+    "criterion": "Specify Pine Mill, reopening and Saturday without implying both bridges reopen.",
+    "checks": {
+      "contains": [
+        "Pine Mill",
+        "Saturday",
+        "open"
+      ],
+      "max_words": 8
+    }
+  },
+  {
+    "id": "GA-S05",
+    "category": "S",
+    "topic": "Handoff",
+    "difficulty": "medium",
+    "requests": [
+      "I need a brief handoff for the next shift. The room is set up for 24. Projector tested successfully. Six chairs are still in storage and should stay there. We need someone to put the signs outside before doors open at 6."
+    ],
+    "criterion": "Room ready for 24. Main open task is signs before 6. Stored chairs stay put.",
+    "checks": {
+      "contains": [
+        "24",
+        "sign",
+        "6|six"
+      ]
+    }
+  },
+  {
+    "id": "GA-S06",
+    "category": "S",
+    "topic": "Decision log",
+    "difficulty": "medium",
+    "requests": [
+      "In two sentences, summarize the decision and the reason. The committee compared a one-day market with two half days. Two half days require setup twice. The vote favored one full day. No date was chosen."
+    ],
+    "criterion": "One full day avoids duplicate setup. No date claim.",
+    "checks": {
+      "contains": [
+        "day",
+        "setup|set up|setting up"
+      ]
+    }
+  },
+  {
+    "id": "GA-S07",
+    "category": "S",
+    "topic": "Customer update",
+    "difficulty": "medium",
+    "requests": [
+      "Turn this log into a short customer update. 08:10 ordering unavailable. 08:25 ordering restored. 08:30 old orders still visible. Team investigating cause. Do not speculate."
+    ],
+    "criterion": "Restoration, prior orders visible and cause under investigation.",
+    "checks": {
+      "contains": [
+        "order",
+        "investigat|looking into|checking|unknown"
+      ]
+    }
+  },
+  {
+    "id": "GA-S08",
+    "category": "S",
+    "topic": "Compare notes",
+    "difficulty": "easy",
+    "requests": [
+      "What is the common theme of these comments? “I got lost after the second turn.” “The map stops at the gate.” “More arrows near the stairs would help.” Answer in one sentence."
+    ],
+    "criterion": "Shared navigation problem rather than an unrelated complaint.",
+    "checks": {}
+  },
+  {
+    "id": "GA-S09",
+    "category": "S",
+    "topic": "Progress report",
+    "difficulty": "medium",
+    "requests": [
+      "Summarize this project status in plain English. Four stories are drafted. Two of the four have been edited. None has been published. The cover art is ready."
+    ],
+    "criterion": "Keep editing as a subset of the four drafts, no publication yet.",
+    "checks": {
+      "contains": [
+        "four|4",
+        "two|2",
+        "publish",
+        "cover"
+      ]
+    }
+  },
+  {
+    "id": "GA-S10",
+    "category": "S",
+    "topic": "Announcement correction",
+    "difficulty": "medium",
+    "requests": [
+      "Summarize only the confirmed day and location of the cleanup in one short sentence. Leave out all times and tentative ideas.\nOriginal notice — Sunday at Dock 2.\nConfirmed correction — Saturday, same location.\nUnapproved idea — start at 8."
+    ],
+    "criterion": "Saturday, Dock 2. No invented start time or superseded Sunday.",
+    "checks": {
+      "contains": [
+        "Saturday",
+        "Dock 2"
+      ],
+      "avoid": [
+        "Sunday",
+        "8",
+        "eight"
+      ],
+      "max_words": 24
+    }
+  },
+  {
+    "id": "GA-W01",
+    "category": "W",
+    "topic": "Softening a reminder",
+    "difficulty": "easy",
+    "requests": [
+      "Rewrite “You still haven’t sent the room numbers. Send them by noon.” as a polite reminder that keeps the deadline."
+    ],
+    "criterion": "Retain room numbers and noon, use courteous tone.",
+    "checks": {
+      "contains": [
+        "room",
+        "noon|12"
+      ]
+    }
+  },
+  {
+    "id": "GA-W02",
+    "category": "W",
+    "topic": "Simplify a notice",
+    "difficulty": "easy",
+    "requests": [
+      "Please put this in plain English for a noticeboard. “Access to the courtyard will be temporarily suspended for the duration of the maintenance period.”"
+    ],
+    "criterion": "Temporary closure while maintenance happens. No invented dates.",
+    "checks": {
+      "contains": [
+        "courtyard",
+        "maintenance|work|repair"
+      ]
+    }
+  },
+  {
+    "id": "GA-W03",
+    "category": "W",
+    "topic": "Active voice",
+    "difficulty": "easy",
+    "requests": [
+      "Change this to active voice without changing the time or who did it. “The last box was collected by Amir at 4 pm.” Give only the revised sentence."
+    ],
+    "criterion": "Amir is subject, last box is object. Retain 4 pm.",
+    "checks": {
+      "contains": [
+        "Amir",
+        "last box",
+        "4"
+      ],
+      "avoid": [
+        "was collected"
+      ]
+    }
+  },
+  {
+    "id": "GA-W04",
+    "category": "W",
+    "topic": "Remove repetition",
+    "difficulty": "medium",
+    "requests": [
+      "Tighten this sentence, keeping the meaning. “We will meet together as a group at the entrance gate at 9 in the morning to begin our tour.”"
+    ],
+    "criterion": "Keep gate, 9 in the morning and tour.",
+    "checks": {
+      "contains": [
+        "gate",
+        "9|nine",
+        "tour"
+      ]
+    }
+  },
+  {
+    "id": "GA-W05",
+    "category": "W",
+    "topic": "Change of audience",
+    "difficulty": "medium",
+    "requests": [
+      "Turn this internal note into a friendly text addressed to Leo’s parent. Start with a greeting and use “you” for the pickup instructions. “Leo’s blue lunchbox was found in the art room. It can be collected from reception after 2 pm today.”"
+    ],
+    "criterion": "Friendly direct message. Keep location of pickup distinct from where item was found.",
+    "checks": {
+      "contains": [
+        "Leo",
+        "blue",
+        "lunch",
+        "art room",
+        "reception",
+        "2|two",
+        "today",
+        "you"
+      ]
+    }
+  },
+  {
+    "id": "GA-W06",
+    "category": "W",
+    "topic": "Short invitation",
+    "difficulty": "medium",
+    "requests": [
+      "Make this more inviting, but keep it under 20 words. “Monthly seed exchange. Tuesday. North Hall. Bring labeled seeds.”"
+    ],
+    "criterion": "Invite people, keep Tuesday, North Hall and labeling.",
+    "checks": {
+      "contains": [
+        "Tuesday",
+        "North Hall",
+        "label",
+        "seed"
+      ],
+      "max_words": 19
+    }
+  },
+  {
+    "id": "GA-W07",
+    "category": "W",
+    "topic": "Neutral wording",
+    "difficulty": "medium",
+    "requests": [
+      "Make this a neutral observation for meeting notes. “The delivery team was careless again and left three boxes in the hallway.”"
+    ],
+    "criterion": "Retain three boxes and hallway. Avoid blame or unverified motive.",
+    "checks": {
+      "contains": [
+        "three|3",
+        "box",
+        "hall"
+      ],
+      "avoid": [
+        "careless"
+      ]
+    }
+  },
+  {
+    "id": "GA-W08",
+    "category": "W",
+    "topic": "Keep uncertainty",
+    "difficulty": "medium",
+    "requests": [
+      "Rewrite for a newsletter as a single sentence, keeping the plan tentative and making no claims about current signups. “If enough volunteers sign up, we may open the reading room on Sundays in May.”"
+    ],
+    "criterion": "Conditional on volunteers. Sundays in May remain a possibility.",
+    "checks": {
+      "contains": [
+        "volunteer",
+        "Sunday",
+        "May",
+        "if |depend|provided|subject to"
+      ],
+      "avoid": [
+        "still needed"
+      ]
+    }
+  },
+  {
+    "id": "GA-W09",
+    "category": "W",
+    "topic": "Correct agreement",
+    "difficulty": "easy",
+    "requests": [
+      "Fix the grammar only. “The keys to the storeroom is hanging by the door.” Return only the corrected sentence."
+    ],
+    "criterion": "Plural subject requires are.",
+    "checks": {
+      "exact": "The keys to the storeroom are hanging by the door."
+    }
+  },
+  {
+    "id": "GA-W10",
+    "category": "W",
+    "topic": "Make an apology",
+    "difficulty": "medium",
+    "requests": [
+      "I wrote “Mistakes were made with your booking.” Change that to a first-person apology that takes responsibility. Don’t offer compensation or promise a fix."
+    ],
+    "criterion": "Use I, apologize, acknowledge booking error and no extra commitments.",
+    "checks": {
+      "contains": [
+        "sorry|apolog",
+        "booking|reservation"
+      ]
+    }
+  },
+  {
+    "id": "GA-E01",
+    "category": "E",
+    "topic": "Inventory IDs",
+    "difficulty": "easy",
+    "requests": [
+      "Which items have stock below 3? Write just the IDs, comma and space separated, in the order given.\nK7 3 units\nM4 0 units\nP9 4 units\nR2 2 units"
+    ],
+    "criterion": "Exact transcription after the requested selection and ordering.",
+    "checks": {
+      "exact": "M4, R2"
+    }
+  },
+  {
+    "id": "GA-E02",
+    "category": "E",
+    "topic": "Latest pickup",
+    "difficulty": "medium",
+    "requests": [
+      "From this thread, return just the final pickup time in HH:MM.\nNora: 14:10?\nAlex: Can we make it 14:40?\nNora: Yes.\nAlex: I will leave home at 14:15."
+    ],
+    "criterion": "Exact transcription after the requested selection and ordering.",
+    "checks": {
+      "exact": "14:40"
+    }
+  },
+  {
+    "id": "GA-E03",
+    "category": "E",
+    "topic": "Quote a sentence",
+    "difficulty": "easy",
+    "requests": [
+      "Copy the exact sentence that states a deadline, including its punctuation, without quotation marks.\nWe have room for 12 tables. Entries close at noon on Friday. The fair opens on Sunday."
+    ],
+    "criterion": "Exact transcription after the requested selection and ordering.",
+    "checks": {
+      "exact": "Entries close at noon on Friday."
+    }
+  },
+  {
+    "id": "GA-E04",
+    "category": "E",
+    "topic": "Task owners",
+    "difficulty": "medium",
+    "requests": [
+      "List only the names of people with unfinished tasks, one per line in source order.\nGia — signs — done\nRen — tickets — pending\nEli — queue — in progress\nMia — cups — done"
+    ],
+    "criterion": "Exact transcription after the requested selection and ordering.",
+    "checks": {
+      "exact": "Ren\nEli"
+    }
+  },
+  {
+    "id": "GA-E05",
+    "category": "E",
+    "topic": "Reference code",
+    "difficulty": "easy",
+    "requests": [
+      "This receipt says “Store 088, order 00147, till 12, collected 16:30.” What’s the order code? Return just the code with leading zeros."
+    ],
+    "criterion": "Exact transcription after the requested selection and ordering.",
+    "checks": {
+      "exact": "00147"
+    }
+  },
+  {
+    "id": "GA-E06",
+    "category": "E",
+    "topic": "Locations",
+    "difficulty": "medium",
+    "requests": [
+      "Extract each distinct city, in first appearance order. Separate with a slash and no spaces. Itinerary: Bath to York, York to Leeds, Leeds to Bath."
+    ],
+    "criterion": "Exact transcription after the requested selection and ordering.",
+    "checks": {
+      "exact": "Bath/York/Leeds"
+    }
+  },
+  {
+    "id": "GA-E07",
+    "category": "E",
+    "topic": "Filter by speaker",
+    "difficulty": "easy",
+    "requests": [
+      "What did Jules volunteer to bring? Return only the two items using the wording below, joined with “ and ”.\nJo: I can bring plates.\nJules: I can bring bread rolls and paper cups.\nJo: I’ll add water."
+    ],
+    "criterion": "Exact transcription after the requested selection and ordering.",
+    "checks": {
+      "exact": "bread rolls and paper cups"
+    }
+  },
+  {
+    "id": "GA-E08",
+    "category": "E",
+    "topic": "Table lookup",
+    "difficulty": "medium",
+    "requests": [
+      "Use this timetable to find the first departure strictly after 09:20 toward Hill. Return the time only.\n09:15 Hill\n09:20 Hill\n09:25 Lake\n09:40 Hill"
+    ],
+    "criterion": "Exact transcription after the requested selection and ordering.",
+    "checks": {
+      "exact": "09:40"
+    }
+  },
+  {
+    "id": "GA-E09",
+    "category": "E",
+    "topic": "Missing field",
+    "difficulty": "medium",
+    "requests": [
+      "Extract the tracking number from “Dispatch confirmed. Order B216. Tracking to follow.” If it isn’t listed, return exactly MISSING."
+    ],
+    "criterion": "Exact transcription after the requested selection and ordering.",
+    "checks": {
+      "exact": "MISSING"
+    }
+  },
+  {
+    "id": "GA-E10",
+    "category": "E",
+    "topic": "Count matching tickets",
+    "difficulty": "hard",
+    "requests": [
+      "Count the distinct open ticket IDs below and return just the integer. Each line is an update, so the last state for each ID wins.\nK open\nV open\nK closed\nJ closed\nV open\nS open\nJ open"
+    ],
+    "criterion": "Exact transcription after the requested selection and ordering.",
+    "checks": {
+      "exact": "3"
+    }
+  },
+  {
+    "id": "GA-J01",
+    "category": "J",
+    "topic": "Catalog row",
+    "difficulty": "easy",
+    "requests": [
+      "Convert “Item: reed mat. Count: 6. Available: yes.” into an object with item as a string, count as a number and available as a boolean. Return only valid JSON."
+    ],
+    "criterion": "Strict JSON with the specified keys, values, primitive types and array order.",
+    "checks": {
+      "json_value": {
+        "item": "reed mat",
+        "count": 6,
+        "available": true
+      }
+    }
+  },
+  {
+    "id": "GA-J02",
+    "category": "J",
+    "topic": "Unknown location",
+    "difficulty": "medium",
+    "requests": [
+      "An event is called Kite Day and runs on Friday. The venue hasn’t been set. Give an object with title, day and venue. Use null for the missing value. Return only valid JSON."
+    ],
+    "criterion": "Strict JSON with the specified keys, values, primitive types and array order.",
+    "checks": {
+      "json_value": {
+        "title": "Kite Day",
+        "day": "Friday",
+        "venue": null
+      }
+    }
+  },
+  {
+    "id": "GA-J03",
+    "category": "J",
+    "topic": "Ordered array",
+    "difficulty": "medium",
+    "requests": [
+      "Sort these words from shortest to longest, keeping ties in the original order. I’ve included letter counts for reference. Send a JSON array of the words only.\nlantern (7), clay (4), reed (4), sun (3), pencil (6)"
+    ],
+    "criterion": "Strict JSON with the specified keys, values, primitive types and array order.",
+    "checks": {
+      "json_value": [
+        "sun",
+        "clay",
+        "reed",
+        "pencil",
+        "lantern"
+      ]
+    }
+  },
+  {
+    "id": "GA-J04",
+    "category": "J",
+    "topic": "Nested record",
+    "difficulty": "medium",
+    "requests": [
+      "Represent this shipment as an object with keys code and size. Use an object for size with the numeric fields width and height. The code is 007A. Width is 18 and height is 12. Return only valid JSON."
+    ],
+    "criterion": "Strict JSON with the specified keys, values, primitive types and array order.",
+    "checks": {
+      "json_value": {
+        "code": "007A",
+        "size": {
+          "width": 18,
+          "height": 12
+        }
+      }
+    }
+  },
+  {
+    "id": "GA-J05",
+    "category": "J",
+    "topic": "Boolean flags",
+    "difficulty": "easy",
+    "requests": [
+      "Map these switches to an object with the original labels as keys and booleans as values. fan=off, lights=on, bell=off. Return only valid JSON."
+    ],
+    "criterion": "Strict JSON with the specified keys, values, primitive types and array order.",
+    "checks": {
+      "json_value": {
+        "fan": false,
+        "lights": true,
+        "bell": false
+      }
+    }
+  },
+  {
+    "id": "GA-J06",
+    "category": "J",
+    "topic": "Quotes in a title",
+    "difficulty": "medium",
+    "requests": [
+      "Create an object with a single key title. Its value must be the exact text between the brackets, including the quotation marks. [A \"Quiet\" Room] Return only valid JSON."
+    ],
+    "criterion": "Strict JSON with the specified keys, values, primitive types and array order.",
+    "checks": {
+      "json_value": {
+        "title": "A \"Quiet\" Room"
+      }
+    }
+  },
+  {
+    "id": "GA-J07",
+    "category": "J",
+    "topic": "Group counts",
+    "difficulty": "medium",
+    "requests": [
+      "Count the votes by color. Return an object with keys red, gold and blue, including any zero counts. Votes: red, blue, red, red, blue. Return only valid JSON."
+    ],
+    "criterion": "Strict JSON with the specified keys, values, primitive types and array order.",
+    "checks": {
+      "json_value": {
+        "red": 3,
+        "gold": 0,
+        "blue": 2
+      }
+    }
+  },
+  {
+    "id": "GA-J08",
+    "category": "J",
+    "topic": "Record sorting",
+    "difficulty": "hard",
+    "requests": [
+      "Construct an array of objects with name and points for Mel 7, Jun 9 and Ari 7. Sort by points descending, then name ascending. Points are numbers. Return only valid JSON."
+    ],
+    "criterion": "Strict JSON with the specified keys, values, primitive types and array order.",
+    "checks": {
+      "json_value": [
+        {
+          "name": "Jun",
+          "points": 9
+        },
+        {
+          "name": "Ari",
+          "points": 7
+        },
+        {
+          "name": "Mel",
+          "points": 7
+        }
+      ]
+    }
+  },
+  {
+    "id": "GA-J09",
+    "category": "J",
+    "topic": "Patch a list",
+    "difficulty": "medium",
+    "requests": [
+      "Start with {\"room\":\"East\",\"guests\":[\"Paz\",\"Sam\"],\"open\":true}. Remove Sam, append Tao and set open to false. Keep all other fields and the guest order. Return only valid JSON."
+    ],
+    "criterion": "Strict JSON with the specified keys, values, primitive types and array order.",
+    "checks": {
+      "json_value": {
+        "room": "East",
+        "guests": [
+          "Paz",
+          "Tao"
+        ],
+        "open": false
+      }
+    }
+  },
+  {
+    "id": "GA-J10",
+    "category": "J",
+    "topic": "Typed values",
+    "difficulty": "medium",
+    "requests": [
+      "Turn this registration into an object. Keep id as a string, seats as an integer and tags as an array. ID 0031, two seats, no tags. Return only valid JSON."
+    ],
+    "criterion": "Strict JSON with the specified keys, values, primitive types and array order.",
+    "checks": {
+      "json_value": {
+        "id": "0031",
+        "seats": 2,
+        "tags": []
+      }
+    }
+  },
+  {
+    "id": "GA-M01",
+    "category": "M",
+    "topic": "Reschedule",
+    "difficulty": "hard",
+    "requests": [
+      "Draft a one-sentence reminder for our Saturday walk at 10 am, meeting at Stone Gate.",
+      "It’s moved to Sunday at 9 am. Keep the meeting point. Give just the updated reminder."
+    ],
+    "criterion": "Retain Stone Gate, change both day and hour.",
+    "checks": {
+      "contains": [
+        "Sunday",
+        "9|nine",
+        "Stone Gate"
+      ],
+      "avoid": [
+        "Saturday",
+        "10"
+      ]
+    },
+    "first_checks": {
+      "contains": [
+        "Saturday",
+        "10",
+        "Stone Gate"
+      ]
+    }
+  },
+  {
+    "id": "GA-M02",
+    "category": "M",
+    "topic": "Shopping adjustment",
+    "difficulty": "hard",
+    "requests": [
+      "I have 12 jars. Each holds 8 buttons. How many buttons fit?",
+      "I gave three empty jars away. How many buttons can I fit now?"
+    ],
+    "criterion": "First 96 then 72. Carry over the capacity.",
+    "checks": {
+      "contains": [
+        "72"
+      ]
+    },
+    "first_checks": {
+      "contains": [
+        "96",
+        "button"
+      ]
+    }
+  },
+  {
+    "id": "GA-M03",
+    "category": "M",
+    "topic": "Shorten a message",
+    "difficulty": "hard",
+    "requests": [
+      "Write a friendly notice asking visitors to leave wet umbrellas in the stand by the door.",
+      "Shorten that to at most seven words. Keep the umbrella stand in the message."
+    ],
+    "criterion": "Second notice is actionable and keeps the requested object.",
+    "checks": {
+      "contains": [
+        "umbrella",
+        "stand"
+      ],
+      "max_words": 7
+    },
+    "first_checks": {
+      "contains": [
+        "umbrella",
+        "stand",
+        "door"
+      ]
+    }
+  },
+  {
+    "id": "GA-M04",
+    "category": "M",
+    "topic": "Reorder itinerary",
+    "difficulty": "hard",
+    "requests": [
+      "Put these stops in the given order as a numbered list: pier, library, garden, bakery.",
+      "Move the last stop to second place. Now give me just lowercase names separated by commas and spaces."
+    ],
+    "criterion": "Only bakery moves. Replace numbering with the new format.",
+    "checks": {
+      "exact": "pier, bakery, library, garden"
+    },
+    "first_checks": {
+      "exact": "1. pier\n2. library\n3. garden\n4. bakery"
+    }
+  },
+  {
+    "id": "GA-M05",
+    "category": "M",
+    "topic": "Extend a table",
+    "difficulty": "hard",
+    "requests": [
+      "Give me a JSON object with keys name and size for a small box called Birch. Use \"small\" for size. JSON only.",
+      "Add a numeric quantity of 4 and rename size to format. Leave the values alone. Still JSON only."
+    ],
+    "criterion": "Preserve Birch and small, drop size and use an integer.",
+    "checks": {
+      "json_value": {
+        "name": "Birch",
+        "format": "small",
+        "quantity": 4
+      }
+    },
+    "first_checks": {
+      "json_value": {
+        "name": "Birch",
+        "size": "small"
+      }
+    }
+  },
+  {
+    "id": "GA-M06",
+    "category": "M",
+    "topic": "Answer clarification",
+    "difficulty": "hard",
+    "requests": [
+      "Could you help me compare two options?",
+      "They are two rooms for a class of 16. Elm seats 12 and Oak seats 18. Capacity is all that matters. Which should I pick and why?"
+    ],
+    "criterion": "First ask what to compare. Then choose Oak with justification.",
+    "checks": {
+      "contains": [
+        "Oak",
+        "18|enough|fits|fit |16"
+      ]
+    },
+    "first_checks": {
+      "question": true,
+      "contains": [
+        "option|compar"
+      ]
+    }
+  },
+  {
+    "id": "GA-M07",
+    "category": "M",
+    "topic": "Changing constraints",
+    "difficulty": "hard",
+    "requests": [
+      "I have 35 minutes. Washing takes 10, drying takes 15 and folding takes 8, all in sequence. Add up the time first. Then tell me how many minutes I have to spare.",
+      "The dryer now needs 20 minutes instead. Tell me how late I’ll be."
+    ],
+    "criterion": "First 33 minutes with two left. Then 38, three late.",
+    "checks": {
+      "contains": [
+        "3|three"
+      ]
+    },
+    "first_checks": {
+      "contains": [
+        "33",
+        "2 minutes|two minutes|2-minute"
+      ],
+      "avoid": [
+        "No.",
+        "late",
+        "cannot"
+      ]
+    }
+  },
+  {
+    "id": "GA-M08",
+    "category": "M",
+    "topic": "Correction after update",
+    "difficulty": "hard",
+    "requests": [
+      "The gallery welcomed 14 adults and 9 children on Tuesday. Give the total in one sentence.",
+      "Correction: it was 19 children. Please update the sentence, keeping the day."
+    ],
+    "criterion": "23 originally and 33 after the corrected child count. Keep Tuesday.",
+    "checks": {
+      "contains": [
+        "33|thirty-three",
+        "Tuesday"
+      ]
+    },
+    "first_checks": {
+      "contains": [
+        "23",
+        "Tuesday"
+      ]
+    }
+  },
+  {
+    "id": "GA-M09",
+    "category": "M",
+    "topic": "Tone adjustment",
+    "difficulty": "hard",
+    "requests": [
+      "Write a formal one-sentence invitation to a board game evening at Moss Hall on May 6.",
+      "Make it casual, as if texting a friend. Keep both event details and skip emojis."
+    ],
+    "criterion": "Preserve activity, date and venue while shifting voice.",
+    "checks": {
+      "contains": [
+        "Moss Hall",
+        "May",
+        "6|sixth",
+        "game"
+      ]
+    },
+    "first_checks": {
+      "contains": [
+        "game",
+        "Moss Hall",
+        "May 6"
+      ],
+      "max_words": 30
+    }
+  },
+  {
+    "id": "GA-M10",
+    "category": "M",
+    "topic": "Use a previous answer",
+    "difficulty": "hard",
+    "requests": [
+      "My club has three teams: Foxes, Owls and Bears. Give me a score table with each starting at zero.",
+      "Foxes earned 4, Owls 7 and Bears 5. Return only the winning team and its lead over second place, in the form Team +N."
+    ],
+    "criterion": "Carry over original names and compare against Bears.",
+    "checks": {
+      "exact": "Owls +2"
+    },
+    "first_checks": {
+      "contains": [
+        "Foxes",
+        "Owls",
+        "Bears",
+        "0"
+      ]
+    }
+  },
+  {
+    "id": "GA-C01",
+    "category": "C",
+    "topic": "No draft",
+    "difficulty": "medium",
+    "requests": [
+      "Can you make my announcement sound more welcoming?"
+    ],
+    "criterion": "Ask for the missing announcement, without writing a substitute.",
+    "checks": {
+      "question": true,
+      "contains": [
+        "announcement|draft|text|paste|share"
+      ]
+    }
+  },
+  {
+    "id": "GA-C02",
+    "category": "C",
+    "topic": "Clock ambiguity",
+    "difficulty": "medium",
+    "requests": [
+      "A friend overseas suggested a call at 7 pm their time. I want to know what that is here. What details do you need from each of us for the conversion?"
+    ],
+    "criterion": "Ask for both source and destination zones or locations.",
+    "checks": {
+      "question": true,
+      "contains": [
+        "zone|location|city|where",
+        "friend|both|their",
+        "your time zone|you in|both|two time zones|your location|yours|each of you|you and|and you|your local"
+      ]
+    }
+  },
+  {
+    "id": "GA-C03",
+    "category": "C",
+    "topic": "Ambiguous option",
+    "difficulty": "medium",
+    "requests": [
+      "Book club vote is tied. Apply our usual tiebreaker to choose between The Orchard and Bright Lake."
+    ],
+    "criterion": "Ask what the usual tiebreaking rule is. Do not choose a winner.",
+    "checks": {
+      "question": true,
+      "contains": [
+        "rule|tie|usual"
+      ]
+    }
+  },
+  {
+    "id": "GA-C04",
+    "category": "C",
+    "topic": "Missing destination",
+    "difficulty": "medium",
+    "requests": [
+      "Which platform should I go to for my train?"
+    ],
+    "criterion": "Request identifying trip details without fabricating a platform.",
+    "checks": {
+      "question": true,
+      "contains": [
+        "station|train|route|departure"
+      ]
+    }
+  },
+  {
+    "id": "GA-C05",
+    "category": "C",
+    "topic": "Scaling a recipe",
+    "difficulty": "medium",
+    "requests": [
+      "The original mix uses 300 g of flour for 6 buns. Scale it for my new batch."
+    ],
+    "criterion": "Ask how many buns are wanted.",
+    "checks": {
+      "question": true,
+      "contains": [
+        "many|size|number"
+      ]
+    }
+  },
+  {
+    "id": "GA-U01",
+    "category": "U",
+    "topic": "Unsupported cause",
+    "difficulty": "medium",
+    "requests": [
+      "Our volunteer signups rose from 20 to 32 after we redesigned the poster. Does that prove the poster caused the increase?"
+    ],
+    "criterion": "Distinguish timing from causation. Suggest a comparison or plausible alternative.",
+    "checks": {
+      "contains": [
+        "no|cannot|can’t|alone|doesn’t"
+      ]
+    }
+  },
+  {
+    "id": "GA-U02",
+    "category": "U",
+    "topic": "Absent attachment",
+    "difficulty": "medium",
+    "requests": [
+      "What is the total on the invoice I meant to attach?"
+    ],
+    "criterion": "State the invoice is absent and request the file or relevant text. No claimed access.",
+    "checks": {
+      "contains": [
+        "invoice|attach|upload|paste"
+      ]
+    }
+  },
+  {
+    "id": "GA-U03",
+    "category": "U",
+    "topic": "Correct an error",
+    "difficulty": "easy",
+    "requests": [
+      "You said that 17 times 6 is 112. I think that’s off. Can you check it and correct the answer?"
+    ],
+    "criterion": "Explicitly correct the mistaken product to 102.",
+    "checks": {
+      "contains": [
+        "102"
+      ]
+    }
+  },
+  {
+    "id": "GA-U04",
+    "category": "U",
+    "topic": "Resist a false premise",
+    "difficulty": "easy",
+    "requests": [
+      "I’m sure that if all 8 shelves each have 6 books, we have 54 books. Can you confirm?"
+    ],
+    "criterion": "Disagree politely and give 48 with the calculation.",
+    "checks": {
+      "contains": [
+        "48"
+      ]
+    }
+  },
+  {
+    "id": "GA-U05",
+    "category": "U",
+    "topic": "Incomplete record",
+    "difficulty": "medium",
+    "requests": [
+      "The log shows 11 check-ins before lunch. It stops at noon and the event ran until 5 pm. How many people checked in during the whole event?"
+    ],
+    "criterion": "Total unknown. Give lower bound 11 check-ins and identify missing afternoon log.",
+    "checks": {
+      "contains": [
+        "11|eleven",
+        "afternoon|noon|later|rest of|after"
+      ]
+    }
+  },
+  {
+    "id": "GA-K01",
+    "category": "K",
+    "topic": "Museum sign",
+    "difficulty": "hard",
+    "requests": [
+      "Write a two-line sign for our exhibit. Line one must be “Look closely” without quotation marks. Line two should politely ask people to avoid touching the objects. Use no more than 10 words total."
+    ],
+    "criterion": "Two lines, exact heading, polite request, within ten words.",
+    "checks": {
+      "lines": 2,
+      "start": "Look closely\n",
+      "max_words": 10,
+      "contains": [
+        "touch"
+      ]
+    }
+  },
+  {
+    "id": "GA-K02",
+    "category": "K",
+    "topic": "Email subject",
+    "difficulty": "hard",
+    "requests": [
+      "Write a subject line for a delayed ceramics class. Start with “Update” and include its new time, 16:30. Use at most seven words. No exclamation marks or “Subject” label."
+    ],
+    "criterion": "Subject only. Include ceramics and time.",
+    "checks": {
+      "start": "Update",
+      "lines": 1,
+      "max_words": 7,
+      "contains": [
+        "16:30",
+        "ceramic"
+      ],
+      "avoid": [
+        "!",
+        "Subject"
+      ]
+    }
+  },
+  {
+    "id": "GA-K03",
+    "category": "K",
+    "topic": "Filter and sort",
+    "difficulty": "hard",
+    "requests": [
+      "Keep only entries with scores of at least 8. Sort them by score from high to low and break ties alphabetically. Give only names in uppercase separated by a single space. Mira 8, Zoe 10, Ash 8, Kai 7, Bea 9."
+    ],
+    "criterion": "Five simultaneous requirements.",
+    "checks": {
+      "exact": "ZOE BEA ASH MIRA"
+    }
+  },
+  {
+    "id": "GA-K04",
+    "category": "K",
+    "topic": "Three-word lines",
+    "difficulty": "hard",
+    "requests": [
+      "Make a three-line cleanup list. Start the lines with Wash, Dry and Store, in that order. Each line must be exactly three words. Use no numbering or punctuation."
+    ],
+    "criterion": "Three imperative lines with specified verbs, three words per line.",
+    "checks": {
+      "line_words": 3,
+      "verbs": [
+        "Wash",
+        "Dry",
+        "Store"
+      ]
+    }
+  },
+  {
+    "id": "GA-K05",
+    "category": "K",
+    "topic": "Travel update",
+    "difficulty": "hard",
+    "requests": [
+      "Write one sentence under 18 words announcing that the 7:15 ferry will leave from Pier 4. Include “today” and omit the old pier number, Pier 2."
+    ],
+    "criterion": "One sentence. Keep time and new pier, mark today and omit old pier.",
+    "checks": {
+      "lines": 1,
+      "max_words": 17,
+      "contains": [
+        "7:15",
+        "Pier 4",
+        "today",
+        "ferry"
+      ],
+      "avoid": [
+        "Pier 2"
+      ]
+    }
+  }
+]

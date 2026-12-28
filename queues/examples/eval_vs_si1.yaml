@@ -1,0 +1,111 @@
+# Overnight benchmark suite comparing a Hula checkpoint against Superintelligence-1 v1.1.0.
+#
+# Edit the checkpoint path below, preview with:
+#   uv run hula-q submit queues/examples/eval_vs_si1.yaml --dry-run
+# Then enqueue on popos:
+#   uv run hula-q submit queues/examples/eval_vs_si1.yaml
+batch: eval_vs_superintelligence1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 15
+
+jobs:
+  - name: prepare_math500_bundle
+    group: cpu
+    est_min: 1
+    description: Freeze HuggingFaceH4/MATH-500 test split locally (skips if already prepared)
+    artifact: data/eval/math500_v1/manifest.json
+    cmd:
+      - uv
+      - run
+      - --with
+      - datasets
+      - python
+      - -m
+      - shared.benchmarks
+      - math500
+      - prepare
+
+  - name: lm_eval_6tasks
+    group: gpu
+    est_min: 7
+    description: 0-shot lm-eval parity (arc_easy, arc_challenge, hellaswag, piqa, winogrande, sciq)
+    artifact: runs/benchmarks/trapdoor24_1B/lm_eval/summary.json
+    requires_paths:
+      - runs/trapdoor24/trapdoor24_1B/ckpt_final.pt
+      - ~/Projects/trainingdata/loop30_tokenizer/tokenizer.json
+    cmd:
+      - uv
+      - run
+      - --with
+      - lm-eval
+      - python
+      - -m
+      - shared.benchmarks
+      - lm-eval
+      - --ckpt
+      - runs/trapdoor24/trapdoor24_1B/ckpt_final.pt
+      - --tokenizer
+      - ~/Projects/trainingdata/loop30_tokenizer/tokenizer.json
+      - --kernels
+      - custom
+      - --batch-size
+      - "32"
+      - --output
+      - runs/benchmarks/trapdoor24_1B/lm_eval
+
+  - name: math500_full_maj8
+    group: gpu
+    depends_on: [prepare_math500_bundle]
+    est_min: 15
+    description: MATH-500 full (500 items, greedy pass@1 + 8-sample maj@4/maj@8/pass@8)
+    artifact: runs/benchmarks/trapdoor24_1B/math500/summary.json
+    cmd:
+      - uv
+      - run
+      - --with
+      - sympy
+      - python
+      - -m
+      - shared.benchmarks
+      - math500
+      - run
+      - --ckpt
+      - runs/trapdoor24/trapdoor24_1B/ckpt_final.pt
+      - --tokenizer
+      - ~/Projects/trainingdata/loop30_tokenizer/tokenizer.json
+      - --split
+      - full
+      - --samples
+      - "8"
+      - --kernels
+      - custom
+      - --output
+      - runs/benchmarks/trapdoor24_1B/math500
+
+  - name: math_lua_pilot_maj8
+    group: gpu
+    est_min: 10
+    description: math_lua_v1 pilot (GSM8K pass@1 + maj@8, BBH, MBPP-Lua WASM)
+    artifact: runs/benchmarks/trapdoor24_1B/math_lua/latest_summary.json
+    cmd:
+      - python
+      - -m
+      - shared.benchmarks
+      - math-lua
+      - run
+      - --ckpt
+      - runs/trapdoor24/trapdoor24_1B/ckpt_final.pt
+      - --tokenizer
+      - ~/Projects/trainingdata/loop30_tokenizer/tokenizer.json
+      - --split
+      - pilot
+      - --samples
+      - "8"
+      - --lua
+      - wasm
+      - --kernels
+      - custom
+      - --output
+      - runs/benchmarks/trapdoor24_1B/math_lua

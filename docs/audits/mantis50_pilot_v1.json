@@ -1,0 +1,474 @@
+{
+  "configured_tokens": 100000000,
+  "validation_steps": {
+    "92": "full",
+    "351": "quick",
+    "611": "full",
+    "764": "quick",
+    "916": "full",
+    "1183": "quick",
+    "1450": "full",
+    "1466": "growth",
+    "1565": "quick",
+    "1679": "full",
+    "1832": "quick",
+    "1984": "full"
+  },
+  "scheduled_slots": 100007936,
+  "updates": 1984,
+  "max_target_id": 8191,
+  "valid_targets": 98777572,
+  "depth_slots": {
+    "6": 71041024,
+    "9": 7929856,
+    "12": 21037056
+  },
+  "phases": [
+    {
+      "easy": true,
+      "batch_slots": 32768,
+      "cooldown": false,
+      "first_step": 1,
+      "start_slots": 0,
+      "total_rows": {
+        "prose": 1173,
+        "prose_dclm": 1955,
+        "finemath": 1760,
+        "code": 1369,
+        "loop_fuel": 244,
+        "lua_starcoder": 880,
+        "lua_exec": 342,
+        "synth": 733,
+        "science": 587,
+        "prontoqa": 440,
+        "lua_exec_pairs": 244,
+        "lua_oss": 49
+      },
+      "last_step": 611,
+      "end_slots": 20021248
+    },
+    {
+      "easy": false,
+      "batch_slots": 32768,
+      "cooldown": false,
+      "first_step": 612,
+      "start_slots": 20021248,
+      "total_rows": {
+        "prose_dclm": 976,
+        "synth": 366,
+        "lua_starcoder": 439,
+        "lua_exec": 171,
+        "prose": 586,
+        "code": 683,
+        "loop_fuel": 123,
+        "finemath": 878,
+        "science": 292,
+        "lua_exec_pairs": 122,
+        "prontoqa": 220,
+        "lua_oss": 24
+      },
+      "last_step": 916,
+      "end_slots": 30015488
+    },
+    {
+      "easy": false,
+      "batch_slots": 65536,
+      "cooldown": false,
+      "first_step": 917,
+      "start_slots": 30015488,
+      "total_rows": {
+        "prose_dclm": 4884,
+        "science": 1465,
+        "lua_starcoder": 2198,
+        "finemath": 4395,
+        "prose": 2930,
+        "code": 3418,
+        "synth": 1831,
+        "lua_exec": 855,
+        "lua_exec_pairs": 610,
+        "prontoqa": 1098,
+        "lua_oss": 122,
+        "loop_fuel": 610
+      },
+      "last_step": 1679,
+      "end_slots": 80019456
+    },
+    {
+      "easy": false,
+      "batch_slots": 65536,
+      "cooldown": true,
+      "first_step": 1680,
+      "start_slots": 80019456,
+      "total_rows": {
+        "lua_starcoder": 731,
+        "synth": 684,
+        "finemath": 1952,
+        "openfrontier": 683,
+        "prose": 780,
+        "science": 391,
+        "code": 879,
+        "loop_fuel": 1171,
+        "prose_dclm": 1171,
+        "lua_exec_pairs": 342,
+        "lua_exec": 439,
+        "prontoqa": 488,
+        "lua_oss": 49
+      },
+      "last_step": 1984,
+      "end_slots": 100007936
+    }
+  ],
+  "domains": {
+    "prose_dclm": {
+      "slots": 18403328,
+      "valid": 18403328,
+      "eos_inputs_scored": 11050,
+      "ce_share": 0.20849166471335212,
+      "answer_ce_share": 0,
+      "target_slots": 18400000
+    },
+    "prose": {
+      "slots": 11200512,
+      "valid": 11200512,
+      "eos_inputs_scored": 8861,
+      "ce_share": 0.12642843833763714,
+      "answer_ce_share": 0,
+      "target_slots": 11200000
+    },
+    "finemath": {
+      "slots": 18401280,
+      "valid": 18401280,
+      "eos_inputs_scored": 9828,
+      "ce_share": 0.20379138335431338,
+      "answer_ce_share": 0,
+      "target_slots": 18400000
+    },
+    "science": {
+      "slots": 5601280,
+      "valid": 5601280,
+      "eos_inputs_scored": 1443,
+      "ce_share": 0.06294275315153493,
+      "answer_ce_share": 0,
+      "target_slots": 5600000
+    },
+    "code": {
+      "slots": 13002752,
+      "valid": 13002752,
+      "eos_inputs_scored": 4315,
+      "ce_share": 0.14676807765494002,
+      "answer_ce_share": 0,
+      "target_slots": 13000000
+    },
+    "lua_starcoder": {
+      "slots": 8699904,
+      "valid": 8699904,
+      "eos_inputs_scored": 6540,
+      "ce_share": 0.09703321596356805,
+      "answer_ce_share": 0,
+      "target_slots": 8700000
+    },
+    "lua_oss": {
+      "slots": 499712,
+      "valid": 499712,
+      "eos_inputs_scored": 74,
+      "ce_share": 0.005325958672175536,
+      "answer_ce_share": 0,
+      "target_slots": 500000
+    },
+    "prontoqa": {
+      "slots": 4599808,
+      "valid": 4448970,
+      "eos_inputs_scored": 0,
+      "ce_share": 0.019530303439154535,
+      "answer_ce_share": 0.006786916971727261,
+      "target_slots": 4600000
+    },
+    "synth": {
+      "slots": 7401472,
+      "valid": 6949066,
+      "eos_inputs_scored": 0,
+      "ce_share": 0.04452453673731711,
+      "answer_ce_share": 0.02543640230115459,
+      "target_slots": 7400000
+    },
+    "lua_exec": {
+      "slots": 3700736,
+      "valid": 3574061,
+      "eos_inputs_scored": 0,
+      "ce_share": 0.018875565532475425,
+      "answer_ce_share": 0.008979870926051712,
+      "target_slots": 3700000
+    },
+    "lua_exec_pairs": {
+      "slots": 2699264,
+      "valid": 2583268,
+      "eos_inputs_scored": 0,
+      "ce_share": 0.013875910921872939,
+      "answer_ce_share": 0.0066296344210342835,
+      "target_slots": 2700000
+    },
+    "loop_fuel": {
+      "slots": 4399104,
+      "valid": 4188658,
+      "eos_inputs_scored": 0,
+      "ce_share": 0.040147422863297456,
+      "answer_ce_share": 0.03046064957377225,
+      "target_slots": 4400000
+    },
+    "openfrontier": {
+      "slots": 1398784,
+      "valid": 1224781,
+      "eos_inputs_scored": 0,
+      "ce_share": 0.012264768658362348,
+      "answer_ce_share": 0.01152593126673531,
+      "target_slots": 1400000
+    }
+  },
+  "pools": {
+    "prose_dclm/train": {
+      "rows": 8986,
+      "capacity_rows": 292968
+    },
+    "prose/train": {
+      "rows": 5469,
+      "capacity_rows": 585937
+    },
+    "finemath/train": {
+      "rows": 8985,
+      "capacity_rows": 244140
+    },
+    "science/train": {
+      "rows": 2735,
+      "capacity_rows": 292968
+    },
+    "code/train": {
+      "rows": 6349,
+      "capacity_rows": 292968
+    },
+    "lua_starcoder/train": {
+      "rows": 4248,
+      "capacity_rows": 122070
+    },
+    "lua_oss/train": {
+      "rows": 244,
+      "capacity_rows": 7153
+    },
+    "prontoqa_2048/train_easy": {
+      "rows": 440,
+      "capacity_rows": 10622
+    },
+    "synth_2048/train": {
+      "rows": 3614,
+      "capacity_rows": 157325
+    },
+    "lua_exec_2048/train_easy": {
+      "rows": 342,
+      "capacity_rows": 11032
+    },
+    "lua_exec_pairs_2048/train_easy": {
+      "rows": 244,
+      "capacity_rows": 5912
+    },
+    "loop_fuel_2048/train": {
+      "rows": 2148,
+      "capacity_rows": 48645
+    },
+    "openfrontier_2048/train": {
+      "rows": 683,
+      "capacity_rows": 34062
+    },
+    "prontoqa_2048/train": {
+      "rows": 1806,
+      "capacity_rows": 43172
+    },
+    "lua_exec_2048/train": {
+      "rows": 1465,
+      "capacity_rows": 45604
+    },
+    "lua_exec_pairs_2048/train": {
+      "rows": 1074,
+      "capacity_rows": 25774
+    }
+  },
+  "validation": {
+    "prose_dclm": {
+      "weight": 0.2,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 24,
+      "valid": 98304,
+      "blocks_per_stream": 2380,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "prose": {
+      "weight": 0.12,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 33,
+      "valid": 98304,
+      "blocks_per_stream": 2426,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "finemath": {
+      "weight": 0.18,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 29,
+      "valid": 98304,
+      "blocks_per_stream": 2434,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "science": {
+      "weight": 0.06,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 6,
+      "valid": 98304,
+      "blocks_per_stream": 2436,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "code": {
+      "weight": 0.14,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 8,
+      "valid": 98304,
+      "blocks_per_stream": 2436,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "lua_starcoder": {
+      "weight": 0.09,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 42,
+      "valid": 98304,
+      "blocks_per_stream": 2440,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "lua_oss": {
+      "weight": 0.005,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 1,
+      "valid": 98304,
+      "blocks_per_stream": 315,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "prontoqa": {
+      "weight": 0.045,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 1176,
+      "valid": 92568,
+      "blocks_per_stream": 60,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "synth": {
+      "weight": 0.075,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 418,
+      "valid": 79287,
+      "blocks_per_stream": 289,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "lua_exec": {
+      "weight": 0.060000000000000005,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 1312,
+      "valid": 95075,
+      "blocks_per_stream": 237,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "loop_fuel": {
+      "weight": 0.025,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 1022,
+      "valid": 92499,
+      "blocks_per_stream": 125,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "openfrontier": {
+      "weight": 0,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 68,
+      "valid": 70282,
+      "blocks_per_stream": 141,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    }
+  },
+  "checkpoint_cursors": {},
+  "recipe": "mantis50_v1",
+  "variants": [
+    "prime",
+    "raptor",
+    "hive"
+  ],
+  "config": {
+    "stage": "pilot",
+    "data_dir": "/home/nsledgianowski/Projects/hula_shards/shards_8k_kestrel_v3",
+    "micro_batch_size": 4,
+    "seed": 1729,
+    "seq_len": 2048,
+    "initial_batch_tokens": 32768,
+    "batch_tokens": 65536,
+    "val_every": null,
+    "val_batches": 12,
+    "ckpt_every": 2000,
+    "mask_eos_transitions": true,
+    "reasoning_w_prompt": 0.25,
+    "reasoning_w_answer": 6,
+    "reasoning_w_eos": 1,
+    "trace_w_prompt": 0.25,
+    "trace_w_answer": 1.5,
+    "trace_w_eos": 1,
+    "domain_weights": {
+      "prose_dclm": 0.2,
+      "prose": 0.12,
+      "finemath": 0.18,
+      "science": 0.06,
+      "code": 0.14,
+      "lua_starcoder": 0.09,
+      "lua_oss": 0.005,
+      "prontoqa": 0.045,
+      "synth": 0.075,
+      "lua_exec": 0.035,
+      "lua_exec_pairs": 0.025,
+      "loop_fuel": 0.025,
+      "openfrontier": 0
+    },
+    "cooldown_domain_weights": {
+      "prose_dclm": 0.12,
+      "prose": 0.08,
+      "finemath": 0.2,
+      "science": 0.04,
+      "code": 0.09,
+      "lua_starcoder": 0.075,
+      "lua_oss": 0.005,
+      "prontoqa": 0.05,
+      "synth": 0.07,
+      "lua_exec": 0.045,
+      "lua_exec_pairs": 0.035,
+      "loop_fuel": 0.12,
+      "openfrontier": 0.07
+    }
+  },
+  "manifest_sha256": "2f623c4b590c17b8656b3f6cccf2d336e96b12e90d7a77c3a6449ac9d0a8832d",
+  "loader_sha256": "7481cb98f34a871ab07dccb2cb345b5aacce9fd8dc511e1c7134d37909f12c10",
+  "recipe_sha256": "1c4531312c90d0aa5d3412705c6c707a35957d6bd6eb6efe71d62008923c1635"
+}

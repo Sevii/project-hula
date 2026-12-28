@@ -1,0 +1,256 @@
+# Fork raw 1B Raptor into zero-init Full Expert Split, run matched 10k Path A continuations,
+# then score depth sweep, paired Lua (including Split write-tying causal interventions),
+# shared validation loss, and Path A retention.
+batch: mantis_raptor_split_1b_pathA_compare_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 30
+
+jobs:
+  - name: mantis_raptor_split_1b_fork_full_v1
+    group: cpu
+    est_min: 2
+    description: "Fork raw 1B Raptor into zero-init Full Expert Split and audit donor write saturation and FP32/BF16 parity"
+    run_dir: runs/mantis_raptor_split/mantis_raptor_split_1b_init_full_v1
+    artifact: runs/mantis_raptor_split/mantis_raptor_split_1b_init_full_v1/ckpt_init.pt
+    requires_paths:
+      - runs/mantis_raptor/mantis_raptor_continue_1b_l40s_v1/ckpt_final.pt
+    cmd:
+      - python
+      - -m
+      - models.mantis_raptor_split.fork
+      - --donor
+      - runs/mantis_raptor/mantis_raptor_continue_1b_l40s_v1/ckpt_final.pt
+      - --output
+      - runs/mantis_raptor_split/mantis_raptor_split_1b_init_full_v1/ckpt_init.pt
+      - --split-form
+      - full
+      - --audit-json
+      - runs/mantis_raptor_split/mantis_raptor_split_1b_init_full_v1/donor_audit.json
+
+  - name: mantis_raptor_1b_stage2_pathA_ctrl_v1
+    est_min: 115
+    description: "Matched ordinary Raptor 10k Path A control from raw 1B donor"
+    run_dir: runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_ctrl_v1
+    artifact: runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_ctrl_v1/ckpt_final_ema.pt
+    requires_paths:
+      - runs/mantis_raptor/mantis_raptor_continue_1b_l40s_v1/ckpt_final.pt
+      - data/lua_sft/tokenizer.json
+      - data/loop_fuel/release_v1/audit.json
+      - data/loop_fuel/release_v1/manifest.json
+      - data/loop_fuel/release_v1/train.jsonl
+      - data/loop_fuel/release_v1/val.jsonl
+      - data/loop_fuel/release_v1/reserve.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+      - "~/Projects/hula_shards/shards_8k"
+    cmd:
+      - python
+      - scripts/run_loop_fuel_release.py
+      - --init-from
+      - runs/mantis_raptor/mantis_raptor_continue_1b_l40s_v1/ckpt_final.pt
+      - --runs-dir
+      - runs/mantis_raptor
+      - --run-name
+      - mantis_raptor_1b_stage2_pathA_ctrl_v1
+      - --total-steps
+      - "10000"
+      - --eval-every
+      - "2000"
+      - --verify-sha-only
+      - --train-only
+      - --no-compile
+      - --save-mid-phase2b-ckpt
+      - --pack-lf-batches
+      - --lf-microbatch-tokens
+      - "4096"
+
+  - name: mantis_raptor_split_1b_stage2_pathA_full_v1
+    depends_on: [mantis_raptor_split_1b_fork_full_v1]
+    est_min: 120
+    description: "Matched Full Expert Split 10k Path A continuation from forked raw 1B donor"
+    run_dir: runs/mantis_raptor_split/mantis_raptor_split_1b_stage2_pathA_full_v1
+    artifact: runs/mantis_raptor_split/mantis_raptor_split_1b_stage2_pathA_full_v1/ckpt_final_ema.pt
+    requires_paths:
+      - data/lua_sft/tokenizer.json
+      - data/loop_fuel/release_v1/audit.json
+      - data/loop_fuel/release_v1/manifest.json
+      - data/loop_fuel/release_v1/train.jsonl
+      - data/loop_fuel/release_v1/val.jsonl
+      - data/loop_fuel/release_v1/reserve.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+      - "~/Projects/hula_shards/shards_8k"
+    cmd:
+      - python
+      - scripts/run_loop_fuel_release.py
+      - --init-from
+      - runs/mantis_raptor_split/mantis_raptor_split_1b_init_full_v1/ckpt_init.pt
+      - --runs-dir
+      - runs/mantis_raptor_split
+      - --run-name
+      - mantis_raptor_split_1b_stage2_pathA_full_v1
+      - --total-steps
+      - "10000"
+      - --eval-every
+      - "2000"
+      - --verify-sha-only
+      - --train-only
+      - --no-compile
+      - --save-mid-phase2b-ckpt
+      - --pack-lf-batches
+      - --lf-microbatch-tokens
+      - "4096"
+
+  - name: mantis_raptor_split_1b_pathA_depth_v1
+    depends_on:
+      - mantis_raptor_1b_stage2_pathA_ctrl_v1
+      - mantis_raptor_split_1b_stage2_pathA_full_v1
+    est_min: 6
+    description: "1B Path A depth sweep (6/9/12 cycles): ordinary Raptor control vs Full Expert Split"
+    run_dir: runs/mantis_raptor_split/mantis_raptor_split_1b_pathA_compare_v1/benchmarks_v1
+    artifact: runs/mantis_raptor_split/mantis_raptor_split_1b_pathA_compare_v1/benchmarks_v1/depth.json
+    requires_paths:
+      - "~/Projects/hula/maze_loop_fuel/outputs/pilot/boards.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_depth_pairs.jsonl"
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - scripts.eval_mantis_depth
+      - --checkpoints
+      - runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_ctrl_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor_split/mantis_raptor_split_1b_stage2_pathA_full_v1/ckpt_final_ema.pt
+      - --cycles
+      - "6"
+      - "9"
+      - "12"
+      - --limit
+      - "200"
+      - --pilot
+      - ~/Projects/hula/maze_loop_fuel/outputs/pilot
+      - --out
+      - runs/mantis_raptor_split/mantis_raptor_split_1b_pathA_compare_v1/benchmarks_v1/depth.json
+
+  - name: mantis_raptor_split_1b_pathA_lua_pairs_v1
+    depends_on:
+      - mantis_raptor_1b_stage2_pathA_ctrl_v1
+      - mantis_raptor_split_1b_stage2_pathA_full_v1
+    est_min: 3
+    description: "1B Path A 600 counterfactual Lua pairs at 9 cycles: ordinary Raptor control vs Full Expert Split"
+    run_dir: runs/mantis_raptor_split/mantis_raptor_split_1b_pathA_compare_v1/benchmarks_v1
+    artifact: runs/mantis_raptor_split/mantis_raptor_split_1b_pathA_compare_v1/benchmarks_v1/lua_pairs.json
+    requires_paths:
+      - data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - scripts.eval_mantis_lua_pairs
+      - --checkpoints
+      - runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_ctrl_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor_split/mantis_raptor_split_1b_stage2_pathA_full_v1/ckpt_final_ema.pt
+      - --cycles
+      - "9"
+      - --per-family
+      - "100"
+      - --out
+      - runs/mantis_raptor_split/mantis_raptor_split_1b_pathA_compare_v1/benchmarks_v1/lua_pairs.json
+
+  - name: mantis_raptor_split_1b_pathA_lua_pairs_tie_writes_v1
+    depends_on:
+      - mantis_raptor_split_1b_stage2_pathA_full_v1
+    est_min: 2
+    description: "Causal ablation on Split 1B Path A: 600 Lua pairs with --tie-writes"
+    run_dir: runs/mantis_raptor_split/mantis_raptor_split_1b_pathA_compare_v1/benchmarks_v1
+    artifact: runs/mantis_raptor_split/mantis_raptor_split_1b_pathA_compare_v1/benchmarks_v1/lua_pairs_tie_writes.json
+    requires_paths:
+      - data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - scripts.eval_mantis_lua_pairs
+      - --checkpoints
+      - runs/mantis_raptor_split/mantis_raptor_split_1b_stage2_pathA_full_v1/ckpt_final_ema.pt
+      - --cycles
+      - "9"
+      - --per-family
+      - "100"
+      - --tie-writes
+      - --out
+      - runs/mantis_raptor_split/mantis_raptor_split_1b_pathA_compare_v1/benchmarks_v1/lua_pairs_tie_writes.json
+
+  - name: mantis_raptor_split_1b_pathA_lua_pairs_disable_offsets_v1
+    depends_on:
+      - mantis_raptor_split_1b_stage2_pathA_full_v1
+    est_min: 2
+    description: "Causal ablation on Split 1B Path A: 600 Lua pairs with --disable-expert-offsets"
+    run_dir: runs/mantis_raptor_split/mantis_raptor_split_1b_pathA_compare_v1/benchmarks_v1
+    artifact: runs/mantis_raptor_split/mantis_raptor_split_1b_pathA_compare_v1/benchmarks_v1/lua_pairs_disable_offsets.json
+    requires_paths:
+      - data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - scripts.eval_mantis_lua_pairs
+      - --checkpoints
+      - runs/mantis_raptor_split/mantis_raptor_split_1b_stage2_pathA_full_v1/ckpt_final_ema.pt
+      - --cycles
+      - "9"
+      - --per-family
+      - "100"
+      - --disable-expert-offsets
+      - --out
+      - runs/mantis_raptor_split/mantis_raptor_split_1b_pathA_compare_v1/benchmarks_v1/lua_pairs_disable_offsets.json
+
+  - name: mantis_raptor_split_1b_pathA_validation_v1
+    depends_on:
+      - mantis_raptor_1b_stage2_pathA_ctrl_v1
+      - mantis_raptor_split_1b_stage2_pathA_full_v1
+    est_min: 3
+    description: "1B Path A shared Mantis-50M validation loss at 6/9/12 cycles (control vs Split)"
+    run_dir: runs/mantis_raptor_split/mantis_raptor_split_1b_pathA_compare_v1/benchmarks_v1
+    artifact: runs/mantis_raptor_split/mantis_raptor_split_1b_pathA_compare_v1/benchmarks_v1/validation.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - scripts.eval_mantis_validation
+      - --checkpoints
+      - runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_ctrl_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor_split/mantis_raptor_split_1b_stage2_pathA_full_v1/ckpt_final_ema.pt
+      - --out
+      - runs/mantis_raptor_split/mantis_raptor_split_1b_pathA_compare_v1/benchmarks_v1/validation.json
+
+  - name: mantis_raptor_split_1b_pathA_retention_v1
+    depends_on:
+      - mantis_raptor_1b_stage2_pathA_ctrl_v1
+      - mantis_raptor_split_1b_stage2_pathA_full_v1
+    est_min: 3
+    description: "1B Path A 9-cycle Loop Fuel families and strict PrOntoQA (control vs Split)"
+    run_dir: runs/mantis_raptor_split/mantis_raptor_split_1b_pathA_compare_v1/benchmarks_v1
+    artifact: runs/mantis_raptor_split/mantis_raptor_split_1b_pathA_compare_v1/benchmarks_v1/retention.json
+    requires_paths:
+      - data/loop_fuel/release_v1/val.jsonl
+      - data/loop_fuel/release_v1/audit.json
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_depth_pairs.jsonl"
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - scripts.eval_mantis_posttrain_retention
+      - --checkpoints
+      - runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_ctrl_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor_split/mantis_raptor_split_1b_stage2_pathA_full_v1/ckpt_final_ema.pt
+      - --out
+      - runs/mantis_raptor_split/mantis_raptor_split_1b_pathA_compare_v1/benchmarks_v1/retention.json

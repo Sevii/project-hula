@@ -1,0 +1,256 @@
+# Matched 100M compute-control screen: Prime top-4 vs. Raptor 32/32 vs. Prime top-2.
+# Pretrains Prime top-4 (100M, seed 1729), runs identical 10k-step Loop Fuel Path A on all three
+# raw 100M pilots, then scores depth sweep, paired Lua, shared validation loss and Path A retention.
+batch: mantis_prime_top4_screen_100m_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 25
+
+jobs:
+  - name: mantis_prime_top4_pilot_100m_v1
+    description: "Fresh 100M Prime top-4 compute control on mantis50_v1, BF16 Muon, C6 then C12 and shuffled C6/9/12 cooldown"
+    est_min: 55
+    run_dir: runs/mantis_prime/mantis_prime_top4_pilot_100m_v1
+    artifact: runs/mantis_prime/mantis_prime_top4_pilot_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - models.mantis_prime.train
+      - --stage
+      - pilot
+      - --run-name
+      - mantis_prime_top4_pilot_100m_v1
+      - --micro-batch-size
+      - "4"
+      - --no-grad-ckpt
+      - --kernels
+      - custom
+      - --top-k
+      - "4"
+
+  - name: mantis_prime_top4_100m_pathA_v1
+    depends_on: [mantis_prime_top4_pilot_100m_v1]
+    est_min: 105
+    description: "Prime top-4 100M Loop Fuel release_v1 Path A (10k steps, 25% replay, matched 4096-pos chunking)"
+    run_dir: runs/mantis_prime/mantis_prime_top4_100m_pathA_v1
+    artifact: runs/mantis_prime/mantis_prime_top4_100m_pathA_v1/ckpt_final_ema.pt
+    requires_paths:
+      - data/lua_sft/tokenizer.json
+      - data/loop_fuel/release_v1/audit.json
+      - data/loop_fuel/release_v1/manifest.json
+      - data/loop_fuel/release_v1/train.jsonl
+      - data/loop_fuel/release_v1/val.jsonl
+      - data/loop_fuel/release_v1/reserve.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+      - "~/Projects/hula_shards/shards_8k"
+    cmd:
+      - python
+      - scripts/run_loop_fuel_release.py
+      - --init-from
+      - runs/mantis_prime/mantis_prime_top4_pilot_100m_v1/ckpt_final.pt
+      - --runs-dir
+      - runs/mantis_prime
+      - --run-name
+      - mantis_prime_top4_100m_pathA_v1
+      - --total-steps
+      - "10000"
+      - --eval-every
+      - "2000"
+      - --verify-sha-only
+      - --train-only
+      - --no-compile
+      - --save-mid-phase2b-ckpt
+      - --lf-microbatch-tokens
+      - "4096"
+
+  - name: mantis_raptor_100m_pathA_v1
+    est_min: 115
+    description: "Raptor 32/32 100M Loop Fuel release_v1 Path A control (10k steps, 25% replay, matched 4096-pos chunking)"
+    run_dir: runs/mantis_raptor/mantis_raptor_100m_pathA_v1
+    artifact: runs/mantis_raptor/mantis_raptor_100m_pathA_v1/ckpt_final_ema.pt
+    requires_paths:
+      - runs/mantis_raptor/mantis_raptor_pilot_100m_l40s_v1/ckpt_final.pt
+      - data/lua_sft/tokenizer.json
+      - data/loop_fuel/release_v1/audit.json
+      - data/loop_fuel/release_v1/manifest.json
+      - data/loop_fuel/release_v1/train.jsonl
+      - data/loop_fuel/release_v1/val.jsonl
+      - data/loop_fuel/release_v1/reserve.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+      - "~/Projects/hula_shards/shards_8k"
+    cmd:
+      - python
+      - scripts/run_loop_fuel_release.py
+      - --init-from
+      - runs/mantis_raptor/mantis_raptor_pilot_100m_l40s_v1/ckpt_final.pt
+      - --runs-dir
+      - runs/mantis_raptor
+      - --run-name
+      - mantis_raptor_100m_pathA_v1
+      - --total-steps
+      - "10000"
+      - --eval-every
+      - "2000"
+      - --verify-sha-only
+      - --train-only
+      - --no-compile
+      - --save-mid-phase2b-ckpt
+      - --lf-microbatch-tokens
+      - "4096"
+
+  - name: mantis_prime_top2_100m_pathA_v1
+    est_min: 95
+    description: "Prime top-2 100M Loop Fuel release_v1 Path A control (10k steps, 25% replay, matched 4096-pos chunking)"
+    run_dir: runs/mantis_prime/mantis_prime_top2_100m_pathA_v1
+    artifact: runs/mantis_prime/mantis_prime_top2_100m_pathA_v1/ckpt_final_ema.pt
+    requires_paths:
+      - runs/mantis_prime/mantis_prime_pilot_100m_v1/ckpt_final.pt
+      - data/lua_sft/tokenizer.json
+      - data/loop_fuel/release_v1/audit.json
+      - data/loop_fuel/release_v1/manifest.json
+      - data/loop_fuel/release_v1/train.jsonl
+      - data/loop_fuel/release_v1/val.jsonl
+      - data/loop_fuel/release_v1/reserve.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+      - "~/Projects/hula_shards/shards_8k"
+    cmd:
+      - python
+      - scripts/run_loop_fuel_release.py
+      - --init-from
+      - runs/mantis_prime/mantis_prime_pilot_100m_v1/ckpt_final.pt
+      - --runs-dir
+      - runs/mantis_prime
+      - --run-name
+      - mantis_prime_top2_100m_pathA_v1
+      - --total-steps
+      - "10000"
+      - --eval-every
+      - "2000"
+      - --verify-sha-only
+      - --train-only
+      - --no-compile
+      - --save-mid-phase2b-ckpt
+      - --lf-microbatch-tokens
+      - "4096"
+
+  - name: mantis_prime_top4_screen_100m_depth_v1
+    depends_on:
+      - mantis_prime_top4_100m_pathA_v1
+      - mantis_raptor_100m_pathA_v1
+      - mantis_prime_top2_100m_pathA_v1
+    est_min: 6
+    description: "100M screen depth sweep (6/9/12 cycles): PrOntoQA pairs, Lua val/ood, mazes and latency"
+    run_dir: runs/mantis_prime/mantis_prime_top4_screen_100m_v1/benchmarks_v1
+    artifact: runs/mantis_prime/mantis_prime_top4_screen_100m_v1/benchmarks_v1/depth.json
+    requires_paths:
+      - "~/Projects/hula/maze_loop_fuel/outputs/pilot/boards.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_depth_pairs.jsonl"
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - scripts.eval_mantis_depth
+      - --checkpoints
+      - runs/mantis_prime/mantis_prime_top4_100m_pathA_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor/mantis_raptor_100m_pathA_v1/ckpt_final_ema.pt
+      - runs/mantis_prime/mantis_prime_top2_100m_pathA_v1/ckpt_final_ema.pt
+      - --cycles
+      - "6"
+      - "9"
+      - "12"
+      - --limit
+      - "200"
+      - --pilot
+      - ~/Projects/hula/maze_loop_fuel/outputs/pilot
+      - --out
+      - runs/mantis_prime/mantis_prime_top4_screen_100m_v1/benchmarks_v1/depth.json
+
+  - name: mantis_prime_top4_screen_100m_lua_pairs_v1
+    depends_on:
+      - mantis_prime_top4_100m_pathA_v1
+      - mantis_raptor_100m_pathA_v1
+      - mantis_prime_top2_100m_pathA_v1
+    est_min: 3
+    description: "100M screen 600 counterfactual Lua pairs at nine cycles across Prime top-4, Raptor and Prime top-2"
+    run_dir: runs/mantis_prime/mantis_prime_top4_screen_100m_v1/benchmarks_v1
+    artifact: runs/mantis_prime/mantis_prime_top4_screen_100m_v1/benchmarks_v1/lua_pairs.json
+    requires_paths:
+      - data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - scripts.eval_mantis_lua_pairs
+      - --checkpoints
+      - runs/mantis_prime/mantis_prime_top4_100m_pathA_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor/mantis_raptor_100m_pathA_v1/ckpt_final_ema.pt
+      - runs/mantis_prime/mantis_prime_top2_100m_pathA_v1/ckpt_final_ema.pt
+      - --cycles
+      - "9"
+      - --per-family
+      - "100"
+      - --out
+      - runs/mantis_prime/mantis_prime_top4_screen_100m_v1/benchmarks_v1/lua_pairs.json
+
+  - name: mantis_prime_top4_screen_100m_validation_v1
+    depends_on:
+      - mantis_prime_top4_100m_pathA_v1
+      - mantis_raptor_100m_pathA_v1
+      - mantis_prime_top2_100m_pathA_v1
+    est_min: 3
+    description: "100M screen shared Mantis-50M validation loss at 6/9/12 cycles (raw pilots and Path A EMAs)"
+    run_dir: runs/mantis_prime/mantis_prime_top4_screen_100m_v1/benchmarks_v1
+    artifact: runs/mantis_prime/mantis_prime_top4_screen_100m_v1/benchmarks_v1/validation.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - scripts.eval_mantis_validation
+      - --checkpoints
+      - runs/mantis_prime/mantis_prime_top4_pilot_100m_v1/ckpt_final.pt
+      - runs/mantis_raptor/mantis_raptor_pilot_100m_l40s_v1/ckpt_final.pt
+      - runs/mantis_prime/mantis_prime_pilot_100m_v1/ckpt_final.pt
+      - runs/mantis_prime/mantis_prime_top4_100m_pathA_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor/mantis_raptor_100m_pathA_v1/ckpt_final_ema.pt
+      - runs/mantis_prime/mantis_prime_top2_100m_pathA_v1/ckpt_final_ema.pt
+      - --out
+      - runs/mantis_prime/mantis_prime_top4_screen_100m_v1/benchmarks_v1/validation.json
+
+  - name: mantis_prime_top4_screen_100m_retention_v1
+    depends_on:
+      - mantis_prime_top4_100m_pathA_v1
+      - mantis_raptor_100m_pathA_v1
+      - mantis_prime_top2_100m_pathA_v1
+    est_min: 3
+    description: "100M screen 9-cycle Loop Fuel families and strict PrOntoQA across Prime top-4, Raptor and Prime top-2"
+    run_dir: runs/mantis_prime/mantis_prime_top4_screen_100m_v1/benchmarks_v1
+    artifact: runs/mantis_prime/mantis_prime_top4_screen_100m_v1/benchmarks_v1/retention.json
+    requires_paths:
+      - data/loop_fuel/release_v1/val.jsonl
+      - data/loop_fuel/release_v1/audit.json
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_depth_pairs.jsonl"
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - scripts.eval_mantis_posttrain_retention
+      - --checkpoints
+      - runs/mantis_prime/mantis_prime_top4_100m_pathA_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor/mantis_raptor_100m_pathA_v1/ckpt_final_ema.pt
+      - runs/mantis_prime/mantis_prime_top2_100m_pathA_v1/ckpt_final_ema.pt
+      - --out
+      - runs/mantis_prime/mantis_prime_top4_screen_100m_v1/benchmarks_v1/retention.json

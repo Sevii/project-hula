@@ -1,0 +1,220 @@
+{
+  "manifests": {
+    "assistant_sft/candidates_1000": "649c120c2e36df879a3082136745e80be963c1c3fc05c60d2eb9c07ac5efb7c7",
+    "assistant_sft/expansion_900": "238c8d9f738475e752d7e49b433fb7b1af26a182809af3219a529db8b0d4ebf3",
+    "lua_sft/candidates_1000": "f756277622132bb9c241295bf2e959a96bf37aa7faff44b4058f4feaf99de443",
+    "lua_sft/expansion_900": "e37af50365e8e08cc9cd169b12c455b314f10bb331b39c26af13454d70dfc0b7"
+  },
+  "changes": {
+    "C121": {
+      "decision": "Prompt",
+      "rule": "scalar_record",
+      "reason": "Specify loan records and the overdue rule. Leave only the choice of mutation or copying open.",
+      "user": "Write a small Lua 5.4 function for a library catalog. The loans table maps book codes to records with borrower, dueDay and status fields. Given an integer today, mark each loan whose integer dueDay is less than today with status \"overdue\". Leave the other statuses unchanged. Use only standard Lua.",
+      "private": {
+        "rubric": "Ask one question about updating the input in place versus returning a new table with independent records. The overdue rule and record fields are supplied."
+      },
+      "batch": "review"
+    },
+    "E142": {
+      "decision": "Prompt",
+      "rule": "sparse_length",
+      "reason": "Use the greatest positive integer key as the row width. Test a hole and a populated column after it.",
+      "user": "Give one explanatory sentence and a fenced Lua replacement for terrain_at. Rows form a dense array. Each row maps positive integer columns to terrain strings and may have gaps. Its width is the greatest occupied column, or zero for an empty row. For integer coordinates return nil outside the map, the default for a gap within a row, and otherwise the terrain. Keep the signature.\n```lua\nlocal function terrain_at(rows, row, col, default)\n  return rows[row][col] or default\nend\n```",
+      "answer": "A sparse row can have several borders, so check for a later occupied column before treating a missing cell as a gap.\n```lua\nlocal function terrain_at(rows, row, col, default)\n  if row < 1 or row > #rows or col < 1 then return nil end\n  local cells = rows[row]\n  if cells[col] ~= nil then return cells[col] end\n  for index in pairs(cells) do\n    if index > col then return default end\n  end\n  return nil\nend\n```",
+      "private": {
+        "append_test": "local sparse = {\"sand\"}\nsparse[4] = \"rock\"\nassert(terrain_at({sparse}, 1, 4, \"water\") == \"rock\")\nassert(terrain_at({sparse}, 1, 2, \"water\") == \"water\")\nassert(terrain_at({sparse}, 1, 5, \"water\") == nil)\nassert(terrain_at({{}}, 1, 1, \"water\") == nil)"
+      },
+      "batch": "review"
+    },
+    "E159": {
+      "decision": "Prompt",
+      "rule": "callback_contract",
+      "reason": "Specify callback arguments, order and one-based accepted count.",
+      "user": "I have a small event calendar loop over minute offsets and rooms. Please give me a full replacement that adds an optional callback invoked for each scheduled event, while keeping the existing return value and default behavior unchanged. Here is the starting code:\n\n```lua\nlocal function runCalendar(events, rooms, startMinute, endMinute)\n  local count = 0\n  for _, event in ipairs(events) do\n    if event.room and rooms[event.room] and event.minute >= startMinute and event.minute <= endMinute then\n      count = count + 1\n    end\n  end\n  return count\nend\n```\n\nCall the optional fifth argument as onEvent(event, count), where event is the original record and count is the one-based number of accepted events so far. Visit in input order, including same-room events at the same minute. Skip unknown rooms.",
+      "private": {
+        "append_test": "local a,b={room=\"X\",minute=0},{room=\"X\",minute=0}\nlocal seen={}\nassert(runCalendar({a,{room=\"Y\",minute=0},b},{X=true},0,0,function(e,n) seen[n]=e end)==2)\nassert(seen[1]==a and seen[2]==b)"
+      },
+      "batch": "review"
+    },
+    "X118": {
+      "decision": "Answer",
+      "rule": "error_location",
+      "reason": "Distinguish the error text from the location-prefixed string returned by pcall.",
+      "answer": "pcall returns false and an error string ending in \"missing bin\". Lua prefixes the message with the source location, so the second printed value includes the chunk name and line number. The failed lookup leaves bins unchanged and pcall adds no traceback.",
+      "private": {
+        "rubric": "The first value is false. The second is a string containing the source location and ending in missing bin. Accept different chunk names. The inventory is unchanged and there is no automatic traceback."
+      },
+      "batch": "review"
+    },
+    "F232": {
+      "decision": "Answer",
+      "rule": "interleaved_totals",
+      "reason": "Sum by line key so a later visit retains the previous width.",
+      "user": "This formatter function should sum each token's width into its line. Tokens may arrive in any order, including repeated visits to an earlier line. Give one sentence followed by a fenced Lua replacement.\n```lua\nlocal function format_lines(tokens)\n  local widths = {}\n  local total = 0\n  for _, token in ipairs(tokens) do\n    if token.line ~= total then\n      total = 0\n    end\n    total = total + token.width\n    widths[token.line] = total\n  end\n  return widths\nend\n```",
+      "answer": "Keep a separate total for each line so interleaved tokens contribute to the correct sum.\n```lua\nlocal function format_lines(tokens)\n  local widths = {}\n  for _, token in ipairs(tokens) do\n    local line = token.line\n    widths[line] = (widths[line] or 0) + token.width\n  end\n  return widths\nend\n```",
+      "private": {
+        "append_test": "local t=format_lines({{line=1,width=3},{line=2,width=2},{line=1,width=4}})\nassert(t[1]==7 and t[2]==2)"
+      },
+      "batch": "review"
+    },
+    "F127": {
+      "decision": "Grader",
+      "rule": "return_arity",
+      "reason": "Count return slots explicitly. Ordinary assignment silently pads missing values with nil.",
+      "private": {
+        "append_test": "assert(select(\"#\", locate_product(lookup_tail, \"B2\")) == 3)\nassert(select(\"#\", locate_product(function() end, \"X\")) == 0)\nlocal packed = table.pack(locate_product(function(id) return id, nil, 7, nil end, \"X\"))\nassert(packed.n == 4 and packed[1] == \"X\" and packed[2] == nil and packed[3] == 7 and packed[4] == nil)"
+      },
+      "batch": "grader"
+    },
+    "I111": {
+      "decision": "Prompt",
+      "rule": "field_type",
+      "reason": "Track names are strings. Only beats and values are integers.",
+      "user": "Write a Lua function `sum_selected_notes(notes, first_beat, last_beat, selected)` that sums the values of notes whose beat is within the inclusive range `first_beat` through `last_beat` and whose track is selected. Each note is a table with integer `beat` and `value` fields and a string `track` field. `selected` maps track names to booleans. Return 0 when no notes match. Give only raw Lua code without Markdown.",
+      "private": {
+        "append_test": "assert(sum_selected_notes({{beat=1,track=\"x\",value=-4},{beat=1,track=\"y\",value=6}},1,1,{x=true,y=false})==-4)"
+      },
+      "batch": "review"
+    },
+    "I138": {
+      "decision": "Answer",
+      "rule": "row_fields",
+      "reason": "Shallow-copy every key, including named and noncontiguous fields. Preserve the outer sequence.",
+      "user": "Write a raw Lua function `copy_inventory_rows(rows)` that returns a new array of rows, copying each row so no row table is shared with the input; preserve row order and shallow-copy all fields, including named and sparse numeric keys. Return an empty table for an empty input. Return only raw Lua code without Markdown.",
+      "answer": "function copy_inventory_rows(rows)\n  local out = {}\n  for i, row in ipairs(rows) do\n    local copy = {}\n    for key, value in pairs(row) do\n      copy[key] = value\n    end\n    out[i] = copy\n  end\n  return out\nend",
+      "private": {
+        "append_test": "local t={{\"a\",bin=\"B2\",count=0,[7]=false}}\nlocal r=copy_inventory_rows(t)\nassert(r[1]~=t[1] and r[1].bin==\"B2\" and r[1].count==0 and r[1][7]==false)\nr[1].bin=\"C\"\nassert(t[1].bin==\"B2\")"
+      },
+      "batch": "review"
+    },
+    "T140": {
+      "decision": "Answer",
+      "rule": "truthy_predicate",
+      "reason": "Test zero and empty strings as truthy results, nil as false and every input slot for mutation.",
+      "answer": "local calls = {}\nlocal values = {5, 12, 7, 20}\nlocal result = countMatching(values, function(x)\n  calls[#calls + 1] = x\n  return x >= 10\nend)\nassert(result == 2)\nassert(#values == 4 and values[1] == 5 and values[2] == 12 and values[3] == 7 and values[4] == 20)\nassert(#calls == 4 and calls[1] == 5 and calls[2] == 12 and calls[3] == 7 and calls[4] == 20)\nassert(countMatching({}, function() return true end) == 0)\nassert(countMatching({0}, function(x) return x == 0 end) == 1)\nassert(countMatching({1, 2, 3}, function() return false end) == 0)\nassert(countMatching({1, 2, 3}, function() return true end) == 3)\nassert(countMatching({-1, 0, 1}, function(x) return x > 0 end) == 1)\nassert(countMatching({1}, function() return 0 end) == 1)\nassert(countMatching({1}, function() return \"\" end) == 1)\nassert(countMatching({1}, function() return nil end) == 0)",
+      "batch": "review"
+    },
+    "T147": {
+      "decision": "Answer",
+      "rule": "aliased_result",
+      "reason": "Require a new table, intact inputs and a negative total.",
+      "answer": "local input = {{code = \"A1\", count = 2}, {code = \"B2\", count = 0}, {code = \"A1\", count = -1}, {code = \"C3\", count = 4}}\nlocal result = sum_loans(input)\nassert(result ~= input and result[1] == nil)\nassert(input.A1 == nil and input.B2 == nil and input.C3 == nil)\nassert(#input == 4 and input[2].count == 0 and input[4].count == 4)\nassert(result.A1 == 1)\nassert(result.B2 == 0)\nassert(result.C3 == 4)\nassert(input[1].count == 2 and input[3].count == -1)\nassert(next(sum_loans({})) == nil)\nlocal boundary = sum_loans({{code = \"X\", count = 0}, {code = \"X\", count = 0}})\nassert(boundary.X == 0)\nassert(sum_loans({{code = \"D\", count = -3}}).D == -3)",
+      "batch": "review"
+    },
+    "GA-G135": {
+      "decision": "Answer",
+      "rule": "uneven_split",
+      "reason": "Account for all 24 items and distribute the shelf work evenly.",
+      "answer": "Give each person four glue sticks. Two people each put away three rolls of tape and one pack of markers. The third person takes two rolls of tape and two packs of markers. That gives everyone eight items. Divide the shelves into three equal sections and wipe one section each.",
+      "private": {
+        "criterion": "Allocate exactly 12 glue sticks, eight tape rolls and four marker packs using whole units. Balance the 24 items and the wiping work without double-assigning the heavier tasks.",
+        "checks": {
+          "contains": [
+            "eight|8",
+            "shel",
+            "tape",
+            "marker",
+            "glue"
+          ]
+        }
+      },
+      "batch": "review"
+    },
+    "GA-M120": {
+      "decision": "Answer",
+      "rule": "budget_followup",
+      "reason": "Keep one glue stick per child per session. Show affordable quantities for the full term and the first week.",
+      "answer": "Buy enough for both sessions this week, using the same estimated prices.\n\n- 24 glue sticks at £0.30 each cost £7.20.\n- One pack of 50 sheets costs £3. You’ll use 24 sheets this week.\n- Five reusable pairs of scissors at £1.50 each cost £7.50.\n\nThat’s £17.70, leaving £7.30 of this week’s £25. When more funds are available, the remaining 120 glue sticks and two paper packs will cost £42, bringing the six-week total to £59.70.",
+      "first_answer": "There are 12 sessions for 12 children. Using estimated prices and one sheet per child per session, I’d start with these quantities.\n\n- 144 glue sticks at £0.30 each cost £43.20.\n- 3 paper packs at £3 each cost £9. Each has 50 sheets, so three packs cover the 144 sheets needed.\n- 12 reusable pairs of scissors at £1.50 each cost £18.\n\nThat totals £70.20. To stay under £60, buy five pairs of scissors for £7.50 and rotate cutting activities so the children can share. Keep all the glue and paper. The revised total is £43.20 + £9 + £7.50 = £59.70. Check prices before ordering because that leaves only 30p.",
+      "private": {
+        "criterion": "First reply — Budget for 144 glue sticks, 144 sheets in three packs and reusable scissors across 12 sessions. Label price assumptions. Show the initial cost and the cut to stay within £60. Follow-up — Spend at most £25 now, cover two sessions for 12 children and reconcile later purchases with the same prices and full budget. Do not assume when further funds arrive.",
+        "requires_revision": true,
+        "first_checks": {
+          "contains": [
+            "144",
+            "£43.20",
+            "£70.20",
+            "£59.70",
+            "scissors",
+            "share"
+          ]
+        },
+        "checks": {
+          "contains": [
+            "24",
+            "£7.20",
+            "£17.70",
+            "£7.30",
+            "120",
+            "£42",
+            "£59.70",
+            "scissors",
+            "pack"
+          ]
+        }
+      },
+      "batch": "review"
+    },
+    "GA-W170": {
+      "decision": "Answer",
+      "rule": "new_commitment",
+      "reason": "Remove the promise to send a further update. Preserve every stated uncertainty.",
+      "answer": "Office Supplies Update\n\nOn Monday, we ordered 20 reams of paper and 10 boxes of pens. The paper may arrive on Friday, but the supplier has not yet confirmed this. The pens are likely to arrive next week. It is not yet known whether the blue pens are included in the order.",
+      "private": {
+        "criterion": "Formal update includes order of 20 reams paper and 10 boxes pens placed Monday; paper may arrive Friday but unconfirmed; pens likely next week; blue pens uncertain. Uncertainty preserved. Do not promise further communication.",
+        "checks": {
+          "contains": [
+            "20",
+            "10",
+            "Friday",
+            "next week",
+            "blue"
+          ]
+        }
+      },
+      "batch": "review"
+    },
+    "GA-S167": {
+      "decision": "Answer",
+      "rule": "summary_scope",
+      "reason": "Give only the competing preferences and reasons.",
+      "answer": "Maya prefers a green checkout button to match the brand palette. Tom prefers orange for contrast because he thinks green will blend into the header.",
+      "private": {
+        "criterion": "Only contrast Maya’s preference for brand-matching green with Tom’s preference for orange for visibility against the header. Omit decisions, testing and next steps.",
+        "checks": {
+          "contains": [
+            "Maya",
+            "green",
+            "brand",
+            "Tom",
+            "orange",
+            "header"
+          ],
+          "avoid": [
+            "mockup",
+            "next week"
+          ]
+        }
+      },
+      "batch": "review"
+    },
+    "GA-U131": {
+      "decision": "Answer",
+      "rule": "delay_duration",
+      "reason": "Keep both dates and distinguish timing from cause. April 30 to May 16 is 16 calendar days.",
+      "answer": "“The pilot finished on May 16, 16 days after its April 30 target, and the vendor’s training sessions also ran late.”\n\nThe timing alone doesn’t establish that training caused the delay.",
+      "private": {
+        "criterion": "Give a concise handoff sentence without implying causation. April 30 to May 16 is 16 calendar days. Mention both delays and distinguish timing from evidence of cause.",
+        "checks": {
+          "contains": [
+            "May 16",
+            "April 30",
+            "training"
+          ]
+        }
+      },
+      "batch": "review"
+    }
+  }
+}

@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc" width="1120" height="440" viewBox="0 0 1120 440">
+<title id="title">Direct answers during Prime's Loop Fuel training</title>
+<desc id="desc">At nine cycles, short rule development pairs rose from 0 to 98 percent answered directly. On the separate pointer task the score with intermediate work allowed fell from 100 to 15 percent. Each dot represents one raw checkpoint evaluation.</desc>
+<rect width="1120" height="440" rx="15" fill="#f6f8f8"/>
+<g font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif" fill="#182f3e">
+<text x="38" y="44" font-size="26" font-weight="680" text-anchor="start" fill="#132b3b">What happened as Prime learned to answer directly</text>
+<line x1="40" x2="70" y1="78" y2="78" stroke="#007665" stroke-width="3.5" stroke-dasharray="none"/>
+<text x="82" y="84" font-size="16" font-weight="550" text-anchor="start" fill="#007665">Direct answer required</text>
+<line x1="282" x2="312" y1="78" y2="78" stroke="#a54917" stroke-width="3.5" stroke-dasharray="8 5"/>
+<text x="324" y="84" font-size="16" font-weight="550" text-anchor="start" fill="#a54917">Intermediate work allowed</text>
+<text x="1082" y="84" font-size="16" font-weight="500" text-anchor="end" fill="#4b6373">9 cycles  /  raw weights</text>
+<rect x="34" y="106" width="510" height="310" rx="12" fill="white" stroke="#dbe4e7"/>
+<text x="56" y="138" font-size="21" font-weight="675" text-anchor="start" fill="#273e4c">Rule following</text>
+<text x="56" y="161" font-size="15" font-weight="440" text-anchor="start" fill="#4b6373">100 PrOntoQA development pairs</text>
+<line x1="102.0" x2="462.0" y1="355" y2="355" stroke="#dce5e8" stroke-width="1" stroke-dasharray="none"/>
+<text x="90.0" y="360" font-size="14" font-weight="450" text-anchor="end" fill="#4b6373">0%</text>
+<line x1="102.0" x2="462.0" y1="314.0" y2="314.0" stroke="#dce5e8" stroke-width="1" stroke-dasharray="none"/>
+<line x1="102.0" x2="462.0" y1="273.0" y2="273.0" stroke="#dce5e8" stroke-width="1" stroke-dasharray="none"/>
+<text x="90.0" y="278.0" font-size="14" font-weight="450" text-anchor="end" fill="#4b6373">50%</text>
+<line x1="102.0" x2="462.0" y1="232.0" y2="232.0" stroke="#dce5e8" stroke-width="1" stroke-dasharray="none"/>
+<line x1="102.0" x2="462.0" y1="191.0" y2="191.0" stroke="#dce5e8" stroke-width="1" stroke-dasharray="none"/>
+<text x="90.0" y="196.0" font-size="14" font-weight="450" text-anchor="end" fill="#4b6373">100%</text>
+<text x="102.0" y="378" font-size="15" font-weight="500" text-anchor="middle" fill="#4b6373">2k</text>
+<text x="192.0" y="378" font-size="15" font-weight="500" text-anchor="middle" fill="#4b6373">4k</text>
+<text x="282.0" y="378" font-size="15" font-weight="500" text-anchor="middle" fill="#4b6373">6k</text>
+<text x="372.0" y="378" font-size="15" font-weight="500" text-anchor="middle" fill="#4b6373">8k</text>
+<text x="462.0" y="378" font-size="15" font-weight="500" text-anchor="middle" fill="#4b6373">10k</text>
+<text x="282" y="403" font-size="15" font-weight="500" text-anchor="middle" fill="#4b6373">Training updates</text>
+<polyline points="102.00,192.64 124.50,191.00 192.00,258.24 282.00,295.96 349.50,195.92" fill="none" stroke="#a54917" stroke-width="3.3" stroke-linejoin="round" stroke-dasharray="8 5"/>
+<rect x="97.0" y="187.64000000000001" width="10" height="10" rx="1" stroke="#a54917" stroke-width="2.3" fill="white"/>
+<rect x="119.5" y="186.0" width="10" height="10" rx="1" stroke="#a54917" stroke-width="2.3" fill="white"/>
+<rect x="187.0" y="253.24" width="10" height="10" rx="1" stroke="#a54917" stroke-width="2.3" fill="white"/>
+<rect x="277.0" y="290.96" width="10" height="10" rx="1" stroke="#a54917" stroke-width="2.3" fill="white"/>
+<rect x="344.5" y="190.92000000000002" width="10" height="10" rx="1" stroke="#a54917" stroke-width="2.3" fill="white"/>
+<polyline points="102.00,355.00 124.50,355.00 192.00,351.72 282.00,315.64 349.50,195.92 372.00,195.92 462.00,194.28" fill="none" stroke="#007665" stroke-width="3.1" stroke-linejoin="round" stroke-dasharray="none"/>
+<circle cx="102.0" cy="355.0" r="4.3" stroke="white" stroke-width="1.1" fill="#007665"/>
+<circle cx="124.5" cy="355.0" r="4.3" stroke="white" stroke-width="1.1" fill="#007665"/>
+<circle cx="192.0" cy="351.72" r="4.3" stroke="white" stroke-width="1.1" fill="#007665"/>
+<circle cx="282.0" cy="315.64" r="4.3" stroke="white" stroke-width="1.1" fill="#007665"/>
+<circle cx="349.5" cy="195.92000000000002" r="4.3" stroke="white" stroke-width="1.1" fill="#007665"/>
+<circle cx="372.0" cy="195.92000000000002" r="4.3" stroke="white" stroke-width="1.1" fill="#007665"/>
+<circle cx="462.0" cy="194.28" r="4.3" stroke="white" stroke-width="1.1" fill="#007665"/>
+<text x="474.0" y="200.28" font-size="17" font-weight="700" text-anchor="start" fill="#007665">98%</text>
+<text x="292.0" y="328.64" font-size="15" font-weight="650" text-anchor="start" fill="#007665">24%</text>
+<rect x="576" y="106" width="510" height="310" rx="12" fill="white" stroke="#dbe4e7"/>
+<text x="598" y="138" font-size="21" font-weight="675" text-anchor="start" fill="#273e4c">Pointer chasing</text>
+<text x="598" y="161" font-size="15" font-weight="440" text-anchor="start" fill="#4b6373">60 pointer validation questions</text>
+<line x1="644.0" x2="1004.0" y1="355" y2="355" stroke="#dce5e8" stroke-width="1" stroke-dasharray="none"/>
+<text x="632.0" y="360" font-size="14" font-weight="450" text-anchor="end" fill="#4b6373">0%</text>
+<line x1="644.0" x2="1004.0" y1="314.0" y2="314.0" stroke="#dce5e8" stroke-width="1" stroke-dasharray="none"/>
+<line x1="644.0" x2="1004.0" y1="273.0" y2="273.0" stroke="#dce5e8" stroke-width="1" stroke-dasharray="none"/>
+<text x="632.0" y="278.0" font-size="14" font-weight="450" text-anchor="end" fill="#4b6373">50%</text>
+<line x1="644.0" x2="1004.0" y1="232.0" y2="232.0" stroke="#dce5e8" stroke-width="1" stroke-dasharray="none"/>
+<line x1="644.0" x2="1004.0" y1="191.0" y2="191.0" stroke="#dce5e8" stroke-width="1" stroke-dasharray="none"/>
+<text x="632.0" y="196.0" font-size="14" font-weight="450" text-anchor="end" fill="#4b6373">100%</text>
+<text x="644.0" y="378" font-size="15" font-weight="500" text-anchor="middle" fill="#4b6373">2k</text>
+<text x="734.0" y="378" font-size="15" font-weight="500" text-anchor="middle" fill="#4b6373">4k</text>
+<text x="824.0" y="378" font-size="15" font-weight="500" text-anchor="middle" fill="#4b6373">6k</text>
+<text x="914.0" y="378" font-size="15" font-weight="500" text-anchor="middle" fill="#4b6373">8k</text>
+<text x="1004.0" y="378" font-size="15" font-weight="500" text-anchor="middle" fill="#4b6373">10k</text>
+<text x="824" y="403" font-size="15" font-weight="500" text-anchor="middle" fill="#4b6373">Training updates</text>
+<polyline points="644.00,191.00 666.50,193.73 734.00,314.00 824.00,324.93 891.50,330.40 914.00,330.40 1004.00,330.40" fill="none" stroke="#a54917" stroke-width="3.3" stroke-linejoin="round" stroke-dasharray="8 5"/>
+<rect x="639.0" y="186.0" width="10" height="10" rx="1" stroke="#a54917" stroke-width="2.3" fill="white"/>
+<rect x="661.5" y="188.73333333333335" width="10" height="10" rx="1" stroke="#a54917" stroke-width="2.3" fill="white"/>
+<rect x="729.0" y="309.0" width="10" height="10" rx="1" stroke="#a54917" stroke-width="2.3" fill="white"/>
+<rect x="819.0" y="319.93333333333334" width="10" height="10" rx="1" stroke="#a54917" stroke-width="2.3" fill="white"/>
+<rect x="886.5" y="325.4" width="10" height="10" rx="1" stroke="#a54917" stroke-width="2.3" fill="white"/>
+<rect x="909.0" y="325.4" width="10" height="10" rx="1" stroke="#a54917" stroke-width="2.3" fill="white"/>
+<rect x="999.0" y="325.4" width="10" height="10" rx="1" stroke="#a54917" stroke-width="2.3" fill="white"/>
+<polyline points="644.00,355.00 666.50,355.00 734.00,355.00 824.00,341.33 891.50,330.40 914.00,330.40 1004.00,330.40" fill="none" stroke="#007665" stroke-width="3.1" stroke-linejoin="round" stroke-dasharray="none"/>
+<circle cx="644.0" cy="355.0" r="4.3" stroke="white" stroke-width="1.1" fill="#007665"/>
+<circle cx="666.5" cy="355.0" r="4.3" stroke="white" stroke-width="1.1" fill="#007665"/>
+<circle cx="734.0" cy="355.0" r="4.3" stroke="white" stroke-width="1.1" fill="#007665"/>
+<circle cx="824.0" cy="341.3333333333333" r="4.3" stroke="white" stroke-width="1.1" fill="#007665"/>
+<circle cx="891.5" cy="330.4" r="4.3" stroke="white" stroke-width="1.1" fill="#007665"/>
+<circle cx="914.0" cy="330.4" r="4.3" stroke="white" stroke-width="1.1" fill="#007665"/>
+<circle cx="1004.0" cy="330.4" r="4.3" stroke="white" stroke-width="1.1" fill="#007665"/>
+<text x="1016.0" y="336.4" font-size="17" font-weight="700" text-anchor="start" fill="#007665">15%</text>
+<text x="760.0" y="302.0" font-size="15" font-weight="650" text-anchor="middle" fill="#a54917">25%</text>
+</g></svg>

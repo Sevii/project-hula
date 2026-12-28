@@ -1,0 +1,2645 @@
+{
+  "version": 1,
+  "device": "RTX 5070 Ti",
+  "snapshot": "20261228_070027_mantis_hive_raptor_1b_post_benchmarks_v1",
+  "remote_directory": "runs/mantis50_comparison/paired_1b_c9_v1",
+  "queue": {
+    "140": {
+      "Done": {
+        "enqueued_at": "2026-12-28T08:25:30.536074740-07:00",
+        "start": "2026-12-28T08:25:30.665891183-07:00",
+        "end": "2026-12-28T08:33:57.916724012-07:00",
+        "result": "Success"
+      }
+    },
+    "141": {
+      "Done": {
+        "enqueued_at": "2026-12-28T08:26:00.273103999-07:00",
+        "start": "2026-12-28T08:33:57.918763891-07:00",
+        "end": "2026-12-28T08:34:33.190094329-07:00",
+        "result": "Success"
+      }
+    },
+    "142": {
+      "Done": {
+        "enqueued_at": "2026-12-28T08:27:01.927483974-07:00",
+        "start": "2026-12-28T08:34:33.192360069-07:00",
+        "end": "2026-12-28T08:38:44.126677973-07:00",
+        "result": "Success"
+      }
+    }
+  },
+  "scripts_sha256": {
+    "interventions.py": "b4c18bead412536f8acb07fa7b716d8d4bc6eb8d96c14ed6482bdc16c82d5888",
+    "score.py": "80574266491c351785885b0fcd6bc3096099359e1efeee901ba96ad9aed6d1d8"
+  },
+  "previous_audits_sha256": {
+    "mantis_prime_1b_benchmarks_v1.json": "1a9fe3e3fc699ebebe4e099188f7fa56030d79f1a5f3fdf16c881b0e06878c0e",
+    "mantis_hive_1b_benchmarks_v1.json": "35d51e6ff9af0543bdd9db8ceb87dcdd421fc5918060ec5ff94aacb6f92668c7",
+    "mantis_hive_raptor_1b_posttrain_benchmarks_v1.json": "eb2b71b64d58d63450b7c38df41200076141bfe32927419ee1b42cdd8aa4dee9",
+    "mantis_prime_1b_posttrain_benchmarks_v1.json": "78b43bc50ab5fbf47b717088f2812080eafb55117669c3d1102d5685a391efbf",
+    "mantis_m5_context_arcade_v1.json": "8466b4ab2cfbc4dea032487a21b301b40cec11ed6aaa0d7bb1706696fbf7ebc8"
+  },
+  "training": {
+    "matched": [
+      "batch_tokens",
+      "cooldown_domain_weights",
+      "data_mix",
+      "domain_weights",
+      "initial_batch_tokens",
+      "manifest_sha256",
+      "micro_batch_size",
+      "muon_lr",
+      "optimizer",
+      "peak_lr",
+      "recipe",
+      "rows_used",
+      "seed",
+      "seq_len",
+      "tokenizer_sha256",
+      "tokens_seen",
+      "updates"
+    ],
+    "positions": 1000013824,
+    "updates": 15717,
+    "seed": 1729,
+    "rows_used": {
+      "prose_dclm/train": 89066,
+      "prose/train": 54299,
+      "finemath/train": 90040,
+      "science/train": 27149,
+      "code/train": 62991,
+      "lua_starcoder/train": 42335,
+      "lua_oss/train": 2441,
+      "prontoqa_2048/train_easy": 440,
+      "synth_2048/train": 36085,
+      "lua_exec_2048/train_easy": 342,
+      "lua_exec_pairs_2048/train_easy": 244,
+      "loop_fuel_2048/train": 22409,
+      "openfrontier_2048/train": 7517,
+      "prontoqa_2048/train": 22070,
+      "lua_exec_2048/train": 17822,
+      "lua_exec_pairs_2048/train": 13038
+    },
+    "manifest_sha256": "2f623c4b590c17b8656b3f6cccf2d336e96b12e90d7a77c3a6449ac9d0a8832d",
+    "prime_estimated_training_flops": 3.4561024618502554e+17,
+    "raptor_estimated_training_flops": 3.817075565222953e+17,
+    "raptor_saved_validation_c9": 1.8962768986070992,
+    "raptor_arithmetic_premium_pct": 10.44451393896022
+  },
+  "evaluation": {
+    "cycles": 9,
+    "lua_sample": "591952ded6c7e2ce10b44535a217c12c7d4eacb6773d86e743fe87017190f195",
+    "lua_source": "f08d28e7a925be84e23a0a21ded95415a945e148c6ecd0b9a0700e6643943a7d",
+    "rules": {
+      "prontoqa_test_depth_pairs.jsonl": "c5666cf77f43906cb82252749423334aec013f9e994806cda93f06e9fff2b90d",
+      "prontoqa_test_in_range_pairs.jsonl": "5c85110e4eea257458097eee20b340e33857b4f66dbbc7572c90da5b5749cefb"
+    },
+    "tokenizer": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d"
+  },
+  "measure": "Both answers correct within each changed-input pair. PrOntoQA uses the first word within six tokens. Lua uses strict one-line output and EOS within 12 tokens.",
+  "inference": "Two-sided exact McNemar tests on paired solve flags, Holm-adjusted together over 57 tests. Differences are first minus second. Test items are the units. One training run per model.",
+  "checkpoints": {
+    "hive_m5": {
+      "arch": "mantis_hive",
+      "path": "runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/ckpt_final_ema.pt",
+      "sha256": "02bc2927c30f214ae063bb26d84d73ebbcc83cc46d0f33ce05f5158514a204d1",
+      "step": 413,
+      "scores": {
+        "test_in_range": {
+          "n": 200,
+          "complete": 73,
+          "one": 116,
+          "neither": 11,
+          "accuracy": 0.365,
+          "individual": 0.655,
+          "breakdown": {
+            "1": {
+              "n": 66,
+              "complete": 49,
+              "one": 17,
+              "neither": 0,
+              "accuracy": 0.7424242424242424,
+              "individual": 0.8712121212121212
+            },
+            "2": {
+              "n": 72,
+              "complete": 18,
+              "one": 47,
+              "neither": 7,
+              "accuracy": 0.25,
+              "individual": 0.5763888888888888
+            },
+            "3": {
+              "n": 62,
+              "complete": 6,
+              "one": 52,
+              "neither": 4,
+              "accuracy": 0.0967741935483871,
+              "individual": 0.5161290322580645
+            }
+          }
+        },
+        "test_depth": {
+          "n": 200,
+          "complete": 17,
+          "one": 170,
+          "neither": 13,
+          "accuracy": 0.085,
+          "individual": 0.51,
+          "breakdown": {
+            "4": {
+              "n": 104,
+              "complete": 10,
+              "one": 86,
+              "neither": 8,
+              "accuracy": 0.09615384615384616,
+              "individual": 0.5096153846153846
+            },
+            "5": {
+              "n": 96,
+              "complete": 7,
+              "one": 84,
+              "neither": 5,
+              "accuracy": 0.07291666666666667,
+              "individual": 0.5104166666666666
+            }
+          }
+        },
+        "lua": {
+          "n": 600,
+          "complete": 192,
+          "one": 151,
+          "neither": 257,
+          "accuracy": 0.32,
+          "individual": 0.44583333333333336,
+          "breakdown": {
+            "local_functions": {
+              "n": 100,
+              "complete": 4,
+              "one": 17,
+              "neither": 79,
+              "accuracy": 0.04,
+              "individual": 0.125
+            },
+            "local_state": {
+              "n": 100,
+              "complete": 6,
+              "one": 22,
+              "neither": 72,
+              "accuracy": 0.06,
+              "individual": 0.17
+            },
+            "lua_builtins": {
+              "n": 100,
+              "complete": 43,
+              "one": 7,
+              "neither": 50,
+              "accuracy": 0.43,
+              "individual": 0.465
+            },
+            "lua_truthiness": {
+              "n": 100,
+              "complete": 65,
+              "one": 23,
+              "neither": 12,
+              "accuracy": 0.65,
+              "individual": 0.765
+            },
+            "numeric_for": {
+              "n": 100,
+              "complete": 54,
+              "one": 33,
+              "neither": 13,
+              "accuracy": 0.54,
+              "individual": 0.705
+            },
+            "table_pointer": {
+              "n": 100,
+              "complete": 20,
+              "one": 49,
+              "neither": 31,
+              "accuracy": 0.2,
+              "individual": 0.445
+            }
+          }
+        }
+      },
+      "decode_tps": 160.36492749018456,
+      "validation_c9": {
+        "val_loss_c9": 2.4755914106671963,
+        "val_loss_prose_dclm_c9": 3.3201547662417092,
+        "val_loss_prose_c9": 3.4681223233540854,
+        "val_loss_finemath_c9": 2.579692304134369,
+        "val_loss_science_c9": 2.5315377910931907,
+        "val_loss_code_c9": 1.6782078643639882,
+        "val_loss_lua_starcoder_c9": 1.91920601328214,
+        "val_loss_lua_oss_c9": 1.7881466348965962,
+        "val_loss_prontoqa_c9": 4.33726009190541,
+        "val_loss_synth_c9": 1.1518299175384994,
+        "val_loss_lua_exec_c9": 0.4194130790042401,
+        "val_loss_loop_fuel_c9": 2.2320715333746852,
+        "val_loss_openfrontier_c9": 2.384822983214052
+      },
+      "verified_prior_breakdown": true
+    },
+    "hive_m5_original": {
+      "arch": "mantis_hive",
+      "mode": "original",
+      "path": "runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/ckpt_final_ema.pt",
+      "sha256": "02bc2927c30f214ae063bb26d84d73ebbcc83cc46d0f33ce05f5158514a204d1",
+      "step": 413,
+      "scores": {
+        "test_in_range": {
+          "n": 200,
+          "complete": 0,
+          "one": 45,
+          "neither": 155,
+          "accuracy": 0.0,
+          "individual": 0.1125,
+          "breakdown": {
+            "1": {
+              "n": 66,
+              "complete": 0,
+              "one": 0,
+              "neither": 66,
+              "accuracy": 0.0,
+              "individual": 0.0
+            },
+            "2": {
+              "n": 72,
+              "complete": 0,
+              "one": 32,
+              "neither": 40,
+              "accuracy": 0.0,
+              "individual": 0.2222222222222222
+            },
+            "3": {
+              "n": 62,
+              "complete": 0,
+              "one": 13,
+              "neither": 49,
+              "accuracy": 0.0,
+              "individual": 0.10483870967741936
+            }
+          }
+        },
+        "test_depth": {
+          "n": 200,
+          "complete": 0,
+          "one": 35,
+          "neither": 165,
+          "accuracy": 0.0,
+          "individual": 0.0875,
+          "breakdown": {
+            "4": {
+              "n": 104,
+              "complete": 0,
+              "one": 14,
+              "neither": 90,
+              "accuracy": 0.0,
+              "individual": 0.0673076923076923
+            },
+            "5": {
+              "n": 96,
+              "complete": 0,
+              "one": 21,
+              "neither": 75,
+              "accuracy": 0.0,
+              "individual": 0.109375
+            }
+          }
+        },
+        "lua": {
+          "n": 600,
+          "complete": 1,
+          "one": 29,
+          "neither": 570,
+          "accuracy": 0.0016666666666666668,
+          "individual": 0.025833333333333333,
+          "breakdown": {
+            "local_functions": {
+              "n": 100,
+              "complete": 0,
+              "one": 5,
+              "neither": 95,
+              "accuracy": 0.0,
+              "individual": 0.025
+            },
+            "local_state": {
+              "n": 100,
+              "complete": 0,
+              "one": 2,
+              "neither": 98,
+              "accuracy": 0.0,
+              "individual": 0.01
+            },
+            "lua_builtins": {
+              "n": 100,
+              "complete": 0,
+              "one": 1,
+              "neither": 99,
+              "accuracy": 0.0,
+              "individual": 0.005
+            },
+            "lua_truthiness": {
+              "n": 100,
+              "complete": 0,
+              "one": 4,
+              "neither": 96,
+              "accuracy": 0.0,
+              "individual": 0.02
+            },
+            "numeric_for": {
+              "n": 100,
+              "complete": 0,
+              "one": 7,
+              "neither": 93,
+              "accuracy": 0.0,
+              "individual": 0.035
+            },
+            "table_pointer": {
+              "n": 100,
+              "complete": 1,
+              "one": 10,
+              "neither": 89,
+              "accuracy": 0.01,
+              "individual": 0.06
+            }
+          }
+        }
+      },
+      "verified_prior_breakdown": false
+    },
+    "hive_m5_self": {
+      "arch": "mantis_hive",
+      "mode": "self",
+      "path": "runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/ckpt_final_ema.pt",
+      "sha256": "02bc2927c30f214ae063bb26d84d73ebbcc83cc46d0f33ce05f5158514a204d1",
+      "step": 413,
+      "scores": {
+        "test_in_range": {
+          "n": 200,
+          "complete": 12,
+          "one": 169,
+          "neither": 19,
+          "accuracy": 0.06,
+          "individual": 0.4825,
+          "breakdown": {
+            "1": {
+              "n": 66,
+              "complete": 3,
+              "one": 49,
+              "neither": 14,
+              "accuracy": 0.045454545454545456,
+              "individual": 0.4166666666666667
+            },
+            "2": {
+              "n": 72,
+              "complete": 3,
+              "one": 64,
+              "neither": 5,
+              "accuracy": 0.041666666666666664,
+              "individual": 0.4861111111111111
+            },
+            "3": {
+              "n": 62,
+              "complete": 6,
+              "one": 56,
+              "neither": 0,
+              "accuracy": 0.0967741935483871,
+              "individual": 0.5483870967741935
+            }
+          }
+        },
+        "test_depth": {
+          "n": 200,
+          "complete": 4,
+          "one": 194,
+          "neither": 2,
+          "accuracy": 0.02,
+          "individual": 0.505,
+          "breakdown": {
+            "4": {
+              "n": 104,
+              "complete": 3,
+              "one": 100,
+              "neither": 1,
+              "accuracy": 0.028846153846153848,
+              "individual": 0.5096153846153846
+            },
+            "5": {
+              "n": 96,
+              "complete": 1,
+              "one": 94,
+              "neither": 1,
+              "accuracy": 0.010416666666666666,
+              "individual": 0.5
+            }
+          }
+        },
+        "lua": {
+          "n": 600,
+          "complete": 0,
+          "one": 44,
+          "neither": 556,
+          "accuracy": 0.0,
+          "individual": 0.03666666666666667,
+          "breakdown": {
+            "local_functions": {
+              "n": 100,
+              "complete": 0,
+              "one": 4,
+              "neither": 96,
+              "accuracy": 0.0,
+              "individual": 0.02
+            },
+            "local_state": {
+              "n": 100,
+              "complete": 0,
+              "one": 3,
+              "neither": 97,
+              "accuracy": 0.0,
+              "individual": 0.015
+            },
+            "lua_builtins": {
+              "n": 100,
+              "complete": 0,
+              "one": 1,
+              "neither": 99,
+              "accuracy": 0.0,
+              "individual": 0.005
+            },
+            "lua_truthiness": {
+              "n": 100,
+              "complete": 0,
+              "one": 5,
+              "neither": 95,
+              "accuracy": 0.0,
+              "individual": 0.025
+            },
+            "numeric_for": {
+              "n": 100,
+              "complete": 0,
+              "one": 4,
+              "neither": 96,
+              "accuracy": 0.0,
+              "individual": 0.02
+            },
+            "table_pointer": {
+              "n": 100,
+              "complete": 0,
+              "one": 27,
+              "neither": 73,
+              "accuracy": 0.0,
+              "individual": 0.135
+            }
+          }
+        }
+      },
+      "verified_prior_breakdown": false
+    },
+    "hive_pathA": {
+      "arch": "mantis_hive",
+      "path": "runs/mantis_hive/mantis_hive_1b_stage2_pathA_v1/ckpt_final_ema.pt",
+      "sha256": "2f0d299b01b80d08968d14ec89458114e31b65f9d949dba374f1484a027d5966",
+      "step": 10000,
+      "scores": {
+        "test_in_range": {
+          "n": 200,
+          "complete": 76,
+          "one": 115,
+          "neither": 9,
+          "accuracy": 0.38,
+          "individual": 0.6675,
+          "breakdown": {
+            "1": {
+              "n": 66,
+              "complete": 46,
+              "one": 20,
+              "neither": 0,
+              "accuracy": 0.696969696969697,
+              "individual": 0.8484848484848485
+            },
+            "2": {
+              "n": 72,
+              "complete": 21,
+              "one": 44,
+              "neither": 7,
+              "accuracy": 0.2916666666666667,
+              "individual": 0.5972222222222222
+            },
+            "3": {
+              "n": 62,
+              "complete": 9,
+              "one": 51,
+              "neither": 2,
+              "accuracy": 0.14516129032258066,
+              "individual": 0.5564516129032258
+            }
+          }
+        },
+        "test_depth": {
+          "n": 200,
+          "complete": 13,
+          "one": 172,
+          "neither": 15,
+          "accuracy": 0.065,
+          "individual": 0.495,
+          "breakdown": {
+            "4": {
+              "n": 104,
+              "complete": 6,
+              "one": 91,
+              "neither": 7,
+              "accuracy": 0.057692307692307696,
+              "individual": 0.4951923076923077
+            },
+            "5": {
+              "n": 96,
+              "complete": 7,
+              "one": 81,
+              "neither": 8,
+              "accuracy": 0.07291666666666667,
+              "individual": 0.4947916666666667
+            }
+          }
+        },
+        "lua": {
+          "n": 600,
+          "complete": 251,
+          "one": 127,
+          "neither": 222,
+          "accuracy": 0.41833333333333333,
+          "individual": 0.5241666666666667,
+          "breakdown": {
+            "local_functions": {
+              "n": 100,
+              "complete": 13,
+              "one": 16,
+              "neither": 71,
+              "accuracy": 0.13,
+              "individual": 0.21
+            },
+            "local_state": {
+              "n": 100,
+              "complete": 10,
+              "one": 25,
+              "neither": 65,
+              "accuracy": 0.1,
+              "individual": 0.225
+            },
+            "lua_builtins": {
+              "n": 100,
+              "complete": 45,
+              "one": 8,
+              "neither": 47,
+              "accuracy": 0.45,
+              "individual": 0.49
+            },
+            "lua_truthiness": {
+              "n": 100,
+              "complete": 83,
+              "one": 15,
+              "neither": 2,
+              "accuracy": 0.83,
+              "individual": 0.905
+            },
+            "numeric_for": {
+              "n": 100,
+              "complete": 81,
+              "one": 14,
+              "neither": 5,
+              "accuracy": 0.81,
+              "individual": 0.88
+            },
+            "table_pointer": {
+              "n": 100,
+              "complete": 19,
+              "one": 49,
+              "neither": 32,
+              "accuracy": 0.19,
+              "individual": 0.435
+            }
+          }
+        }
+      },
+      "decode_tps": 160.27954069355462,
+      "validation_c9": {
+        "val_loss_c9": 2.193867437841451,
+        "val_loss_prose_dclm_c9": 2.994163374106089,
+        "val_loss_prose_c9": 3.166021466255188,
+        "val_loss_finemath_c9": 2.2017090121905007,
+        "val_loss_science_c9": 2.221157064040502,
+        "val_loss_code_c9": 1.4156985133886337,
+        "val_loss_lua_starcoder_c9": 1.6294849614302318,
+        "val_loss_lua_oss_c9": 1.5097875694433849,
+        "val_loss_prontoqa_c9": 3.8530882575849645,
+        "val_loss_synth_c9": 1.123785864811145,
+        "val_loss_lua_exec_c9": 0.3961490953893308,
+        "val_loss_loop_fuel_c9": 2.0677163042809923,
+        "val_loss_openfrontier_c9": 2.0364705423330296
+      },
+      "verified_prior_breakdown": true
+    },
+    "hive_raw": {
+      "arch": "mantis_hive",
+      "path": "runs/mantis_hive/mantis_hive_continue_1b_h100_v1/ckpt_final.pt",
+      "sha256": "60499a7783c787843fbdac47693a39572a2e924ea12c439df64d77494ef414f1",
+      "step": 15717,
+      "scores": {
+        "test_in_range": {
+          "n": 200,
+          "complete": 1,
+          "one": 199,
+          "neither": 0,
+          "accuracy": 0.005,
+          "individual": 0.5025,
+          "breakdown": {
+            "1": {
+              "n": 66,
+              "complete": 1,
+              "one": 65,
+              "neither": 0,
+              "accuracy": 0.015151515151515152,
+              "individual": 0.5075757575757576
+            },
+            "2": {
+              "n": 72,
+              "complete": 0,
+              "one": 72,
+              "neither": 0,
+              "accuracy": 0.0,
+              "individual": 0.5
+            },
+            "3": {
+              "n": 62,
+              "complete": 0,
+              "one": 62,
+              "neither": 0,
+              "accuracy": 0.0,
+              "individual": 0.5
+            }
+          }
+        },
+        "test_depth": {
+          "n": 200,
+          "complete": 0,
+          "one": 200,
+          "neither": 0,
+          "accuracy": 0.0,
+          "individual": 0.5,
+          "breakdown": {
+            "4": {
+              "n": 104,
+              "complete": 0,
+              "one": 104,
+              "neither": 0,
+              "accuracy": 0.0,
+              "individual": 0.5
+            },
+            "5": {
+              "n": 96,
+              "complete": 0,
+              "one": 96,
+              "neither": 0,
+              "accuracy": 0.0,
+              "individual": 0.5
+            }
+          }
+        },
+        "lua": {
+          "n": 600,
+          "complete": 224,
+          "one": 140,
+          "neither": 236,
+          "accuracy": 0.37333333333333335,
+          "individual": 0.49,
+          "breakdown": {
+            "local_functions": {
+              "n": 100,
+              "complete": 6,
+              "one": 23,
+              "neither": 71,
+              "accuracy": 0.06,
+              "individual": 0.175
+            },
+            "local_state": {
+              "n": 100,
+              "complete": 7,
+              "one": 19,
+              "neither": 74,
+              "accuracy": 0.07,
+              "individual": 0.165
+            },
+            "lua_builtins": {
+              "n": 100,
+              "complete": 44,
+              "one": 4,
+              "neither": 52,
+              "accuracy": 0.44,
+              "individual": 0.46
+            },
+            "lua_truthiness": {
+              "n": 100,
+              "complete": 77,
+              "one": 21,
+              "neither": 2,
+              "accuracy": 0.77,
+              "individual": 0.875
+            },
+            "numeric_for": {
+              "n": 100,
+              "complete": 72,
+              "one": 24,
+              "neither": 4,
+              "accuracy": 0.72,
+              "individual": 0.84
+            },
+            "table_pointer": {
+              "n": 100,
+              "complete": 18,
+              "one": 49,
+              "neither": 33,
+              "accuracy": 0.18,
+              "individual": 0.425
+            }
+          }
+        }
+      },
+      "decode_tps": 162.08060918772156,
+      "validation_c9": {
+        "val_loss_c9": 1.9049450204100875,
+        "val_loss_prose_dclm_c9": 2.8017573157946267,
+        "val_loss_prose_c9": 3.0093424320220947,
+        "val_loss_finemath_c9": 1.9893616040547688,
+        "val_loss_science_c9": 2.0545212427775064,
+        "val_loss_code_c9": 1.3167254676421483,
+        "val_loss_lua_starcoder_c9": 1.4157603879769642,
+        "val_loss_lua_oss_c9": 1.302920828262965,
+        "val_loss_prontoqa_c9": 1.3277302205371997,
+        "val_loss_synth_c9": 1.1161742149465708,
+        "val_loss_lua_exec_c9": 0.40061057368360503,
+        "val_loss_loop_fuel_c9": 0.653757484667064,
+        "val_loss_openfrontier_c9": 1.6968598587098225
+      },
+      "verified_prior_breakdown": true
+    },
+    "prime_m5": {
+      "arch": "mantis_prime",
+      "path": "runs/mantis_prime/mantis_prime_1b_m5_align_sft_v1/ckpt_final_ema.pt",
+      "sha256": "7fc5a2750755ec5086b2223318a054cfa9fcc664cab9e5275c919930ba40e3ad",
+      "step": 413,
+      "scores": {
+        "test_in_range": {
+          "n": 200,
+          "complete": 163,
+          "one": 36,
+          "neither": 1,
+          "accuracy": 0.815,
+          "individual": 0.905,
+          "breakdown": {
+            "1": {
+              "n": 66,
+              "complete": 59,
+              "one": 7,
+              "neither": 0,
+              "accuracy": 0.8939393939393939,
+              "individual": 0.946969696969697
+            },
+            "2": {
+              "n": 72,
+              "complete": 63,
+              "one": 9,
+              "neither": 0,
+              "accuracy": 0.875,
+              "individual": 0.9375
+            },
+            "3": {
+              "n": 62,
+              "complete": 41,
+              "one": 20,
+              "neither": 1,
+              "accuracy": 0.6612903225806451,
+              "individual": 0.8225806451612904
+            }
+          }
+        },
+        "test_depth": {
+          "n": 200,
+          "complete": 33,
+          "one": 151,
+          "neither": 16,
+          "accuracy": 0.165,
+          "individual": 0.5425,
+          "breakdown": {
+            "4": {
+              "n": 104,
+              "complete": 24,
+              "one": 70,
+              "neither": 10,
+              "accuracy": 0.23076923076923078,
+              "individual": 0.5673076923076923
+            },
+            "5": {
+              "n": 96,
+              "complete": 9,
+              "one": 81,
+              "neither": 6,
+              "accuracy": 0.09375,
+              "individual": 0.515625
+            }
+          }
+        },
+        "lua": {
+          "n": 600,
+          "complete": 242,
+          "one": 134,
+          "neither": 224,
+          "accuracy": 0.4033333333333333,
+          "individual": 0.515,
+          "breakdown": {
+            "local_functions": {
+              "n": 100,
+              "complete": 15,
+              "one": 30,
+              "neither": 55,
+              "accuracy": 0.15,
+              "individual": 0.3
+            },
+            "local_state": {
+              "n": 100,
+              "complete": 10,
+              "one": 16,
+              "neither": 74,
+              "accuracy": 0.1,
+              "individual": 0.18
+            },
+            "lua_builtins": {
+              "n": 100,
+              "complete": 44,
+              "one": 6,
+              "neither": 50,
+              "accuracy": 0.44,
+              "individual": 0.47
+            },
+            "lua_truthiness": {
+              "n": 100,
+              "complete": 62,
+              "one": 27,
+              "neither": 11,
+              "accuracy": 0.62,
+              "individual": 0.755
+            },
+            "numeric_for": {
+              "n": 100,
+              "complete": 59,
+              "one": 29,
+              "neither": 12,
+              "accuracy": 0.59,
+              "individual": 0.735
+            },
+            "table_pointer": {
+              "n": 100,
+              "complete": 52,
+              "one": 26,
+              "neither": 22,
+              "accuracy": 0.52,
+              "individual": 0.65
+            }
+          }
+        }
+      },
+      "decode_tps": 169.6882778795704,
+      "validation_c9": {
+        "val_loss_c9": 2.428839914055653,
+        "val_loss_prose_dclm_c9": 3.264621158440908,
+        "val_loss_prose_c9": 3.426268756389618,
+        "val_loss_finemath_c9": 2.5081982612609863,
+        "val_loss_science_c9": 2.469783902168274,
+        "val_loss_code_c9": 1.6340636014938354,
+        "val_loss_lua_starcoder_c9": 1.8679113388061523,
+        "val_loss_lua_oss_c9": 1.7354651888211567,
+        "val_loss_prontoqa_c9": 4.282133915236637,
+        "val_loss_synth_c9": 1.144364308028113,
+        "val_loss_lua_exec_c9": 0.42293699310166316,
+        "val_loss_loop_fuel_c9": 2.2257156369595887,
+        "val_loss_openfrontier_c9": 2.352742261754432
+      },
+      "verified_prior_breakdown": true
+    },
+    "prime_pathA": {
+      "arch": "mantis_prime",
+      "path": "runs/mantis_prime/mantis_prime_1b_stage2_pathA_v1/ckpt_final_ema.pt",
+      "sha256": "0ce483931cede37c46eee9b1787d442a5b51ade981183d75fdc3e081d8c78d8c",
+      "step": 10000,
+      "scores": {
+        "test_in_range": {
+          "n": 200,
+          "complete": 141,
+          "one": 59,
+          "neither": 0,
+          "accuracy": 0.705,
+          "individual": 0.8525,
+          "breakdown": {
+            "1": {
+              "n": 66,
+              "complete": 56,
+              "one": 10,
+              "neither": 0,
+              "accuracy": 0.8484848484848485,
+              "individual": 0.9242424242424242
+            },
+            "2": {
+              "n": 72,
+              "complete": 56,
+              "one": 16,
+              "neither": 0,
+              "accuracy": 0.7777777777777778,
+              "individual": 0.8888888888888888
+            },
+            "3": {
+              "n": 62,
+              "complete": 29,
+              "one": 33,
+              "neither": 0,
+              "accuracy": 0.46774193548387094,
+              "individual": 0.7338709677419355
+            }
+          }
+        },
+        "test_depth": {
+          "n": 200,
+          "complete": 21,
+          "one": 169,
+          "neither": 10,
+          "accuracy": 0.105,
+          "individual": 0.5275,
+          "breakdown": {
+            "4": {
+              "n": 104,
+              "complete": 15,
+              "one": 85,
+              "neither": 4,
+              "accuracy": 0.14423076923076922,
+              "individual": 0.5528846153846154
+            },
+            "5": {
+              "n": 96,
+              "complete": 6,
+              "one": 84,
+              "neither": 6,
+              "accuracy": 0.0625,
+              "individual": 0.5
+            }
+          }
+        },
+        "lua": {
+          "n": 600,
+          "complete": 293,
+          "one": 118,
+          "neither": 189,
+          "accuracy": 0.48833333333333334,
+          "individual": 0.5866666666666667,
+          "breakdown": {
+            "local_functions": {
+              "n": 100,
+              "complete": 23,
+              "one": 20,
+              "neither": 57,
+              "accuracy": 0.23,
+              "individual": 0.33
+            },
+            "local_state": {
+              "n": 100,
+              "complete": 11,
+              "one": 21,
+              "neither": 68,
+              "accuracy": 0.11,
+              "individual": 0.215
+            },
+            "lua_builtins": {
+              "n": 100,
+              "complete": 45,
+              "one": 11,
+              "neither": 44,
+              "accuracy": 0.45,
+              "individual": 0.505
+            },
+            "lua_truthiness": {
+              "n": 100,
+              "complete": 85,
+              "one": 14,
+              "neither": 1,
+              "accuracy": 0.85,
+              "individual": 0.92
+            },
+            "numeric_for": {
+              "n": 100,
+              "complete": 75,
+              "one": 20,
+              "neither": 5,
+              "accuracy": 0.75,
+              "individual": 0.85
+            },
+            "table_pointer": {
+              "n": 100,
+              "complete": 54,
+              "one": 32,
+              "neither": 14,
+              "accuracy": 0.54,
+              "individual": 0.7
+            }
+          }
+        }
+      },
+      "decode_tps": 167.99136165804316,
+      "validation_c9": {
+        "val_loss_c9": 2.2116720728587023,
+        "val_loss_prose_dclm_c9": 3.0076999266942344,
+        "val_loss_prose_c9": 3.181521713733673,
+        "val_loss_finemath_c9": 2.216886897881826,
+        "val_loss_science_c9": 2.2361081341902413,
+        "val_loss_code_c9": 1.4298128634691238,
+        "val_loss_lua_starcoder_c9": 1.63695294658343,
+        "val_loss_lua_oss_c9": 1.5165540774663289,
+        "val_loss_prontoqa_c9": 4.026812573763341,
+        "val_loss_synth_c9": 1.122544053761966,
+        "val_loss_lua_exec_c9": 0.393056311937122,
+        "val_loss_loop_fuel_c9": 2.043210686737154,
+        "val_loss_openfrontier_c9": 2.065369675356955
+      },
+      "verified_prior_breakdown": true
+    },
+    "prime_raw": {
+      "arch": "mantis_prime",
+      "path": "runs/mantis_prime/mantis_prime_continue_1b_v1/ckpt_final.pt",
+      "sha256": "7c4a0047b4cb9f9fb96324ae00cf38ccc962ff32574c6e01d506c8f0fc0b3883",
+      "step": 15717,
+      "scores": {
+        "test_in_range": {
+          "n": 200,
+          "complete": 2,
+          "one": 198,
+          "neither": 0,
+          "accuracy": 0.01,
+          "individual": 0.505,
+          "breakdown": {
+            "1": {
+              "n": 66,
+              "complete": 0,
+              "one": 66,
+              "neither": 0,
+              "accuracy": 0.0,
+              "individual": 0.5
+            },
+            "2": {
+              "n": 72,
+              "complete": 2,
+              "one": 70,
+              "neither": 0,
+              "accuracy": 0.027777777777777776,
+              "individual": 0.5138888888888888
+            },
+            "3": {
+              "n": 62,
+              "complete": 0,
+              "one": 62,
+              "neither": 0,
+              "accuracy": 0.0,
+              "individual": 0.5
+            }
+          }
+        },
+        "test_depth": {
+          "n": 200,
+          "complete": 0,
+          "one": 200,
+          "neither": 0,
+          "accuracy": 0.0,
+          "individual": 0.5,
+          "breakdown": {
+            "4": {
+              "n": 104,
+              "complete": 0,
+              "one": 104,
+              "neither": 0,
+              "accuracy": 0.0,
+              "individual": 0.5
+            },
+            "5": {
+              "n": 96,
+              "complete": 0,
+              "one": 96,
+              "neither": 0,
+              "accuracy": 0.0,
+              "individual": 0.5
+            }
+          }
+        },
+        "lua": {
+          "n": 600,
+          "complete": 266,
+          "one": 122,
+          "neither": 212,
+          "accuracy": 0.44333333333333336,
+          "individual": 0.545,
+          "breakdown": {
+            "local_functions": {
+              "n": 100,
+              "complete": 18,
+              "one": 20,
+              "neither": 62,
+              "accuracy": 0.18,
+              "individual": 0.28
+            },
+            "local_state": {
+              "n": 100,
+              "complete": 4,
+              "one": 19,
+              "neither": 77,
+              "accuracy": 0.04,
+              "individual": 0.135
+            },
+            "lua_builtins": {
+              "n": 100,
+              "complete": 44,
+              "one": 7,
+              "neither": 49,
+              "accuracy": 0.44,
+              "individual": 0.475
+            },
+            "lua_truthiness": {
+              "n": 100,
+              "complete": 81,
+              "one": 17,
+              "neither": 2,
+              "accuracy": 0.81,
+              "individual": 0.895
+            },
+            "numeric_for": {
+              "n": 100,
+              "complete": 72,
+              "one": 22,
+              "neither": 6,
+              "accuracy": 0.72,
+              "individual": 0.83
+            },
+            "table_pointer": {
+              "n": 100,
+              "complete": 47,
+              "one": 37,
+              "neither": 16,
+              "accuracy": 0.47,
+              "individual": 0.655
+            }
+          }
+        }
+      },
+      "decode_tps": 168.03061290693947,
+      "validation_c9": {
+        "val_loss_c9": 1.9053983208947762,
+        "val_loss_prose_dclm_c9": 2.8088546792666116,
+        "val_loss_prose_c9": 3.019066015879313,
+        "val_loss_finemath_c9": 1.9924067854881287,
+        "val_loss_science_c9": 2.063483198483785,
+        "val_loss_code_c9": 1.3263186117013295,
+        "val_loss_lua_starcoder_c9": 1.4184626340866089,
+        "val_loss_lua_oss_c9": 1.3060129980246227,
+        "val_loss_prontoqa_c9": 1.2255885010715095,
+        "val_loss_synth_c9": 1.1154040143521322,
+        "val_loss_lua_exec_c9": 0.3982427652716605,
+        "val_loss_loop_fuel_c9": 0.6527837040805846,
+        "val_loss_openfrontier_c9": 1.7060772875811907
+      },
+      "verified_prior_breakdown": true
+    },
+    "raptor_m5": {
+      "arch": "mantis_raptor",
+      "path": "runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt",
+      "sha256": "f5fd1da730aea563e7c7c2befc5066a9262fa5f83dc94742ab1e669a2df03fdc",
+      "step": 413,
+      "scores": {
+        "test_in_range": {
+          "n": 200,
+          "complete": 195,
+          "one": 5,
+          "neither": 0,
+          "accuracy": 0.975,
+          "individual": 0.9875,
+          "breakdown": {
+            "1": {
+              "n": 66,
+              "complete": 66,
+              "one": 0,
+              "neither": 0,
+              "accuracy": 1.0,
+              "individual": 1.0
+            },
+            "2": {
+              "n": 72,
+              "complete": 69,
+              "one": 3,
+              "neither": 0,
+              "accuracy": 0.9583333333333334,
+              "individual": 0.9791666666666666
+            },
+            "3": {
+              "n": 62,
+              "complete": 60,
+              "one": 2,
+              "neither": 0,
+              "accuracy": 0.967741935483871,
+              "individual": 0.9838709677419355
+            }
+          }
+        },
+        "test_depth": {
+          "n": 200,
+          "complete": 83,
+          "one": 108,
+          "neither": 9,
+          "accuracy": 0.415,
+          "individual": 0.685,
+          "breakdown": {
+            "4": {
+              "n": 104,
+              "complete": 65,
+              "one": 34,
+              "neither": 5,
+              "accuracy": 0.625,
+              "individual": 0.7884615384615384
+            },
+            "5": {
+              "n": 96,
+              "complete": 18,
+              "one": 74,
+              "neither": 4,
+              "accuracy": 0.1875,
+              "individual": 0.5729166666666666
+            }
+          }
+        },
+        "lua": {
+          "n": 600,
+          "complete": 212,
+          "one": 164,
+          "neither": 224,
+          "accuracy": 0.35333333333333333,
+          "individual": 0.49,
+          "breakdown": {
+            "local_functions": {
+              "n": 100,
+              "complete": 16,
+              "one": 20,
+              "neither": 64,
+              "accuracy": 0.16,
+              "individual": 0.26
+            },
+            "local_state": {
+              "n": 100,
+              "complete": 5,
+              "one": 27,
+              "neither": 68,
+              "accuracy": 0.05,
+              "individual": 0.185
+            },
+            "lua_builtins": {
+              "n": 100,
+              "complete": 44,
+              "one": 5,
+              "neither": 51,
+              "accuracy": 0.44,
+              "individual": 0.465
+            },
+            "lua_truthiness": {
+              "n": 100,
+              "complete": 53,
+              "one": 33,
+              "neither": 14,
+              "accuracy": 0.53,
+              "individual": 0.695
+            },
+            "numeric_for": {
+              "n": 100,
+              "complete": 56,
+              "one": 36,
+              "neither": 8,
+              "accuracy": 0.56,
+              "individual": 0.74
+            },
+            "table_pointer": {
+              "n": 100,
+              "complete": 38,
+              "one": 43,
+              "neither": 19,
+              "accuracy": 0.38,
+              "individual": 0.595
+            }
+          }
+        }
+      },
+      "decode_tps": 123.23132249031941,
+      "validation_c9": {
+        "val_loss_c9": 2.319706907960528,
+        "val_loss_prose_dclm_c9": 3.1700153152147927,
+        "val_loss_prose_c9": 3.3307127753893533,
+        "val_loss_finemath_c9": 2.4256449540456138,
+        "val_loss_science_c9": 2.4011834462483725,
+        "val_loss_code_c9": 1.5639177362124126,
+        "val_loss_lua_starcoder_c9": 1.808538148800532,
+        "val_loss_lua_oss_c9": 1.675304005543391,
+        "val_loss_prontoqa_c9": 3.3791346716062787,
+        "val_loss_synth_c9": 1.1516865868813613,
+        "val_loss_lua_exec_c9": 0.41321328350972913,
+        "val_loss_loop_fuel_c9": 2.0802970251705424,
+        "val_loss_openfrontier_c9": 2.2515259258015923
+      },
+      "verified_prior_breakdown": true
+    },
+    "raptor_m5_disable_routed": {
+      "arch": "mantis_raptor",
+      "mode": "disable_routed",
+      "path": "runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt",
+      "sha256": "f5fd1da730aea563e7c7c2befc5066a9262fa5f83dc94742ab1e669a2df03fdc",
+      "step": 413,
+      "scores": {
+        "test_in_range": {
+          "n": 200,
+          "complete": 166,
+          "one": 34,
+          "neither": 0,
+          "accuracy": 0.83,
+          "individual": 0.915,
+          "breakdown": {
+            "1": {
+              "n": 66,
+              "complete": 61,
+              "one": 5,
+              "neither": 0,
+              "accuracy": 0.9242424242424242,
+              "individual": 0.9621212121212122
+            },
+            "2": {
+              "n": 72,
+              "complete": 61,
+              "one": 11,
+              "neither": 0,
+              "accuracy": 0.8472222222222222,
+              "individual": 0.9236111111111112
+            },
+            "3": {
+              "n": 62,
+              "complete": 44,
+              "one": 18,
+              "neither": 0,
+              "accuracy": 0.7096774193548387,
+              "individual": 0.8548387096774194
+            }
+          }
+        },
+        "test_depth": {
+          "n": 200,
+          "complete": 37,
+          "one": 146,
+          "neither": 17,
+          "accuracy": 0.185,
+          "individual": 0.55,
+          "breakdown": {
+            "4": {
+              "n": 104,
+              "complete": 30,
+              "one": 67,
+              "neither": 7,
+              "accuracy": 0.28846153846153844,
+              "individual": 0.6105769230769231
+            },
+            "5": {
+              "n": 96,
+              "complete": 7,
+              "one": 79,
+              "neither": 10,
+              "accuracy": 0.07291666666666667,
+              "individual": 0.484375
+            }
+          }
+        },
+        "lua": {
+          "n": 600,
+          "complete": 36,
+          "one": 120,
+          "neither": 444,
+          "accuracy": 0.06,
+          "individual": 0.16,
+          "breakdown": {
+            "local_functions": {
+              "n": 100,
+              "complete": 0,
+              "one": 7,
+              "neither": 93,
+              "accuracy": 0.0,
+              "individual": 0.035
+            },
+            "local_state": {
+              "n": 100,
+              "complete": 1,
+              "one": 12,
+              "neither": 87,
+              "accuracy": 0.01,
+              "individual": 0.07
+            },
+            "lua_builtins": {
+              "n": 100,
+              "complete": 11,
+              "one": 18,
+              "neither": 71,
+              "accuracy": 0.11,
+              "individual": 0.2
+            },
+            "lua_truthiness": {
+              "n": 100,
+              "complete": 9,
+              "one": 27,
+              "neither": 64,
+              "accuracy": 0.09,
+              "individual": 0.225
+            },
+            "numeric_for": {
+              "n": 100,
+              "complete": 9,
+              "one": 23,
+              "neither": 68,
+              "accuracy": 0.09,
+              "individual": 0.205
+            },
+            "table_pointer": {
+              "n": 100,
+              "complete": 6,
+              "one": 33,
+              "neither": 61,
+              "accuracy": 0.06,
+              "individual": 0.225
+            }
+          }
+        }
+      },
+      "verified_prior_breakdown": false
+    },
+    "raptor_m5_freeze_first": {
+      "arch": "mantis_raptor",
+      "mode": "freeze_first",
+      "path": "runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt",
+      "sha256": "f5fd1da730aea563e7c7c2befc5066a9262fa5f83dc94742ab1e669a2df03fdc",
+      "step": 413,
+      "scores": {
+        "test_in_range": {
+          "n": 200,
+          "complete": 186,
+          "one": 14,
+          "neither": 0,
+          "accuracy": 0.93,
+          "individual": 0.965,
+          "breakdown": {
+            "1": {
+              "n": 66,
+              "complete": 65,
+              "one": 1,
+              "neither": 0,
+              "accuracy": 0.9848484848484849,
+              "individual": 0.9924242424242424
+            },
+            "2": {
+              "n": 72,
+              "complete": 65,
+              "one": 7,
+              "neither": 0,
+              "accuracy": 0.9027777777777778,
+              "individual": 0.9513888888888888
+            },
+            "3": {
+              "n": 62,
+              "complete": 56,
+              "one": 6,
+              "neither": 0,
+              "accuracy": 0.9032258064516129,
+              "individual": 0.9516129032258065
+            }
+          }
+        },
+        "test_depth": {
+          "n": 200,
+          "complete": 78,
+          "one": 111,
+          "neither": 11,
+          "accuracy": 0.39,
+          "individual": 0.6675,
+          "breakdown": {
+            "4": {
+              "n": 104,
+              "complete": 56,
+              "one": 43,
+              "neither": 5,
+              "accuracy": 0.5384615384615384,
+              "individual": 0.7451923076923077
+            },
+            "5": {
+              "n": 96,
+              "complete": 22,
+              "one": 68,
+              "neither": 6,
+              "accuracy": 0.22916666666666666,
+              "individual": 0.5833333333333334
+            }
+          }
+        },
+        "lua": {
+          "n": 600,
+          "complete": 141,
+          "one": 169,
+          "neither": 290,
+          "accuracy": 0.235,
+          "individual": 0.37583333333333335,
+          "breakdown": {
+            "local_functions": {
+              "n": 100,
+              "complete": 10,
+              "one": 17,
+              "neither": 73,
+              "accuracy": 0.1,
+              "individual": 0.185
+            },
+            "local_state": {
+              "n": 100,
+              "complete": 3,
+              "one": 23,
+              "neither": 74,
+              "accuracy": 0.03,
+              "individual": 0.145
+            },
+            "lua_builtins": {
+              "n": 100,
+              "complete": 44,
+              "one": 4,
+              "neither": 52,
+              "accuracy": 0.44,
+              "individual": 0.46
+            },
+            "lua_truthiness": {
+              "n": 100,
+              "complete": 22,
+              "one": 46,
+              "neither": 32,
+              "accuracy": 0.22,
+              "individual": 0.45
+            },
+            "numeric_for": {
+              "n": 100,
+              "complete": 34,
+              "one": 40,
+              "neither": 26,
+              "accuracy": 0.34,
+              "individual": 0.54
+            },
+            "table_pointer": {
+              "n": 100,
+              "complete": 28,
+              "one": 39,
+              "neither": 33,
+              "accuracy": 0.28,
+              "individual": 0.475
+            }
+          }
+        }
+      },
+      "verified_prior_breakdown": false
+    },
+    "raptor_pathA": {
+      "arch": "mantis_raptor",
+      "path": "runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_v1/ckpt_final_ema.pt",
+      "sha256": "b068b82615ad41f2ed0e46511068fcf44d0189c978d6593d8a08f69bf2b55b9a",
+      "step": 10000,
+      "scores": {
+        "test_in_range": {
+          "n": 200,
+          "complete": 194,
+          "one": 6,
+          "neither": 0,
+          "accuracy": 0.97,
+          "individual": 0.985,
+          "breakdown": {
+            "1": {
+              "n": 66,
+              "complete": 66,
+              "one": 0,
+              "neither": 0,
+              "accuracy": 1.0,
+              "individual": 1.0
+            },
+            "2": {
+              "n": 72,
+              "complete": 68,
+              "one": 4,
+              "neither": 0,
+              "accuracy": 0.9444444444444444,
+              "individual": 0.9722222222222222
+            },
+            "3": {
+              "n": 62,
+              "complete": 60,
+              "one": 2,
+              "neither": 0,
+              "accuracy": 0.967741935483871,
+              "individual": 0.9838709677419355
+            }
+          }
+        },
+        "test_depth": {
+          "n": 200,
+          "complete": 81,
+          "one": 107,
+          "neither": 12,
+          "accuracy": 0.405,
+          "individual": 0.6725,
+          "breakdown": {
+            "4": {
+              "n": 104,
+              "complete": 59,
+              "one": 42,
+              "neither": 3,
+              "accuracy": 0.5673076923076923,
+              "individual": 0.7692307692307693
+            },
+            "5": {
+              "n": 96,
+              "complete": 22,
+              "one": 65,
+              "neither": 9,
+              "accuracy": 0.22916666666666666,
+              "individual": 0.5677083333333334
+            }
+          }
+        },
+        "lua": {
+          "n": 600,
+          "complete": 258,
+          "one": 148,
+          "neither": 194,
+          "accuracy": 0.43,
+          "individual": 0.5533333333333333,
+          "breakdown": {
+            "local_functions": {
+              "n": 100,
+              "complete": 20,
+              "one": 26,
+              "neither": 54,
+              "accuracy": 0.2,
+              "individual": 0.33
+            },
+            "local_state": {
+              "n": 100,
+              "complete": 6,
+              "one": 29,
+              "neither": 65,
+              "accuracy": 0.06,
+              "individual": 0.205
+            },
+            "lua_builtins": {
+              "n": 100,
+              "complete": 45,
+              "one": 4,
+              "neither": 51,
+              "accuracy": 0.45,
+              "individual": 0.47
+            },
+            "lua_truthiness": {
+              "n": 100,
+              "complete": 72,
+              "one": 28,
+              "neither": 0,
+              "accuracy": 0.72,
+              "individual": 0.86
+            },
+            "numeric_for": {
+              "n": 100,
+              "complete": 73,
+              "one": 24,
+              "neither": 3,
+              "accuracy": 0.73,
+              "individual": 0.85
+            },
+            "table_pointer": {
+              "n": 100,
+              "complete": 42,
+              "one": 37,
+              "neither": 21,
+              "accuracy": 0.42,
+              "individual": 0.605
+            }
+          }
+        }
+      },
+      "decode_tps": 124.30766819179878,
+      "validation_c9": {
+        "val_loss_c9": 2.158887921076819,
+        "val_loss_prose_dclm_c9": 2.9798431197802224,
+        "val_loss_prose_c9": 3.1513204177220664,
+        "val_loss_finemath_c9": 2.1998550395170846,
+        "val_loss_science_c9": 2.2198729117711387,
+        "val_loss_code_c9": 1.4088197251160939,
+        "val_loss_lua_starcoder_c9": 1.6076267957687378,
+        "val_loss_lua_oss_c9": 1.4910087784131367,
+        "val_loss_prontoqa_c9": 3.302375559386073,
+        "val_loss_synth_c9": 1.138288101838495,
+        "val_loss_lua_exec_c9": 0.39346330456629636,
+        "val_loss_loop_fuel_c9": 1.9452816825215677,
+        "val_loss_openfrontier_c9": 2.0364069591965226
+      },
+      "verified_prior_breakdown": true
+    },
+    "raptor_raw": {
+      "arch": "mantis_raptor",
+      "path": "runs/mantis_raptor/mantis_raptor_continue_1b_l40s_v1/ckpt_final.pt",
+      "sha256": "5306e9ee54197e49b86374f1c13c5d0ddd7e2fe861f490e97e05ac754d99ed87",
+      "step": 15717,
+      "scores": {
+        "test_in_range": {
+          "n": 200,
+          "complete": 2,
+          "one": 194,
+          "neither": 4,
+          "accuracy": 0.01,
+          "individual": 0.495,
+          "breakdown": {
+            "1": {
+              "n": 66,
+              "complete": 2,
+              "one": 60,
+              "neither": 4,
+              "accuracy": 0.030303030303030304,
+              "individual": 0.48484848484848486
+            },
+            "2": {
+              "n": 72,
+              "complete": 0,
+              "one": 72,
+              "neither": 0,
+              "accuracy": 0.0,
+              "individual": 0.5
+            },
+            "3": {
+              "n": 62,
+              "complete": 0,
+              "one": 62,
+              "neither": 0,
+              "accuracy": 0.0,
+              "individual": 0.5
+            }
+          }
+        },
+        "test_depth": {
+          "n": 200,
+          "complete": 0,
+          "one": 199,
+          "neither": 1,
+          "accuracy": 0.0,
+          "individual": 0.4975,
+          "breakdown": {
+            "4": {
+              "n": 104,
+              "complete": 0,
+              "one": 103,
+              "neither": 1,
+              "accuracy": 0.0,
+              "individual": 0.4951923076923077
+            },
+            "5": {
+              "n": 96,
+              "complete": 0,
+              "one": 96,
+              "neither": 0,
+              "accuracy": 0.0,
+              "individual": 0.5
+            }
+          }
+        },
+        "lua": {
+          "n": 600,
+          "complete": 228,
+          "one": 156,
+          "neither": 216,
+          "accuracy": 0.38,
+          "individual": 0.51,
+          "breakdown": {
+            "local_functions": {
+              "n": 100,
+              "complete": 19,
+              "one": 24,
+              "neither": 57,
+              "accuracy": 0.19,
+              "individual": 0.31
+            },
+            "local_state": {
+              "n": 100,
+              "complete": 6,
+              "one": 25,
+              "neither": 69,
+              "accuracy": 0.06,
+              "individual": 0.185
+            },
+            "lua_builtins": {
+              "n": 100,
+              "complete": 45,
+              "one": 2,
+              "neither": 53,
+              "accuracy": 0.45,
+              "individual": 0.46
+            },
+            "lua_truthiness": {
+              "n": 100,
+              "complete": 52,
+              "one": 40,
+              "neither": 8,
+              "accuracy": 0.52,
+              "individual": 0.72
+            },
+            "numeric_for": {
+              "n": 100,
+              "complete": 62,
+              "one": 29,
+              "neither": 9,
+              "accuracy": 0.62,
+              "individual": 0.765
+            },
+            "table_pointer": {
+              "n": 100,
+              "complete": 44,
+              "one": 36,
+              "neither": 20,
+              "accuracy": 0.44,
+              "individual": 0.62
+            }
+          }
+        }
+      },
+      "validation_c9": {
+        "val_loss_c9": 1.89627069367249,
+        "val_loss_prose_dclm_c9": 2.7920130093892417,
+        "val_loss_prose_c9": 3.0005398988723755,
+        "val_loss_finemath_c9": 1.9832546412944794,
+        "val_loss_science_c9": 2.0531895458698273,
+        "val_loss_code_c9": 1.3138227115074794,
+        "val_loss_lua_starcoder_c9": 1.4062979420026143,
+        "val_loss_lua_oss_c9": 1.2954170107841492,
+        "val_loss_prontoqa_c9": 1.2458663042388434,
+        "val_loss_synth_c9": 1.1237124381794934,
+        "val_loss_lua_exec_c9": 0.39927047211905076,
+        "val_loss_loop_fuel_c9": 0.6539348567281809,
+        "val_loss_openfrontier_c9": 1.6918266476369306
+      },
+      "verified_prior_breakdown": false
+    }
+  },
+  "tests": [
+    {
+      "first": "raptor_raw",
+      "second": "prime_raw",
+      "task": "test_in_range",
+      "n": 200,
+      "only_first": 2,
+      "only_second": 2,
+      "both": 0,
+      "neither": 196,
+      "delta_points": 0.0,
+      "p": 1,
+      "holm_p": 1
+    },
+    {
+      "first": "raptor_raw",
+      "second": "prime_raw",
+      "task": "test_depth",
+      "n": 200,
+      "only_first": 0,
+      "only_second": 0,
+      "both": 0,
+      "neither": 200,
+      "delta_points": 0.0,
+      "p": 1,
+      "holm_p": 1
+    },
+    {
+      "first": "raptor_raw",
+      "second": "prime_raw",
+      "task": "lua",
+      "n": 600,
+      "only_first": 36,
+      "only_second": 74,
+      "both": 192,
+      "neither": 298,
+      "delta_points": -6.333333333333333,
+      "p": 0.00037125120307886537,
+      "holm_p": 0.009281280076971635
+    },
+    {
+      "first": "raptor_raw",
+      "second": "hive_raw",
+      "task": "test_in_range",
+      "n": 200,
+      "only_first": 2,
+      "only_second": 1,
+      "both": 0,
+      "neither": 197,
+      "delta_points": 0.5,
+      "p": 1,
+      "holm_p": 1
+    },
+    {
+      "first": "raptor_raw",
+      "second": "hive_raw",
+      "task": "test_depth",
+      "n": 200,
+      "only_first": 0,
+      "only_second": 0,
+      "both": 0,
+      "neither": 200,
+      "delta_points": 0.0,
+      "p": 1,
+      "holm_p": 1
+    },
+    {
+      "first": "raptor_raw",
+      "second": "hive_raw",
+      "task": "lua",
+      "n": 600,
+      "only_first": 68,
+      "only_second": 64,
+      "both": 160,
+      "neither": 308,
+      "delta_points": 0.6666666666666666,
+      "p": 0.7941225170088055,
+      "holm_p": 1
+    },
+    {
+      "first": "prime_raw",
+      "second": "hive_raw",
+      "task": "test_in_range",
+      "n": 200,
+      "only_first": 2,
+      "only_second": 1,
+      "both": 0,
+      "neither": 197,
+      "delta_points": 0.5,
+      "p": 1,
+      "holm_p": 1
+    },
+    {
+      "first": "prime_raw",
+      "second": "hive_raw",
+      "task": "test_depth",
+      "n": 200,
+      "only_first": 0,
+      "only_second": 0,
+      "both": 0,
+      "neither": 200,
+      "delta_points": 0.0,
+      "p": 1,
+      "holm_p": 1
+    },
+    {
+      "first": "prime_raw",
+      "second": "hive_raw",
+      "task": "lua",
+      "n": 600,
+      "only_first": 78,
+      "only_second": 36,
+      "both": 188,
+      "neither": 298,
+      "delta_points": 7.0,
+      "p": 0.00010423670561637978,
+      "holm_p": 0.0030228644628750136
+    },
+    {
+      "first": "raptor_pathA",
+      "second": "prime_pathA",
+      "task": "test_in_range",
+      "n": 200,
+      "only_first": 55,
+      "only_second": 2,
+      "both": 139,
+      "neither": 4,
+      "delta_points": 26.5,
+      "p": 2.295386103412511e-14,
+      "holm_p": 1.03292374653563e-12
+    },
+    {
+      "first": "raptor_pathA",
+      "second": "prime_pathA",
+      "task": "test_depth",
+      "n": 200,
+      "only_first": 70,
+      "only_second": 10,
+      "both": 11,
+      "neither": 109,
+      "delta_points": 30.0,
+      "p": 3.161290522649495e-12,
+      "holm_p": 1.296129114286293e-10
+    },
+    {
+      "first": "raptor_pathA",
+      "second": "prime_pathA",
+      "task": "lua",
+      "n": 600,
+      "only_first": 38,
+      "only_second": 73,
+      "both": 220,
+      "neither": 269,
+      "delta_points": -5.833333333333333,
+      "p": 0.0011510187915276821,
+      "holm_p": 0.02762445099666437
+    },
+    {
+      "first": "raptor_pathA",
+      "second": "hive_pathA",
+      "task": "test_in_range",
+      "n": 200,
+      "only_first": 119,
+      "only_second": 1,
+      "both": 75,
+      "neither": 5,
+      "delta_points": 59.0,
+      "p": 1.8206056505535589e-34,
+      "holm_p": 9.28508881782315e-33
+    },
+    {
+      "first": "raptor_pathA",
+      "second": "hive_pathA",
+      "task": "test_depth",
+      "n": 200,
+      "only_first": 74,
+      "only_second": 6,
+      "both": 7,
+      "neither": 113,
+      "delta_points": 34.0,
+      "p": 5.396645380673323e-16,
+      "holm_p": 2.4824568751097288e-14
+    },
+    {
+      "first": "raptor_pathA",
+      "second": "hive_pathA",
+      "task": "lua",
+      "n": 600,
+      "only_first": 61,
+      "only_second": 54,
+      "both": 197,
+      "neither": 288,
+      "delta_points": 1.1666666666666667,
+      "p": 0.5760121204363974,
+      "holm_p": 1
+    },
+    {
+      "first": "prime_pathA",
+      "second": "hive_pathA",
+      "task": "test_in_range",
+      "n": 200,
+      "only_first": 82,
+      "only_second": 17,
+      "both": 59,
+      "neither": 42,
+      "delta_points": 32.5,
+      "p": 2.180641080014394e-11,
+      "holm_p": 8.504500212056137e-10
+    },
+    {
+      "first": "prime_pathA",
+      "second": "hive_pathA",
+      "task": "test_depth",
+      "n": 200,
+      "only_first": 19,
+      "only_second": 11,
+      "both": 2,
+      "neither": 168,
+      "delta_points": 4.0,
+      "p": 0.20048842206597328,
+      "holm_p": 1
+    },
+    {
+      "first": "prime_pathA",
+      "second": "hive_pathA",
+      "task": "lua",
+      "n": 600,
+      "only_first": 78,
+      "only_second": 36,
+      "both": 215,
+      "neither": 271,
+      "delta_points": 7.0,
+      "p": 0.00010423670561637978,
+      "holm_p": 0.0030228644628750136
+    },
+    {
+      "first": "raptor_m5",
+      "second": "prime_m5",
+      "task": "test_in_range",
+      "n": 200,
+      "only_first": 37,
+      "only_second": 5,
+      "both": 158,
+      "neither": 0,
+      "delta_points": 16.0,
+      "p": 4.4337048166198656e-07,
+      "holm_p": 1.5074596376507543e-05
+    },
+    {
+      "first": "raptor_m5",
+      "second": "prime_m5",
+      "task": "test_depth",
+      "n": 200,
+      "only_first": 69,
+      "only_second": 19,
+      "both": 14,
+      "neither": 98,
+      "delta_points": 25.0,
+      "p": 7.836624631346799e-08,
+      "holm_p": 2.7428186209713795e-06
+    },
+    {
+      "first": "raptor_m5",
+      "second": "prime_m5",
+      "task": "lua",
+      "n": 600,
+      "only_first": 51,
+      "only_second": 81,
+      "both": 161,
+      "neither": 307,
+      "delta_points": -5.0,
+      "p": 0.01131462251490382,
+      "holm_p": 0.2149778277831726
+    },
+    {
+      "first": "raptor_m5",
+      "second": "hive_m5",
+      "task": "test_in_range",
+      "n": 200,
+      "only_first": 122,
+      "only_second": 0,
+      "both": 73,
+      "neither": 5,
+      "delta_points": 61.0,
+      "p": 3.76158192263132e-37,
+      "holm_p": 1.9560225997682864e-35
+    },
+    {
+      "first": "raptor_m5",
+      "second": "hive_m5",
+      "task": "test_depth",
+      "n": 200,
+      "only_first": 77,
+      "only_second": 11,
+      "both": 6,
+      "neither": 106,
+      "delta_points": 33.0,
+      "p": 2.401553173434181e-13,
+      "holm_p": 1.032667864576698e-11
+    },
+    {
+      "first": "raptor_m5",
+      "second": "hive_m5",
+      "task": "lua",
+      "n": 600,
+      "only_first": 79,
+      "only_second": 59,
+      "both": 133,
+      "neither": 329,
+      "delta_points": 3.3333333333333335,
+      "p": 0.10545402577641182,
+      "holm_p": 1
+    },
+    {
+      "first": "prime_m5",
+      "second": "hive_m5",
+      "task": "test_in_range",
+      "n": 200,
+      "only_first": 99,
+      "only_second": 9,
+      "both": 64,
+      "neither": 28,
+      "delta_points": 45.0,
+      "p": 2.6459721785029073e-20,
+      "holm_p": 1.2436069238963665e-18
+    },
+    {
+      "first": "prime_m5",
+      "second": "hive_m5",
+      "task": "test_depth",
+      "n": 200,
+      "only_first": 31,
+      "only_second": 15,
+      "both": 2,
+      "neither": 152,
+      "delta_points": 8.0,
+      "p": 0.02589608179323477,
+      "holm_p": 0.4402333904849911
+    },
+    {
+      "first": "prime_m5",
+      "second": "hive_m5",
+      "task": "lua",
+      "n": 600,
+      "only_first": 94,
+      "only_second": 44,
+      "both": 148,
+      "neither": 314,
+      "delta_points": 8.333333333333334,
+      "p": 2.5036308978341155e-05,
+      "holm_p": 0.0007510892693502346
+    },
+    {
+      "first": "raptor_pathA",
+      "second": "raptor_raw",
+      "task": "test_in_range",
+      "n": 200,
+      "only_first": 192,
+      "only_second": 0,
+      "both": 2,
+      "neither": 6,
+      "delta_points": 96.0,
+      "p": 3.1861838222649046e-58,
+      "holm_p": 1.8161247786909956e-56
+    },
+    {
+      "first": "raptor_pathA",
+      "second": "raptor_raw",
+      "task": "test_depth",
+      "n": 200,
+      "only_first": 81,
+      "only_second": 0,
+      "both": 0,
+      "neither": 119,
+      "delta_points": 40.5,
+      "p": 8.271806125530277e-25,
+      "holm_p": 4.1359030627651384e-23
+    },
+    {
+      "first": "raptor_pathA",
+      "second": "raptor_raw",
+      "task": "lua",
+      "n": 600,
+      "only_first": 60,
+      "only_second": 30,
+      "both": 198,
+      "neither": 312,
+      "delta_points": 5.0,
+      "p": 0.002060265680963076,
+      "holm_p": 0.047386110662150746
+    },
+    {
+      "first": "raptor_m5",
+      "second": "raptor_pathA",
+      "task": "test_in_range",
+      "n": 200,
+      "only_first": 4,
+      "only_second": 3,
+      "both": 191,
+      "neither": 2,
+      "delta_points": 0.5,
+      "p": 1,
+      "holm_p": 1
+    },
+    {
+      "first": "raptor_m5",
+      "second": "raptor_pathA",
+      "task": "test_depth",
+      "n": 200,
+      "only_first": 26,
+      "only_second": 24,
+      "both": 57,
+      "neither": 93,
+      "delta_points": 1.0,
+      "p": 0.887724827340783,
+      "holm_p": 1
+    },
+    {
+      "first": "raptor_m5",
+      "second": "raptor_pathA",
+      "task": "lua",
+      "n": 600,
+      "only_first": 21,
+      "only_second": 67,
+      "both": 191,
+      "neither": 321,
+      "delta_points": -7.666666666666667,
+      "p": 9.203075999074401e-07,
+      "holm_p": 3.0370150796945523e-05
+    },
+    {
+      "first": "prime_pathA",
+      "second": "prime_raw",
+      "task": "test_in_range",
+      "n": 200,
+      "only_first": 139,
+      "only_second": 0,
+      "both": 2,
+      "neither": 59,
+      "delta_points": 69.5,
+      "p": 2.8698592549372254e-42,
+      "holm_p": 1.5210254051167294e-40
+    },
+    {
+      "first": "prime_pathA",
+      "second": "prime_raw",
+      "task": "test_depth",
+      "n": 200,
+      "only_first": 21,
+      "only_second": 0,
+      "both": 0,
+      "neither": 179,
+      "delta_points": 10.5,
+      "p": 9.5367431640625e-07,
+      "holm_p": 3.0517578125e-05
+    },
+    {
+      "first": "prime_pathA",
+      "second": "prime_raw",
+      "task": "lua",
+      "n": 600,
+      "only_first": 53,
+      "only_second": 26,
+      "both": 240,
+      "neither": 281,
+      "delta_points": 4.5,
+      "p": 0.0031830106288350717,
+      "holm_p": 0.07002623383437158
+    },
+    {
+      "first": "prime_m5",
+      "second": "prime_pathA",
+      "task": "test_in_range",
+      "n": 200,
+      "only_first": 27,
+      "only_second": 5,
+      "both": 136,
+      "neither": 32,
+      "delta_points": 11.0,
+      "p": 0.00011307420209050179,
+      "holm_p": 0.003053003456443548
+    },
+    {
+      "first": "prime_m5",
+      "second": "prime_pathA",
+      "task": "test_depth",
+      "n": 200,
+      "only_first": 20,
+      "only_second": 8,
+      "both": 13,
+      "neither": 159,
+      "delta_points": 6.0,
+      "p": 0.03569813817739487,
+      "holm_p": 0.5711702108383179
+    },
+    {
+      "first": "prime_m5",
+      "second": "prime_pathA",
+      "task": "lua",
+      "n": 600,
+      "only_first": 20,
+      "only_second": 71,
+      "both": 222,
+      "neither": 287,
+      "delta_points": -8.5,
+      "p": 7.245373680789234e-08,
+      "holm_p": 2.608334525084124e-06
+    },
+    {
+      "first": "hive_pathA",
+      "second": "hive_raw",
+      "task": "test_in_range",
+      "n": 200,
+      "only_first": 76,
+      "only_second": 1,
+      "both": 0,
+      "neither": 123,
+      "delta_points": 37.5,
+      "p": 1.0323214044661785e-21,
+      "holm_p": 4.955142741437657e-20
+    },
+    {
+      "first": "hive_pathA",
+      "second": "hive_raw",
+      "task": "test_depth",
+      "n": 200,
+      "only_first": 13,
+      "only_second": 0,
+      "both": 0,
+      "neither": 187,
+      "delta_points": 6.5,
+      "p": 0.000244140625,
+      "holm_p": 0.00634765625
+    },
+    {
+      "first": "hive_pathA",
+      "second": "hive_raw",
+      "task": "lua",
+      "n": 600,
+      "only_first": 59,
+      "only_second": 32,
+      "both": 192,
+      "neither": 317,
+      "delta_points": 4.5,
+      "p": 0.006105521074524772,
+      "holm_p": 0.1282159425650202
+    },
+    {
+      "first": "hive_m5",
+      "second": "hive_pathA",
+      "task": "test_in_range",
+      "n": 200,
+      "only_first": 16,
+      "only_second": 19,
+      "both": 57,
+      "neither": 108,
+      "delta_points": -1.5,
+      "p": 0.7358788008568808,
+      "holm_p": 1
+    },
+    {
+      "first": "hive_m5",
+      "second": "hive_pathA",
+      "task": "test_depth",
+      "n": 200,
+      "only_first": 15,
+      "only_second": 11,
+      "both": 2,
+      "neither": 172,
+      "delta_points": 2.0,
+      "p": 0.557197093963623,
+      "holm_p": 1
+    },
+    {
+      "first": "hive_m5",
+      "second": "hive_pathA",
+      "task": "lua",
+      "n": 600,
+      "only_first": 10,
+      "only_second": 69,
+      "both": 182,
+      "neither": 339,
+      "delta_points": -9.833333333333334,
+      "p": 5.544696639021875e-12,
+      "holm_p": 2.21787865560875e-10
+    },
+    {
+      "first": "raptor_m5",
+      "second": "raptor_m5_freeze_first",
+      "task": "test_in_range",
+      "n": 200,
+      "only_first": 10,
+      "only_second": 1,
+      "both": 185,
+      "neither": 4,
+      "delta_points": 4.5,
+      "p": 0.01171875,
+      "holm_p": 0.2149778277831726
+    },
+    {
+      "first": "raptor_m5",
+      "second": "raptor_m5_freeze_first",
+      "task": "test_depth",
+      "n": 200,
+      "only_first": 25,
+      "only_second": 20,
+      "both": 58,
+      "neither": 97,
+      "delta_points": 2.5,
+      "p": 0.5514843298025198,
+      "holm_p": 1
+    },
+    {
+      "first": "raptor_m5",
+      "second": "raptor_m5_freeze_first",
+      "task": "lua",
+      "n": 600,
+      "only_first": 84,
+      "only_second": 13,
+      "both": 128,
+      "neither": 375,
+      "delta_points": 11.833333333333334,
+      "p": 6.926172041503274e-14,
+      "holm_p": 3.0475156982614407e-12
+    },
+    {
+      "first": "raptor_m5",
+      "second": "raptor_m5_disable_routed",
+      "task": "test_in_range",
+      "n": 200,
+      "only_first": 30,
+      "only_second": 1,
+      "both": 165,
+      "neither": 4,
+      "delta_points": 14.5,
+      "p": 2.9802322387695312e-08,
+      "holm_p": 1.1026859283447266e-06
+    },
+    {
+      "first": "raptor_m5",
+      "second": "raptor_m5_disable_routed",
+      "task": "test_depth",
+      "n": 200,
+      "only_first": 55,
+      "only_second": 9,
+      "both": 28,
+      "neither": 108,
+      "delta_points": 23.0,
+      "p": 3.542223380175076e-09,
+      "holm_p": 1.346044884466529e-07
+    },
+    {
+      "first": "raptor_m5",
+      "second": "raptor_m5_disable_routed",
+      "task": "lua",
+      "n": 600,
+      "only_first": 179,
+      "only_second": 3,
+      "both": 33,
+      "neither": 385,
+      "delta_points": 29.333333333333332,
+      "p": 3.2786849070771346e-49,
+      "holm_p": 1.7704898498216527e-47
+    },
+    {
+      "first": "hive_m5",
+      "second": "hive_m5_self",
+      "task": "test_in_range",
+      "n": 200,
+      "only_first": 69,
+      "only_second": 8,
+      "both": 4,
+      "neither": 119,
+      "delta_points": 30.5,
+      "p": 3.137352112678877e-13,
+      "holm_p": 1.3176878873251284e-11
+    },
+    {
+      "first": "hive_m5",
+      "second": "hive_m5_self",
+      "task": "test_depth",
+      "n": 200,
+      "only_first": 17,
+      "only_second": 4,
+      "both": 0,
+      "neither": 179,
+      "delta_points": 6.5,
+      "p": 0.007197380065917969,
+      "holm_p": 0.14394760131835938
+    },
+    {
+      "first": "hive_m5",
+      "second": "hive_m5_self",
+      "task": "lua",
+      "n": 600,
+      "only_first": 192,
+      "only_second": 0,
+      "both": 0,
+      "neither": 408,
+      "delta_points": 32.0,
+      "p": 3.1861838222649046e-58,
+      "holm_p": 1.8161247786909956e-56
+    },
+    {
+      "first": "hive_m5",
+      "second": "hive_m5_original",
+      "task": "test_in_range",
+      "n": 200,
+      "only_first": 73,
+      "only_second": 0,
+      "both": 0,
+      "neither": 127,
+      "delta_points": 36.5,
+      "p": 2.117582368135751e-22,
+      "holm_p": 1.0376153603865179e-20
+    },
+    {
+      "first": "hive_m5",
+      "second": "hive_m5_original",
+      "task": "test_depth",
+      "n": 200,
+      "only_first": 17,
+      "only_second": 0,
+      "both": 0,
+      "neither": 183,
+      "delta_points": 8.5,
+      "p": 1.52587890625e-05,
+      "holm_p": 0.0004730224609375
+    },
+    {
+      "first": "hive_m5",
+      "second": "hive_m5_original",
+      "task": "lua",
+      "n": 600,
+      "only_first": 192,
+      "only_second": 1,
+      "both": 0,
+      "neither": 407,
+      "delta_points": 31.833333333333332,
+      "p": 3.0905983075969574e-56,
+      "holm_p": 1.6998290691783266e-54
+    }
+  ]
+}

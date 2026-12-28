@@ -1,0 +1,49 @@
+# Direct supervision on 6,000 changed-answer pairs from the original M5 EMA.
+batch: mantis_raptor_1b_m5_maze_direct_1k_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 10
+
+jobs:
+  - name: mantis_raptor_1b_m5_maze_direct_1k_v1
+    description: 1000 supervised updates with direct maze answers, general Loop Fuel and replay
+    est_min: 12
+    run_dir: runs/mantis_raptor/mantis_raptor_1b_m5_maze_direct_1k_v1
+    artifact: runs/mantis_raptor/mantis_raptor_1b_m5_maze_direct_1k_v1/ckpt_final_ema.pt
+    requires_paths:
+      - runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      - data/lua_sft/tokenizer.json
+      - data/loop_fuel/release_v1/manifest.json
+      - data/loop_fuel/release_v1/train.jsonl
+      - data/loop_fuel/release_v1/audit.json
+      - "~/Projects/hula/maze_loop_fuel/outputs/pilot/train.jsonl"
+      - "~/Projects/hula/maze_loop_fuel/outputs/pilot/manifest.json"
+      - "~/Projects/hula/maze_loop_fuel/outputs/pilot/audit.json"
+      - "~/Projects/hula_shards/shards_8k"
+    cmd: >-
+      python -m maze_loop_fuel
+      --corpus /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      train direct
+      --ckpt runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      --release data/loop_fuel/release_v1
+      --shards /home/nsledgianowski/Projects/hula_shards/shards_8k
+      --kernels custom
+      --out-dir runs/mantis_raptor/mantis_raptor_1b_m5_maze_direct_1k_v1
+
+  - name: mantis_raptor_1b_m5_maze_direct_1k_eval_v1
+    depends_on: [mantis_raptor_1b_m5_maze_direct_1k_v1]
+    description: Score the final EMA on the same five splits as the direct RL pilot
+    est_min: 2
+    run_dir: runs/mantis_raptor/mantis_raptor_1b_m5_maze_direct_1k_v1/eval
+    artifact: runs/mantis_raptor/mantis_raptor_1b_m5_maze_direct_1k_v1/eval/report.json
+    requires_paths:
+      - "~/Projects/hula/maze_loop_fuel/outputs/pilot/boards.jsonl"
+    cmd: >-
+      python -m maze_loop_fuel.rl
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --reuse /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/reuse_v1
+      --device cuda eval direct
+      --ckpt runs/mantis_raptor/mantis_raptor_1b_m5_maze_direct_1k_v1/ckpt_final_ema.pt
+      --out runs/mantis_raptor/mantis_raptor_1b_m5_maze_direct_1k_v1/eval
+      --kernels custom --microbatch 8 --splits fresh tiny val long control

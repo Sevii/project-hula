@@ -1,0 +1,91 @@
+# Full 1.0B-Token Kestrel-25M Pretraining Run (v2_1b upgraded mix + Blackwell fused FiLM+SwiGLU CUDA kernel)
+# Chained: 1.0B ordered WSD+EMA training (ckpt=0 @ 101k-130k+ tok/s, ~2.0 hrs) -> depth sweep + causal eval -> math_lua_v1 pilot
+batch: kestrel25_1b_v2
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 30
+
+jobs:
+  - name: kestrel25_1B_v2
+    group: gpu
+    est_min: 140
+    description: "Full 1B Kestrel-25M (25.21M, v2_1b mix, ordered 8->16->{8,12,16}, Muon, custom Blackwell FiLM+SwiGLU kernel, ckpt=0)"
+    run_dir: "runs/kestrel25/kestrel25_1B_v2"
+    artifact: "runs/kestrel25/kestrel25_1B_v2/ckpt_final_ema.pt"
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k/prose_dclm/train/manifest.json"
+      - "~/Projects/hula_shards/shards_8k/finemath/train/manifest.json"
+      - "~/Projects/hula_shards/shards_8k/lua_starcoder/train/manifest.json"
+      - "~/Projects/hula_shards/shards_8k/openfrontier_2048/train/manifest.json"
+    cmd:
+      - python
+      - -m
+      - models.kestrel25.train
+      - --run-name
+      - kestrel25_1B_v2
+      - --pilot-scale
+      - "1.0"
+      - --mix
+      - v2_1b
+      - --optimizer
+      - muon
+      - --kernels
+      - custom
+      - --micro-batch-size
+      - "4"
+
+  - name: kestrel25_1B_v2_eval
+    group: gpu
+    depends_on: [kestrel25_1B_v2]
+    est_min: 5
+    description: "Kestrel-25M 1B depth sweep (R=0/4/8/12/16), lua_exec ID/OOD, and all 4 Step 2 causal interventions"
+    run_dir: "runs/kestrel25/kestrel25_1B_v2"
+    artifact: "runs/kestrel25/kestrel25_1B_v2/eval_summary.json"
+    cmd:
+      - python
+      - -m
+      - models.kestrel25.eval
+      - --ckpt
+      - runs/kestrel25/kestrel25_1B_v2/ckpt_final_ema.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --data-dir
+      - /home/nsledgianowski/Projects/hula_shards/shards_8k
+      - --mix
+      - v2_1b
+      - --depths
+      - "0,4,8,12,16"
+      - --kernels
+      - custom
+      - --out-json
+      - runs/kestrel25/kestrel25_1B_v2/eval_summary.json
+
+  - name: kestrel25_1B_v2_math_lua
+    group: gpu
+    depends_on: [kestrel25_1B_v2_eval]
+    est_min: 4
+    description: "Frozen math_lua_v1 pilot benchmark (WASM Lua, R=12, custom kernels) on Kestrel-25M 1B base EMA"
+    run_dir: "runs/kestrel25/kestrel25_1B_v2"
+    artifact: "runs/kestrel25/kestrel25_1B_v2/math_lua_pilot_r12/latest_summary.json"
+    cmd:
+      - python
+      - -m
+      - shared.evaluation.math_lua
+      - run
+      - --ckpt
+      - runs/kestrel25/kestrel25_1B_v2/ckpt_final_ema.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --tokenizer-sha256
+      - de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d
+      - --split
+      - pilot
+      - --lua
+      - wasm
+      - --kernels
+      - custom
+      - --depth
+      - "12"
+      - --output
+      - runs/kestrel25/kestrel25_1B_v2/math_lua_pilot_r12

@@ -1,0 +1,75 @@
+# Continue the raw 1B Hive checkpoint with the audited Path A curriculum, then plain-prompt SFT.
+batch: mantis_hive_1b_stage2_m5_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 25
+
+jobs:
+  - name: mantis_hive_1b_stage2_pathA_v1
+    est_min: 95
+    description: "Mantis-Hive Loop Fuel release_v1 Path A with 25% replay and training validation"
+    run_dir: runs/mantis_hive/mantis_hive_1b_stage2_pathA_v1
+    artifact: runs/mantis_hive/mantis_hive_1b_stage2_pathA_v1/ckpt_final_ema.pt
+    requires_paths:
+      - runs/mantis_hive/mantis_hive_continue_1b_h100_v1/ckpt_final.pt
+      - data/lua_sft/tokenizer.json
+      - data/loop_fuel/release_v1/audit.json
+      - data/loop_fuel/release_v1/manifest.json
+      - data/loop_fuel/release_v1/train.jsonl
+      - data/loop_fuel/release_v1/val.jsonl
+      - data/loop_fuel/release_v1/reserve.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+      - "~/Projects/hula_shards/shards_8k"
+    cmd:
+      - python
+      - scripts/run_loop_fuel_release.py
+      - --init-from
+      - runs/mantis_hive/mantis_hive_continue_1b_h100_v1/ckpt_final.pt
+      - --runs-dir
+      - runs/mantis_hive
+      - --run-name
+      - mantis_hive_1b_stage2_pathA_v1
+      - --total-steps
+      - "10000"
+      - --eval-every
+      - "2000"
+      - --verify-sha-only
+      - --train-only
+      - --no-compile
+      - --save-mid-phase2b-ckpt
+      - --lf-microbatch-tokens
+      - "6144"
+
+  - name: mantis_hive_1b_m5_align_sft_v1
+    depends_on: [mantis_hive_1b_stage2_pathA_v1]
+    est_min: 3
+    description: "Mantis-Hive M5 plain-prompt alignment SFT from the Loop Fuel EMA, one epoch at 9 or 12 cycles"
+    run_dir: runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1
+    artifact: runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/ckpt_final_ema.pt
+    requires_paths:
+      - data/loop_fuel/m5_sft_v1/sft_train.jsonl
+      - data/loop_fuel/m5_sft_v1/manifest.json
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - scripts/run_m5_alignment_sft.py
+      - --init-from
+      - runs/mantis_hive/mantis_hive_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      - --sft-jsonl
+      - data/loop_fuel/m5_sft_v1/sft_train.jsonl
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --run-dir
+      - runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1
+      - --epochs
+      - "1"
+      - --batch-size
+      - "16"
+      - --micro-batch-size
+      - "8"
+      - --peak-lr
+      - "3e-5"
+      - --kernels
+      - custom

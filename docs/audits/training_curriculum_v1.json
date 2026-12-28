@@ -1,0 +1,961 @@
+{
+  "id": "hula_curriculum_v1",
+  "date": "2026-12-28",
+  "scope": "Specialist SFT releases, frozen checkpoint diagnostics and maze readiness. No full-size updates or promotions.",
+  "training_host": "popos",
+  "verified_against": "docs/audits/mantis50_1b_design_comparison_v1.json",
+  "verified_checkpoints": {
+    "hive_m5": {
+      "path": "runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/ckpt_final_ema.pt",
+      "sha256": "02bc2927c30f214ae063bb26d84d73ebbcc83cc46d0f33ce05f5158514a204d1",
+      "step": 413
+    },
+    "hive_pathA": {
+      "path": "runs/mantis_hive/mantis_hive_1b_stage2_pathA_v1/ckpt_final_ema.pt",
+      "sha256": "2f0d299b01b80d08968d14ec89458114e31b65f9d949dba374f1484a027d5966",
+      "step": 10000
+    },
+    "hive_raw": {
+      "path": "runs/mantis_hive/mantis_hive_continue_1b_h100_v1/ckpt_final.pt",
+      "sha256": "60499a7783c787843fbdac47693a39572a2e924ea12c439df64d77494ef414f1",
+      "step": 15717
+    },
+    "prime_m5": {
+      "path": "runs/mantis_prime/mantis_prime_1b_m5_align_sft_v1/ckpt_final_ema.pt",
+      "sha256": "7fc5a2750755ec5086b2223318a054cfa9fcc664cab9e5275c919930ba40e3ad",
+      "step": 413
+    },
+    "prime_pathA": {
+      "path": "runs/mantis_prime/mantis_prime_1b_stage2_pathA_v1/ckpt_final_ema.pt",
+      "sha256": "0ce483931cede37c46eee9b1787d442a5b51ade981183d75fdc3e081d8c78d8c",
+      "step": 10000
+    },
+    "prime_raw": {
+      "path": "runs/mantis_prime/mantis_prime_continue_1b_v1/ckpt_final.pt",
+      "sha256": "7c4a0047b4cb9f9fb96324ae00cf38ccc962ff32574c6e01d506c8f0fc0b3883",
+      "step": 15717
+    },
+    "raptor_m5": {
+      "path": "runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt",
+      "sha256": "f5fd1da730aea563e7c7c2befc5066a9262fa5f83dc94742ab1e669a2df03fdc",
+      "step": 413
+    },
+    "raptor_pathA": {
+      "path": "runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_v1/ckpt_final_ema.pt",
+      "sha256": "b068b82615ad41f2ed0e46511068fcf44d0189c978d6593d8a08f69bf2b55b9a",
+      "step": 10000
+    },
+    "raptor_raw": {
+      "path": "runs/mantis_raptor/mantis_raptor_continue_1b_l40s_v1/ckpt_final.pt",
+      "sha256": "5306e9ee54197e49b86374f1c13c5d0ddd7e2fe861f490e97e05ac754d99ed87",
+      "step": 15717
+    }
+  },
+  "queues": {
+    "maze_recovery_v1": {
+      "batch": "20261228_110650_maze_recovery_v1",
+      "jobs": [
+        166,
+        167
+      ],
+      "path": "queues/maze_recovery_v1.yaml",
+      "sha256": "5b73702c7ec735c8e9a3bf36819424f5ed949232876330e464a79cc9612d0b24"
+    },
+    "choices_v1": {
+      "batch": "20261228_111326_choices_v1",
+      "jobs": [
+        168
+      ],
+      "path": "queues/choices_v1.yaml",
+      "sha256": "0bf4a99c69ecc0a15fb8349fd40d70d4516c813701dc155b0c965079ff4a1664"
+    },
+    "orchard_pairs_v1": {
+      "batch": "20261228_113400_orchard_pairs_v1",
+      "jobs": [
+        169,
+        170
+      ],
+      "path": "queues/orchard_pairs_v1.yaml",
+      "sha256": "2a3fb70ffc70a512ebdc7ab6ad4256a5fc41b9613216e35f7437ceb7f88b5f22"
+    },
+    "mantis_raptor_maze_probe_v1": {
+      "batch": "20261228_110208_mantis_raptor_maze_probe_v1",
+      "jobs": [
+        165
+      ],
+      "path": "queues/mantis_raptor_maze_probe_v1.yaml",
+      "sha256": "3bcc00440681dbc1841fe86946b35cb8935f35fbeff0288b443dee04836d5509"
+    },
+    "mantis_raptor_maze_recovery_v1": {
+      "dry_run_only": true,
+      "planned_jobs": 6,
+      "path": "queues/mantis_raptor_maze_recovery_v1.yaml",
+      "sha256": "7c7dc3e34188c0fec15e63c047a3e92d5a1a519f146a06145345a74af4cb5011"
+    },
+    "mantis_prime_choices_v1": {
+      "dry_run_only": true,
+      "planned_jobs": 5,
+      "path": "queues/mantis_prime_choices_v1.yaml",
+      "sha256": "3666bcfd99969979f6e0c7e9ea4569d8cf0220cd7e5bba2865d8394c42014e64"
+    }
+  },
+  "releases": {
+    "maze_recovery_v1": {
+      "path": "data/loop_fuel/maze_recovery_v1",
+      "sha256": "3c121f7cb0e727049a9f5002ac08a99ff593bb1c78be805ffb702387cb39d411",
+      "manifest": {
+        "files": {
+          "dev.jsonl": "378835b7468e835ca0c39a09a30af4c97954e4c5ad2d6b8bb73864f6fa4dfbf9",
+          "train.jsonl": "f0a24c0180f8f56f70c78dd44b1258de1bc4ad97bde8cdb5053e83d37c978757",
+          "transfer.jsonl": "de682a9e36c3abe2b4c1fc560e7dc5d759ebffd31f652480af518821e32a57c5"
+        },
+        "generator_sha256": "2abf82390cf8d3ee27711eba1bbff28b70bdcfd7d4b774dd354a7f9d14a385ac",
+        "holdouts": {
+          "arcade_checksum": "173de41700ad16788bfe0db44e1ad20255c72df4d49a0c76d20fb849214fcaac",
+          "arcade_layouts": 50,
+          "arcade_version": "arcade-benchmark-v1",
+          "excluded_layouts": 12089,
+          "excluded_openings": 133,
+          "exclusion_digest": "66d536c4cc95f4d0d835381e5cec724a"
+        },
+        "pilot_manifest_sha256": "834e898dc8be078373253980f3dec7922397933b87534044fbf496e673f322b3",
+        "pools": {
+          "maze_rollouts_v3": "86d7228d966c287d9a20e5c62d329cc0d1c8c02880dbb3691d8b9091c4be5de9",
+          "maze_rollouts_v3_hard": "ff9b6e2ca016099fb799632e7715bb24c8e9e61467fa8c48245adaa1839e9ad8"
+        },
+        "protected_before_pairs": "b4bfa4c7878a5c682eb92fe801900198",
+        "rejected": {
+          "goal_balance": 590,
+          "opening": 11,
+          "prompt": 1,
+          "scaffold": 5416,
+          "split_or_layout": 3532
+        },
+        "seed": 20261228,
+        "source": "Hula procedural MazeEval and audited v3 training forks",
+        "splits": {
+          "dev": {
+            "control/6": {
+              "E": 16,
+              "N": 10,
+              "S": 10,
+              "W": 14,
+              "families": 25,
+              "first_open": 10,
+              "rows": 50
+            },
+            "control/8": {
+              "E": 10,
+              "N": 10,
+              "S": 22,
+              "W": 8,
+              "families": 25,
+              "first_open": 10,
+              "rows": 50
+            },
+            "memory/6": {
+              "E": 27,
+              "N": 22,
+              "S": 22,
+              "W": 29,
+              "families": 50,
+              "first_open": 22,
+              "rows": 100
+            },
+            "memory/8": {
+              "E": 23,
+              "N": 25,
+              "S": 26,
+              "W": 26,
+              "families": 50,
+              "first_open": 25,
+              "rows": 100
+            },
+            "visible/0": {
+              "E": 50,
+              "N": 50,
+              "S": 50,
+              "W": 50,
+              "families": 100,
+              "first_open": 100,
+              "rows": 200
+            }
+          },
+          "train": {
+            "control/6": {
+              "E": 62,
+              "N": 56,
+              "S": 60,
+              "W": 72,
+              "families": 125,
+              "first_open": 56,
+              "rows": 250
+            },
+            "control/8": {
+              "E": 58,
+              "N": 82,
+              "S": 48,
+              "W": 62,
+              "families": 125,
+              "first_open": 82,
+              "rows": 250
+            },
+            "hard_exhausted_fork/0": {
+              "E": 125,
+              "N": 125,
+              "S": 125,
+              "W": 125,
+              "families": 500,
+              "first_open": 155,
+              "rows": 500
+            },
+            "hard_remaining_branch/0": {
+              "E": 125,
+              "N": 125,
+              "S": 125,
+              "W": 125,
+              "families": 500,
+              "first_open": 143,
+              "rows": 500
+            },
+            "memory/6": {
+              "E": 123,
+              "N": 124,
+              "S": 126,
+              "W": 127,
+              "families": 250,
+              "first_open": 124,
+              "rows": 500
+            },
+            "memory/8": {
+              "E": 111,
+              "N": 138,
+              "S": 121,
+              "W": 130,
+              "families": 250,
+              "first_open": 138,
+              "rows": 500
+            },
+            "visible/0": {
+              "E": 125,
+              "N": 125,
+              "S": 125,
+              "W": 125,
+              "families": 250,
+              "first_open": 250,
+              "rows": 500
+            }
+          },
+          "transfer": {
+            "memory/10": {
+              "E": 18,
+              "N": 27,
+              "S": 31,
+              "W": 24,
+              "families": 50,
+              "first_open": 27,
+              "rows": 100
+            },
+            "memory/12": {
+              "E": 28,
+              "N": 24,
+              "S": 26,
+              "W": 22,
+              "families": 50,
+              "first_open": 24,
+              "rows": 100
+            }
+          }
+        },
+        "tokenizer": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+        "version": "maze_recovery_v1"
+      }
+    },
+    "choices_v1": {
+      "path": "data/loop_fuel/choices_v1",
+      "sha256": "7a68b71b65920718ecc9caf286f9d06a61eaca39afe74eaa02ea43a998f7878e",
+      "manifest": {
+        "arcade_checksum": "173de41700ad16788bfe0db44e1ad20255c72df4d49a0c76d20fb849214fcaac",
+        "excluded": {
+          "100k_v1/full/manifest.json": "25df65eae0ce19f5c8d4d97aab9181f56819512e25609f1073afce7b98e7d896",
+          "context_v1/trial/cases.jsonl": "4ca9d413c7826db21f2ce9efe1ac65bc5ffa1069b6dede3ea1c33fb71869967a",
+          "data/eval/quick_mid_2048_v1.json": "6493756dbe402d0b5815422fc57f8d660f5e479e1e7f48d9fed67e0e8e57b819",
+          "eval/math_lua_v1/keys.jsonl": "344aa64f092f589c771ea0bd8fa4cac51a4040db82ba32e833f3aa98f471146b",
+          "eval/math_lua_v1/manifest.json": "28ae86529cf083c994c089541713d6b72c1c7d8527665e64d5570825366847f8",
+          "eval/math_lua_v1/prompts.jsonl": "a147cd08b4a9efa66834cc28daed573fb6500f64085171b3ceeb4c72a0254be7",
+          "eval/math_lua_v1/reference_bodies_558.json": "50e864fd5724cb36ae4f705f1ca83b763138bdf01f045d051d9f6e8a563f0bc4",
+          "full/dev/keys.jsonl": "269d433437baad61a655e14d2dc945fe83b82b60dd8254992c072f143634885a",
+          "full/dev/prompts.jsonl": "a6ee9c39e4cd50263143a0b64038dd20c9c6b07d76d824e54a72247ba24cd89a",
+          "full/test_depth/keys.jsonl": "5e3c1b38148fd868af6f413089083c7581d6a4d95e25d317f8ba9e968de02086",
+          "full/test_depth/prompts.jsonl": "996eef8f64c95faad86edcf2b7d0be2af7d909c6430a84da602afd165a4db9d5",
+          "full/test_in_range/keys.jsonl": "5b2b6b91f20f2a0058e2a7be10a2d0711fb87af937c3455c42249b6fec686b7c",
+          "full/test_in_range/prompts.jsonl": "5672dad45f3b6c60675a752967ade753dd4cba85e72d855ca9ef8aee0990286b",
+          "instructions_v1/dev/keys.jsonl": "8ce55f94ff43be98d54ce5c8106d55ad2f610e4f62052fd08b93b4b95be59151",
+          "instructions_v1/dev/manifest.json": "fa637f1138af081b17e2d92ab31d199126ccfbe9fdb3dea1be7824e5d908f39d",
+          "instructions_v1/dev/prompts.jsonl": "8a262c4414ab514cfc64b5b7baf72bbab1560c70e94fdd8892f0dc4910668c35",
+          "instructions_v1/test/keys.jsonl": "c475a0fb96555007fdf71b44b45ac0f77215488a252c7edf1c9c6590bee6e7c4",
+          "instructions_v1/test/manifest.json": "6fb7c5bb126497def25d5e656f67e801c5500bc1d8acf564773a40bd9d81d132",
+          "instructions_v1/test/prompts.jsonl": "e5bed28d676d92f0a099b65dc508f4d09b871dc32f04d15cd374bdc0aa6446c0",
+          "lua_eval_v1/eval/test_ood.jsonl": "2da7ce26c6a3190d02c0f55043584dc84e8b227c73fe56f179f01041441513d3",
+          "lua_eval_v1/eval/val_id.jsonl": "ed7d089c7710495ccb8c64a9449d5c373c2ef523610073d57e4d25c4972c08bb",
+          "lua_eval_v1/eval/val_pairs.jsonl": "f08d28e7a925be84e23a0a21ded95415a945e148c6ecd0b9a0700e6643943a7d"
+        },
+        "families_per_task": {
+          "dev": 100,
+          "independent": 600,
+          "paired": 100,
+          "test": 100
+        },
+        "files": {
+          "dev.jsonl": "edd44c354befa1c1b8ff6a436bb3dff0297903c9f3476579166a8f214860344c",
+          "independent.jsonl": "08d3a75e1a4782f65f2c8c6300818734733f219c17595b84db2ad6354eedf1f5",
+          "paired.jsonl": "8fb4011d41eb06c7eac50b165f44cdd218aa3c49f6404393b309408e0c36c239",
+          "test.jsonl": "d84c72c197879d0631be5135fe0da3ae62b2ac59f17b55cb52e9c98ab268b322",
+          "training_index.jsonl": "f5d3352dae17130a9809cff2a728bcf8b1e81496d4d7892532fec363dd9efed9"
+        },
+        "generator_sha256": "dbd274960260928b8db0584cdf9f687ac30fb4512b71c78e830129f9cafafa6f",
+        "labels": {
+          "independent": {
+            "mc_order": {
+              " (A)": 200,
+              " (B)": 200,
+              " (C)": 200
+            },
+            "mc_tracking": {
+              " (A)": 200,
+              " (B)": 200,
+              " (C)": 200
+            }
+          },
+          "paired": {
+            "mc_order": {
+              " (A)": 200,
+              " (B)": 200,
+              " (C)": 200
+            },
+            "mc_tracking": {
+              " (A)": 200,
+              " (B)": 200,
+              " (C)": 200
+            }
+          }
+        },
+        "preserved_rows": 5400,
+        "rejected": {},
+        "rows_per_arm": 6600,
+        "seed": 20261228,
+        "source_sha256": "fd7595197743c19d5404099b450666b957b466a35a2ff3b4d632f067a8f7eb45",
+        "tokenizer_sha256": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+        "version": "choices_v1"
+      }
+    },
+    "tool_demonstrations_pilot_v1": {
+      "path": "data/loop_fuel/tool_demonstrations_pilot_v1",
+      "sha256": "2da73e749ba4247ee10f45724e447e1e3ad4adb9c5307b2f3bbc2e4080b33552",
+      "manifest": {
+        "version": "tool_demonstrations_pilot_v1",
+        "seed": 241228,
+        "stage": "sft_v1/tools",
+        "source": "Hula synthetic parcel inventory",
+        "workers": {
+          "lua": "64fbec7749c0f5fe62cb952c85e5e0c4bf3325168735175cf26e3285223b64c2",
+          "bash": "37b2983c7652c719732344617738b7b6908775e005a90b757907393953d57d20",
+          "sqlite": "a8a3cf3389daf39103d363931b4f8c56f097728e5e9ede983fcc8bd76eebd4c1"
+        },
+        "runtime": "podman",
+        "tokenizer_sha256": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+        "renderer_sha256": "e03eead765e1607f569a09fa589e2f5bd9400473e5071a3f7c0f9c5545e6cef8",
+        "generator_sha256": "34608e6a2cc5130aabd0921b7d642418594f4893ba2c58ae7bb7ea48124aa6be",
+        "excluded_context_roster": "c5d08cb8110d20e01a4d58e1d0e7630a462b3e91db1cc696618cc633767d95ec",
+        "families": 2,
+        "episodes": 18,
+        "by_track": {
+          "lua": 6,
+          "bash": 6,
+          "sqlite": 6
+        },
+        "turns": 54,
+        "distinct_prompts": 24,
+        "replayed_episodes": 18,
+        "disposable_update": {
+          "model": "reduced-width Raptor",
+          "cycles": 9,
+          "steps": 1,
+          "saved_weights": false,
+          "targets": 77,
+          "loss": 9.001121520996094,
+          "grad_norm": 1.1368449926376343,
+          "max_embedding_change": 0.000030003488063812256
+        },
+        "files": {
+          "index.jsonl": "f26eac4eb55cf1821649de8de1a7f663c56ac284db17531ead44c8ebd450501c",
+          "turns.jsonl": "d943482f8479459f1335a3c91ce56fe5c358bc8b6636c69f4d1b50dac4a175a2"
+        }
+      }
+    },
+    "orchard_pairs_v1": {
+      "path": "data/loop_fuel/orchard_pairs_v1",
+      "sha256": "a8d81d7b6e8595251b016c3ef2a75a1f248759e42e8c2b7a3128a28047a9fd8a",
+      "manifest": {
+        "arcade": "173de41700ad16788bfe0db44e1ad20255c72df4d49a0c76d20fb849214fcaac",
+        "catalog": "2f67f417eeb8e9a7a3c87e10319eac1312a677b9c56065779ef12043046e3e67",
+        "excluded_families": 2506,
+        "files": {
+          "dev.jsonl": "0f3a480f79f34ef444d99fb81747b6936d2698e81fa41771c87c4ae952e7a406",
+          "test.jsonl": "d08be341378d41eea36fba3b41b88ef0c1a0643229645e20e5bac06c9d8d3596",
+          "train.jsonl": "ef431dd2f57499ddedbde705ebf68bcece841175e9fb5dccebec8b48f0414757"
+        },
+        "generator_sha256": "c7726ac71c5f2296fbf11da9bc39d86aa64481bd08535c25d03443a69948dc3d",
+        "renderer_sha256": "c1474f92f885db9bbe5166fbe0ff12554d0c860415654d36fcc576a5f6058b3d",
+        "seed": 20261228,
+        "source": "Hula chance-v1 generator, Two Orchards tier 2, two days",
+        "splits": {
+          "dev": {
+            "after_U": {
+              "stay": 75,
+              "switch": 125
+            },
+            "branches": {
+              "familiar": {
+                "F": 125,
+                "U": 75
+              },
+              "hit": {
+                "F": 25,
+                "U": 175
+              },
+              "miss": {
+                "F": 150,
+                "U": 50
+              },
+              "open": {
+                "F": 100,
+                "U": 100
+              }
+            },
+            "decisions": 800,
+            "families": 100,
+            "labels": {
+              "F": 400,
+              "U": 400
+            }
+          },
+          "test": {
+            "after_U": {
+              "stay": 75,
+              "switch": 125
+            },
+            "branches": {
+              "familiar": {
+                "F": 125,
+                "U": 75
+              },
+              "hit": {
+                "F": 25,
+                "U": 175
+              },
+              "miss": {
+                "F": 150,
+                "U": 50
+              },
+              "open": {
+                "F": 100,
+                "U": 100
+              }
+            },
+            "decisions": 800,
+            "families": 100,
+            "labels": {
+              "F": 400,
+              "U": 400
+            }
+          },
+          "train": {
+            "after_U": {
+              "stay": 150,
+              "switch": 250
+            },
+            "branches": {
+              "familiar": {
+                "F": 250,
+                "U": 150
+              },
+              "hit": {
+                "F": 50,
+                "U": 350
+              },
+              "miss": {
+                "F": 300,
+                "U": 100
+              },
+              "open": {
+                "F": 200,
+                "U": 200
+              }
+            },
+            "decisions": 1600,
+            "families": 200,
+            "labels": {
+              "F": 800,
+              "U": 800
+            }
+          }
+        },
+        "stage": "sft_v1",
+        "suite": "arcade_chance_v1",
+        "tokenizer_sha256": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+        "verifier_sha256": "d4dab8faf108953b8b7acad2bac3c7d3ecc06c17bdd4cd1633b89080bd57ab9a",
+        "version": "orchard_pairs_v1"
+      }
+    }
+  },
+  "host_rebuilds_matching_local_manifests": [
+    "maze_recovery_v1",
+    "choices_v1",
+    "orchard_pairs_v1"
+  ],
+  "schedules": {
+    "scope": "Nonpadding input positions for maze decisions or all Prime training rows. Excludes general practice and pretraining replay in the maze arms. Smoke metrics cover one disposable CPU step per arm at nine cycles on reduced-width models. Four maze rows or eight choice examples per step.",
+    "targeted": {
+      "positions": 1798755,
+      "rows": 6000,
+      "longest": 937,
+      "common_schedule": "d37ac0a3ca323f9fa0aaa33ecae43c4c",
+      "maze_schedule": "41c9eee369c804abdd1aacb9a17a2f01",
+      "smoke": {
+        "loss": 8.992609977722168,
+        "grad_norm": 4.653960704803467,
+        "max_embedding_change": 0.000030003488063812256
+      }
+    },
+    "control": {
+      "positions": 1664085,
+      "rows": 6000,
+      "longest": 937,
+      "common_schedule": "d37ac0a3ca323f9fa0aaa33ecae43c4c",
+      "maze_schedule": "c4ac275bf65280430e4a2370d40dd173",
+      "smoke": {
+        "loss": 8.993880271911621,
+        "grad_norm": 4.638144016265869,
+        "max_embedding_change": 0.000030003488063812256
+      }
+    },
+    "independent": {
+      "positions": 476991,
+      "targets": 137760,
+      "rows": 6600,
+      "longest": 178,
+      "schedule": "c72891c3754bcf7018714b49f7053235",
+      "smoke": {
+        "grad_norm": 3.8535282611846924,
+        "loss": 9.005924224853516,
+        "max_embedding_change": 0.0000300002284348011
+      }
+    },
+    "paired": {
+      "positions": 477453,
+      "targets": 137760,
+      "rows": 6600,
+      "longest": 178,
+      "schedule": "c72891c3754bcf7018714b49f7053235",
+      "smoke": {
+        "grad_norm": 3.856248617172241,
+        "loss": 9.008827209472656,
+        "max_embedding_change": 0.0000300002284348011
+      }
+    }
+  },
+  "baselines": {
+    "maze": {
+      "device": "cpu",
+      "cycles": 9,
+      "split": "dev",
+      "manifest_sha256": "3c121f7cb0e727049a9f5002ac08a99ff593bb1c78be805ffb702387cb39d411",
+      "results": [
+        {
+          "checkpoint": "runs/mantis_raptor/raptor_maze_routes_v3_retry1/ckpt_final_ema.pt",
+          "sha256": "e685e3d2a5ad7924424a502af8a18a7afef3dbce65e75e82bb54c9dfed484bd5",
+          "scores": {
+            "control": {
+              "decisions": 100,
+              "correct": 71,
+              "first_open": 10,
+              "conflicts": 80,
+              "correct_on_conflict": 61,
+              "pairs": 50,
+              "changed": 3,
+              "both": 34
+            },
+            "memory": {
+              "decisions": 200,
+              "correct": 154,
+              "first_open": 34,
+              "conflicts": 153,
+              "correct_on_conflict": 125,
+              "pairs": 100,
+              "changed": 83,
+              "both": 63
+            },
+            "visible": {
+              "decisions": 200,
+              "correct": 102,
+              "first_open": 170,
+              "conflicts": 100,
+              "correct_on_conflict": 16,
+              "pairs": 100,
+              "changed": 2,
+              "both": 2
+            }
+          }
+        },
+        {
+          "checkpoint": "runs/mantis_raptor/raptor_maze_pairs_control_v3/ckpt_final_ema.pt",
+          "sha256": "3c1a851efe26d6a1137ae0d19e5e995d506ce1f604861c02454061effde9f96e",
+          "scores": {
+            "control": {
+              "decisions": 100,
+              "correct": 81,
+              "first_open": 19,
+              "conflicts": 80,
+              "correct_on_conflict": 66,
+              "pairs": 50,
+              "changed": 3,
+              "both": 39
+            },
+            "memory": {
+              "decisions": 200,
+              "correct": 170,
+              "first_open": 46,
+              "conflicts": 153,
+              "correct_on_conflict": 132,
+              "pairs": 100,
+              "changed": 84,
+              "both": 75
+            },
+            "visible": {
+              "decisions": 200,
+              "correct": 77,
+              "first_open": 78,
+              "conflicts": 100,
+              "correct_on_conflict": 37,
+              "pairs": 100,
+              "changed": 2,
+              "both": 1
+            }
+          }
+        }
+      ],
+      "path": "runs/mantis_raptor/sft_v1/maze/recovery_baselines_01/dev.json",
+      "sha256": "1d9e788653916465ace7bd695e37b72ecaec50b009d8281a5a4172378050622a"
+    },
+    "orchard": {
+      "release": "a8d81d7b6e8595251b016c3ef2a75a1f248759e42e8c2b7a3128a28047a9fd8a",
+      "split": "dev",
+      "cycles": 9,
+      "results": {
+        "F": {
+          "families": 100,
+          "scenarios": 200,
+          "decisions": 800,
+          "counts": {
+            "F": 800,
+            "correct": 400,
+            "opening_correct": 100,
+            "stay_both": 25,
+            "stay_scenarios": 75,
+            "opening_changed": 0,
+            "opening_both": 0,
+            "switch_both": 0,
+            "switch_scenarios": 125
+          },
+          "means": {
+            "points": 42.84,
+            "regret": 2.8351905,
+            "score": 61.49133789673564
+          }
+        },
+        "U": {
+          "families": 100,
+          "scenarios": 200,
+          "decisions": 800,
+          "counts": {
+            "U": 800,
+            "correct": 400,
+            "opening_correct": 100,
+            "stay_both": 50,
+            "stay_scenarios": 75,
+            "opening_changed": 0,
+            "opening_both": 0,
+            "switch_both": 0,
+            "switch_scenarios": 125
+          },
+          "means": {
+            "points": 39.43,
+            "regret": 6.2451905,
+            "score": 43.58360007290149
+          }
+        },
+        "optimal": {
+          "families": 100,
+          "scenarios": 200,
+          "decisions": 800,
+          "counts": {
+            "U": 400,
+            "correct": 800,
+            "opening_correct": 200,
+            "stay_both": 75,
+            "stay_scenarios": 75,
+            "F": 400,
+            "opening_changed": 100,
+            "opening_both": 100,
+            "switch_both": 125,
+            "switch_scenarios": 125
+          },
+          "means": {
+            "points": 45.6751905,
+            "regret": 0,
+            "score": 100
+          }
+        },
+        "hive_m5": {
+          "families": 100,
+          "scenarios": 200,
+          "decisions": 800,
+          "counts": {
+            "F": 800,
+            "correct": 400,
+            "opening_correct": 100,
+            "stay_both": 25,
+            "stay_scenarios": 75,
+            "opening_changed": 0,
+            "opening_both": 0,
+            "switch_both": 0,
+            "switch_scenarios": 125
+          },
+          "means": {
+            "points": 42.84,
+            "regret": 2.8351905,
+            "score": 61.49133789673564
+          },
+          "checkpoint": "runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/ckpt_final_ema.pt",
+          "sha256": "02bc2927c30f214ae063bb26d84d73ebbcc83cc46d0f33ce05f5158514a204d1"
+        },
+        "raptor_m5": {
+          "families": 100,
+          "scenarios": 200,
+          "decisions": 800,
+          "counts": {
+            "U": 800,
+            "correct": 400,
+            "opening_correct": 100,
+            "stay_both": 50,
+            "stay_scenarios": 75,
+            "opening_changed": 0,
+            "opening_both": 0,
+            "switch_both": 0,
+            "switch_scenarios": 125
+          },
+          "means": {
+            "points": 39.43,
+            "regret": 6.2451905,
+            "score": 43.58360007290149
+          },
+          "checkpoint": "runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt",
+          "sha256": "f5fd1da730aea563e7c7c2befc5066a9262fa5f83dc94742ab1e669a2df03fdc"
+        }
+      },
+      "path": "runs/mantis50/sft_v1/orchard/m5_baselines_01/dev.json",
+      "sha256": "b773064ef49281bfa333e13b6972d37e772461149c568b1fccdb233c7d4948ad"
+    }
+  },
+  "route_vs_pairs_dev": {
+    "release": "3c121f7cb0e727049a9f5002ac08a99ff593bb1c78be805ffb702387cb39d411",
+    "before": "3c1a851efe26d6a1137ae0d19e5e995d506ce1f604861c02454061effde9f96e",
+    "after": "e685e3d2a5ad7924424a502af8a18a7afef3dbce65e75e82bb54c9dfed484bd5",
+    "seed": 1729,
+    "family_resamples": 2000,
+    "metrics": {
+      "control_both": {
+        "families": 50,
+        "before": 39,
+        "after": 34,
+        "wins": 4,
+        "losses": 9,
+        "delta_pp": -10,
+        "ci95_pp": [
+          -24,
+          4
+        ]
+      },
+      "memory_both": {
+        "families": 100,
+        "before": 75,
+        "after": 63,
+        "wins": 4,
+        "losses": 16,
+        "delta_pp": -12,
+        "ci95_pp": [
+          -21,
+          -4
+        ]
+      },
+      "visible_both": {
+        "families": 100,
+        "before": 1,
+        "after": 2,
+        "wins": 2,
+        "losses": 1,
+        "delta_pp": 1,
+        "ci95_pp": [
+          -2,
+          4
+        ]
+      },
+      "visible_conflict": {
+        "families": 100,
+        "before": 37,
+        "after": 16,
+        "wins": 5,
+        "losses": 26,
+        "delta_pp": -21,
+        "ci95_pp": [
+          -31,
+          -11
+        ]
+      }
+    }
+  },
+  "unscored": [
+    "maze_recovery_v1/transfer",
+    "choices_v1/test",
+    "orchard_pairs_v1/test"
+  ],
+  "tests": {
+    "command": "HULA_CONTEXT_RUNTIME=podman .venv/bin/python -m pytest -o addopts=--import-mode=importlib -p no:cacheprovider -q maze_loop_fuel arcade/benchmark tests/test_choice_curriculum.py tests/test_tool_curriculum.py tests/test_context_trial.py tests/test_context_mantis.py tests/test_evaluation_context.py tests/test_orchard_curriculum.py arcade/chance",
+    "passed": 122,
+    "skipped": 0,
+    "failed": 0
+  },
+  "maze_probe": {
+    "directory": "runs/mantis_raptor/sandbox_v1/maze/route_v3_probe_01",
+    "summary_sha256": "4f75a7cd899aabfba59f4a2d7557b73595c40f1257a0c9ddd045e823dad22951",
+    "summary": {
+      "version": "maze_probe_v1",
+      "checkpoint": "runs/mantis_raptor/raptor_maze_routes_v3_retry1/ckpt_final_ema.pt",
+      "sha256": "e685e3d2a5ad7924424a502af8a18a7afef3dbce65e75e82bb54c9dfed484bd5",
+      "device": "cpu",
+      "inference": {
+        "cycles": 9,
+        "intra_doc_mask": false
+      },
+      "seed": 241228,
+      "samples": 4,
+      "temperature": 1,
+      "holdouts": {
+        "arcade_version": "arcade-benchmark-v1",
+        "arcade_checksum": "173de41700ad16788bfe0db44e1ad20255c72df4d49a0c76d20fb849214fcaac",
+        "arcade_layouts": 50,
+        "excluded_layouts": 12089,
+        "excluded_openings": 133,
+        "exclusion_digest": "66d536c4cc95f4d0d835381e5cec724a"
+      },
+      "pools": {
+        "maze_rollouts_v3": "86d7228d966c287d9a20e5c62d329cc0d1c8c02880dbb3691d8b9091c4be5de9",
+        "maze_rollouts_v3_hard": "ff9b6e2ca016099fb799632e7715bb24c8e9e61467fa8c48245adaa1839e9ad8"
+      },
+      "updates": 0,
+      "tiers": {
+        "4": {
+          "groups": 64,
+          "varied_groups": 21,
+          "successful_starts": 62,
+          "mixed_solve_groups": 7,
+          "stops": {
+            "goal": 239,
+            "budget": 3,
+            "loop": 14
+          },
+          "eligible": true,
+          "schedule": "ddbb4c988980aa123f43ca62670d8163",
+          "seconds": 114.27986225200584
+        },
+        "5": {
+          "groups": 64,
+          "varied_groups": 28,
+          "successful_starts": 63,
+          "mixed_solve_groups": 10,
+          "stops": {
+            "goal": 236,
+            "loop": 20
+          },
+          "eligible": true,
+          "schedule": "4378d310a10758287e814d3b1a3a7177",
+          "seconds": 298.4769198630238
+        },
+        "6": {
+          "groups": 64,
+          "varied_groups": 37,
+          "successful_starts": 58,
+          "mixed_solve_groups": 20,
+          "stops": {
+            "goal": 198,
+            "loop": 58
+          },
+          "eligible": true,
+          "schedule": "e9e17c442c8e9e916d832cdcfc241cf7",
+          "seconds": 551.5520860770484
+        },
+        "pairs": {
+          "groups": 64,
+          "varied_groups": 48,
+          "successful_starts": 32,
+          "mixed_solve_groups": 26,
+          "stops": {
+            "goal": 238,
+            "loop": 274
+          },
+          "eligible": true,
+          "schedule": "ea22d6e9456b3094b4d39b8fee3aba2f",
+          "seconds": 1708.8516684849747
+        }
+      },
+      "groups_sha256": "359648a971e2ccf2f57e042cf3af2bad2b8cb0e917069e4699879ca54d32c66c",
+      "all_eligible": true
+    },
+    "verified_replay": {
+      "4": {
+        "episodes": 256,
+        "solved": 239,
+        "steps": 3208,
+        "wall_hits": 4,
+        "candidates": 256,
+        "all_solved": 239
+      },
+      "5": {
+        "episodes": 256,
+        "solved": 236,
+        "steps": 5085,
+        "wall_hits": 1,
+        "candidates": 256,
+        "all_solved": 236
+      },
+      "6": {
+        "episodes": 256,
+        "solved": 198,
+        "steps": 6995,
+        "wall_hits": 3,
+        "candidates": 256,
+        "all_solved": 198
+      },
+      "pairs": {
+        "episodes": 512,
+        "solved": 238,
+        "steps": 10392,
+        "wall_hits": 15,
+        "candidates": 256,
+        "all_solved": 64
+      }
+    },
+    "verify_command": ".venv/bin/python -m maze_loop_fuel.rl.readiness --verify --parent-sha256 e685e3d2a5ad7924424a502af8a18a7afef3dbce65e75e82bb54c9dfed484bd5 --out runs/mantis_raptor/sandbox_v1/maze/route_v3_probe_01"
+  }
+}

@@ -1,0 +1,313 @@
+# 1) M5-Align-SFT + Lua WASM RLOO on maze_rollout_v3 (+ matched continued math_lua_v1 control)
+# 2) Hard-fork 3rd-visit mining + 500-step continuation (maze_rollout_v3_hard) targeting 36/36 fresh & 20/20 Tiny MazeEval
+batch: mantis_turbo_maze_m5_and_v2_clean_v3
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 20
+
+jobs:
+  - name: build_maze_hard_fork_corpus
+    group: cpu
+    est_min: 2
+    description: "Build leakage-free 12,000-row hard-fork corpus (40% 3rd-visit exhausted forks, 30% 3-way remaining branches, 30% general)"
+    run_dir: "data/loop_fuel/maze_rollouts_v3_hard"
+    artifact: "data/loop_fuel/maze_rollouts_v3_hard/manifest.json"
+    requires_paths:
+      - "~/Projects/hula/maze_loop_fuel/outputs/pilot/manifest.json"
+      - "~/Projects/hula/data/loop_fuel/maze_rollouts_v3/train_rollouts.jsonl"
+    cmd:
+      - python
+      - -m
+      - maze_loop_fuel.rollout
+      - build-hard
+      - --pilot
+      - /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      - --out-dir
+      - data/loop_fuel/maze_rollouts_v3_hard
+      - --target-rows
+      - "12000"
+      - --fresh-holdout
+      - "128"
+      - --extra-exclude
+      - data/loop_fuel/maze_rollouts_v3/train_rollouts.jsonl
+
+  - name: mantis_maze_continued_math_lua
+    group: gpu
+    est_min: 3
+    description: "Matched control — math_lua_v1 pilot (WASM, C=9) on maze_pilot_continued to isolate maze vs release_v1 transfer"
+    run_dir: "runs/mantis_turbo/maze_pilot_continued"
+    requires_paths:
+      - "~/Projects/hula/runs/mantis_turbo/maze_pilot_continued/ckpt_final_ema.pt"
+    cmd:
+      - python
+      - -m
+      - shared.evaluation.math_lua
+      - run
+      - --ckpt
+      - runs/mantis_turbo/maze_pilot_continued/ckpt_final_ema.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --tokenizer-sha256
+      - de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d
+      - --split
+      - pilot
+      - --lua
+      - wasm
+      - --kernels
+      - custom
+      - --depth
+      - "9"
+
+  - name: mantis_maze_rollout_m5_sft
+    group: gpu
+    depends_on: [mantis_maze_continued_math_lua]
+    est_min: 1
+    description: "M5 Alignment SFT (1 epoch, lr=3e-5, C in {9,12}) on maze_rollout_v3"
+    run_dir: "runs/mantis_turbo/maze_rollout_v3_m5_sft"
+    artifact: "runs/mantis_turbo/maze_rollout_v3_m5_sft/ckpt_final_ema.pt"
+    requires_paths:
+      - "~/Projects/hula/runs/mantis_turbo/maze_rollout_v3/ckpt_final_ema.pt"
+      - "~/Projects/hula/data/loop_fuel/m5_sft_v1/sft_train.jsonl"
+    cmd:
+      - python
+      - scripts/run_m5_alignment_sft.py
+      - --init-from
+      - runs/mantis_turbo/maze_rollout_v3/ckpt_final_ema.pt
+      - --sft-jsonl
+      - data/loop_fuel/m5_sft_v1/sft_train.jsonl
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --run-dir
+      - runs/mantis_turbo/maze_rollout_v3_m5_sft
+      - --epochs
+      - "1"
+      - --batch-size
+      - "16"
+      - --micro-batch-size
+      - "8"
+      - --peak-lr
+      - "3e-5"
+      - --kernels
+      - custom
+
+  - name: mantis_maze_rollout_m5_sft_eval
+    group: gpu
+    depends_on: [mantis_maze_rollout_m5_sft]
+    est_min: 3
+    description: "math_lua_v1 pilot (WASM, C=9) on maze_rollout_v3_m5_sft"
+    run_dir: "runs/mantis_turbo/maze_rollout_v3_m5_sft"
+    cmd:
+      - python
+      - -m
+      - shared.evaluation.math_lua
+      - run
+      - --ckpt
+      - runs/mantis_turbo/maze_rollout_v3_m5_sft/ckpt_final_ema.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --tokenizer-sha256
+      - de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d
+      - --split
+      - pilot
+      - --lua
+      - wasm
+      - --kernels
+      - custom
+      - --depth
+      - "9"
+
+  - name: mantis_maze_rollout_m5_rloo
+    group: gpu
+    depends_on: [mantis_maze_rollout_m5_sft_eval]
+    est_min: 4
+    description: "M5 Lua 5.4 WASM RLOO (60 steps, 3,840 rollouts) on maze_rollout_v3_m5_sft"
+    run_dir: "runs/mantis_turbo/maze_rollout_v3_m5_rloo"
+    artifact: "runs/mantis_turbo/maze_rollout_v3_m5_rloo/ckpt_final.pt"
+    requires_paths:
+      - "~/Projects/hula/data/loop_fuel/m5_sft_v1/rloo_lua_code.jsonl"
+    cmd:
+      - python
+      - -m
+      - shared.posttrain
+      - rloo
+      - --task
+      - lua_code
+      - --ckpt
+      - runs/mantis_turbo/maze_rollout_v3_m5_sft/ckpt_final_ema.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --data-path
+      - data/loop_fuel/m5_sft_v1/rloo_lua_code.jsonl
+      - --run-dir
+      - runs/mantis_turbo/maze_rollout_v3_m5_rloo
+      - --wasm
+      - data/lua_sft/lua.wasm
+      - --steps
+      - "60"
+      - --prompts-per-step
+      - "8"
+      - --group-size
+      - "8"
+      - --max-new-tokens
+      - "128"
+      - --temperature
+      - "0.7"
+      - --peak-lr
+      - "5e-6"
+      - --kl-coeff
+      - "0.02"
+      - --score-microbatch-size
+      - "8"
+      - --kernels
+      - custom
+
+  - name: mantis_maze_rollout_m5_rloo_eval
+    group: gpu
+    depends_on: [mantis_maze_rollout_m5_rloo]
+    est_min: 3
+    description: "math_lua_v1 pilot (WASM, C=9) on maze_rollout_v3_m5_rloo"
+    run_dir: "runs/mantis_turbo/maze_rollout_v3_m5_rloo"
+    cmd:
+      - python
+      - -m
+      - shared.evaluation.math_lua
+      - run
+      - --ckpt
+      - runs/mantis_turbo/maze_rollout_v3_m5_rloo/ckpt_final.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --tokenizer-sha256
+      - de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d
+      - --split
+      - pilot
+      - --lua
+      - wasm
+      - --kernels
+      - custom
+      - --depth
+      - "9"
+
+  - name: mantis_maze_rollout_v3_hard_train
+    group: gpu
+    depends_on: [mantis_maze_rollout_m5_rloo_eval, build_maze_hard_fork_corpus]
+    est_min: 7
+    description: "500-step targeted hard-fork continuation (lr_scale=0.35, 60% hard-fork / 40% twins) from maze_rollout_v3"
+    run_dir: "runs/mantis_turbo/maze_rollout_v3_hard"
+    artifact: "runs/mantis_turbo/maze_rollout_v3_hard/ckpt_final_ema.pt"
+    requires_paths:
+      - "~/Projects/hula/runs/mantis_turbo/maze_rollout_v3/ckpt_final_ema.pt"
+      - "~/Projects/hula/data/loop_fuel/release_v1/manifest.json"
+      - "~/Projects/hula_shards/shards_8k/lua_exec_pairs_2048"
+      - "~/Projects/hula_shards/shards_8k/lua_exec_2048"
+    cmd:
+      - python
+      - -m
+      - maze_loop_fuel.rollout
+      - train
+      - --pilot
+      - /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      - --rollout-dir
+      - data/loop_fuel/maze_rollouts_v3_hard
+      - --extra-exclude
+      - data/loop_fuel/maze_rollouts_v3/train_rollouts.jsonl
+      - --ckpt
+      - runs/mantis_turbo/maze_rollout_v3/ckpt_final_ema.pt
+      - --release
+      - data/loop_fuel/release_v1
+      - --shards
+      - /home/nsledgianowski/Projects/hula_shards/shards_8k
+      - --out-dir
+      - runs/mantis_turbo/maze_rollout_v3_hard
+      - --steps
+      - "500"
+      - --kernels
+      - custom
+      - --lr-scale
+      - "0.35"
+      - --rollout-frac
+      - "0.6"
+
+  - name: mantis_maze_rollout_v3_hard_sweep
+    group: gpu
+    depends_on: [mantis_maze_rollout_v3_hard_train]
+    est_min: 3
+    description: "Cycle sweep (C=6,9,12,15) + C=9 episode causal ablations on Tiny MazeEval (20) & fresh (36) for maze_rollout_v3_hard"
+    run_dir: "runs/mantis_turbo/maze_rollout_v3_hard"
+    artifact: "runs/mantis_turbo/maze_rollout_v3_hard/cycle_episode_sweep.json"
+    cmd:
+      - python
+      - scripts/eval_maze_cycle_sweep.py
+      - --ckpt
+      - runs/mantis_turbo/maze_rollout_v3_hard/ckpt_final_ema.pt
+      - --pilot
+      - /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      - --cycles
+      - "6"
+      - "9"
+      - "12"
+      - "15"
+      - --fresh-n
+      - "36"
+      - --kernels
+      - custom
+      - --out-json
+      - runs/mantis_turbo/maze_rollout_v3_hard/cycle_episode_sweep.json
+
+  - name: mantis_maze_rollout_v3_hard_score
+    group: gpu
+    depends_on: [mantis_maze_rollout_v3_hard_sweep]
+    est_min: 2
+    description: "Full maze_loop_fuel score (val/long/control + 36 episodes + Gear B causal probe) on maze_rollout_v3_hard"
+    run_dir: "runs/mantis_turbo/maze_rollout_v3_hard/score_c9"
+    artifact: "runs/mantis_turbo/maze_rollout_v3_hard/score_c9/report.json"
+    cmd:
+      - python
+      - -m
+      - maze_loop_fuel
+      - --corpus
+      - /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      - score
+      - --ckpt
+      - runs/mantis_turbo/maze_rollout_v3_hard/ckpt_final_ema.pt
+      - --device
+      - cuda
+      - --depths
+      - "0"
+      - "3"
+      - "6"
+      - "9"
+      - "12"
+      - "15"
+      - --eval-depth
+      - "9"
+      - --episodes
+      - "36"
+      - --trace-pairs
+      - "10"
+      - --kernels
+      - custom
+      - --causal-probe
+      - --out-dir
+      - runs/mantis_turbo/maze_rollout_v3_hard/score_c9
+
+  - name: mantis_maze_v2_and_m5_retention
+    group: gpu
+    depends_on: [mantis_maze_rollout_v3_hard_score]
+    est_min: 2
+    description: "Tiny MazeEval + 12 Demo pairs + lua_exec retention on maze_rollout_v3_hard and maze_rollout_v3_m5_rloo"
+    run_dir: "runs/mantis_turbo/maze_rollout_v3_hard"
+    artifact: "runs/mantis_turbo/maze_rollout_v3_hard/retention_summary.json"
+    cmd:
+      - python
+      - scripts/eval_maze_retention.py
+      - --entry
+      - rollout_v3_hard=runs/mantis_turbo/maze_rollout_v3_hard/ckpt_final_ema.pt
+      - --entry
+      - rollout_v3_m5_rloo=runs/mantis_turbo/maze_rollout_v3_m5_rloo/ckpt_final.pt
+      - --eval-depth
+      - "9"
+      - --kernels
+      - custom
+      - --out-json
+      - runs/mantis_turbo/maze_rollout_v3_hard/retention_summary.json

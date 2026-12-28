@@ -1,0 +1,210 @@
+"""Compare base Mantis checkpoints with the same prompts, graders and cycle counts."""
+
+import argparse
+import json
+import time
+from collections import Counter
+from pathlib import Path
+
+import torch
+from tokenizers import Tokenizer
+
+from maze_loop_fuel import TOKENIZER_SHA
+from maze_loop_fuel.evaluate import fresh
+from models import load_model_from_ckpt
+from models.mantis_turbo.eval import eval_lua_exec, eval_prontoqa_pairs
+from scripts.eval_maze_mantis_baseline import _fit_compass_shortcut
+from shared.bench import profile_model
+from shared.benchmarks import resolve_depth_kwargs
+from shared.evaluation import maze
+from shared.evaluation.manifest import digest
+from shared.evaluation.maze.runner import model_policy
+from shared.evaluation.runner import check_tokenizer
+from shared.model_api import MANTIS_ARCHES
+
+
+def build_compare_options(model, *, tie_writes: bool = False, disable_expert_offsets: bool = False):
+    if not (tie_writes or disable_expert_offsets):
+        return None
+    if getattr(model, "ARCH", None) != "mantis_raptor_split":
+        raise ValueError(
+            f"--tie-writes / --disable-expert-offsets require mantis_raptor_split, got {getattr(model, 'ARCH', None)!r}"
+        )
+    from models.mantis_raptor_split import SplitRouting
+
+    return SplitRouting(
+        tie_writes=bool(tie_writes),
+        disable_expert_offsets=bool(disable_expert_offsets),
+    )
+
+
+def navigation(model, tok, device, depth, boards, extra, *, compare_options=None):
+    settings = resolve_depth_kwargs(model, depth)
+    if compare_options is not None:
+        settings["compare_options"] = compare_options
+    policy = model_policy(model, tok, device, settings=settings)
+    decisions = []
+
+    def record(goal, history, choices):
+        move = policy(goal, history, choices)
+        decisions.append((tuple(choices), move))
+        return move
+
+    four = [maze.play(b, record) for b in boards]
+    actions = Counter(action for _, action in decisions)
+    legal = [maze.play(b, record, legal_only=True) for b in boards]
+    probes = [maze.recovery(b, record) for b in boards if b.size > 2]
+    generated = maze.metrics([maze.play(b, policy) for b in extra])
+    # The additional boards have no counterfactual twins.
+    for key in ("pairs", "pairs_solved"):
+        del generated[key]
+    return {
+        "four": maze.metrics(four),
+        "four_actions": dict(actions),
+        "legal": maze.metrics(legal),
+        "recovery": maze.recovery_metrics(probes),
+        "fixed_priority_tiny": _fit_compass_shortcut(decisions),
+        "fresh": generated,
+    }
+
+
+def write_report(path, data):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
+    tmp.replace(path)
+
+
+@torch.inference_mode()
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--checkpoints", nargs="+", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--cycles", type=int, nargs="+", default=[6, 9, 12])
+    p.add_argument("--limit", type=int, default=200, help="Per split, measured in pairs or Lua programs")
+    p.add_argument("--pairs", type=Path, default=Path.home() / "Projects/trainingdata/trapdoor24_icot")
+    p.add_argument("--lua", type=Path, default=Path("data/loop_fuel/lua_eval_v1/eval"))
+    p.add_argument("--tokenizer", type=Path, default=Path("data/lua_sft/tokenizer.json"))
+    p.add_argument("--pilot", type=Path, default=Path("maze_loop_fuel/outputs/pilot"))
+    p.add_argument("--tie-writes", action="store_true", help="Raptor-Split intervention: force shared read/write lane vectors")
+    p.add_argument(
+        "--disable-expert-offsets",
+        action="store_true",
+        help="Raptor-Split intervention: zero per-expert write offsets",
+    )
+    args = p.parse_args()
+    args.pilot = args.pilot.expanduser()
+    if args.limit < 1 or min(args.cycles) < 0 or len(set(args.cycles)) != len(args.cycles):
+        p.error("Expected a positive sample size and distinct nonnegative cycle counts")
+    if digest(args.tokenizer) != TOKENIZER_SHA:
+        p.error("Wrong tokenizer for the frozen suites")
+    tok = Tokenizer.from_file(str(args.tokenizer))
+    tok.no_padding()
+    tok.no_truncation()
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    cuda = device.type == "cuda"
+    kernels = "custom" if cuda else "torch"
+    pairs = {k: args.pairs / f"prontoqa_{k}_pairs.jsonl" for k in ("test_in_range", "test_depth")}
+    lua = {k: args.lua / f"{k}.jsonl" for k in ("val_id", "test_ood")}
+    inputs = [
+        *pairs.values(),
+        *lua.values(),
+        args.pilot / "boards.jsonl",
+        Path("docs/maze_simulator/boards.js"),
+    ]
+    boards = maze.suite()
+    extra = fresh(args.pilot, 36)
+    report = {
+        "device": torch.cuda.get_device_name() if cuda else "cpu",
+        "torch": str(torch.__version__),
+        "precision": "bf16" if cuda else "fp32",
+        "kernels": kernels,
+        "tokenizer": TOKENIZER_SHA,
+        "inputs": {f.name: digest(f) for f in inputs},
+        "limit": args.limit,
+        "maze": maze.VERSION,
+        "maze_baselines": {k: v["overall"] for k, v in maze.baselines(boards).items()},
+        "split_intervention": {
+            "tie_writes": bool(args.tie_writes),
+            "disable_expert_offsets": bool(args.disable_expert_offsets),
+        },
+        "models": [],
+    }
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    for ckpt in args.checkpoints:
+        model, state = load_model_from_ckpt(ckpt, device, kernel_backend=kernels)
+        if model.ARCH not in MANTIS_ARCHES:
+            raise ValueError(f"Expected a Mantis checkpoint, got {model.ARCH}")
+        check_tokenizer(model.cfg, state, TOKENIZER_SHA, tok)
+        compare_options = build_compare_options(
+            model,
+            tie_writes=args.tie_writes,
+            disable_expert_offsets=args.disable_expert_offsets,
+        )
+        row = {
+            "arch": model.ARCH,
+            "ckpt": str(ckpt),
+            "checkpoint_hash": digest(ckpt),
+            "params": sum(t.numel() for t in model.parameters()),
+            "step": state["step"],
+            "tokens_seen": state.get("tokens_seen"),
+            "sweep": {},
+        }
+        del state
+        report["models"].append(row)
+        for c in args.cycles:
+            start = time.perf_counter()
+            print(f"{model.ARCH} C={c} evaluating", flush=True)
+            with torch.autocast(device.type, dtype=torch.bfloat16, enabled=cuda):
+                profile = profile_model(model, device, "quick", depth=c)
+                nav = navigation(
+                    model, tok, device, c, boards, extra, compare_options=compare_options
+                )
+            reasoning = {
+                k: eval_prontoqa_pairs(
+                    model,
+                    tok,
+                    path,
+                    cycles=c,
+                    compare_options=compare_options,
+                    max_pairs=args.limit,
+                    device=device,
+                )
+                for k, path in pairs.items()
+            }
+            execution = {
+                k: eval_lua_exec(
+                    model,
+                    tok,
+                    path,
+                    cycles=c,
+                    compare_options=compare_options,
+                    max_items=args.limit,
+                    device=device,
+                )
+                for k, path in lua.items()
+            }
+            if any(v["n_pairs"] != args.limit for v in reasoning.values()) or any(
+                v["n_items"] != args.limit for v in execution.values()
+            ):
+                raise ValueError("A split is smaller than the requested sample")
+            row["sweep"][str(c)] = {
+                "prontoqa": reasoning,
+                "lua_exec": execution,
+                "navigation": nav,
+                "profile": profile,
+                "elapsed_s": round(time.perf_counter() - start, 2),
+            }
+            write_report(args.out.with_suffix(".partial.json"), report)
+            print(
+                f"{model.ARCH} C={c} paired {reasoning['test_in_range']['paired_acc']:.1%} / "
+                f"{reasoning['test_depth']['paired_acc']:.1%}, Lua {execution['val_id']['exact_match']:.1%} / "
+                f"{execution['test_ood']['exact_match']:.1%}, mazes {nav['four']['solved']}/{len(boards)}, "
+                f"fresh {nav['fresh']['solved']}/{len(extra)} ({time.perf_counter() - start:.1f}s)",
+                flush=True,
+            )
+        del model
+    args.out.with_suffix(".partial.json").replace(args.out)
+
+
+if __name__ == "__main__":
+    main()

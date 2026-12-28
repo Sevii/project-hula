@@ -1,0 +1,583 @@
+{
+  "configured_tokens": 1000000000,
+  "validation_steps": {
+    "916": "full",
+    "1984": "quick",
+    "3052": "full",
+    "4578": "quick",
+    "6104": "full",
+    "7630": "quick",
+    "9156": "full",
+    "9919": "quick",
+    "10682": "full",
+    "11445": "quick",
+    "12208": "full",
+    "12971": "quick",
+    "13734": "full",
+    "14115": "quick",
+    "14497": "full",
+    "14649": "growth",
+    "14878": "quick",
+    "15260": "full",
+    "16023": "quick",
+    "16786": "full",
+    "17548": "quick",
+    "18311": "full",
+    "19074": "quick",
+    "19837": "full"
+  },
+  "scheduled_slots": 1000013824,
+  "updates": 19837,
+  "max_target_id": 8191,
+  "valid_targets": 986593676,
+  "depth_slots": {
+    "8": 710017024,
+    "16": 209977344,
+    "12": 80019456
+  },
+  "phases": [
+    {
+      "easy": true,
+      "batch_slots": 32768,
+      "cooldown": false,
+      "first_step": 1,
+      "start_slots": 0,
+      "total_rows": {
+        "prose_dclm": 21486,
+        "finemath": 13673,
+        "code": 11719,
+        "lua_exec": 2930,
+        "prose": 11720,
+        "prontoqa": 8790,
+        "lua_starcoder": 7325,
+        "synth": 6836,
+        "science": 5860,
+        "loop_fuel": 2930,
+        "lua_oss": 1465,
+        "lua_exec_pairs": 2930
+      },
+      "last_step": 6104,
+      "end_slots": 200015872
+    },
+    {
+      "easy": false,
+      "batch_slots": 32768,
+      "cooldown": false,
+      "first_step": 6105,
+      "start_slots": 200015872,
+      "total_rows": {
+        "prose": 5860,
+        "code": 5861,
+        "synth": 3419,
+        "finemath": 6837,
+        "prose_dclm": 10743,
+        "lua_starcoder": 3662,
+        "science": 2930,
+        "prontoqa": 4394,
+        "loop_fuel": 1465,
+        "lua_exec": 1465,
+        "lua_oss": 732,
+        "lua_exec_pairs": 1464
+      },
+      "last_step": 9156,
+      "end_slots": 300023808
+    },
+    {
+      "easy": false,
+      "batch_slots": 65536,
+      "cooldown": false,
+      "first_step": 9157,
+      "start_slots": 300023808,
+      "total_rows": {
+        "synth": 17091,
+        "science": 14649,
+        "finemath": 34182,
+        "prose_dclm": 53715,
+        "prontoqa": 21974,
+        "code": 29299,
+        "lua_oss": 3663,
+        "lua_exec_pairs": 7326,
+        "prose": 29299,
+        "loop_fuel": 7325,
+        "lua_starcoder": 18312,
+        "lua_exec": 7325
+      },
+      "last_step": 16786,
+      "end_slots": 800063488
+    },
+    {
+      "easy": false,
+      "batch_slots": 65536,
+      "cooldown": true,
+      "first_step": 16787,
+      "start_slots": 800063488,
+      "total_rows": {
+        "prose": 7810,
+        "finemath": 17574,
+        "prose_dclm": 13669,
+        "lua_starcoder": 5858,
+        "code": 7810,
+        "loop_fuel": 11716,
+        "prontoqa": 9764,
+        "openfrontier": 5858,
+        "synth": 5858,
+        "science": 3906,
+        "lua_exec": 3417,
+        "lua_exec_pairs": 3416,
+        "lua_oss": 976
+      },
+      "last_step": 19837,
+      "end_slots": 1000013824
+    }
+  ],
+  "domains": {
+    "prose_dclm": {
+      "slots": 204007424,
+      "valid": 204007424,
+      "eos_inputs_scored": 120405,
+      "ce_share": 0.23794729306650597,
+      "answer_ce_share": 0.0,
+      "target_slots": 204000000
+    },
+    "prose": {
+      "slots": 112003072,
+      "valid": 112003072,
+      "eos_inputs_scored": 86897,
+      "ce_share": 0.13004801397832214,
+      "answer_ce_share": 0.0,
+      "target_slots": 112000000
+    },
+    "finemath": {
+      "slots": 148000768,
+      "valid": 148000768,
+      "eos_inputs_scored": 77466,
+      "ce_share": 0.1671541827873648,
+      "answer_ce_share": 0.0,
+      "target_slots": 148000000
+    },
+    "science": {
+      "slots": 56002560,
+      "valid": 56002560,
+      "eos_inputs_scored": 14726,
+      "ce_share": 0.06482512736192725,
+      "answer_ce_share": 0.0,
+      "target_slots": 56000000
+    },
+    "code": {
+      "slots": 112003072,
+      "valid": 112003072,
+      "eos_inputs_scored": 36648,
+      "ce_share": 0.1299602415785416,
+      "answer_ce_share": 0.0,
+      "target_slots": 112000000
+    },
+    "lua_starcoder": {
+      "slots": 72001536,
+      "valid": 72001536,
+      "eos_inputs_scored": 53595,
+      "ce_share": 0.08282847307489456,
+      "answer_ce_share": 0.0,
+      "target_slots": 72000000
+    },
+    "lua_oss": {
+      "slots": 14000128,
+      "valid": 14000128,
+      "eos_inputs_scored": 2054,
+      "ce_share": 0.01595823212163259,
+      "answer_ce_share": 0.0,
+      "target_slots": 14000000
+    },
+    "prontoqa": {
+      "slots": 92000256,
+      "valid": 88974112,
+      "eos_inputs_scored": 0,
+      "ce_share": 0.03978712353545189,
+      "answer_ce_share": 0.013818475407600079,
+      "target_slots": 92000000
+    },
+    "synth": {
+      "slots": 68001792,
+      "valid": 63786252,
+      "eos_inputs_scored": 0,
+      "ce_share": 0.04228475848171457,
+      "answer_ce_share": 0.024208381484610998,
+      "target_slots": 68000000
+    },
+    "lua_exec": {
+      "slots": 31000576,
+      "valid": 29946306,
+      "eos_inputs_scored": 0,
+      "ce_share": 0.016268969022098,
+      "answer_ce_share": 0.007740345915249412,
+      "target_slots": 31000000
+    },
+    "lua_exec_pairs": {
+      "slots": 30998528,
+      "valid": 29664991,
+      "eos_inputs_scored": 0,
+      "ce_share": 0.016603922012948087,
+      "answer_ce_share": 0.007913119159684932,
+      "target_slots": 31000000
+    },
+    "loop_fuel": {
+      "slots": 47996928,
+      "valid": 45674436,
+      "eos_inputs_scored": 0,
+      "ce_share": 0.04570320300726215,
+      "answer_ce_share": 0.03475401526969886,
+      "target_slots": 48000000
+    },
+    "openfrontier": {
+      "slots": 11997184,
+      "valid": 10529019,
+      "eos_inputs_scored": 0,
+      "ce_share": 0.010630459971337316,
+      "answer_ce_share": 0.0099392410547968,
+      "target_slots": 12000000
+    }
+  },
+  "pools": {
+    "prose_dclm/train": {
+      "rows": 99613,
+      "capacity_rows": 292968
+    },
+    "prose/train": {
+      "rows": 54689,
+      "capacity_rows": 585937
+    },
+    "finemath/train": {
+      "rows": 72266,
+      "capacity_rows": 244140
+    },
+    "science/train": {
+      "rows": 27345,
+      "capacity_rows": 292968
+    },
+    "code/train": {
+      "rows": 54689,
+      "capacity_rows": 292968
+    },
+    "lua_starcoder/train": {
+      "rows": 35157,
+      "capacity_rows": 122070
+    },
+    "lua_oss/train": {
+      "rows": 6836,
+      "capacity_rows": 7153
+    },
+    "prontoqa_2048/train_easy": {
+      "rows": 8790,
+      "capacity_rows": 10622
+    },
+    "synth_2048/train": {
+      "rows": 33204,
+      "capacity_rows": 157325
+    },
+    "lua_exec_2048/train_easy": {
+      "rows": 2930,
+      "capacity_rows": 11032
+    },
+    "lua_exec_pairs_2048/train_easy": {
+      "rows": 2930,
+      "capacity_rows": 5912
+    },
+    "loop_fuel_2048/train": {
+      "rows": 23436,
+      "capacity_rows": 48645
+    },
+    "openfrontier_2048/train": {
+      "rows": 5858,
+      "capacity_rows": 34062
+    },
+    "prontoqa_2048/train": {
+      "rows": 36132,
+      "capacity_rows": 43172
+    },
+    "lua_exec_2048/train": {
+      "rows": 12207,
+      "capacity_rows": 45604
+    },
+    "lua_exec_pairs_2048/train": {
+      "rows": 12206,
+      "capacity_rows": 25774
+    }
+  },
+  "validation": {
+    "prose_dclm": {
+      "weight": 0.22,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 24,
+      "valid": 98304,
+      "blocks_per_stream": 2380,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "prose": {
+      "weight": 0.12,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 33,
+      "valid": 98304,
+      "blocks_per_stream": 2426,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "finemath": {
+      "weight": 0.14,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 29,
+      "valid": 98304,
+      "blocks_per_stream": 2434,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "science": {
+      "weight": 0.06,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 6,
+      "valid": 98304,
+      "blocks_per_stream": 2436,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "code": {
+      "weight": 0.12,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 8,
+      "valid": 98304,
+      "blocks_per_stream": 2436,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "lua_starcoder": {
+      "weight": 0.075,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 42,
+      "valid": 98304,
+      "blocks_per_stream": 2440,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "lua_oss": {
+      "weight": 0.015,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 1,
+      "valid": 98304,
+      "blocks_per_stream": 315,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "prontoqa": {
+      "weight": 0.09,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 1176,
+      "valid": 92568,
+      "blocks_per_stream": 60,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "synth": {
+      "weight": 0.07,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 418,
+      "valid": 79287,
+      "blocks_per_stream": 289,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "lua_exec": {
+      "weight": 0.06,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 1312,
+      "valid": 95075,
+      "blocks_per_stream": 237,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "loop_fuel": {
+      "weight": 0.03,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 1022,
+      "valid": 92499,
+      "blocks_per_stream": 125,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    },
+    "openfrontier": {
+      "weight": 0.0,
+      "rows": 48,
+      "distinct_rows": 48,
+      "distinct_complete_docs_16plus": 68,
+      "valid": 70282,
+      "blocks_per_stream": 141,
+      "rows_seen_in_training": 0,
+      "complete_docs_16plus_seen_in_training": 0
+    }
+  },
+  "checkpoint_cursors": {
+    "2000": {
+      "prose_dclm": 7040,
+      "prose": 3840,
+      "finemath": 4480,
+      "science": 1920,
+      "code": 3840,
+      "lua_starcoder": 2400,
+      "lua_oss": 480,
+      "prontoqa": 1440,
+      "synth": 2240,
+      "lua_exec": 960,
+      "lua_exec_pairs": 480,
+      "loop_fuel": 960,
+      "openfrontier": 0
+    },
+    "4000": {
+      "prose_dclm": 14080,
+      "prose": 7680,
+      "finemath": 8960,
+      "science": 3840,
+      "code": 7680,
+      "lua_starcoder": 4800,
+      "lua_oss": 960,
+      "prontoqa": 2880,
+      "synth": 4480,
+      "lua_exec": 1920,
+      "lua_exec_pairs": 960,
+      "loop_fuel": 1920,
+      "openfrontier": 0
+    },
+    "6000": {
+      "prose_dclm": 21120,
+      "prose": 11520,
+      "finemath": 13440,
+      "science": 5760,
+      "code": 11520,
+      "lua_starcoder": 7200,
+      "lua_oss": 1440,
+      "prontoqa": 4320,
+      "synth": 6720,
+      "lua_exec": 2880,
+      "lua_exec_pairs": 1440,
+      "loop_fuel": 2880,
+      "openfrontier": 0
+    },
+    "8000": {
+      "prose_dclm": 28160,
+      "prose": 15360,
+      "finemath": 17920,
+      "science": 7680,
+      "code": 15360,
+      "lua_starcoder": 9600,
+      "lua_oss": 1920,
+      "prontoqa": 1365,
+      "synth": 8960,
+      "lua_exec": 910,
+      "lua_exec_pairs": 455,
+      "loop_fuel": 3840,
+      "openfrontier": 0
+    },
+    "10000": {
+      "prose_dclm": 38171,
+      "prose": 20820,
+      "finemath": 24291,
+      "science": 10410,
+      "code": 20820,
+      "lua_starcoder": 13013,
+      "lua_oss": 2602,
+      "prontoqa": 3413,
+      "synth": 12145,
+      "lua_exec": 2275,
+      "lua_exec_pairs": 1138,
+      "loop_fuel": 5205,
+      "openfrontier": 0
+    },
+    "12000": {
+      "prose_dclm": 52251,
+      "prose": 28500,
+      "finemath": 33251,
+      "science": 14250,
+      "code": 28500,
+      "lua_starcoder": 17813,
+      "lua_oss": 3562,
+      "prontoqa": 6293,
+      "synth": 16625,
+      "lua_exec": 4195,
+      "lua_exec_pairs": 2098,
+      "loop_fuel": 7125,
+      "openfrontier": 0
+    },
+    "14000": {
+      "prose_dclm": 66331,
+      "prose": 36180,
+      "finemath": 42211,
+      "science": 18090,
+      "code": 36180,
+      "lua_starcoder": 22613,
+      "lua_oss": 4522,
+      "prontoqa": 9173,
+      "synth": 21105,
+      "lua_exec": 6115,
+      "lua_exec_pairs": 3058,
+      "loop_fuel": 9045,
+      "openfrontier": 0
+    },
+    "16000": {
+      "prose_dclm": 80411,
+      "prose": 43860,
+      "finemath": 51171,
+      "science": 21930,
+      "code": 43860,
+      "lua_starcoder": 27413,
+      "lua_oss": 5482,
+      "prontoqa": 12053,
+      "synth": 25585,
+      "lua_exec": 8035,
+      "lua_exec_pairs": 4018,
+      "loop_fuel": 10965,
+      "openfrontier": 0
+    },
+    "18000": {
+      "prose_dclm": 91383,
+      "prose": 49987,
+      "finemath": 61684,
+      "science": 24993,
+      "code": 49987,
+      "lua_starcoder": 31630,
+      "lua_oss": 6248,
+      "prontoqa": 15127,
+      "synth": 29677,
+      "lua_exec": 10149,
+      "lua_exec_pairs": 5075,
+      "loop_fuel": 16381,
+      "openfrontier": 2331
+    }
+  },
+  "pool_overlap": {
+    "distinct_validation_docs_16plus": {
+      "prose_dclm": 2942,
+      "prose": 4077,
+      "finemath": 2730,
+      "science": 1217,
+      "code": 1496,
+      "lua_starcoder": 3502,
+      "lua_oss": 102,
+      "prontoqa_2048": 3000,
+      "synth_2048": 2842,
+      "lua_exec_2048": 6000,
+      "loop_fuel_2048": 2797,
+      "openfrontier_2048": 205
+    },
+    "matches": []
+  },
+  "manifest_sha256": "2f623c4b590c17b8656b3f6cccf2d336e96b12e90d7a77c3a6449ac9d0a8832d",
+  "loader_sha256": "7481cb98f34a871ab07dccb2cb345b5aacce9fd8dc511e1c7134d37909f12c10"
+}

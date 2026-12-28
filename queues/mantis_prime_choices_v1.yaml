@@ -1,0 +1,75 @@
+batch: mantis_prime_choices_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 12
+
+jobs:
+  - name: prime_choices_m5_01_score
+    est_min: 8
+    run_dir: runs/mantis_prime/sft_v1/choices/m5_baseline_01/eval
+    artifact: runs/mantis_prime/sft_v1/choices/m5_baseline_01/eval/report.json
+    cmd: >-
+      python -m scripts.score_choice_curriculum
+      --ckpt runs/mantis_prime/mantis_prime_1b_m5_align_sft_v1/ckpt_final_ema.pt --device cuda
+      --expected-sha256 7fc5a2750755ec5086b2223318a054cfa9fcc664cab9e5275c919930ba40e3ad
+      --manifest-sha256 7a68b71b65920718ecc9caf286f9d06a61eaca39afe74eaa02ea43a998f7878e
+      --out runs/mantis_prime/sft_v1/choices/m5_baseline_01/eval
+
+  - name: prime_choices_independent_01
+    est_min: 3
+    run_dir: runs/mantis_prime/sft_v1/choices/independent_01
+    artifact: runs/mantis_prime/sft_v1/choices/independent_01/ckpt_final_ema.pt
+    requires_paths:
+      - runs/mantis_prime/mantis_prime_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      - data/loop_fuel/choices_v1/manifest.json
+      - data/loop_fuel/choices_v1/independent.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.run_m5_alignment_sft
+      --init-from runs/mantis_prime/mantis_prime_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      --parent-sha256 0ce483931cede37c46eee9b1787d442a5b51ade981183d75fdc3e081d8c78d8c
+      --choice-manifest-sha256 7a68b71b65920718ecc9caf286f9d06a61eaca39afe74eaa02ea43a998f7878e
+      --sft-jsonl data/loop_fuel/choices_v1/independent.jsonl
+      --run-dir runs/mantis_prime/sft_v1/choices/independent_01
+      --epochs 1 --batch-size 16 --micro-batch-size 8 --seed 20261226 --kernels custom
+
+  - name: prime_choices_independent_01_score
+    depends_on: [prime_choices_independent_01]
+    est_min: 8
+    run_dir: runs/mantis_prime/sft_v1/choices/independent_01/eval
+    artifact: runs/mantis_prime/sft_v1/choices/independent_01/eval/report.json
+    cmd: >-
+      python -m scripts.score_choice_curriculum
+      --ckpt runs/mantis_prime/sft_v1/choices/independent_01/ckpt_final_ema.pt --device cuda
+      --manifest-sha256 7a68b71b65920718ecc9caf286f9d06a61eaca39afe74eaa02ea43a998f7878e
+      --out runs/mantis_prime/sft_v1/choices/independent_01/eval
+
+  - name: prime_choices_paired_01
+    est_min: 3
+    run_dir: runs/mantis_prime/sft_v1/choices/paired_01
+    artifact: runs/mantis_prime/sft_v1/choices/paired_01/ckpt_final_ema.pt
+    requires_paths:
+      - runs/mantis_prime/mantis_prime_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      - data/loop_fuel/choices_v1/manifest.json
+      - data/loop_fuel/choices_v1/paired.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.run_m5_alignment_sft
+      --init-from runs/mantis_prime/mantis_prime_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      --parent-sha256 0ce483931cede37c46eee9b1787d442a5b51ade981183d75fdc3e081d8c78d8c
+      --choice-manifest-sha256 7a68b71b65920718ecc9caf286f9d06a61eaca39afe74eaa02ea43a998f7878e
+      --sft-jsonl data/loop_fuel/choices_v1/paired.jsonl
+      --run-dir runs/mantis_prime/sft_v1/choices/paired_01
+      --epochs 1 --batch-size 16 --micro-batch-size 8 --seed 20261226 --kernels custom
+
+  - name: prime_choices_paired_01_score
+    depends_on: [prime_choices_paired_01]
+    est_min: 8
+    run_dir: runs/mantis_prime/sft_v1/choices/paired_01/eval
+    artifact: runs/mantis_prime/sft_v1/choices/paired_01/eval/report.json
+    cmd: >-
+      python -m scripts.score_choice_curriculum
+      --ckpt runs/mantis_prime/sft_v1/choices/paired_01/ckpt_final_ema.pt --device cuda
+      --manifest-sha256 7a68b71b65920718ecc9caf286f9d06a61eaca39afe74eaa02ea43a998f7878e
+      --out runs/mantis_prime/sft_v1/choices/paired_01/eval

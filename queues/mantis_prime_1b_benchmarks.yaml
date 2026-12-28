@@ -1,0 +1,139 @@
+batch: mantis_prime_1b_benchmarks_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 5
+
+jobs:
+  - name: mantis_prime_1b_depth_v1
+    description: Raw 1B Prime and Turbo at 6, 9 and 12 cycles on PrOntoQA, Lua execution, mazes and latency
+    est_min: 6
+    run_dir: runs/mantis_prime/mantis_prime_continue_1b_v1/benchmarks_v1
+    artifact: runs/mantis_prime/mantis_prime_continue_1b_v1/benchmarks_v1/depth.json
+    requires_paths:
+      - "~/Projects/hula/runs/mantis_prime/mantis_prime_continue_1b_v1/ckpt_final.pt"
+      - "~/Projects/hula/runs/mantis_turbo/mantis_turbo_1B_v2/ckpt_final.pt"
+      - "~/Projects/hula/maze_loop_fuel/outputs/pilot/boards.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_depth_pairs.jsonl"
+      - "~/Projects/hula/data/loop_fuel/lua_eval_v1/eval/val_id.jsonl"
+      - "~/Projects/hula/data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl"
+    cmd:
+      - python
+      - -m
+      - scripts.eval_mantis_depth
+      - --checkpoints
+      - runs/mantis_prime/mantis_prime_continue_1b_v1/ckpt_final.pt
+      - runs/mantis_turbo/mantis_turbo_1B_v2/ckpt_final.pt
+      - --cycles
+      - "6"
+      - "9"
+      - "12"
+      - --limit
+      - "200"
+      - --pilot
+      - ~/Projects/hula/maze_loop_fuel/outputs/pilot
+      - --out
+      - runs/mantis_prime/mantis_prime_continue_1b_v1/benchmarks_v1/depth.json
+
+  - name: mantis_turbo_raw_1b_math_lua_c9
+    description: Frozen math_lua_v1 pilot on raw 1B Turbo at nine cycles
+    est_min: 7
+    run_dir: runs/mantis_prime/mantis_prime_continue_1b_v1/benchmarks_v1/turbo_math_lua_c9
+    artifact: runs/mantis_prime/mantis_prime_continue_1b_v1/benchmarks_v1/turbo_math_lua_c9/latest_summary.json
+    requires_paths:
+      - "~/Projects/hula/runs/mantis_turbo/mantis_turbo_1B_v2/ckpt_final.pt"
+      - "~/Projects/hula/data/eval/math_lua_v1/manifest.json"
+    cmd:
+      - python
+      - -m
+      - shared.evaluation.math_lua
+      - run
+      - --ckpt
+      - runs/mantis_turbo/mantis_turbo_1B_v2/ckpt_final.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --tokenizer-sha256
+      - de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d
+      - --split
+      - pilot
+      - --lua
+      - wasm
+      - --kernels
+      - custom
+      - --depth
+      - "9"
+      - --output
+      - runs/mantis_prime/mantis_prime_continue_1b_v1/benchmarks_v1/turbo_math_lua_c9
+
+  - name: mantis_prime_raw_1b_math_lua_c9
+    description: Frozen math_lua_v1 pilot on raw 1B Prime at nine cycles
+    est_min: 7
+    run_dir: runs/mantis_prime/mantis_prime_continue_1b_v1/benchmarks_v1/prime_math_lua_c9
+    artifact: runs/mantis_prime/mantis_prime_continue_1b_v1/benchmarks_v1/prime_math_lua_c9/latest_summary.json
+    requires_paths:
+      - "~/Projects/hula/runs/mantis_prime/mantis_prime_continue_1b_v1/ckpt_final.pt"
+      - "~/Projects/hula/data/eval/math_lua_v1/manifest.json"
+    cmd:
+      - python
+      - -m
+      - shared.evaluation.math_lua
+      - run
+      - --ckpt
+      - runs/mantis_prime/mantis_prime_continue_1b_v1/ckpt_final.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --tokenizer-sha256
+      - de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d
+      - --split
+      - pilot
+      - --lua
+      - wasm
+      - --kernels
+      - custom
+      - --depth
+      - "9"
+      - --output
+      - runs/mantis_prime/mantis_prime_continue_1b_v1/benchmarks_v1/prime_math_lua_c9
+
+  - name: mantis_prime_1b_shared_validation_v1
+    description: Raw 1B Prime and Turbo loss on the same fixed Mantis-50M validation blocks
+    est_min: 2
+    run_dir: runs/mantis_prime/mantis_prime_continue_1b_v1/benchmarks_v1
+    artifact: runs/mantis_prime/mantis_prime_continue_1b_v1/benchmarks_v1/validation.json
+    requires_paths:
+      - "~/Projects/hula/runs/mantis_prime/mantis_prime_continue_1b_v1/ckpt_final.pt"
+      - "~/Projects/hula/runs/mantis_turbo/mantis_turbo_1B_v2/ckpt_final.pt"
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+    cmd:
+      - python
+      - -m
+      - scripts.eval_mantis_validation
+      - --checkpoints
+      - runs/mantis_prime/mantis_prime_continue_1b_v1/ckpt_final.pt
+      - runs/mantis_turbo/mantis_turbo_1B_v2/ckpt_final.pt
+      - --out
+      - runs/mantis_prime/mantis_prime_continue_1b_v1/benchmarks_v1/validation.json
+
+  - name: mantis_prime_1b_lua_pairs_v1
+    description: Raw 1B Prime and Turbo on 600 paired Lua programs at nine cycles
+    est_min: 2
+    run_dir: runs/mantis_prime/mantis_prime_continue_1b_v1/benchmarks_v1
+    artifact: runs/mantis_prime/mantis_prime_continue_1b_v1/benchmarks_v1/lua_pairs.json
+    requires_paths:
+      - "~/Projects/hula/runs/mantis_prime/mantis_prime_continue_1b_v1/ckpt_final.pt"
+      - "~/Projects/hula/runs/mantis_turbo/mantis_turbo_1B_v2/ckpt_final.pt"
+      - "~/Projects/hula/data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl"
+    cmd:
+      - python
+      - -m
+      - scripts.eval_mantis_lua_pairs
+      - --checkpoints
+      - runs/mantis_prime/mantis_prime_continue_1b_v1/ckpt_final.pt
+      - runs/mantis_turbo/mantis_turbo_1B_v2/ckpt_final.pt
+      - --cycles
+      - "9"
+      - --per-family
+      - "100"
+      - --out
+      - runs/mantis_prime/mantis_prime_continue_1b_v1/benchmarks_v1/lua_pairs.json

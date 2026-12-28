@@ -1,0 +1,33 @@
+# Submit after M5. Build the three worker images on the GPU host first.
+batch: mantis_context_trial_v1
+defaults:
+  snapshot: true
+  min_free_disk_gb: 5
+jobs:
+  - name: context_trial_v1_build
+    group: cpu
+    description: Build the shared development roster without downloading data
+    requires_paths:
+      - data/lua_sft/tokenizer.json
+    artifact: data/eval/context_v1/trial/manifest.json
+    cmd: python -m shared.benchmarks.cli context build --seed 1729
+
+  - name: context_trial_v1_m5
+    depends_on: [context_trial_v1_build]
+    group: gpu
+    description: Run the same 1000 examples on three final M5 EMA checkpoints at nine cycles
+    run_dir: runs/context_v1/mantis_m5_c9
+    artifact: runs/context_v1/mantis_m5_c9/comparison.json
+    requires_paths:
+      - data/lua_sft/tokenizer.json
+      - runs/mantis_prime/mantis_prime_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      - runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt
+    cmd: >-
+      python -m shared.benchmarks.cli context trial
+      --prime runs/mantis_prime/mantis_prime_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      --hive runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      --raptor runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      --expected-roster c5d08cb8110d20e01a4d58e1d0e7630a462b3e91db1cc696618cc633767d95ec
+      --context 2028 --depth 9 --runtime podman --device cuda --kernels custom
+      --out runs/context_v1/mantis_m5_c9 --resume

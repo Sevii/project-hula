@@ -1,0 +1,73 @@
+# Example overnight Mantis-Turbo batch:
+#   - Packs 1B shards on the `cpu` lane while the 100M pilot runs on the `gpu` lane.
+#   - Chains the 1B run after both succeed.
+#
+# Preview first:
+#   uv run hula-q submit queues/examples/mantis_turbo_pilot.yaml --dry-run
+batch: mantis_turbo_overnight
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 25
+
+jobs:
+  - name: pack_mantis_1b_shards
+    group: cpu
+    est_min: 15
+    description: Pack DCLM-Edu, FineMath-4+, StarCoder Lua, and OpenFrontier-10K shards into shards_8k
+    artifact: "~/Projects/hula_shards/shards_8k/finemath/val/manifest.json"
+    requires_paths:
+      - "~/Projects/trainingdata/dclm_edu"
+      - "~/Projects/trainingdata/finemath/finemath-4plus"
+      - "~/Projects/trainingdata/starcoderdata/lua"
+      - "~/Projects/trainingdata/OpenFrontier-10K"
+    cmd:
+      - python
+      - scripts/prepare_mantis_1b_data.py
+
+  - name: mantis_pilot_100M
+    group: gpu
+    est_min: 12
+    description: 100M Mantis-Turbo ordered pilot on frozen shards_8k parity mix
+    run_dir: "runs/mantis_turbo/pilot_mantis_ordered_100M"
+    artifact: "runs/mantis_turbo/pilot_mantis_ordered_100M/ckpt_final.pt"
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k"
+    cmd:
+      - python
+      - -m
+      - models.mantis_turbo.train
+      - --stage
+      - mantis_turbo
+      - --pilot-scale
+      - "0.1"
+      - --schedule
+      - ordered
+      - --kernels
+      - custom
+      - --run-name
+      - pilot_mantis_ordered_100M
+
+  - name: mantis_1B_v2
+    group: gpu
+    depends_on: [pack_mantis_1b_shards, mantis_pilot_100M]
+    est_min: 120
+    description: Full 1B Mantis-Turbo training run on upgraded v2_1b mix
+    run_dir: "runs/mantis_turbo/mantis_turbo_1B_v2"
+    artifact: "runs/mantis_turbo/mantis_turbo_1B_v2/ckpt_final.pt"
+    cmd:
+      - python
+      - -m
+      - models.mantis_turbo.train
+      - --stage
+      - mantis_turbo
+      - --pilot-scale
+      - "1.0"
+      - --mix
+      - v2_1b
+      - --schedule
+      - ordered
+      - --kernels
+      - custom
+      - --run-name
+      - mantis_turbo_1B_v2

@@ -1,0 +1,1440 @@
+{
+  "tokenizers_version": "0.22.2",
+  "manifest_sha256": "2f623c4b590c17b8656b3f6cccf2d336e96b12e90d7a77c3a6449ac9d0a8832d",
+  "current_file_sha256": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+  "gecko_file_sha256": "fe6b10c901cfc66507f0322bf53fc190c54795de44749664d7eefbb09dd20b35",
+  "train_sample_sha256": {
+    "prose_dclm": "bdbf41df5c9d549ba968bfc861c9a27fdd40c78412df041ab1a3d8f9c0175707",
+    "prose": "561c6b42278b9f61d7f0cd4eee1ab9142964dcde9f828152bdc245f6523cc425",
+    "finemath": "b2d1ac31ec6a115df856928384ddc43daa3da790164adfccde550ee843645d14",
+    "science": "58ff1516a6b98e788e8da78deee4f5a750150d66d687038d3bf2927c63d8129c",
+    "code": "3214f5888901e6efe6ed995e9a3f347d8981ccd520e03c81cb10cd2ae6cef305",
+    "lua_starcoder": "aa1864e987a14ef732f03c3088f2a15cae604ec750100726f13f08b3d5d9f8d6",
+    "lua_oss": "328841e7fddf8347b05a18f1b12224d7c765ca2a8e02316a8002453207f5181a",
+    "prontoqa": "aa6059b30de880eadbba5af03921f3c80225c8249dea8b101a11eb3bf05a8369",
+    "synth": "f3941140067982936ae96c95c438a97fa36cb70078155262654ee787b2f72d09",
+    "lua_exec": "b4a6158058967afd90210bffb11d3703e0d788321228e711051419a2dbcaf4cc",
+    "lua_exec_pairs": "ff975e3d813d93d41409937d8ae7de608f3269a889a33da4c7961386b8feee52",
+    "loop_fuel": "6bcf3bf365a46a99e79d8996d363f0fa104719b9e35e800f25348f9301eba6e9",
+    "openfrontier": "c863e9e3346d2006187bd89df377fc4bbc332ac9dd10e353aba8317f3e0f31a3"
+  },
+  "m5_sha256": "fd7595197743c19d5404099b450666b957b466a35a2ff3b4d632f067a8f7eb45",
+  "comparison": {
+    "current": {
+      "size": 8192,
+      "same_ids": 8192,
+      "tokenizer_json_sha256": "f9975d15a985d4133a9541ad87c812f4ae2df282ef02d57973b590dd24e19acd",
+      "early_ratio": 1.0,
+      "cooldown_ratio": 1.0,
+      "weighted_token_ratio": 1.0,
+      "models": {
+        "mantis_prime": {
+          "parameters": 50068592,
+          "equal_text_flops_ratio": 1.0
+        },
+        "mantis_hive": {
+          "parameters": 50331312,
+          "equal_text_flops_ratio": 1.0
+        },
+        "mantis_raptor": {
+          "parameters": 50068592,
+          "equal_text_flops_ratio": 1.0
+        }
+      }
+    },
+    "v3_8192": {
+      "size": 8192,
+      "same_ids": 277,
+      "tokenizer_json_sha256": "360cff5d97755d0374bd0463289889068b12e9c9cb94adf8c7feecc33f63cc70",
+      "early_ratio": 0.953905,
+      "cooldown_ratio": 0.93635,
+      "weighted_token_ratio": 0.950394,
+      "models": {
+        "mantis_prime": {
+          "parameters": 50068592,
+          "equal_text_flops_ratio": 0.950044
+        },
+        "mantis_hive": {
+          "parameters": 50331312,
+          "equal_text_flops_ratio": 0.950045
+        },
+        "mantis_raptor": {
+          "parameters": 50068592,
+          "equal_text_flops_ratio": 0.950011
+        }
+      }
+    },
+    "v3_12288": {
+      "size": 12288,
+      "same_ids": 277,
+      "tokenizer_json_sha256": "08992c30e6cf0f18d0e7149424cfa8558b67a0d854c82bdf1520f59fa9919cba",
+      "early_ratio": 0.914252,
+      "cooldown_ratio": 0.903657,
+      "weighted_token_ratio": 0.912133,
+      "models": {
+        "mantis_prime": {
+          "parameters": 52165744,
+          "equal_text_flops_ratio": 0.945462
+        },
+        "mantis_hive": {
+          "parameters": 52428464,
+          "equal_text_flops_ratio": 0.945309
+        },
+        "mantis_raptor": {
+          "parameters": 52165744,
+          "equal_text_flops_ratio": 0.942298
+        }
+      }
+    },
+    "v3_16384": {
+      "size": 16384,
+      "same_ids": 277,
+      "tokenizer_json_sha256": "f5f1b1893ce7175be6163083492867958fda4132dabdd4f9923e9da1632fc944",
+      "early_ratio": 0.892181,
+      "cooldown_ratio": 0.885088,
+      "weighted_token_ratio": 0.890762,
+      "models": {
+        "mantis_prime": {
+          "parameters": 54262896,
+          "equal_text_flops_ratio": 0.95613
+        },
+        "mantis_hive": {
+          "parameters": 54525616,
+          "equal_text_flops_ratio": 0.95583
+        },
+        "mantis_raptor": {
+          "parameters": 54262896,
+          "equal_text_flops_ratio": 0.949976
+        }
+      }
+    },
+    "gecko": {
+      "size": 16384,
+      "same_ids": 20,
+      "tokenizer_json_sha256": "826e55effd8a783e2baf1dced0f2263ce9eb15a57bae28ae71c96ae79174ed08",
+      "early_ratio": 0.903941,
+      "cooldown_ratio": 0.901923,
+      "weighted_token_ratio": 0.903538,
+      "models": {
+        "mantis_prime": {
+          "parameters": 54262896,
+          "equal_text_flops_ratio": 0.969946
+        },
+        "mantis_hive": {
+          "parameters": 54525616,
+          "equal_text_flops_ratio": 0.969641
+        },
+        "mantis_raptor": {
+          "parameters": 54262896,
+          "equal_text_flops_ratio": 0.963714
+        }
+      }
+    }
+  },
+  "validation": {
+    "prose_dclm": {
+      "rows": 2942,
+      "bytes": 17605821,
+      "tokens": {
+        "current": 4871621,
+        "v3_8192": 4849385,
+        "v3_12288": 4562133,
+        "v3_16384": 4401297,
+        "gecko": 4383847
+      },
+      "p95": {
+        "current": 4756,
+        "v3_8192": 4736,
+        "v3_12288": 4473,
+        "v3_16384": 4296,
+        "gecko": 4317
+      },
+      "max_current": 40285,
+      "first_changed_piece": {},
+      "source_text_ids": 4871621
+    },
+    "prose": {
+      "rows": 4077,
+      "bytes": 18459256,
+      "tokens": {
+        "current": 4966010,
+        "v3_8192": 5052559,
+        "v3_12288": 4743049,
+        "v3_16384": 4566361,
+        "gecko": 4499389
+      },
+      "p95": {
+        "current": 3390,
+        "v3_8192": 3447,
+        "v3_12288": 3262,
+        "v3_16384": 3122,
+        "gecko": 3075
+      },
+      "max_current": 73903,
+      "first_changed_piece": {},
+      "source_text_ids": 4966010
+    },
+    "finemath": {
+      "rows": 2730,
+      "bytes": 13461805,
+      "tokens": {
+        "current": 4983999,
+        "v3_8192": 4629611,
+        "v3_12288": 4455692,
+        "v3_16384": 4356353,
+        "gecko": 4461816
+      },
+      "p95": {
+        "current": 5661,
+        "v3_8192": 5328,
+        "v3_12288": 5135,
+        "v3_16384": 4979,
+        "gecko": 5142
+      },
+      "max_current": 58895,
+      "first_changed_piece": {},
+      "source_text_ids": 4983999
+    },
+    "science": {
+      "rows": 1217,
+      "bytes": 13666419,
+      "tokens": {
+        "current": 4988832,
+        "v3_8192": 4627709,
+        "v3_12288": 4414774,
+        "v3_16384": 4290659,
+        "gecko": 4385307
+      },
+      "p95": {
+        "current": 19734,
+        "v3_8192": 17851,
+        "v3_12288": 17041,
+        "v3_16384": 16576,
+        "gecko": 17256
+      },
+      "max_current": 101849,
+      "first_changed_piece": {},
+      "source_text_ids": 4988832
+    },
+    "code": {
+      "rows": 1498,
+      "bytes": 12118928,
+      "tokens": {
+        "current": 4988828,
+        "v3_8192": 4826319,
+        "v3_12288": 4592920,
+        "v3_16384": 4477023,
+        "gecko": 4630182
+      },
+      "p95": {
+        "current": 13590,
+        "v3_8192": 13230,
+        "v3_12288": 12445,
+        "v3_16384": 12169,
+        "gecko": 12277
+      },
+      "max_current": 110033,
+      "first_changed_piece": {},
+      "source_text_ids": 4988828
+    },
+    "lua_starcoder": {
+      "rows": 3502,
+      "bytes": 12376289,
+      "tokens": {
+        "current": 4994238,
+        "v3_8192": 4844023,
+        "v3_12288": 4621776,
+        "v3_16384": 4493687,
+        "gecko": 4621538
+      },
+      "p95": {
+        "current": 4994,
+        "v3_8192": 4902,
+        "v3_12288": 4647,
+        "v3_16384": 4531,
+        "gecko": 4645
+      },
+      "max_current": 33939,
+      "first_changed_piece": {},
+      "source_text_ids": 4994238
+    },
+    "lua_oss": {
+      "rows": 102,
+      "bytes": 1813032,
+      "tokens": {
+        "current": 646139,
+        "v3_8192": 624693,
+        "v3_12288": 594407,
+        "v3_16384": 573940,
+        "gecko": 583589
+      },
+      "p95": {
+        "current": 15196,
+        "v3_8192": 14787,
+        "v3_12288": 14333,
+        "v3_16384": 13824,
+        "gecko": 14184
+      },
+      "max_current": 33807,
+      "first_changed_piece": {},
+      "source_text_ids": 646139
+    },
+    "prontoqa": {
+      "rows": 3000,
+      "bytes": 550552,
+      "tokens": {
+        "current": 235020,
+        "v3_8192": 142400,
+        "v3_12288": 140212,
+        "v3_16384": 139500,
+        "gecko": 142500
+      },
+      "p95": {
+        "current": 104,
+        "v3_8192": 60,
+        "v3_12288": 59,
+        "v3_16384": 59,
+        "gecko": 60
+      },
+      "max_current": 111,
+      "first_changed_piece": {},
+      "source_text_ids": 235020
+    },
+    "synth": {
+      "rows": 3000,
+      "bytes": 566523,
+      "tokens": {
+        "current": 467724,
+        "v3_8192": 468384,
+        "v3_12288": 467611,
+        "v3_16384": 467217,
+        "gecko": 467578
+      },
+      "p95": {
+        "current": 1027,
+        "v3_8192": 1027,
+        "v3_12288": 1027,
+        "v3_16384": 1027,
+        "gecko": 1027
+      },
+      "max_current": 1027,
+      "first_changed_piece": {},
+      "source_text_ids": 467724
+    },
+    "lua_exec": {
+      "rows": 6000,
+      "bytes": 976448,
+      "tokens": {
+        "current": 467235,
+        "v3_8192": 450463,
+        "v3_12288": 450408,
+        "v3_16384": 450378,
+        "gecko": 455891
+      },
+      "p95": {
+        "current": 163,
+        "v3_8192": 159,
+        "v3_12288": 159,
+        "v3_16384": 159,
+        "gecko": 159
+      },
+      "max_current": 244,
+      "first_changed_piece": {},
+      "source_text_ids": 467235
+    },
+    "loop_fuel": {
+      "rows": 2800,
+      "bytes": 479667,
+      "tokens": {
+        "current": 240288,
+        "v3_8192": 212263,
+        "v3_12288": 210342,
+        "v3_16384": 208460,
+        "gecko": 219330
+      },
+      "p95": {
+        "current": 161,
+        "v3_8192": 160,
+        "v3_12288": 160,
+        "v3_16384": 160,
+        "gecko": 161
+      },
+      "max_current": 767,
+      "first_changed_piece": {
+        "Ċ -> ĊĠ": 200
+      },
+      "source_text_ids": 240488
+    },
+    "openfrontier": {
+      "rows": 205,
+      "bytes": 538661,
+      "tokens": {
+        "current": 207969,
+        "v3_8192": 191470,
+        "v3_12288": 183710,
+        "v3_16384": 179397,
+        "gecko": 183945
+      },
+      "p95": {
+        "current": 1833,
+        "v3_8192": 1744,
+        "v3_12288": 1669,
+        "v3_16384": 1617,
+        "gecko": 1658
+      },
+      "max_current": 2012,
+      "first_changed_piece": {},
+      "source_text_ids": 207969
+    }
+  },
+  "coverage": {
+    "ordinary_ids_used": 8116,
+    "ordinary_ids_under_10": 141,
+    "special_counts": [
+      0,
+      31073,
+      235247,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "tasks": {
+    "lua_prompts": {
+      "rows": 1200,
+      "bytes": 193743,
+      "tokens": {
+        "current": 90922,
+        "v3_8192": 87614,
+        "v3_12288": 87614,
+        "v3_16384": 87614,
+        "gecko": 88659
+      },
+      "p95": {
+        "current": 165,
+        "v3_8192": 162,
+        "v3_12288": 162,
+        "v3_16384": 162,
+        "gecko": 163
+      },
+      "max_current": 231
+    },
+    "lua_answers": {
+      "rows": 1200,
+      "bytes": 3936,
+      "tokens": {
+        "current": 3474,
+        "v3_8192": 3466,
+        "v3_12288": 3457,
+        "v3_16384": 3455,
+        "gecko": 3457
+      },
+      "p95": {
+        "current": 4,
+        "v3_8192": 4,
+        "v3_12288": 4,
+        "v3_16384": 4,
+        "gecko": 4
+      },
+      "max_current": 10
+    },
+    "lua_pairs": {
+      "rows": 1200,
+      "bytes": 197679,
+      "tokens": {
+        "current": 94396,
+        "v3_8192": 91080,
+        "v3_12288": 91071,
+        "v3_16384": 91069,
+        "gecko": 92116
+      },
+      "p95": {
+        "current": 168,
+        "v3_8192": 165,
+        "v3_12288": 165,
+        "v3_16384": 165,
+        "gecko": 165
+      },
+      "max_current": 234
+    },
+    "test_in_range": {
+      "rows": 400,
+      "bytes": 107180,
+      "tokens": {
+        "current": 39456,
+        "v3_8192": 27704,
+        "v3_12288": 27684,
+        "v3_16384": 27602,
+        "gecko": 28002
+      },
+      "p95": {
+        "current": 138,
+        "v3_8192": 94,
+        "v3_12288": 94,
+        "v3_16384": 94,
+        "gecko": 95
+      },
+      "max_current": 142
+    },
+    "test_depth": {
+      "rows": 400,
+      "bytes": 204524,
+      "tokens": {
+        "current": 73478,
+        "v3_8192": 51684,
+        "v3_12288": 51662,
+        "v3_16384": 51614,
+        "gecko": 52014
+      },
+      "p95": {
+        "current": 208,
+        "v3_8192": 142,
+        "v3_12288": 142,
+        "v3_16384": 142,
+        "gecko": 143
+      },
+      "max_current": 213
+    },
+    "math_lua_pilot": {
+      "rows": 596,
+      "bytes": 174761,
+      "tokens": {
+        "current": 53274,
+        "v3_8192": 50820,
+        "v3_12288": 49021,
+        "v3_16384": 48184,
+        "gecko": 49132
+      },
+      "p95": {
+        "current": 197,
+        "v3_8192": 184,
+        "v3_12288": 176,
+        "v3_16384": 174,
+        "gecko": 179
+      },
+      "max_current": 218,
+      "over_context_with_cap": 0
+    },
+    "tool_first_turn": {
+      "rows": 450,
+      "bytes": 149130,
+      "tokens": {
+        "current": 45390,
+        "v3_8192": 43350,
+        "v3_12288": 41820,
+        "v3_16384": 40440,
+        "gecko": 41250
+      },
+      "p95": {
+        "current": 122,
+        "v3_8192": 120,
+        "v3_12288": 114,
+        "v3_16384": 109,
+        "gecko": 109
+      },
+      "max_current": 122
+    },
+    "m5": {
+      "rows": 6600,
+      "by_tokenizer": {
+        "current": {
+          "tokens": 470229,
+          "over_512": 0,
+          "maximum": 178
+        },
+        "v3_8192": {
+          "tokens": 438121,
+          "over_512": 0,
+          "maximum": 176
+        },
+        "v3_12288": {
+          "tokens": 432947,
+          "over_512": 0,
+          "maximum": 176
+        },
+        "v3_16384": {
+          "tokens": 427397,
+          "over_512": 0,
+          "maximum": 176
+        },
+        "gecko": {
+          "tokens": 438200,
+          "over_512": 0,
+          "maximum": 177
+        }
+      },
+      "joint_encoding_changes": {
+        "lua_code": 1800,
+        "lua_expr": 400
+      }
+    },
+    "maze_rollouts_v3": {
+      "rows": 16000,
+      "bytes": 7102000,
+      "tokens": {
+        "current": 4744125,
+        "v3_8192": 4680125,
+        "v3_12288": 4680125,
+        "v3_16384": 4648125,
+        "gecko": 4648125
+      },
+      "p95": {
+        "current": 621,
+        "v3_8192": 617,
+        "v3_12288": 617,
+        "v3_16384": 615,
+        "gecko": 615
+      },
+      "max_current": 966,
+      "observations": 229875,
+      "boundary_mismatches": 0,
+      "compact_tokens": 3380875,
+      "compact_max": 613,
+      "compact_p95": 406
+    },
+    "maze_rollouts_v3_hard": {
+      "rows": 12000,
+      "bytes": 6015696,
+      "tokens": {
+        "current": 4204215,
+        "v3_8192": 4156215,
+        "v3_12288": 4156215,
+        "v3_16384": 4132215,
+        "gecko": 4132215
+      },
+      "p95": {
+        "current": 666,
+        "v3_8192": 662,
+        "v3_12288": 662,
+        "v3_16384": 660,
+        "gecko": 660
+      },
+      "max_current": 966,
+      "observations": 215481,
+      "boundary_mismatches": 0,
+      "compact_tokens": 2923329,
+      "compact_max": 613,
+      "compact_p95": 433
+    }
+  },
+  "probes": {
+    "current": {
+      " True": [
+        "ĠTr",
+        "ue"
+      ],
+      " False": [
+        "ĠF",
+        "alse"
+      ],
+      " (A)": [
+        "Ġ(",
+        "A",
+        ")"
+      ],
+      " (B)": [
+        "Ġ(",
+        "B",
+        ")"
+      ],
+      " (C)": [
+        "Ġ(",
+        "C",
+        ")"
+      ],
+      "N": [
+        "N"
+      ],
+      "E": [
+        "E"
+      ],
+      "S": [
+        "S"
+      ],
+      "W": [
+        "W"
+      ],
+      " N": [
+        "ĠN"
+      ],
+      " E": [
+        "ĠE"
+      ],
+      " S": [
+        "ĠS"
+      ],
+      " W": [
+        "ĠW"
+      ],
+      "Answer:": [
+        "A",
+        "ns",
+        "w",
+        "er",
+        ":"
+      ],
+      "User\n": [
+        "U",
+        "ser",
+        "Ċ"
+      ],
+      "Assistant\n": [
+        "Ass",
+        "ist",
+        "ant",
+        "Ċ"
+      ],
+      "RUN\n": [
+        "R",
+        "UN",
+        "Ċ"
+      ],
+      "FINAL\n": [
+        "F",
+        "IN",
+        "AL",
+        "Ċ"
+      ],
+      " ipairs": [
+        "Ġi",
+        "pair",
+        "s"
+      ],
+      " zumpus": [
+        "Ġz",
+        "ump",
+        "us"
+      ],
+      "(0,0) 0 1 3 0 E\n": [
+        "(",
+        "0",
+        ",",
+        "0",
+        ")",
+        "Ġ",
+        "0",
+        "Ġ",
+        "1",
+        "Ġ",
+        "3",
+        "Ġ",
+        "0",
+        "ĠE",
+        "Ċ"
+      ],
+      "00 0130 E\n": [
+        "0",
+        "0",
+        "Ġ",
+        "0",
+        "1",
+        "3",
+        "0",
+        "ĠE",
+        "Ċ"
+      ],
+      "RUN\nSELECT SUM(qty) FROM stock WHERE warehouse=7 AND color='blue'": [
+        "R",
+        "UN",
+        "Ċ",
+        "SE",
+        "L",
+        "ECT",
+        "ĠS",
+        "UM",
+        "(",
+        "q",
+        "ty",
+        ")",
+        "ĠF",
+        "RO",
+        "M",
+        "Ġstock",
+        "ĠW",
+        "H",
+        "ER",
+        "E",
+        "Ġw",
+        "are",
+        "house",
+        "=",
+        "7",
+        "ĠAND",
+        "Ġcolor",
+        "='",
+        "bl",
+        "ue",
+        "'"
+      ],
+      "RUN\nselect SUM(qty) from stock where warehouse=7 and color='blue'": [
+        "R",
+        "UN",
+        "Ċ",
+        "se",
+        "lect",
+        "ĠS",
+        "UM",
+        "(",
+        "q",
+        "ty",
+        ")",
+        "Ġfrom",
+        "Ġstock",
+        "Ġwhere",
+        "Ġw",
+        "are",
+        "house",
+        "=",
+        "7",
+        "Ġand",
+        "Ġcolor",
+        "='",
+        "bl",
+        "ue",
+        "'"
+      ]
+    },
+    "v3_8192": {
+      " True": [
+        "ĠTrue"
+      ],
+      " False": [
+        "ĠFalse"
+      ],
+      " (A)": [
+        "Ġ(",
+        "A",
+        ")"
+      ],
+      " (B)": [
+        "Ġ(",
+        "B",
+        ")"
+      ],
+      " (C)": [
+        "Ġ(",
+        "C",
+        ")"
+      ],
+      "N": [
+        "N"
+      ],
+      "E": [
+        "E"
+      ],
+      "S": [
+        "S"
+      ],
+      "W": [
+        "W"
+      ],
+      " N": [
+        "ĠN"
+      ],
+      " E": [
+        "ĠE"
+      ],
+      " S": [
+        "ĠS"
+      ],
+      " W": [
+        "ĠW"
+      ],
+      "Answer:": [
+        "Answer",
+        ":"
+      ],
+      "User\n": [
+        "User",
+        "Ċ"
+      ],
+      "Assistant\n": [
+        "Ass",
+        "istant",
+        "Ċ"
+      ],
+      "RUN\n": [
+        "R",
+        "UN",
+        "Ċ"
+      ],
+      "FINAL\n": [
+        "F",
+        "IN",
+        "AL",
+        "Ċ"
+      ],
+      " ipairs": [
+        "Ġipairs"
+      ],
+      " zumpus": [
+        "Ġzumpus"
+      ],
+      "(0,0) 0 1 3 0 E\n": [
+        "(",
+        "0",
+        ",",
+        "0",
+        ")",
+        "Ġ",
+        "0",
+        "Ġ",
+        "1",
+        "Ġ",
+        "3",
+        "Ġ",
+        "0",
+        "ĠE",
+        "Ċ"
+      ],
+      "00 0130 E\n": [
+        "0",
+        "0",
+        "Ġ",
+        "0",
+        "1",
+        "3",
+        "0",
+        "ĠE",
+        "Ċ"
+      ],
+      "RUN\nSELECT SUM(qty) FROM stock WHERE warehouse=7 AND color='blue'": [
+        "R",
+        "UN",
+        "Ċ",
+        "SE",
+        "LE",
+        "CT",
+        "ĠS",
+        "UM",
+        "(",
+        "q",
+        "ty",
+        ")",
+        "ĠF",
+        "RO",
+        "M",
+        "Ġstock",
+        "ĠW",
+        "H",
+        "ER",
+        "E",
+        "Ġw",
+        "are",
+        "house",
+        "=",
+        "7",
+        "ĠAND",
+        "Ġcolor",
+        "='",
+        "bl",
+        "ue",
+        "'"
+      ],
+      "RUN\nselect SUM(qty) from stock where warehouse=7 and color='blue'": [
+        "R",
+        "UN",
+        "Ċ",
+        "se",
+        "lect",
+        "ĠS",
+        "UM",
+        "(",
+        "q",
+        "ty",
+        ")",
+        "Ġfrom",
+        "Ġstock",
+        "Ġwhere",
+        "Ġw",
+        "are",
+        "house",
+        "=",
+        "7",
+        "Ġand",
+        "Ġcolor",
+        "='",
+        "bl",
+        "ue",
+        "'"
+      ]
+    },
+    "v3_12288": {
+      " True": [
+        "ĠTrue"
+      ],
+      " False": [
+        "ĠFalse"
+      ],
+      " (A)": [
+        "Ġ(",
+        "A",
+        ")"
+      ],
+      " (B)": [
+        "Ġ(",
+        "B",
+        ")"
+      ],
+      " (C)": [
+        "Ġ(",
+        "C",
+        ")"
+      ],
+      "N": [
+        "N"
+      ],
+      "E": [
+        "E"
+      ],
+      "S": [
+        "S"
+      ],
+      "W": [
+        "W"
+      ],
+      " N": [
+        "ĠN"
+      ],
+      " E": [
+        "ĠE"
+      ],
+      " S": [
+        "ĠS"
+      ],
+      " W": [
+        "ĠW"
+      ],
+      "Answer:": [
+        "Answer",
+        ":"
+      ],
+      "User\n": [
+        "User",
+        "Ċ"
+      ],
+      "Assistant\n": [
+        "Ass",
+        "istant",
+        "Ċ"
+      ],
+      "RUN\n": [
+        "R",
+        "UN",
+        "Ċ"
+      ],
+      "FINAL\n": [
+        "F",
+        "IN",
+        "AL",
+        "Ċ"
+      ],
+      " ipairs": [
+        "Ġipairs"
+      ],
+      " zumpus": [
+        "Ġzumpus"
+      ],
+      "(0,0) 0 1 3 0 E\n": [
+        "(",
+        "0",
+        ",",
+        "0",
+        ")",
+        "Ġ",
+        "0",
+        "Ġ",
+        "1",
+        "Ġ",
+        "3",
+        "Ġ",
+        "0",
+        "ĠE",
+        "Ċ"
+      ],
+      "00 0130 E\n": [
+        "0",
+        "0",
+        "Ġ",
+        "0",
+        "1",
+        "3",
+        "0",
+        "ĠE",
+        "Ċ"
+      ],
+      "RUN\nSELECT SUM(qty) FROM stock WHERE warehouse=7 AND color='blue'": [
+        "R",
+        "UN",
+        "Ċ",
+        "SE",
+        "LE",
+        "CT",
+        "ĠS",
+        "UM",
+        "(",
+        "q",
+        "ty",
+        ")",
+        "ĠF",
+        "ROM",
+        "Ġstock",
+        "ĠW",
+        "H",
+        "ERE",
+        "Ġw",
+        "are",
+        "house",
+        "=",
+        "7",
+        "ĠAND",
+        "Ġcolor",
+        "='",
+        "blue",
+        "'"
+      ],
+      "RUN\nselect SUM(qty) from stock where warehouse=7 and color='blue'": [
+        "R",
+        "UN",
+        "Ċ",
+        "select",
+        "ĠS",
+        "UM",
+        "(",
+        "q",
+        "ty",
+        ")",
+        "Ġfrom",
+        "Ġstock",
+        "Ġwhere",
+        "Ġw",
+        "are",
+        "house",
+        "=",
+        "7",
+        "Ġand",
+        "Ġcolor",
+        "='",
+        "blue",
+        "'"
+      ]
+    },
+    "v3_16384": {
+      " True": [
+        "ĠTrue"
+      ],
+      " False": [
+        "ĠFalse"
+      ],
+      " (A)": [
+        "Ġ(",
+        "A",
+        ")"
+      ],
+      " (B)": [
+        "Ġ(",
+        "B",
+        ")"
+      ],
+      " (C)": [
+        "Ġ(",
+        "C",
+        ")"
+      ],
+      "N": [
+        "N"
+      ],
+      "E": [
+        "E"
+      ],
+      "S": [
+        "S"
+      ],
+      "W": [
+        "W"
+      ],
+      " N": [
+        "ĠN"
+      ],
+      " E": [
+        "ĠE"
+      ],
+      " S": [
+        "ĠS"
+      ],
+      " W": [
+        "ĠW"
+      ],
+      "Answer:": [
+        "Answer",
+        ":"
+      ],
+      "User\n": [
+        "User",
+        "Ċ"
+      ],
+      "Assistant\n": [
+        "Ass",
+        "istant",
+        "Ċ"
+      ],
+      "RUN\n": [
+        "R",
+        "UN",
+        "Ċ"
+      ],
+      "FINAL\n": [
+        "F",
+        "IN",
+        "AL",
+        "Ċ"
+      ],
+      " ipairs": [
+        "Ġipairs"
+      ],
+      " zumpus": [
+        "Ġzumpus"
+      ],
+      "(0,0) 0 1 3 0 E\n": [
+        "(",
+        "0",
+        ",",
+        "0",
+        ")",
+        "Ġ",
+        "0",
+        "Ġ",
+        "1",
+        "Ġ",
+        "3",
+        "Ġ",
+        "0",
+        "ĠE",
+        "Ċ"
+      ],
+      "00 0130 E\n": [
+        "0",
+        "0",
+        "Ġ",
+        "0",
+        "1",
+        "3",
+        "0",
+        "ĠE",
+        "Ċ"
+      ],
+      "RUN\nSELECT SUM(qty) FROM stock WHERE warehouse=7 AND color='blue'": [
+        "R",
+        "UN",
+        "Ċ",
+        "SE",
+        "LECT",
+        "ĠS",
+        "UM",
+        "(",
+        "q",
+        "ty",
+        ")",
+        "ĠFROM",
+        "Ġstock",
+        "ĠWH",
+        "ERE",
+        "Ġw",
+        "are",
+        "house",
+        "=",
+        "7",
+        "ĠAND",
+        "Ġcolor",
+        "='",
+        "blue",
+        "'"
+      ],
+      "RUN\nselect SUM(qty) from stock where warehouse=7 and color='blue'": [
+        "R",
+        "UN",
+        "Ċ",
+        "select",
+        "ĠS",
+        "UM",
+        "(",
+        "q",
+        "ty",
+        ")",
+        "Ġfrom",
+        "Ġstock",
+        "Ġwhere",
+        "Ġw",
+        "are",
+        "house",
+        "=",
+        "7",
+        "Ġand",
+        "Ġcolor",
+        "='",
+        "blue",
+        "'"
+      ]
+    },
+    "gecko": {
+      " True": [
+        "ĠTrue"
+      ],
+      " False": [
+        "ĠFalse"
+      ],
+      " (A)": [
+        "Ġ(",
+        "A",
+        ")"
+      ],
+      " (B)": [
+        "Ġ(",
+        "B",
+        ")"
+      ],
+      " (C)": [
+        "Ġ(",
+        "C",
+        ")"
+      ],
+      "N": [
+        "N"
+      ],
+      "E": [
+        "E"
+      ],
+      "S": [
+        "S"
+      ],
+      "W": [
+        "W"
+      ],
+      " N": [
+        "ĠN"
+      ],
+      " E": [
+        "ĠE"
+      ],
+      " S": [
+        "ĠS"
+      ],
+      " W": [
+        "ĠW"
+      ],
+      "Answer:": [
+        "Ans",
+        "wer",
+        ":"
+      ],
+      "User\n": [
+        "User",
+        "Ċ"
+      ],
+      "Assistant\n": [
+        "Ass",
+        "istant",
+        "Ċ"
+      ],
+      "RUN\n": [
+        "R",
+        "UN",
+        "Ċ"
+      ],
+      "FINAL\n": [
+        "F",
+        "IN",
+        "AL",
+        "Ċ"
+      ],
+      " ipairs": [
+        "Ġipairs"
+      ],
+      " zumpus": [
+        "Ġzumpus"
+      ],
+      "(0,0) 0 1 3 0 E\n": [
+        "(",
+        "0",
+        ",",
+        "0",
+        ")",
+        "Ġ",
+        "0",
+        "Ġ",
+        "1",
+        "Ġ",
+        "3",
+        "Ġ",
+        "0",
+        "ĠE",
+        "Ċ"
+      ],
+      "00 0130 E\n": [
+        "0",
+        "0",
+        "Ġ",
+        "0",
+        "1",
+        "3",
+        "0",
+        "ĠE",
+        "Ċ"
+      ],
+      "RUN\nSELECT SUM(qty) FROM stock WHERE warehouse=7 AND color='blue'": [
+        "R",
+        "UN",
+        "Ċ",
+        "SEL",
+        "ECT",
+        "ĠS",
+        "UM",
+        "(",
+        "q",
+        "ty",
+        ")",
+        "ĠFROM",
+        "Ġstock",
+        "ĠW",
+        "HERE",
+        "Ġw",
+        "are",
+        "house",
+        "=",
+        "7",
+        "ĠAND",
+        "Ġcolor",
+        "='",
+        "blue",
+        "'"
+      ],
+      "RUN\nselect SUM(qty) from stock where warehouse=7 and color='blue'": [
+        "R",
+        "UN",
+        "Ċ",
+        "select",
+        "ĠS",
+        "UM",
+        "(",
+        "q",
+        "ty",
+        ")",
+        "Ġfrom",
+        "Ġstock",
+        "Ġwhere",
+        "Ġw",
+        "are",
+        "house",
+        "=",
+        "7",
+        "Ġand",
+        "Ġcolor",
+        "='",
+        "blue",
+        "'"
+      ]
+    }
+  }
+}

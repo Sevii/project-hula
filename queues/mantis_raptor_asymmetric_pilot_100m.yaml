@@ -1,0 +1,322 @@
+# Fresh matched 100M pretrain_v2 pilots for 32/32, A48 (48/16), and B48 (16/48)
+# with common 64-record initialization, followed by identical 10k Loop Fuel Path A
+# runs and depth / Lua pairs / validation / retention benchmarks.
+batch: mantis_raptor_asymmetric_pilot_100m_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 25
+
+jobs:
+  - name: mantis_raptor_asym_32_32_pilot_100m_v1
+    description: "Fresh 100M Raptor-Asymmetric 32/32 baseline (pretrain_v2, common 64-record init)"
+    est_min: 55
+    run_dir: runs/mantis_raptor_asymmetric/mantis_raptor_asym_32_32_pilot_100m_v1
+    artifact: runs/mantis_raptor_asymmetric/mantis_raptor_asym_32_32_pilot_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.mantis_raptor_asymmetric.train
+      - --stage
+      - pilot
+      - --pretrain-v2
+      - --run-name
+      - mantis_raptor_asym_32_32_pilot_100m_v1
+      - --n-routed-experts
+      - "32"
+      - --n-compare-experts
+      - "32"
+      - --common-init-seed
+      - "1729"
+      - --micro-batch-size
+      - "4"
+      - --no-grad-ckpt
+      - --kernels
+      - custom
+
+  - name: mantis_raptor_asym_a48_pilot_100m_v1
+    description: "Fresh 100M Raptor-A48 (48/16) pilot (pretrain_v2, common 64-record init)"
+    est_min: 55
+    run_dir: runs/mantis_raptor_asymmetric/mantis_raptor_asym_a48_pilot_100m_v1
+    artifact: runs/mantis_raptor_asymmetric/mantis_raptor_asym_a48_pilot_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.mantis_raptor_asymmetric.train
+      - --stage
+      - pilot
+      - --pretrain-v2
+      - --run-name
+      - mantis_raptor_asym_a48_pilot_100m_v1
+      - --n-routed-experts
+      - "48"
+      - --n-compare-experts
+      - "16"
+      - --common-init-seed
+      - "1729"
+      - --micro-batch-size
+      - "4"
+      - --no-grad-ckpt
+      - --kernels
+      - custom
+
+  - name: mantis_raptor_asym_b48_pilot_100m_v1
+    description: "Fresh 100M Raptor-B48 (16/48) pilot (pretrain_v2, common 64-record init)"
+    est_min: 55
+    run_dir: runs/mantis_raptor_asymmetric/mantis_raptor_asym_b48_pilot_100m_v1
+    artifact: runs/mantis_raptor_asymmetric/mantis_raptor_asym_b48_pilot_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.mantis_raptor_asymmetric.train
+      - --stage
+      - pilot
+      - --pretrain-v2
+      - --run-name
+      - mantis_raptor_asym_b48_pilot_100m_v1
+      - --n-routed-experts
+      - "16"
+      - --n-compare-experts
+      - "48"
+      - --common-init-seed
+      - "1729"
+      - --micro-batch-size
+      - "4"
+      - --no-grad-ckpt
+      - --kernels
+      - custom
+
+  - name: mantis_raptor_asym_32_32_100m_pathA_v1
+    depends_on: [mantis_raptor_asym_32_32_pilot_100m_v1]
+    est_min: 115
+    description: "Raptor-Asymmetric 32/32 100M Loop Fuel release_v1 Path A (10k steps, 25% replay, 4096-pos chunking)"
+    run_dir: runs/mantis_raptor_asymmetric/mantis_raptor_asym_32_32_100m_pathA_v1
+    artifact: runs/mantis_raptor_asymmetric/mantis_raptor_asym_32_32_100m_pathA_v1/ckpt_final_ema.pt
+    requires_paths:
+      - data/lua_sft/tokenizer.json
+      - data/loop_fuel/release_v1/audit.json
+      - data/loop_fuel/release_v1/manifest.json
+      - data/loop_fuel/release_v1/train.jsonl
+      - data/loop_fuel/release_v1/val.jsonl
+      - data/loop_fuel/release_v1/reserve.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+      - "~/Projects/hula_shards/shards_8k"
+    cmd:
+      - python
+      - scripts/run_loop_fuel_release.py
+      - --init-from
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asym_32_32_pilot_100m_v1/ckpt_final.pt
+      - --runs-dir
+      - runs/mantis_raptor_asymmetric
+      - --run-name
+      - mantis_raptor_asym_32_32_100m_pathA_v1
+      - --total-steps
+      - "10000"
+      - --eval-every
+      - "2000"
+      - --verify-sha-only
+      - --train-only
+      - --no-compile
+      - --save-mid-phase2b-ckpt
+      - --pack-lf-batches
+      - --lf-microbatch-tokens
+      - "4096"
+
+  - name: mantis_raptor_asym_a48_100m_pathA_v1
+    depends_on: [mantis_raptor_asym_a48_pilot_100m_v1]
+    est_min: 115
+    description: "Raptor-A48 (48/16) 100M Loop Fuel release_v1 Path A (10k steps, 25% replay, 4096-pos chunking)"
+    run_dir: runs/mantis_raptor_asymmetric/mantis_raptor_asym_a48_100m_pathA_v1
+    artifact: runs/mantis_raptor_asymmetric/mantis_raptor_asym_a48_100m_pathA_v1/ckpt_final_ema.pt
+    requires_paths:
+      - data/lua_sft/tokenizer.json
+      - data/loop_fuel/release_v1/audit.json
+      - data/loop_fuel/release_v1/manifest.json
+      - data/loop_fuel/release_v1/train.jsonl
+      - data/loop_fuel/release_v1/val.jsonl
+      - data/loop_fuel/release_v1/reserve.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+      - "~/Projects/hula_shards/shards_8k"
+    cmd:
+      - python
+      - scripts/run_loop_fuel_release.py
+      - --init-from
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asym_a48_pilot_100m_v1/ckpt_final.pt
+      - --runs-dir
+      - runs/mantis_raptor_asymmetric
+      - --run-name
+      - mantis_raptor_asym_a48_100m_pathA_v1
+      - --total-steps
+      - "10000"
+      - --eval-every
+      - "2000"
+      - --verify-sha-only
+      - --train-only
+      - --no-compile
+      - --save-mid-phase2b-ckpt
+      - --pack-lf-batches
+      - --lf-microbatch-tokens
+      - "4096"
+
+  - name: mantis_raptor_asym_b48_100m_pathA_v1
+    depends_on: [mantis_raptor_asym_b48_pilot_100m_v1]
+    est_min: 115
+    description: "Raptor-B48 (16/48) 100M Loop Fuel release_v1 Path A (10k steps, 25% replay, 4096-pos chunking)"
+    run_dir: runs/mantis_raptor_asymmetric/mantis_raptor_asym_b48_100m_pathA_v1
+    artifact: runs/mantis_raptor_asymmetric/mantis_raptor_asym_b48_100m_pathA_v1/ckpt_final_ema.pt
+    requires_paths:
+      - data/lua_sft/tokenizer.json
+      - data/loop_fuel/release_v1/audit.json
+      - data/loop_fuel/release_v1/manifest.json
+      - data/loop_fuel/release_v1/train.jsonl
+      - data/loop_fuel/release_v1/val.jsonl
+      - data/loop_fuel/release_v1/reserve.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+      - "~/Projects/hula_shards/shards_8k"
+    cmd:
+      - python
+      - scripts/run_loop_fuel_release.py
+      - --init-from
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asym_b48_pilot_100m_v1/ckpt_final.pt
+      - --runs-dir
+      - runs/mantis_raptor_asymmetric
+      - --run-name
+      - mantis_raptor_asym_b48_100m_pathA_v1
+      - --total-steps
+      - "10000"
+      - --eval-every
+      - "2000"
+      - --verify-sha-only
+      - --train-only
+      - --no-compile
+      - --save-mid-phase2b-ckpt
+      - --pack-lf-batches
+      - --lf-microbatch-tokens
+      - "4096"
+
+  - name: mantis_raptor_asym_100m_depth_v1
+    depends_on:
+      - mantis_raptor_asym_32_32_100m_pathA_v1
+      - mantis_raptor_asym_a48_100m_pathA_v1
+      - mantis_raptor_asym_b48_100m_pathA_v1
+    est_min: 6
+    description: "100M asymmetric screen depth sweep (6/9/12 cycles): 32/32 vs A48 vs B48"
+    run_dir: runs/mantis_raptor_asymmetric/mantis_raptor_asymmetric_pilot_100m_v1/benchmarks_v1
+    artifact: runs/mantis_raptor_asymmetric/mantis_raptor_asymmetric_pilot_100m_v1/benchmarks_v1/depth.json
+    requires_paths:
+      - "~/Projects/hula/maze_loop_fuel/outputs/pilot/boards.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_depth_pairs.jsonl"
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - scripts.eval_mantis_depth
+      - --checkpoints
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asym_32_32_100m_pathA_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asym_a48_100m_pathA_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asym_b48_100m_pathA_v1/ckpt_final_ema.pt
+      - --cycles
+      - "6"
+      - "9"
+      - "12"
+      - --limit
+      - "200"
+      - --pilot
+      - ~/Projects/hula/maze_loop_fuel/outputs/pilot
+      - --out
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asymmetric_pilot_100m_v1/benchmarks_v1/depth.json
+
+  - name: mantis_raptor_asym_100m_lua_pairs_v1
+    depends_on:
+      - mantis_raptor_asym_32_32_100m_pathA_v1
+      - mantis_raptor_asym_a48_100m_pathA_v1
+      - mantis_raptor_asym_b48_100m_pathA_v1
+    est_min: 3
+    description: "100M asymmetric screen 600 counterfactual Lua pairs at 9 cycles across 32/32, A48 and B48"
+    run_dir: runs/mantis_raptor_asymmetric/mantis_raptor_asymmetric_pilot_100m_v1/benchmarks_v1
+    artifact: runs/mantis_raptor_asymmetric/mantis_raptor_asymmetric_pilot_100m_v1/benchmarks_v1/lua_pairs.json
+    requires_paths:
+      - data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - scripts.eval_mantis_lua_pairs
+      - --checkpoints
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asym_32_32_100m_pathA_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asym_a48_100m_pathA_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asym_b48_100m_pathA_v1/ckpt_final_ema.pt
+      - --cycles
+      - "9"
+      - --per-family
+      - "100"
+      - --out
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asymmetric_pilot_100m_v1/benchmarks_v1/lua_pairs.json
+
+  - name: mantis_raptor_asym_100m_validation_v1
+    depends_on:
+      - mantis_raptor_asym_32_32_100m_pathA_v1
+      - mantis_raptor_asym_a48_100m_pathA_v1
+      - mantis_raptor_asym_b48_100m_pathA_v1
+    est_min: 3
+    description: "100M asymmetric screen shared Mantis-50M validation loss at 6/9/12 cycles (raw pilots and Path A EMAs)"
+    run_dir: runs/mantis_raptor_asymmetric/mantis_raptor_asymmetric_pilot_100m_v1/benchmarks_v1
+    artifact: runs/mantis_raptor_asymmetric/mantis_raptor_asymmetric_pilot_100m_v1/benchmarks_v1/validation.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - scripts.eval_mantis_validation
+      - --checkpoints
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asym_32_32_pilot_100m_v1/ckpt_final.pt
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asym_a48_pilot_100m_v1/ckpt_final.pt
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asym_b48_pilot_100m_v1/ckpt_final.pt
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asym_32_32_100m_pathA_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asym_a48_100m_pathA_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asym_b48_100m_pathA_v1/ckpt_final_ema.pt
+      - --out
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asymmetric_pilot_100m_v1/benchmarks_v1/validation.json
+
+  - name: mantis_raptor_asym_100m_retention_v1
+    depends_on:
+      - mantis_raptor_asym_32_32_100m_pathA_v1
+      - mantis_raptor_asym_a48_100m_pathA_v1
+      - mantis_raptor_asym_b48_100m_pathA_v1
+    est_min: 3
+    description: "100M asymmetric screen 9-cycle Loop Fuel families and strict PrOntoQA across 32/32, A48 and B48"
+    run_dir: runs/mantis_raptor_asymmetric/mantis_raptor_asymmetric_pilot_100m_v1/benchmarks_v1
+    artifact: runs/mantis_raptor_asymmetric/mantis_raptor_asymmetric_pilot_100m_v1/benchmarks_v1/retention.json
+    requires_paths:
+      - data/loop_fuel/release_v1/val.jsonl
+      - data/loop_fuel/release_v1/audit.json
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_depth_pairs.jsonl"
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - scripts.eval_mantis_posttrain_retention
+      - --checkpoints
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asym_32_32_100m_pathA_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asym_a48_100m_pathA_v1/ckpt_final_ema.pt
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asym_b48_100m_pathA_v1/ckpt_final_ema.pt
+      - --out
+      - runs/mantis_raptor_asymmetric/mantis_raptor_asymmetric_pilot_100m_v1/benchmarks_v1/retention.json

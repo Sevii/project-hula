@@ -1,0 +1,2331 @@
+{
+  "version": 1,
+  "host": "pop-os",
+  "snapshot": "20261228_070027_mantis_hive_raptor_1b_post_benchmarks_v1",
+  "model_paths": {
+    "hive": "runs/mantis_hive/mantis_hive_1b_m5_align_sft_v1/ckpt_final_ema.pt",
+    "raptor": "runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt",
+    "prime": "runs/mantis_prime/mantis_prime_1b_m5_align_sft_v1/ckpt_final_ema.pt"
+  },
+  "remote_artifacts": {
+    "live": "runs/context_v1/mantis_m5_c9",
+    "fixed": "runs/context_v1/mantis_m5_c9_fixed",
+    "legal_letters": "runs/context_v1/mantis_m5_c9_letters",
+    "arcade": "runs/arcade/benchmark-v1/mantis_m5_c9"
+  },
+  "execution": {
+    "queue": {
+      "132": {
+        "name": "arcade_v1_audit_controls",
+        "start": "2026-12-28T07:38:04.381146185-07:00",
+        "end": "2026-12-28T07:38:40.542007088-07:00",
+        "result": "Success"
+      },
+      "133": {
+        "name": "arcade_v1_m5_hive_dev",
+        "start": "2026-12-28T07:38:04.683316256-07:00",
+        "end": "2026-12-28T07:40:10.640955398-07:00",
+        "result": "Success"
+      },
+      "134": {
+        "name": "arcade_v1_m5_raptor_dev",
+        "start": "2026-12-28T07:38:40.544087644-07:00",
+        "end": "2026-12-28T07:41:15.434206193-07:00",
+        "result": "Success"
+      },
+      "135": {
+        "name": "arcade_v1_m5_prime_dev",
+        "start": "2026-12-28T07:40:10.643156885-07:00",
+        "end": "2026-12-28T07:42:35.876050288-07:00",
+        "result": "Success"
+      },
+      "136": {
+        "name": "arcade_v1_m5_hive_test",
+        "start": "2026-12-28T07:41:15.436630414-07:00",
+        "end": "2026-12-28T07:50:21.281283094-07:00",
+        "result": "Success"
+      },
+      "137": {
+        "name": "arcade_v1_m5_raptor_test",
+        "start": "2026-12-28T07:42:35.877965498-07:00",
+        "end": "2026-12-28T07:54:00.884308958-07:00",
+        "result": "Success"
+      },
+      "138": {
+        "name": "arcade_v1_m5_prime_test",
+        "start": "2026-12-28T07:50:21.283444474-07:00",
+        "end": "2026-12-28T07:58:48.552614455-07:00",
+        "result": "Success"
+      },
+      "139": {
+        "name": "context_trial_v1_m5_fixed_history",
+        "start": "2026-12-28T08:15:36.694860326-07:00",
+        "end": "2026-12-28T08:16:05.614793618-07:00",
+        "result": "Success"
+      }
+    },
+    "context_trial": {
+      "worker": "direct session",
+      "after_failed_queue_task": 131,
+      "failure": "Docker unavailable to the queue worker before scoring",
+      "result": "verified",
+      "log": "runs/context_v1/mantis_m5_c9.log",
+      "model_elapsed_s_including_warmup": [
+        704.3,
+        711.8,
+        791.2
+      ],
+      "order": [
+        "prime",
+        "hive",
+        "raptor"
+      ]
+    },
+    "legal_letters_script_sha256": "0c3bb593738db7bacba035008c3042a8b58f0af0dc9b321dbaa78516eec57a4d",
+    "arcade_sha256": {
+      "dev": {
+        "first": "0610755405f515f6382c6934519494616f5d1f7267ce0c40b4bf40aa15c7ed16",
+        "random": "fa3a4d0d3fa6e64a1e09b239294a1ddd9e2ad5ef31bd207878960c5c63c039cd",
+        "hive": "dcb815ff6a89f3fd13890687ddff4a634c540b66ecb8bfd22ffc46475aba555d",
+        "raptor": "6c5efca14deb047de0c32c23418560bfe4c69a19469d58e4af7a5138368aeddc",
+        "prime": "f44b800a23ee34ef0d9b31e096863ae632a02f3a79db3622781bdef54eae2f8a"
+      },
+      "test": {
+        "first": "47d6f63bce065a86680ed0ff45851aeb37830c330e23651b94f3d8a458a60ab0",
+        "random": "df5f94ff13442d3164b8e16ad70b860547e2c54bcc3d72434e9dc17342b03beb",
+        "hive": "1c78c5cc237083dd8d1a1a0a4fe96a95ce90861fe17e66cf67e4a5321c6085f9",
+        "raptor": "1d19f8082b92380292dadc30280e6876a0d2f44ecd2f927ad729ffdc3c2d27f4",
+        "prime": "ab009edcdfd81c98117be9d750b37cab97da06c52f457e063b38ec8f165cb4c6"
+      }
+    }
+  },
+  "context": {
+    "bundle": {
+      "books": null,
+      "counts": {
+        "bash": 150,
+        "conversation": 250,
+        "lua": 150,
+        "sqlite": 150,
+        "synthetic": 300
+      },
+      "roster": "c5d08cb8110d20e01a4d58e1d0e7630a462b3e91db1cc696618cc633767d95ec",
+      "seed": 1729,
+      "tokenizer": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+      "version": "context-trial-1"
+    },
+    "checkpoints": {
+      "hive": "02bc2927c30f214ae063bb26d84d73ebbcc83cc46d0f33ce05f5158514a204d1",
+      "prime": "7fc5a2750755ec5086b2223318a054cfa9fcc664cab9e5275c919930ba40e3ad",
+      "raptor": "f5fd1da730aea563e7c7c2befc5066a9262fa5f83dc94742ab1e669a2df03fdc"
+    },
+    "context": 2028,
+    "depth": 9,
+    "device": "cuda",
+    "fixed": false,
+    "images": {
+      "bash": "sha256:3e714d3d503117a07243c284837b07ce3914e93459f12d75b2468006d4f1c899",
+      "lua": "sha256:ecd273adcc03095f5a591dd0af809410d656e1b94cacd8ba34cc695278d4a665",
+      "sqlite": "sha256:3119f689d45e38059f678abb43c2347c9b55560def83698f941bc511ad74423f"
+    },
+    "kernels": "custom",
+    "results": {
+      "hive": {
+        "correct": 0,
+        "episodes": 1000,
+        "macro_accuracy": 0,
+        "suites": {
+          "conversation": 0,
+          "reading": 0,
+          "sandbox": 0
+        },
+        "tracks": {
+          "bash": {
+            "accuracy": 0,
+            "all_three": 0,
+            "attempts": 300,
+            "correct": 0,
+            "episodes": 150,
+            "generated": 31320,
+            "matched_groups": 50,
+            "peak_context": 396,
+            "prompt_tokens": 46776,
+            "status": {
+              "invalid_format": 150
+            }
+          },
+          "conversation": {
+            "accuracy": 0,
+            "all_three": 0,
+            "attempts": 0,
+            "correct": 0,
+            "episodes": 250,
+            "final_correct": 0,
+            "generated": 6475,
+            "matched_groups": 80,
+            "peak_context": 155,
+            "perfect": 0,
+            "prompt_tokens": 47669,
+            "status": {
+              "unresolved_choice": 250
+            }
+          },
+          "lua": {
+            "accuracy": 0,
+            "all_three": 0,
+            "attempts": 300,
+            "correct": 0,
+            "episodes": 150,
+            "generated": 32610,
+            "matched_groups": 50,
+            "peak_context": 405,
+            "prompt_tokens": 49707,
+            "status": {
+              "invalid_format": 150
+            }
+          },
+          "sqlite": {
+            "accuracy": 0,
+            "all_three": 0,
+            "attempts": 300,
+            "correct": 0,
+            "episodes": 150,
+            "generated": 28413,
+            "matched_groups": 50,
+            "peak_context": 407,
+            "prompt_tokens": 49542,
+            "status": {
+              "invalid_format": 150
+            }
+          },
+          "synthetic": {
+            "accuracy": 0,
+            "all_three": 0,
+            "attempts": 0,
+            "correct": 0,
+            "episodes": 300,
+            "generated": 1173,
+            "matched_groups": 100,
+            "peak_context": 1893,
+            "prompt_tokens": 239031,
+            "status": {
+              "wrong": 300
+            }
+          }
+        },
+        "transcript_hash": "c2ba5ffb8cd9719652d19137d2a5b1dcf5edbf33dd4845f6d146d889575676ee"
+      },
+      "prime": {
+        "correct": 0,
+        "episodes": 1000,
+        "macro_accuracy": 0,
+        "suites": {
+          "conversation": 0,
+          "reading": 0,
+          "sandbox": 0
+        },
+        "tracks": {
+          "bash": {
+            "accuracy": 0,
+            "all_three": 0,
+            "attempts": 300,
+            "correct": 0,
+            "episodes": 150,
+            "generated": 20532,
+            "matched_groups": 50,
+            "peak_context": 396,
+            "prompt_tokens": 42630,
+            "status": {
+              "invalid_format": 150
+            }
+          },
+          "conversation": {
+            "accuracy": 0,
+            "all_three": 0,
+            "attempts": 0,
+            "correct": 0,
+            "episodes": 250,
+            "final_correct": 0,
+            "generated": 9597,
+            "matched_groups": 80,
+            "peak_context": 156,
+            "perfect": 0,
+            "prompt_tokens": 49325,
+            "status": {
+              "unresolved_choice": 250
+            }
+          },
+          "lua": {
+            "accuracy": 0,
+            "all_three": 0,
+            "attempts": 300,
+            "correct": 0,
+            "episodes": 150,
+            "generated": 15462,
+            "matched_groups": 50,
+            "peak_context": 384,
+            "prompt_tokens": 42873,
+            "status": {
+              "invalid_format": 150
+            }
+          },
+          "sqlite": {
+            "accuracy": 0,
+            "all_three": 0,
+            "attempts": 300,
+            "correct": 0,
+            "episodes": 150,
+            "generated": 17052,
+            "matched_groups": 50,
+            "peak_context": 386,
+            "prompt_tokens": 43386,
+            "status": {
+              "invalid_format": 150
+            }
+          },
+          "synthetic": {
+            "accuracy": 0,
+            "all_three": 0,
+            "attempts": 0,
+            "correct": 0,
+            "episodes": 300,
+            "generated": 2188,
+            "matched_groups": 100,
+            "peak_context": 1897,
+            "prompt_tokens": 239031,
+            "status": {
+              "wrong": 300
+            }
+          }
+        },
+        "transcript_hash": "8ea76817a17235ffb54207420aae58ed800838b9e32e271b006269eb6ebde566"
+      },
+      "raptor": {
+        "correct": 4,
+        "episodes": 1000,
+        "macro_accuracy": 0.0044444444444444444,
+        "suites": {
+          "conversation": 0,
+          "reading": 0.013333333333333334,
+          "sandbox": 0
+        },
+        "tracks": {
+          "bash": {
+            "accuracy": 0,
+            "all_three": 0,
+            "attempts": 300,
+            "correct": 0,
+            "episodes": 150,
+            "generated": 25749,
+            "matched_groups": 50,
+            "peak_context": 377,
+            "prompt_tokens": 42066,
+            "status": {
+              "invalid_format": 150
+            }
+          },
+          "conversation": {
+            "accuracy": 0,
+            "all_three": 0,
+            "attempts": 0,
+            "correct": 0,
+            "episodes": 250,
+            "final_correct": 0,
+            "generated": 6516,
+            "matched_groups": 80,
+            "peak_context": 156,
+            "perfect": 0,
+            "prompt_tokens": 47705,
+            "status": {
+              "unresolved_choice": 250
+            }
+          },
+          "lua": {
+            "accuracy": 0,
+            "all_three": 0,
+            "attempts": 300,
+            "correct": 0,
+            "episodes": 150,
+            "generated": 26982,
+            "matched_groups": 50,
+            "peak_context": 405,
+            "prompt_tokens": 46293,
+            "status": {
+              "invalid_format": 150
+            }
+          },
+          "sqlite": {
+            "accuracy": 0,
+            "all_three": 0,
+            "attempts": 300,
+            "correct": 0,
+            "episodes": 150,
+            "generated": 35646,
+            "matched_groups": 50,
+            "peak_context": 407,
+            "prompt_tokens": 53256,
+            "status": {
+              "invalid_format": 150
+            }
+          },
+          "synthetic": {
+            "accuracy": 0.013333333333333334,
+            "all_three": 0,
+            "attempts": 0,
+            "correct": 4,
+            "episodes": 300,
+            "generated": 812,
+            "matched_groups": 100,
+            "peak_context": 1892,
+            "prompt_tokens": 239031,
+            "status": {
+              "correct": 4,
+              "wrong": 296
+            }
+          }
+        },
+        "transcript_hash": "b0484e11bfaa4d2efe770e8d636fb943cab061de38c70c80a5e0d9969a6ec10f"
+      }
+    },
+    "runtime": "docker",
+    "revision": "db1368e04ec67efcc4fa9ee10f57849b81453d6f836cbc70a9fb2fcaf38c56f3",
+    "comparison_sha256": "bc5f29b50cfb87408cc7a868322e443b5869dc6a432d93be3efcd0e6e5344d95",
+    "diagnostics": {
+      "hive": {
+        "conversation": {
+          "first_try_accepted": 0,
+          "branch_selected": 0,
+          "turns_generated": 500
+        },
+        "reading": {
+          "letter_counts": {
+            "invalid": 300
+          },
+          "base_and_change_correct": 0,
+          "valid_changed_letter_on_change": 0,
+          "valid_same_letter_on_control": 0,
+          "by_prompt_tokens": {
+            "0-511": {
+              "episodes": 105,
+              "correct": 0
+            },
+            "512-1023": {
+              "episodes": 120,
+              "correct": 0
+            },
+            "1024-1535": {
+              "episodes": 30,
+              "correct": 0
+            },
+            "1536-2028": {
+              "episodes": 45,
+              "correct": 0
+            }
+          },
+          "by_family": {
+            "archive": {
+              "episodes": 60,
+              "correct": 0
+            },
+            "counts": {
+              "episodes": 60,
+              "correct": 0
+            },
+            "editions": {
+              "episodes": 60,
+              "correct": 0
+            },
+            "roster": {
+              "episodes": 60,
+              "correct": 0
+            },
+            "sequence": {
+              "episodes": 60,
+              "correct": 0
+            }
+          }
+        },
+        "tools": {
+          "lua": {
+            "executed": 0,
+            "executed_ok": 0,
+            "episodes_with_execution": 0,
+            "valid_final": 0,
+            "turns_generated": 300,
+            "turns_hitting_limit": 228
+          },
+          "bash": {
+            "executed": 0,
+            "executed_ok": 0,
+            "episodes_with_execution": 0,
+            "valid_final": 0,
+            "turns_generated": 300,
+            "turns_hitting_limit": 225
+          },
+          "sqlite": {
+            "executed": 0,
+            "executed_ok": 0,
+            "episodes_with_execution": 0,
+            "valid_final": 0,
+            "turns_generated": 300,
+            "turns_hitting_limit": 177
+          }
+        }
+      },
+      "raptor": {
+        "conversation": {
+          "first_try_accepted": 0,
+          "branch_selected": 0,
+          "turns_generated": 500
+        },
+        "reading": {
+          "letter_counts": {
+            "invalid": 275,
+            "A": 19,
+            "D": 6
+          },
+          "base_and_change_correct": 0,
+          "valid_changed_letter_on_change": 0,
+          "valid_same_letter_on_control": 7,
+          "by_prompt_tokens": {
+            "0-511": {
+              "episodes": 105,
+              "correct": 1
+            },
+            "512-1023": {
+              "episodes": 120,
+              "correct": 3
+            },
+            "1024-1535": {
+              "episodes": 30,
+              "correct": 0
+            },
+            "1536-2028": {
+              "episodes": 45,
+              "correct": 0
+            }
+          },
+          "by_family": {
+            "archive": {
+              "episodes": 60,
+              "correct": 0
+            },
+            "counts": {
+              "episodes": 60,
+              "correct": 0
+            },
+            "editions": {
+              "episodes": 60,
+              "correct": 0
+            },
+            "roster": {
+              "episodes": 60,
+              "correct": 4
+            },
+            "sequence": {
+              "episodes": 60,
+              "correct": 0
+            }
+          }
+        },
+        "tools": {
+          "lua": {
+            "executed": 0,
+            "executed_ok": 0,
+            "episodes_with_execution": 0,
+            "valid_final": 0,
+            "turns_generated": 300,
+            "turns_hitting_limit": 183
+          },
+          "bash": {
+            "executed": 0,
+            "executed_ok": 0,
+            "episodes_with_execution": 0,
+            "valid_final": 0,
+            "turns_generated": 300,
+            "turns_hitting_limit": 186
+          },
+          "sqlite": {
+            "executed": 0,
+            "executed_ok": 0,
+            "episodes_with_execution": 0,
+            "valid_final": 0,
+            "turns_generated": 300,
+            "turns_hitting_limit": 270
+          }
+        }
+      },
+      "prime": {
+        "conversation": {
+          "first_try_accepted": 0,
+          "branch_selected": 0,
+          "turns_generated": 500
+        },
+        "reading": {
+          "letter_counts": {
+            "invalid": 300
+          },
+          "base_and_change_correct": 0,
+          "valid_changed_letter_on_change": 0,
+          "valid_same_letter_on_control": 0,
+          "by_prompt_tokens": {
+            "0-511": {
+              "episodes": 105,
+              "correct": 0
+            },
+            "512-1023": {
+              "episodes": 120,
+              "correct": 0
+            },
+            "1024-1535": {
+              "episodes": 30,
+              "correct": 0
+            },
+            "1536-2028": {
+              "episodes": 45,
+              "correct": 0
+            }
+          },
+          "by_family": {
+            "archive": {
+              "episodes": 60,
+              "correct": 0
+            },
+            "counts": {
+              "episodes": 60,
+              "correct": 0
+            },
+            "editions": {
+              "episodes": 60,
+              "correct": 0
+            },
+            "roster": {
+              "episodes": 60,
+              "correct": 0
+            },
+            "sequence": {
+              "episodes": 60,
+              "correct": 0
+            }
+          }
+        },
+        "tools": {
+          "lua": {
+            "executed": 0,
+            "executed_ok": 0,
+            "episodes_with_execution": 0,
+            "valid_final": 0,
+            "turns_generated": 300,
+            "turns_hitting_limit": 111
+          },
+          "bash": {
+            "executed": 0,
+            "executed_ok": 0,
+            "episodes_with_execution": 0,
+            "valid_final": 0,
+            "turns_generated": 300,
+            "turns_hitting_limit": 147
+          },
+          "sqlite": {
+            "executed": 0,
+            "executed_ok": 0,
+            "episodes_with_execution": 0,
+            "valid_final": 0,
+            "turns_generated": 300,
+            "turns_hitting_limit": 126
+          }
+        }
+      }
+    },
+    "reading_answer_distribution": {
+      "D": 66,
+      "E": 63,
+      "A": 65,
+      "C": 53,
+      "B": 53
+    },
+    "grouped_intervals_95_pct_points": {
+      "conversation": {
+        "hive": [
+          0.0,
+          0.0
+        ],
+        "raptor": [
+          0.0,
+          0.0
+        ],
+        "prime": [
+          0.0,
+          0.0
+        ],
+        "raptor_minus_hive": [
+          0.0,
+          0.0
+        ],
+        "prime_minus_hive": [
+          0.0,
+          0.0
+        ],
+        "prime_minus_raptor": [
+          0.0,
+          0.0
+        ]
+      },
+      "reading": {
+        "hive": [
+          0.0,
+          0.0
+        ],
+        "raptor": [
+          0.0,
+          3.0
+        ],
+        "prime": [
+          0.0,
+          0.0
+        ],
+        "raptor_minus_hive": [
+          0.0,
+          3.0
+        ],
+        "prime_minus_hive": [
+          0.0,
+          0.0
+        ],
+        "prime_minus_raptor": [
+          -3.0,
+          0.0
+        ]
+      },
+      "sandbox": {
+        "hive": [
+          0.0,
+          0.0
+        ],
+        "raptor": [
+          0.0,
+          0.0
+        ],
+        "prime": [
+          0.0,
+          0.0
+        ],
+        "raptor_minus_hive": [
+          0.0,
+          0.0
+        ],
+        "prime_minus_hive": [
+          0.0,
+          0.0
+        ],
+        "prime_minus_raptor": [
+          0.0,
+          0.0
+        ]
+      },
+      "macro": {
+        "hive": [
+          0.0,
+          0.0
+        ],
+        "raptor": [
+          0.0,
+          1.0
+        ],
+        "prime": [
+          0.0,
+          0.0
+        ],
+        "raptor_minus_hive": [
+          0.0,
+          1.0
+        ],
+        "prime_minus_hive": [
+          0.0,
+          0.0
+        ],
+        "prime_minus_raptor": [
+          -1.0,
+          0.0
+        ]
+      }
+    }
+  },
+  "context_statistics": {
+    "resamples": 2000,
+    "seed": 1729,
+    "unit": "source group within suite, keeping edits and interfaces together",
+    "unique_groups": 240,
+    "units": "percentage points"
+  },
+  "fixed_conversation": {
+    "hive": {
+      "episodes": 250,
+      "correct": 0,
+      "tracks": {
+        "conversation": {
+          "episodes": 250,
+          "correct": 0,
+          "accuracy": 0,
+          "status": {
+            "wrong": 250
+          },
+          "matched_groups": 80,
+          "all_three": 0,
+          "prompt_tokens": 51175,
+          "generated": 543,
+          "peak_context": 252,
+          "attempts": 0,
+          "final_correct": 0,
+          "perfect": 0
+        }
+      },
+      "suites": {
+        "conversation": 0
+      },
+      "macro_accuracy": null,
+      "transcript_hash": "1e51259c77382c2be1cb5ee81f04ffa52974910ee8590e46b5b7a26fa11616d5"
+    },
+    "raptor": {
+      "episodes": 250,
+      "correct": 0,
+      "tracks": {
+        "conversation": {
+          "episodes": 250,
+          "correct": 0,
+          "accuracy": 0,
+          "status": {
+            "wrong": 250
+          },
+          "matched_groups": 80,
+          "all_three": 0,
+          "prompt_tokens": 51175,
+          "generated": 815,
+          "peak_context": 252,
+          "attempts": 0,
+          "final_correct": 0,
+          "perfect": 0
+        }
+      },
+      "suites": {
+        "conversation": 0
+      },
+      "macro_accuracy": null,
+      "transcript_hash": "3d738ed912d113c29c18a6225357445cbaa681ed3b2cf2116a8942b40e82bb3a"
+    },
+    "prime": {
+      "episodes": 250,
+      "correct": 0,
+      "tracks": {
+        "conversation": {
+          "episodes": 250,
+          "correct": 0,
+          "accuracy": 0,
+          "status": {
+            "wrong": 250
+          },
+          "matched_groups": 80,
+          "all_three": 0,
+          "prompt_tokens": 51175,
+          "generated": 826,
+          "peak_context": 255,
+          "attempts": 0,
+          "final_correct": 0,
+          "perfect": 0
+        }
+      },
+      "suites": {
+        "conversation": 0
+      },
+      "macro_accuracy": null,
+      "transcript_hash": "68a620ae533ac6cd7fe2470d62869cf6b66c43ce9ada0fc20bb42bcfdd78d845"
+    }
+  },
+  "forced_reading": {
+    "hive": {
+      "base_and_change_correct": 0,
+      "changed_letter_on_change": 1,
+      "letters": {
+        "D": 91,
+        "E": 209
+      },
+      "policy": {
+        "checkpoint": "02bc2927c30f214ae063bb26d84d73ebbcc83cc46d0f33ce05f5158514a204d1",
+        "device": "cpu",
+        "settings": {
+          "cycles": 9,
+          "intra_doc_mask": false
+        },
+        "step": 413,
+        "tokenizer": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d"
+      },
+      "same_letter_on_control": 100,
+      "summary": {
+        "correct": 51,
+        "episodes": 300,
+        "macro_accuracy": null,
+        "suites": {
+          "reading": 0.17
+        },
+        "tracks": {
+          "synthetic": {
+            "accuracy": 0.17,
+            "all_three": 0,
+            "attempts": 0,
+            "correct": 51,
+            "episodes": 300,
+            "generated": 300,
+            "matched_groups": 100,
+            "peak_context": 1892,
+            "prompt_tokens": 239031,
+            "status": {
+              "correct": 51,
+              "wrong": 249
+            }
+          }
+        },
+        "transcript_hash": "b8dfdac01b99eff83fd6b8c51849726f58bd73de2fa23809bdfc199a81ae497f"
+      }
+    },
+    "prime": {
+      "base_and_change_correct": 0,
+      "changed_letter_on_change": 2,
+      "letters": {
+        "A": 32,
+        "B": 183,
+        "E": 85
+      },
+      "policy": {
+        "checkpoint": "7fc5a2750755ec5086b2223318a054cfa9fcc664cab9e5275c919930ba40e3ad",
+        "device": "cpu",
+        "settings": {
+          "cycles": 9,
+          "intra_doc_mask": false
+        },
+        "step": 413,
+        "tokenizer": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d"
+      },
+      "same_letter_on_control": 98,
+      "summary": {
+        "correct": 44,
+        "episodes": 300,
+        "macro_accuracy": null,
+        "suites": {
+          "reading": 0.14666666666666667
+        },
+        "tracks": {
+          "synthetic": {
+            "accuracy": 0.14666666666666667,
+            "all_three": 0,
+            "attempts": 0,
+            "correct": 44,
+            "episodes": 300,
+            "generated": 300,
+            "matched_groups": 100,
+            "peak_context": 1892,
+            "prompt_tokens": 239031,
+            "status": {
+              "correct": 44,
+              "wrong": 256
+            }
+          }
+        },
+        "transcript_hash": "03d2d142a98fce00718055d8bfc21bec842898a4a45118859a7b66957f2a1349"
+      }
+    },
+    "raptor": {
+      "base_and_change_correct": 1,
+      "changed_letter_on_change": 3,
+      "letters": {
+        "A": 144,
+        "D": 156
+      },
+      "policy": {
+        "checkpoint": "f5fd1da730aea563e7c7c2befc5066a9262fa5f83dc94742ab1e669a2df03fdc",
+        "device": "cpu",
+        "settings": {
+          "cycles": 9,
+          "intra_doc_mask": false
+        },
+        "step": 413,
+        "tokenizer": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d"
+      },
+      "same_letter_on_control": 99,
+      "summary": {
+        "correct": 62,
+        "episodes": 300,
+        "macro_accuracy": null,
+        "suites": {
+          "reading": 0.20666666666666667
+        },
+        "tracks": {
+          "synthetic": {
+            "accuracy": 0.20666666666666667,
+            "all_three": 1,
+            "attempts": 0,
+            "correct": 62,
+            "episodes": 300,
+            "generated": 300,
+            "matched_groups": 100,
+            "peak_context": 1892,
+            "prompt_tokens": 239031,
+            "status": {
+              "correct": 62,
+              "wrong": 238
+            }
+          }
+        },
+        "transcript_hash": "362ffa2da2c99bbd2580d4e17b7480f7663ee9ac731a393f89ec4d8eafbee39a"
+      }
+    }
+  },
+  "forced_reading_policy": {
+    "action_set": "ABCDE",
+    "policy": "arcade.__main__.checkpoint_policy",
+    "threads": 2,
+    "mode": "diagnostic only"
+  },
+  "arcade": {
+    "dev": {
+      "split": "dev",
+      "cases": 130,
+      "roster": "173de41700ad16788bfe0db44e1ad20255c72df4d49a0c76d20fb849214fcaac",
+      "reports": {
+        "first": {
+          "policy": {
+            "type": "first"
+          },
+          "sha256": "0610755405f515f6382c6934519494616f5d1f7267ce0c40b4bf40aa15c7ed16",
+          "prompts": 828,
+          "score": 28.48124708904323,
+          "by_tier": [
+            33.45192307692308,
+            21.101957541152366,
+            25.361129150014627,
+            27.790235761179602,
+            34.700989915946465
+          ],
+          "games": {
+            "crate": {
+              "cases": 10,
+              "score": 0.0
+            },
+            "rail": {
+              "cases": 10,
+              "score": 0.0
+            },
+            "code": {
+              "cases": 10,
+              "score": 0.0
+            },
+            "shell": {
+              "cases": 10,
+              "score": 30.0
+            },
+            "forge": {
+              "cases": 10,
+              "score": 0.0
+            },
+            "maze": {
+              "cases": 10,
+              "score": 0.0
+            },
+            "orchard": {
+              "cases": 10,
+              "score": 66.83022594482183
+            },
+            "lantern": {
+              "cases": 10,
+              "score": 63.26943540325022
+            },
+            "ferry": {
+              "cases": 10,
+              "score": 10.0
+            },
+            "beacon": {
+              "cases": 10,
+              "score": 60.452523971215065
+            },
+            "scout": {
+              "cases": 10,
+              "score": 76.75611636932496
+            },
+            "towers": {
+              "cases": 10,
+              "score": 55.447910468949885
+            },
+            "expedition": {
+              "cases": 10,
+              "score": 7.5
+            }
+          }
+        },
+        "random": {
+          "policy": {
+            "type": "random",
+            "seed": 1729
+          },
+          "sha256": "fa3a4d0d3fa6e64a1e09b239294a1ddd9e2ad5ef31bd207878960c5c63c039cd",
+          "prompts": 1468,
+          "score": 27.845282965883047,
+          "by_tier": [
+            29.706983805668017,
+            23.694463095564725,
+            26.49032540584159,
+            29.09691942436912,
+            30.23772309797179
+          ],
+          "games": {
+            "crate": {
+              "cases": 10,
+              "score": 0.0
+            },
+            "rail": {
+              "cases": 10,
+              "score": 0.0
+            },
+            "code": {
+              "cases": 10,
+              "score": 0.0
+            },
+            "shell": {
+              "cases": 10,
+              "score": 30.0
+            },
+            "forge": {
+              "cases": 10,
+              "score": 0.0
+            },
+            "maze": {
+              "cases": 10,
+              "score": 1.0928571428571427
+            },
+            "orchard": {
+              "cases": 10,
+              "score": 43.879213855255784
+            },
+            "lantern": {
+              "cases": 10,
+              "score": 56.24564451352687
+            },
+            "ferry": {
+              "cases": 10,
+              "score": 15.993454434915153
+            },
+            "beacon": {
+              "cases": 10,
+              "score": 67.75567540410847
+            },
+            "scout": {
+              "cases": 10,
+              "score": 69.51654418153532
+            },
+            "towers": {
+              "cases": 10,
+              "score": 61.67195569094754
+            },
+            "expedition": {
+              "cases": 10,
+              "score": 15.833333333333334
+            }
+          }
+        },
+        "hive": {
+          "policy": {
+            "type": "checkpoint",
+            "threads": 2,
+            "checkpoint": "02bc2927c30f214ae063bb26d84d73ebbcc83cc46d0f33ce05f5158514a204d1",
+            "tokenizer": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+            "settings": {
+              "cycles": 9,
+              "intra_doc_mask": false
+            },
+            "device": "cpu",
+            "step": 413
+          },
+          "sha256": "dcb815ff6a89f3fd13890687ddff4a634c540b66ecb8bfd22ffc46475aba555d",
+          "prompts": 1164,
+          "score": 23.377681820165808,
+          "by_tier": [
+            27.89608636977058,
+            16.660799433922953,
+            21.730117470873797,
+            24.062987054804584,
+            26.538418771457124
+          ],
+          "games": {
+            "crate": {
+              "cases": 10,
+              "score": 0.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "S": 60
+              }
+            },
+            "rail": {
+              "cases": 10,
+              "score": 0.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "A": 85
+              }
+            },
+            "code": {
+              "cases": 10,
+              "score": 0.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "1": 30,
+                "2": 30,
+                "3": 30
+              }
+            },
+            "shell": {
+              "cases": 10,
+              "score": 30.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "A": 10
+              }
+            },
+            "forge": {
+              "cases": 10,
+              "score": 0.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "A": 40
+              }
+            },
+            "maze": {
+              "cases": 10,
+              "score": 1.0535714285714286,
+              "keys_on_distinct_nonforced_inputs": {
+                "E": 44
+              }
+            },
+            "orchard": {
+              "cases": 10,
+              "score": 66.83022594482183,
+              "keys_on_distinct_nonforced_inputs": {
+                "F": 52
+              }
+            },
+            "lantern": {
+              "cases": 10,
+              "score": 16.924665276491208,
+              "keys_on_distinct_nonforced_inputs": {
+                "D": 68
+              }
+            },
+            "ferry": {
+              "cases": 10,
+              "score": 34.78548463403097,
+              "keys_on_distinct_nonforced_inputs": {
+                "F": 82,
+                "B": 39
+              }
+            },
+            "beacon": {
+              "cases": 10,
+              "score": 58.43854861180203,
+              "keys_on_distinct_nonforced_inputs": {
+                "E": 11,
+                "L": 1
+              }
+            },
+            "scout": {
+              "cases": 10,
+              "score": 40.429457297488156,
+              "keys_on_distinct_nonforced_inputs": {
+                "R": 110,
+                "S": 86,
+                "I": 4
+              }
+            },
+            "towers": {
+              "cases": 10,
+              "score": 55.447910468949885,
+              "keys_on_distinct_nonforced_inputs": {
+                "R": 63
+              }
+            },
+            "expedition": {
+              "cases": 10,
+              "score": 0.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "E": 37,
+                "W": 26,
+                "S": 25,
+                "F": 3,
+                "N": 2
+              }
+            }
+          },
+          "maze_solves": 0
+        },
+        "raptor": {
+          "policy": {
+            "type": "checkpoint",
+            "threads": 2,
+            "checkpoint": "f5fd1da730aea563e7c7c2befc5066a9262fa5f83dc94742ab1e669a2df03fdc",
+            "tokenizer": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+            "settings": {
+              "cycles": 9,
+              "intra_doc_mask": false
+            },
+            "device": "cpu",
+            "step": 413
+          },
+          "sha256": "6c5efca14deb047de0c32c23418560bfe4c69a19469d58e4af7a5138368aeddc",
+          "prompts": 1177,
+          "score": 22.642361368656235,
+          "by_tier": [
+            27.233974358974358,
+            17.9609954127049,
+            19.700766085184313,
+            22.31908115540605,
+            25.99698983101155
+          ],
+          "games": {
+            "crate": {
+              "cases": 10,
+              "score": 0.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "E": 39,
+                "N": 21
+              }
+            },
+            "rail": {
+              "cases": 10,
+              "score": 0.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "A": 85
+              }
+            },
+            "code": {
+              "cases": 10,
+              "score": 0.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "1": 31,
+                "3": 31,
+                "4": 18,
+                "5": 13
+              }
+            },
+            "shell": {
+              "cases": 10,
+              "score": 30.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "A": 10
+              }
+            },
+            "forge": {
+              "cases": 10,
+              "score": 0.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "A": 40
+              }
+            },
+            "maze": {
+              "cases": 10,
+              "score": 1.0535714285714286,
+              "keys_on_distinct_nonforced_inputs": {
+                "E": 44
+              }
+            },
+            "orchard": {
+              "cases": 10,
+              "score": 46.10982067965702,
+              "keys_on_distinct_nonforced_inputs": {
+                "U": 240
+              }
+            },
+            "lantern": {
+              "cases": 10,
+              "score": 16.924665276491208,
+              "keys_on_distinct_nonforced_inputs": {
+                "D": 68
+              }
+            },
+            "ferry": {
+              "cases": 10,
+              "score": 18.140146238274415,
+              "keys_on_distinct_nonforced_inputs": {
+                "F": 111,
+                "B": 16
+              }
+            },
+            "beacon": {
+              "cases": 10,
+              "score": 58.93328808802566,
+              "keys_on_distinct_nonforced_inputs": {
+                "E": 10
+              }
+            },
+            "scout": {
+              "cases": 10,
+              "score": 76.75611636932496,
+              "keys_on_distinct_nonforced_inputs": {
+                "R": 20
+              }
+            },
+            "towers": {
+              "cases": 10,
+              "score": 35.599756378853016,
+              "keys_on_distinct_nonforced_inputs": {
+                "P": 202,
+                "R": 67
+              }
+            },
+            "expedition": {
+              "cases": 10,
+              "score": 10.833333333333334,
+              "keys_on_distinct_nonforced_inputs": {
+                "N": 31,
+                "S": 20,
+                "E": 16
+              }
+            }
+          },
+          "maze_solves": 0
+        },
+        "prime": {
+          "policy": {
+            "type": "checkpoint",
+            "threads": 2,
+            "checkpoint": "7fc5a2750755ec5086b2223318a054cfa9fcc664cab9e5275c919930ba40e3ad",
+            "tokenizer": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+            "settings": {
+              "cycles": 9,
+              "intra_doc_mask": false
+            },
+            "device": "cpu",
+            "step": 413
+          },
+          "sha256": "f44b800a23ee34ef0d9b31e096863ae632a02f3a79db3622781bdef54eae2f8a",
+          "prompts": 1422,
+          "score": 22.566313788586278,
+          "by_tier": [
+            37.58653846153846,
+            16.16094148515097,
+            19.622580167134792,
+            16.72020569734368,
+            22.74130313176349
+          ],
+          "games": {
+            "crate": {
+              "cases": 10,
+              "score": 0.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "S": 30,
+                "E": 30
+              }
+            },
+            "rail": {
+              "cases": 10,
+              "score": 0.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "A": 72,
+                "G": 2
+              }
+            },
+            "code": {
+              "cases": 10,
+              "score": 3.3333333333333335,
+              "keys_on_distinct_nonforced_inputs": {
+                "1": 27,
+                "4": 27,
+                "2": 21,
+                "5": 6
+              }
+            },
+            "shell": {
+              "cases": 10,
+              "score": 30.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "A": 9,
+                "C": 1
+              }
+            },
+            "forge": {
+              "cases": 10,
+              "score": 0.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "A": 40
+              }
+            },
+            "maze": {
+              "cases": 10,
+              "score": 3.117857142857143,
+              "keys_on_distinct_nonforced_inputs": {
+                "S": 63,
+                "E": 17
+              }
+            },
+            "orchard": {
+              "cases": 10,
+              "score": 40.3228877034344,
+              "keys_on_distinct_nonforced_inputs": {
+                "U": 230,
+                "F": 16
+              }
+            },
+            "lantern": {
+              "cases": 10,
+              "score": 28.444792669417957,
+              "keys_on_distinct_nonforced_inputs": {
+                "E": 274,
+                "D": 47,
+                "B": 1
+              }
+            },
+            "ferry": {
+              "cases": 10,
+              "score": 10.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "B": 34
+              }
+            },
+            "beacon": {
+              "cases": 10,
+              "score": 57.880743205286514,
+              "keys_on_distinct_nonforced_inputs": {
+                "E": 33,
+                "L": 28,
+                "W": 5
+              }
+            },
+            "scout": {
+              "cases": 10,
+              "score": 71.70925518453274,
+              "keys_on_distinct_nonforced_inputs": {
+                "R": 26,
+                "I": 4,
+                "S": 2
+              }
+            },
+            "towers": {
+              "cases": 10,
+              "score": 41.05321001275955,
+              "keys_on_distinct_nonforced_inputs": {
+                "P": 249,
+                "R": 7
+              }
+            },
+            "expedition": {
+              "cases": 10,
+              "score": 7.5,
+              "keys_on_distinct_nonforced_inputs": {
+                "N": 40,
+                "S": 32,
+                "E": 11,
+                "W": 2
+              }
+            }
+          },
+          "maze_solves": 0
+        }
+      },
+      "comparisons": {
+        "hive_minus_first": {
+          "split": "dev",
+          "cases": 130,
+          "before": 28.48124708904323,
+          "after": 23.377681820165808,
+          "delta_points": -5.103565268877421,
+          "paired_ci95": [
+            -9.763227260681768,
+            -0.5719902740801797
+          ],
+          "improved": 13,
+          "declined": 26,
+          "unchanged": 91
+        },
+        "hive_minus_random": {
+          "split": "dev",
+          "cases": 130,
+          "before": 27.845282965883047,
+          "after": 23.377681820165808,
+          "delta_points": -4.467601145717239,
+          "paired_ci95": [
+            -10.111108768119575,
+            1.3077178738567092
+          ],
+          "improved": 23,
+          "declined": 37,
+          "unchanged": 70
+        },
+        "raptor_minus_first": {
+          "split": "dev",
+          "cases": 130,
+          "before": 28.48124708904323,
+          "after": 22.642361368656235,
+          "delta_points": -5.838885720386994,
+          "paired_ci95": [
+            -12.079812645469923,
+            0.399728555808243
+          ],
+          "improved": 19,
+          "declined": 27,
+          "unchanged": 84
+        },
+        "raptor_minus_random": {
+          "split": "dev",
+          "cases": 130,
+          "before": 27.845282965883047,
+          "after": 22.642361368656235,
+          "delta_points": -5.202921597226812,
+          "paired_ci95": [
+            -11.066170962021435,
+            0.6058671044531477
+          ],
+          "improved": 22,
+          "declined": 35,
+          "unchanged": 73
+        },
+        "raptor_minus_hive": {
+          "split": "dev",
+          "cases": 130,
+          "before": 23.377681820165808,
+          "after": 22.642361368656235,
+          "delta_points": -0.7353204515095726,
+          "paired_ci95": [
+            -5.335653630177726,
+            3.8454059634627056
+          ],
+          "improved": 21,
+          "declined": 15,
+          "unchanged": 94
+        },
+        "prime_minus_first": {
+          "split": "dev",
+          "cases": 130,
+          "before": 28.48124708904323,
+          "after": 22.566313788586278,
+          "delta_points": -5.914933300456951,
+          "paired_ci95": [
+            -12.303028418248006,
+            0.3279801676828985
+          ],
+          "improved": 21,
+          "declined": 29,
+          "unchanged": 80
+        },
+        "prime_minus_random": {
+          "split": "dev",
+          "cases": 130,
+          "before": 27.845282965883047,
+          "after": 22.566313788586278,
+          "delta_points": -5.278969177296769,
+          "paired_ci95": [
+            -11.444880177161087,
+            0.8721459071070267
+          ],
+          "improved": 28,
+          "declined": 34,
+          "unchanged": 68
+        },
+        "prime_minus_hive": {
+          "split": "dev",
+          "cases": 130,
+          "before": 23.377681820165808,
+          "after": 22.566313788586278,
+          "delta_points": -0.81136803157953,
+          "paired_ci95": [
+            -5.994786808131152,
+            4.179392303739191
+          ],
+          "improved": 30,
+          "declined": 21,
+          "unchanged": 79
+        },
+        "prime_minus_raptor": {
+          "split": "dev",
+          "cases": 130,
+          "before": 22.642361368656235,
+          "after": 22.566313788586278,
+          "delta_points": -0.07604758006995738,
+          "paired_ci95": [
+            -3.1160063762428427,
+            2.9698881098415066
+          ],
+          "improved": 20,
+          "declined": 17,
+          "unchanged": 93
+        }
+      }
+    },
+    "test": {
+      "split": "test",
+      "cases": 516,
+      "roster": "173de41700ad16788bfe0db44e1ad20255c72df4d49a0c76d20fb849214fcaac",
+      "reports": {
+        "first": {
+          "policy": {
+            "type": "first"
+          },
+          "sha256": "47d6f63bce065a86680ed0ff45851aeb37830c330e23651b94f3d8a458a60ab0",
+          "prompts": 3057,
+          "score": 29.341401336841784,
+          "by_tier": [
+            30.716671640887228,
+            28.61678785723386,
+            29.528785874010048,
+            31.1027570715997,
+            26.742004240478092
+          ],
+          "games": {
+            "crate": {
+              "cases": 40,
+              "score": 2.5
+            },
+            "rail": {
+              "cases": 40,
+              "score": 0.0
+            },
+            "code": {
+              "cases": 40,
+              "score": 0.625
+            },
+            "shell": {
+              "cases": 40,
+              "score": 25.0
+            },
+            "forge": {
+              "cases": 40,
+              "score": 5.0
+            },
+            "maze": {
+              "cases": 40,
+              "score": 0.0
+            },
+            "orchard": {
+              "cases": 40,
+              "score": 71.92968910950435
+            },
+            "lantern": {
+              "cases": 40,
+              "score": 59.87259073640772
+            },
+            "ferry": {
+              "cases": 40,
+              "score": 17.5
+            },
+            "beacon": {
+              "cases": 40,
+              "score": 59.48222281325957
+            },
+            "scout": {
+              "cases": 40,
+              "score": 76.78856283217127
+            },
+            "towers": {
+              "cases": 40,
+              "score": 59.79570744315586
+            },
+            "expedition": {
+              "cases": 36,
+              "score": 2.9444444444444446
+            }
+          }
+        },
+        "random": {
+          "policy": {
+            "type": "random",
+            "seed": 1729
+          },
+          "sha256": "df5f94ff13442d3164b8e16ad70b860547e2c54bcc3d72434e9dc17342b03beb",
+          "prompts": 5736,
+          "score": 26.534972698269748,
+          "by_tier": [
+            28.291597673402123,
+            25.947031006549167,
+            28.0767464050551,
+            27.735902803274072,
+            22.623585603068275
+          ],
+          "games": {
+            "crate": {
+              "cases": 40,
+              "score": 2.5
+            },
+            "rail": {
+              "cases": 40,
+              "score": 0.0
+            },
+            "code": {
+              "cases": 40,
+              "score": 1.875
+            },
+            "shell": {
+              "cases": 40,
+              "score": 25.0
+            },
+            "forge": {
+              "cases": 40,
+              "score": 2.5
+            },
+            "maze": {
+              "cases": 40,
+              "score": 3.0997564935064936
+            },
+            "orchard": {
+              "cases": 40,
+              "score": 30.334598850984246
+            },
+            "lantern": {
+              "cases": 40,
+              "score": 53.13054064630101
+            },
+            "ferry": {
+              "cases": 40,
+              "score": 29.709582878591966
+            },
+            "beacon": {
+              "cases": 40,
+              "score": 54.22652472951856
+            },
+            "scout": {
+              "cases": 40,
+              "score": 68.87568852450437
+            },
+            "towers": {
+              "cases": 40,
+              "score": 57.453444019675906
+            },
+            "expedition": {
+              "cases": 36,
+              "score": 16.249508934424178
+            }
+          }
+        },
+        "hive": {
+          "policy": {
+            "type": "checkpoint",
+            "threads": 2,
+            "checkpoint": "02bc2927c30f214ae063bb26d84d73ebbcc83cc46d0f33ce05f5158514a204d1",
+            "tokenizer": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+            "settings": {
+              "cycles": 9,
+              "intra_doc_mask": false
+            },
+            "device": "cpu",
+            "step": 413
+          },
+          "sha256": "1c78c5cc237083dd8d1a1a0a4fe96a95ce90861fe17e66cf67e4a5321c6085f9",
+          "prompts": 4593,
+          "score": 24.701325776378344,
+          "by_tier": [
+            28.373699452320615,
+            21.50547959980558,
+            22.914625539997445,
+            25.452564597271266,
+            25.260259692496817
+          ],
+          "games": {
+            "crate": {
+              "cases": 40,
+              "score": 2.5,
+              "keys_on_distinct_nonforced_inputs": {
+                "S": 239,
+                "E": 1
+              }
+            },
+            "rail": {
+              "cases": 40,
+              "score": 0.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "A": 260
+              }
+            },
+            "code": {
+              "cases": 40,
+              "score": 0.625,
+              "keys_on_distinct_nonforced_inputs": {
+                "1": 119,
+                "2": 119,
+                "3": 113,
+                "4": 6
+              }
+            },
+            "shell": {
+              "cases": 40,
+              "score": 25.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "A": 40
+              }
+            },
+            "forge": {
+              "cases": 40,
+              "score": 5.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "A": 160
+              }
+            },
+            "maze": {
+              "cases": 40,
+              "score": 1.3657377344877346,
+              "keys_on_distinct_nonforced_inputs": {
+                "E": 180
+              }
+            },
+            "orchard": {
+              "cases": 40,
+              "score": 71.92968910950435,
+              "keys_on_distinct_nonforced_inputs": {
+                "F": 210
+              }
+            },
+            "lantern": {
+              "cases": 40,
+              "score": 19.435106252304426,
+              "keys_on_distinct_nonforced_inputs": {
+                "D": 324,
+                "B": 1
+              }
+            },
+            "ferry": {
+              "cases": 40,
+              "score": 29.234835727034792,
+              "keys_on_distinct_nonforced_inputs": {
+                "F": 360,
+                "B": 143
+              }
+            },
+            "beacon": {
+              "cases": 40,
+              "score": 59.44720137339148,
+              "keys_on_distinct_nonforced_inputs": {
+                "E": 56,
+                "L": 16
+              }
+            },
+            "scout": {
+              "cases": 40,
+              "score": 40.6646764072882,
+              "keys_on_distinct_nonforced_inputs": {
+                "R": 422,
+                "S": 326,
+                "I": 16
+              }
+            },
+            "towers": {
+              "cases": 40,
+              "score": 59.79570744315586,
+              "keys_on_distinct_nonforced_inputs": {
+                "R": 283
+              }
+            },
+            "expedition": {
+              "cases": 36,
+              "score": 6.119281045751634,
+              "keys_on_distinct_nonforced_inputs": {
+                "E": 178,
+                "S": 134,
+                "W": 84,
+                "N": 37,
+                "F": 6
+              }
+            }
+          },
+          "maze_solves": 0
+        },
+        "raptor": {
+          "policy": {
+            "type": "checkpoint",
+            "threads": 2,
+            "checkpoint": "f5fd1da730aea563e7c7c2befc5066a9262fa5f83dc94742ab1e669a2df03fdc",
+            "tokenizer": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+            "settings": {
+              "cycles": 9,
+              "intra_doc_mask": false
+            },
+            "device": "cpu",
+            "step": 413
+          },
+          "sha256": "1d19f8082b92380292dadc30280e6876a0d2f44ecd2f927ad729ffdc3c2d27f4",
+          "prompts": 4764,
+          "score": 24.9606451922874,
+          "by_tier": [
+            31.485902410117998,
+            25.06218661744697,
+            21.930861935339273,
+            21.01781323039474,
+            25.306461768138035
+          ],
+          "games": {
+            "crate": {
+              "cases": 40,
+              "score": 5.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "E": 194,
+                "N": 46
+              }
+            },
+            "rail": {
+              "cases": 40,
+              "score": 0.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "A": 260
+              }
+            },
+            "code": {
+              "cases": 40,
+              "score": 3.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "1": 122,
+                "3": 122,
+                "5": 48,
+                "4": 47,
+                "2": 27
+              }
+            },
+            "shell": {
+              "cases": 40,
+              "score": 25.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "A": 40
+              }
+            },
+            "forge": {
+              "cases": 40,
+              "score": 5.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "A": 160
+              }
+            },
+            "maze": {
+              "cases": 40,
+              "score": 1.3657377344877346,
+              "keys_on_distinct_nonforced_inputs": {
+                "E": 180
+              }
+            },
+            "orchard": {
+              "cases": 40,
+              "score": 37.527381320446615,
+              "keys_on_distinct_nonforced_inputs": {
+                "U": 919
+              }
+            },
+            "lantern": {
+              "cases": 40,
+              "score": 19.025598132746882,
+              "keys_on_distinct_nonforced_inputs": {
+                "D": 324,
+                "E": 1
+              }
+            },
+            "ferry": {
+              "cases": 40,
+              "score": 28.21778020717512,
+              "keys_on_distinct_nonforced_inputs": {
+                "F": 478,
+                "B": 64
+              }
+            },
+            "beacon": {
+              "cases": 40,
+              "score": 60.86828367028149,
+              "keys_on_distinct_nonforced_inputs": {
+                "E": 40
+              }
+            },
+            "scout": {
+              "cases": 40,
+              "score": 76.78856283217127,
+              "keys_on_distinct_nonforced_inputs": {
+                "R": 80
+              }
+            },
+            "towers": {
+              "cases": 40,
+              "score": 53.29386838875192,
+              "keys_on_distinct_nonforced_inputs": {
+                "P": 868,
+                "R": 290
+              }
+            },
+            "expedition": {
+              "cases": 36,
+              "score": 9.401175213675213,
+              "keys_on_distinct_nonforced_inputs": {
+                "N": 155,
+                "S": 89,
+                "E": 52
+              }
+            }
+          },
+          "maze_solves": 0
+        },
+        "prime": {
+          "policy": {
+            "type": "checkpoint",
+            "threads": 2,
+            "checkpoint": "7fc5a2750755ec5086b2223318a054cfa9fcc664cab9e5275c919930ba40e3ad",
+            "tokenizer": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+            "settings": {
+              "cycles": 9,
+              "intra_doc_mask": false
+            },
+            "device": "cpu",
+            "step": 413
+          },
+          "sha256": "ab009edcdfd81c98117be9d750b37cab97da06c52f457e063b38ec8f165cb4c6",
+          "prompts": 5095,
+          "score": 22.193392112089906,
+          "by_tier": [
+            29.97147933319492,
+            21.03519063026769,
+            18.33576978458507,
+            19.1821372975379,
+            22.442383514863952
+          ],
+          "games": {
+            "crate": {
+              "cases": 40,
+              "score": 0.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "E": 122,
+                "S": 116,
+                "W": 2
+              }
+            },
+            "rail": {
+              "cases": 40,
+              "score": 0.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "A": 239,
+                "G": 10
+              }
+            },
+            "code": {
+              "cases": 40,
+              "score": 1.875,
+              "keys_on_distinct_nonforced_inputs": {
+                "1": 120,
+                "4": 117,
+                "2": 90,
+                "5": 33
+              }
+            },
+            "shell": {
+              "cases": 40,
+              "score": 25.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "A": 37,
+                "C": 3
+              }
+            },
+            "forge": {
+              "cases": 40,
+              "score": 5.0,
+              "keys_on_distinct_nonforced_inputs": {
+                "A": 160
+              }
+            },
+            "maze": {
+              "cases": 40,
+              "score": 1.8357142857142859,
+              "keys_on_distinct_nonforced_inputs": {
+                "S": 183,
+                "E": 45,
+                "W": 4
+              }
+            },
+            "orchard": {
+              "cases": 40,
+              "score": 36.4335176232067,
+              "keys_on_distinct_nonforced_inputs": {
+                "U": 853,
+                "F": 123
+              }
+            },
+            "lantern": {
+              "cases": 40,
+              "score": 17.40866667569923,
+              "keys_on_distinct_nonforced_inputs": {
+                "E": 954,
+                "D": 220,
+                "B": 8
+              }
+            },
+            "ferry": {
+              "cases": 40,
+              "score": 17.764522952595815,
+              "keys_on_distinct_nonforced_inputs": {
+                "B": 136,
+                "F": 6
+              }
+            },
+            "beacon": {
+              "cases": 40,
+              "score": 58.765520743844974,
+              "keys_on_distinct_nonforced_inputs": {
+                "E": 50,
+                "L": 10
+              }
+            },
+            "scout": {
+              "cases": 40,
+              "score": 71.76430695701373,
+              "keys_on_distinct_nonforced_inputs": {
+                "R": 92,
+                "I": 8,
+                "S": 4
+              }
+            },
+            "towers": {
+              "cases": 40,
+              "score": 48.70863656563834,
+              "keys_on_distinct_nonforced_inputs": {
+                "P": 995,
+                "R": 29
+              }
+            },
+            "expedition": {
+              "cases": 36,
+              "score": 3.9582116534557086,
+              "keys_on_distinct_nonforced_inputs": {
+                "N": 103,
+                "S": 95,
+                "E": 16,
+                "W": 2
+              }
+            }
+          },
+          "maze_solves": 0
+        }
+      },
+      "comparisons": {
+        "hive_minus_first": {
+          "split": "test",
+          "cases": 516,
+          "before": 29.341401336841784,
+          "after": 24.701325776378344,
+          "delta_points": -4.6400755604634405,
+          "paired_ci95": [
+            -7.246654486102287,
+            -2.091647532343183
+          ],
+          "improved": 65,
+          "declined": 97,
+          "unchanged": 354
+        },
+        "hive_minus_random": {
+          "split": "test",
+          "cases": 516,
+          "before": 26.534972698269748,
+          "after": 24.701325776378344,
+          "delta_points": -1.833646921891404,
+          "paired_ci95": [
+            -5.190691509210287,
+            1.446547994383085
+          ],
+          "improved": 113,
+          "declined": 137,
+          "unchanged": 266
+        },
+        "raptor_minus_first": {
+          "split": "test",
+          "cases": 516,
+          "before": 29.341401336841784,
+          "after": 24.9606451922874,
+          "delta_points": -4.380756144554383,
+          "paired_ci95": [
+            -7.761541156627482,
+            -1.0570261441762123
+          ],
+          "improved": 96,
+          "declined": 103,
+          "unchanged": 317
+        },
+        "raptor_minus_random": {
+          "split": "test",
+          "cases": 516,
+          "before": 26.534972698269748,
+          "after": 24.9606451922874,
+          "delta_points": -1.574327505982346,
+          "paired_ci95": [
+            -4.852070014312637,
+            1.5566645258378184
+          ],
+          "improved": 111,
+          "declined": 131,
+          "unchanged": 274
+        },
+        "raptor_minus_hive": {
+          "split": "test",
+          "cases": 516,
+          "before": 24.701325776378344,
+          "after": 24.9606451922874,
+          "delta_points": 0.25931941590905794,
+          "paired_ci95": [
+            -2.1873059363985323,
+            2.628411820305899
+          ],
+          "improved": 92,
+          "declined": 58,
+          "unchanged": 366
+        },
+        "prime_minus_first": {
+          "split": "test",
+          "cases": 516,
+          "before": 29.341401336841784,
+          "after": 22.193392112089906,
+          "delta_points": -7.148009224751878,
+          "paired_ci95": [
+            -10.389900043942987,
+            -4.020233625210488
+          ],
+          "improved": 79,
+          "declined": 108,
+          "unchanged": 329
+        },
+        "prime_minus_random": {
+          "split": "test",
+          "cases": 516,
+          "before": 26.534972698269748,
+          "after": 22.193392112089906,
+          "delta_points": -4.341580586179841,
+          "paired_ci95": [
+            -7.525685586501635,
+            -1.1929961034400451
+          ],
+          "improved": 95,
+          "declined": 149,
+          "unchanged": 272
+        },
+        "prime_minus_hive": {
+          "split": "test",
+          "cases": 516,
+          "before": 24.701325776378344,
+          "after": 22.193392112089906,
+          "delta_points": -2.507933664288437,
+          "paired_ci95": [
+            -5.127322856369681,
+            0.10514179686266824
+          ],
+          "improved": 99,
+          "declined": 100,
+          "unchanged": 317
+        },
+        "prime_minus_raptor": {
+          "split": "test",
+          "cases": 516,
+          "before": 24.9606451922874,
+          "after": 22.193392112089906,
+          "delta_points": -2.767253080197495,
+          "paired_ci95": [
+            -4.896615531005887,
+            -0.7387342533933919
+          ],
+          "improved": 58,
+          "declined": 91,
+          "unchanged": 367
+        }
+      }
+    }
+  },
+  "arcade_statistics": {
+    "resamples": 4000,
+    "seed": 1729,
+    "unit": "paired case within game and tier",
+    "units": "score points out of 100"
+  }
+}
