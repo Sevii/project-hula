@@ -636,6 +636,7 @@ class MantisTurboTransformer(nn.Module):
         cycles_answer: int | None = None,
         eos_id: int | None = None,
         gear: GearMode = "compare",
+        compare_options: Any = None,
     ) -> torch.Tensor:
         """Run only the cycles needed to populate all memory banks on the prompt prefix."""
         b, p_len = prompt_ids.shape
@@ -654,10 +655,21 @@ class MantisTurboTransformer(nn.Module):
             if p_len > 1:
                 prefix_gear = "compare" if gear == "skip_last" and c_ans > self.prefix_cycles else gear
                 self.forward(
-                    prompt_ids[:, :-1], cycles=self.prefix_cycles, gear=prefix_gear, cache=cache, prefix_only=True
+                    prompt_ids[:, :-1],
+                    cycles=self.prefix_cycles,
+                    gear=prefix_gear,
+                    compare_options=compare_options,
+                    cache=cache,
+                    prefix_only=True,
                 )
 
-            logits, _, _ = self.forward(prompt_ids[:, -1:], cycles=c_ans, cache=cache, gear=gear)
+            logits, _, _ = self.forward(
+                prompt_ids[:, -1:],
+                cycles=c_ans,
+                cache=cache,
+                gear=gear,
+                compare_options=compare_options,
+            )
             assert logits is not None
             next_tok = logits[:, -1, :].argmax(dim=-1, keepdim=True)
             generated = [next_tok]
@@ -666,7 +678,13 @@ class MantisTurboTransformer(nn.Module):
             for _ in range(max_new_tokens - 1):
                 if b == 1 and int(next_tok.item()) == stop_eos:
                     break
-                logits, _, _ = self.forward(next_tok, cycles=c_ans, cache=cache, gear=gear)
+                logits, _, _ = self.forward(
+                    next_tok,
+                    cycles=c_ans,
+                    cache=cache,
+                    gear=gear,
+                    compare_options=compare_options,
+                )
                 assert logits is not None
                 next_tok = logits[:, -1, :].argmax(dim=-1, keepdim=True)
                 generated.append(next_tok)

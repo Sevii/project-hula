@@ -166,11 +166,26 @@ def test_training_resume_registry_and_queues(tmp_path, monkeypatch):
     preflight = load_manifest(root / "mantis_raptor_asymmetric_preflight.yaml")
     assert len(preflight.jobs) == 1
     pilot = load_manifest(root / "mantis_raptor_asymmetric_pilot_100m.yaml")
-    assert len(pilot.jobs) == 3
-    parsed = [parse_args(job.cmd[3:]) for job in pilot.jobs]
+    assert len(pilot.jobs) == 10
+    pilot_jobs = pilot.jobs[:3]
+    parsed = [parse_args(job.cmd[3:]) for job in pilot_jobs]
     assert [(c.model.n_routed_experts, c.model.n_compare_experts) for c in parsed] == [
         (32, 32),
         (48, 16),
         (16, 48),
     ]
     assert all(c.model.common_init_seed == 1729 for c in parsed)
+    assert all(c.depth_schedule_mode == "progressive" for c in parsed)
+    assert all(c.mask_all_eos_transitions for c in parsed)
+    assert all(c.save_pre_growth_ckpt for c in parsed)
+    path_a_jobs = pilot.jobs[3:6]
+    assert [j.depends_on for j in path_a_jobs] == [[p.name] for p in pilot_jobs]
+    eval_jobs = pilot.jobs[6:]
+    assert [j.name for j in eval_jobs] == [
+        "mantis_raptor_asym_100m_depth_v1",
+        "mantis_raptor_asym_100m_lua_pairs_v1",
+        "mantis_raptor_asym_100m_validation_v1",
+        "mantis_raptor_asym_100m_retention_v1",
+    ]
+    for ej in eval_jobs:
+        assert ej.depends_on == [j.name for j in path_a_jobs]

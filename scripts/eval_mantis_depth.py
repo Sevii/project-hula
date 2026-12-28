@@ -23,8 +23,26 @@ from shared.evaluation.runner import check_tokenizer
 from shared.model_api import MANTIS_ARCHES
 
 
-def navigation(model, tok, device, depth, boards, extra):
-    policy = model_policy(model, tok, device, settings=resolve_depth_kwargs(model, depth))
+def build_compare_options(model, *, tie_writes: bool = False, disable_expert_offsets: bool = False):
+    if not (tie_writes or disable_expert_offsets):
+        return None
+    if getattr(model, "ARCH", None) != "mantis_raptor_split":
+        raise ValueError(
+            f"--tie-writes / --disable-expert-offsets require mantis_raptor_split, got {getattr(model, 'ARCH', None)!r}"
+        )
+    from models.mantis_raptor_split import SplitRouting
+
+    return SplitRouting(
+        tie_writes=bool(tie_writes),
+        disable_expert_offsets=bool(disable_expert_offsets),
+    )
+
+
+def navigation(model, tok, device, depth, boards, extra, *, compare_options=None):
+    settings = resolve_depth_kwargs(model, depth)
+    if compare_options is not None:
+        settings["compare_options"] = compare_options
+    policy = model_policy(model, tok, device, settings=settings)
     decisions = []
 
     def record(goal, history, choices):
@@ -67,6 +85,12 @@ def main():
     p.add_argument("--lua", type=Path, default=Path("data/loop_fuel/lua_eval_v1/eval"))
     p.add_argument("--tokenizer", type=Path, default=Path("data/lua_sft/tokenizer.json"))
     p.add_argument("--pilot", type=Path, default=Path("maze_loop_fuel/outputs/pilot"))
+    p.add_argument("--tie-writes", action="store_true", help="Raptor-Split intervention: force shared read/write lane vectors")
+    p.add_argument(
+        "--disable-expert-offsets",
+        action="store_true",
+        help="Raptor-Split intervention: zero per-expert write offsets",
+    )
     args = p.parse_args()
     args.pilot = args.pilot.expanduser()
     if args.limit < 1 or min(args.cycles) < 0 or len(set(args.cycles)) != len(args.cycles):
@@ -99,6 +123,10 @@ def main():
         "limit": args.limit,
         "maze": maze.VERSION,
         "maze_baselines": {k: v["overall"] for k, v in maze.baselines(boards).items()},
+        "split_intervention": {
+            "tie_writes": bool(args.tie_writes),
+            "disable_expert_offsets": bool(args.disable_expert_offsets),
+        },
         "models": [],
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -107,6 +135,11 @@ def main():
         if model.ARCH not in MANTIS_ARCHES:
             raise ValueError(f"Expected a Mantis checkpoint, got {model.ARCH}")
         check_tokenizer(model.cfg, state, TOKENIZER_SHA, tok)
+        compare_options = build_compare_options(
+            model,
+            tie_writes=args.tie_writes,
+            disable_expert_offsets=args.disable_expert_offsets,
+        )
         row = {
             "arch": model.ARCH,
             "ckpt": str(ckpt),
@@ -123,13 +156,31 @@ def main():
             print(f"{model.ARCH} C={c} evaluating", flush=True)
             with torch.autocast(device.type, dtype=torch.bfloat16, enabled=cuda):
                 profile = profile_model(model, device, "quick", depth=c)
-                nav = navigation(model, tok, device, c, boards, extra)
+                nav = navigation(
+                    model, tok, device, c, boards, extra, compare_options=compare_options
+                )
             reasoning = {
-                k: eval_prontoqa_pairs(model, tok, path, cycles=c, max_pairs=args.limit, device=device)
+                k: eval_prontoqa_pairs(
+                    model,
+                    tok,
+                    path,
+                    cycles=c,
+                    compare_options=compare_options,
+                    max_pairs=args.limit,
+                    device=device,
+                )
                 for k, path in pairs.items()
             }
             execution = {
-                k: eval_lua_exec(model, tok, path, cycles=c, max_items=args.limit, device=device)
+                k: eval_lua_exec(
+                    model,
+                    tok,
+                    path,
+                    cycles=c,
+                    compare_options=compare_options,
+                    max_items=args.limit,
+                    device=device,
+                )
                 for k, path in lua.items()
             }
             if any(v["n_pairs"] != args.limit for v in reasoning.values()) or any(

@@ -30,6 +30,7 @@ def eval_prontoqa_pairs(
     *,
     cycles: int,
     gear: GearMode = "compare",
+    compare_options: Any = None,
     max_pairs: int = 200,
     device: torch.device,
 ) -> dict[str, Any]:
@@ -50,7 +51,14 @@ def eval_prontoqa_pairs(
             expected = row[side]["answer"].strip()
             ids = tokenizer.encode(prompt, add_special_tokens=False).ids
             inp = torch.tensor([ids], dtype=torch.long, device=device)
-            gen = model.generate_asymmetric(inp, max_new_tokens=6, cycles_answer=cycles, eos_id=eos_id, gear=gear)
+            gen = model.generate_asymmetric(
+                inp,
+                max_new_tokens=6,
+                cycles_answer=cycles,
+                eos_id=eos_id,
+                gear=gear,
+                compare_options=compare_options,
+            )
             pred = tokenizer.decode(gen[0].tolist(), skip_special_tokens=True).strip().split()
             got = pred[0] if pred else ""
             if got == expected:
@@ -79,6 +87,7 @@ def eval_lua_exec(
     *,
     cycles: int,
     gear: GearMode = "compare",
+    compare_options: Any = None,
     max_items: int = 200,
     device: torch.device,
 ) -> dict[str, Any]:
@@ -116,7 +125,14 @@ def eval_lua_exec(
     for row in rows:
         ids = tokenizer.encode(row["prompt"], add_special_tokens=False).ids
         inp = torch.tensor([ids], dtype=torch.long, device=device)
-        gen = model.generate_asymmetric(inp, max_new_tokens=12, cycles_answer=cycles, eos_id=eos_id, gear=gear)
+        gen = model.generate_asymmetric(
+            inp,
+            max_new_tokens=12,
+            cycles_answer=cycles,
+            eos_id=eos_id,
+            gear=gear,
+            compare_options=compare_options,
+        )
         tokens = gen[0].tolist()
         eos_hit = bool(tokens and tokens[-1] == eos_id)
         raw = tokenizer.decode(tokens[:-1] if eos_hit else tokens, skip_special_tokens=False)

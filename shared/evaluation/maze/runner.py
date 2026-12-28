@@ -57,6 +57,14 @@ def model_policy(model, tokenizer, device, *, settings=None):
             raise ValueError(f"Direction {d} must be one ordinary token")
         token_ids[d] = ids[0]
     settings = evaluation_kwargs(model) if settings is None else dict(settings)
+    if (
+        getattr(model, "ARCH", None) == "mantis_raptor_memory"
+        and "decode_token" not in settings
+        and "events" not in settings
+    ):
+        vocab = tokenizer.get_vocab_size()
+        pieces = [tokenizer.decode([i], skip_special_tokens=False) for i in range(vocab)]
+        settings["decode_token"] = pieces.__getitem__
 
     def choose(goal, history, choices):
         text = prompt(goal, history)

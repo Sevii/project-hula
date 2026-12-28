@@ -20,7 +20,7 @@ from shared.blocks import build_intra_doc_dense_mask, compute_doc_ids
 from shared.kernels.registry import KernelConfig, get_op
 
 AdaptiveMode = Literal[
-    "auto", "force_shallow", "force_deep", "force_deep_with_sync", "random"
+    "auto", "decide_once", "force_shallow", "force_deep", "force_deep_with_sync", "random"
 ]
 ADAPTIVE_MODES: tuple[AdaptiveMode, ...] = get_args(AdaptiveMode)
 
@@ -507,11 +507,13 @@ class MantisRaptorAdaptiveTransformer(MantisRaptorTransformer):
         cycles_answer: int | None = None,
         eos_id: int | None = None,
         gear: str = "compare",
+        compare_options: Any = None,
         adaptive_mode: AdaptiveMode | None = None,
         threshold: float | None = None,
         risk_lambda: float | None = None,
         random_continue_prob: float = 0.5,
         random_generator: torch.Generator | None = None,
+        decide_once_sticky: bool = False,
     ) -> torch.Tensor:
         if cycles_answer is not None and adaptive_mode is None:
             return super().generate_asymmetric(
@@ -520,6 +522,7 @@ class MantisRaptorAdaptiveTransformer(MantisRaptorTransformer):
                 cycles_answer=cycles_answer,
                 eos_id=eos_id,
                 gear=gear,
+                compare_options=compare_options,
             )
         b, p_len = prompt_ids.shape
         if not p_len or max_new_tokens < 0:
@@ -537,11 +540,14 @@ class MantisRaptorAdaptiveTransformer(MantisRaptorTransformer):
             device=device,
         )
         mode: AdaptiveMode = "auto" if adaptive_mode is None else adaptive_mode
+        if mode not in ADAPTIVE_MODES:
+            raise ValueError(f"Unknown adaptive_mode={mode!r}; expected {ADAPTIVE_MODES}")
         step_kw: dict[str, Any] = {
             "cycles": None,
             "cache": cache,
             "gear": gear,
-            "adaptive_mode": mode,
+            "compare_options": compare_options,
+            "adaptive_mode": "auto" if mode == "decide_once" else mode,
             "threshold": threshold,
             "risk_lambda": risk_lambda,
             "random_continue_prob": random_continue_prob,
@@ -555,18 +561,43 @@ class MantisRaptorAdaptiveTransformer(MantisRaptorTransformer):
                     prompt_ids[:, :-1],
                     cycles=self.prefix_cycles,
                     gear=gear,
+                    compare_options=compare_options,
                     cache=cache,
                     prefix_only=True,
                 )
-            logits, _, _ = self.forward(prompt_ids[:, -1:], **step_kw)
+            logits, _, first_diag = self.forward(
+                prompt_ids[:, -1:],
+                return_diagnostics=(mode == "decide_once"),
+                **step_kw,
+            )
             assert logits is not None
             next_tok = logits[:, -1, :].argmax(dim=-1, keepdim=True)
             generated = [next_tok]
             stop_eos = self.cfg.eos_id if eos_id is None else eos_id
+
+            # In `decide_once` mode, incur at most one controller sync on token 0,
+            # then run all trailing tokens at fixed depth without controller overhead.
+            tail_cycles: int | None = None
+            if mode == "decide_once":
+                assert first_diag is not None
+                if decide_once_sticky and first_diag["executed_max_cycles"] > self.cfg.shallow_cycles:
+                    tail_cycles = int(self.cfg.deep_cycles)
+                else:
+                    tail_cycles = int(self.cfg.shallow_cycles)
+
             for _ in range(max_new_tokens - 1):
                 if b == 1 and int(next_tok.item()) == stop_eos:
                     break
-                logits, _, _ = self.forward(next_tok, **step_kw)
+                if tail_cycles is not None:
+                    logits, _, _ = self.forward(
+                        next_tok,
+                        cycles=tail_cycles,
+                        cache=cache,
+                        gear=gear,
+                        compare_options=compare_options,
+                    )
+                else:
+                    logits, _, _ = self.forward(next_tok, **step_kw)
                 assert logits is not None
                 next_tok = logits[:, -1, :].argmax(dim=-1, keepdim=True)
                 generated.append(next_tok)

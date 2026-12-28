@@ -137,12 +137,20 @@ def stage2_multitoken_labels(
     return labels
 
 
+def mask_dynamical_features(features: torch.Tensor, *, n_dynamical: int = 5) -> torch.Tensor:
+    """Zero out the final `n_dynamical` (`5 -> 6`) features for static-only ablations."""
+    masked = features.detach().float().clone()
+    masked[..., -n_dynamical:] = 0.0
+    return masked
+
+
 def fit_adaptive_controller(
     model: MantisRaptorAdaptiveTransformer,
     features: torch.Tensor,
     *,
     stage1_logprob_gain: torch.Tensor | None = None,
     stage2_class_labels: torch.Tensor | None = None,
+    static_only: bool = False,
     tau_bin: float = 0.25,
     stage1_steps: int = 200,
     stage2_steps: int = 300,
@@ -154,7 +162,7 @@ def fit_adaptive_controller(
     model.freeze_backbone()
     ctrl = model.controller
     ctrl.train()
-    x = features.detach().float()
+    x = mask_dynamical_features(features) if static_only else features.detach().float()
     opt = torch.optim.AdamW(ctrl.parameters(), lr=lr, weight_decay=weight_decay)
 
     history: dict[str, Any] = {"backbone_digest_before": before_digest}
@@ -210,13 +218,15 @@ def sweep_threshold_and_lambda(
     dev_features: torch.Tensor,
     dev_class_labels: torch.Tensor,
     *,
+    static_only: bool = False,
     lambdas: tuple[float, ...] = (1.0, 1.5, 2.0),
     max_missed_correction_frac: float = 0.15,
 ) -> dict[str, float]:
     """Select the lowest continuation-rate `(threshold, risk_lambda)` meeting the correction floor."""
     ctrl = model.controller
     ctrl.eval()
-    logits = ctrl(dev_features.detach().float())
+    x_dev = mask_dynamical_features(dev_features) if static_only else dev_features.detach().float()
+    logits = ctrl(x_dev)
     y = dev_class_labels.detach().long()
     is_corr = y == 2
     is_spoil = y == 0

@@ -162,6 +162,80 @@ def test_cli_and_queue_manifests():
         "mantis_raptor_split_1b_fork_full_v1",
         "mantis_raptor_1b_stage2_pathA_ctrl_v1",
         "mantis_raptor_split_1b_stage2_pathA_full_v1",
+        "mantis_raptor_split_1b_pathA_depth_v1",
+        "mantis_raptor_split_1b_pathA_lua_pairs_v1",
+        "mantis_raptor_split_1b_pathA_lua_pairs_tie_writes_v1",
+        "mantis_raptor_split_1b_pathA_lua_pairs_disable_offsets_v1",
+        "mantis_raptor_split_1b_pathA_validation_v1",
+        "mantis_raptor_split_1b_pathA_retention_v1",
     ]
     assert compare.jobs[0].group == "cpu"
     assert compare.jobs[2].depends_on == ["mantis_raptor_split_1b_fork_full_v1"]
+    assert "--tie-writes" in compare.jobs[5].cmd
+    assert "--disable-expert-offsets" in compare.jobs[6].cmd
+
+
+def test_split_eval_interventions_and_generate_asymmetric(tmp_path):
+    from tokenizers import Tokenizer
+
+    from maze_loop_fuel import TOKENIZER
+    from models.mantis_raptor_split import MantisRaptorSplitTransformer, SplitRouting
+    from models.mantis_turbo.eval import eval_lua_exec, eval_prontoqa_pairs
+    from scripts.eval_mantis_depth import build_compare_options as depth_build_opts
+    from scripts.eval_mantis_lua_pairs import build_compare_options as lua_build_opts
+
+    torch.manual_seed(1729)
+    tok = Tokenizer.from_file(str(TOKENIZER))
+    cfg = tiny("full")
+    cfg.vocab_size = tok.get_vocab_size()
+    cfg.max_seq_len = 128
+    model = MantisRaptorSplitTransformer(cfg).eval()
+    # Perturb Split parameters away from zero so interventions have measurable causal effect.
+    with torch.no_grad():
+        model.compare.split_write_q.normal_(0.0, 0.5)
+        model.compare.split_write_k.normal_(0.0, 0.5)
+        model.compare.split_write_bias.normal_(0.0, 0.5)
+        model.compare.split_expert_bias.normal_(0.0, 0.5)
+
+    opts_tie = lua_build_opts(model, tie_writes=True)
+    opts_off = depth_build_opts(model, disable_expert_offsets=True)
+    assert isinstance(opts_tie, SplitRouting) and opts_tie.tie_writes
+    assert isinstance(opts_off, SplitRouting) and opts_off.disable_expert_offsets
+
+    # Non-split models reject Split intervention flags.
+    raptor_dummy = SimpleNamespace(ARCH="mantis_raptor")
+    with pytest.raises(ValueError, match="mantis_raptor_split"):
+        lua_build_opts(raptor_dummy, tie_writes=True)
+    with pytest.raises(ValueError, match="mantis_raptor_split"):
+        depth_build_opts(raptor_dummy, disable_expert_offsets=True)
+
+    # generate_asymmetric, eval_prontoqa_pairs, and eval_lua_exec forward compare_options cleanly.
+    x = torch.randint(2, 50, (1, 6))
+    gen_base = model.generate_asymmetric(x, 3, cycles_answer=4, eos_id=-1)
+    gen_tie = model.generate_asymmetric(x, 3, cycles_answer=4, eos_id=-1, compare_options=opts_tie)
+    assert gen_base.shape == (1, 3) and gen_tie.shape == (1, 3)
+
+    pairs_file = tmp_path / "pairs.jsonl"
+    pairs_file.write_text(
+        json.dumps(
+            {
+                "hops": 4,
+                "a": {"prompt": "Fact A.\nAnswer:", "answer": "True"},
+                "b": {"prompt": "Fact B.\nAnswer:", "answer": "False"},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    lua_file = tmp_path / "lua.jsonl"
+    lua_file.write_text(
+        json.dumps({"family": "arith", "prompt": "print(1 + 1)\nOutput:", "answer": "2"}) + "\n",
+        encoding="utf-8",
+    )
+    pq_res = eval_prontoqa_pairs(
+        model, tok, pairs_file, cycles=4, compare_options=opts_tie, max_pairs=1, device=torch.device("cpu")
+    )
+    lua_res = eval_lua_exec(
+        model, tok, lua_file, cycles=4, compare_options=opts_off, max_items=1, device=torch.device("cpu")
+    )
+    assert pq_res["n_pairs"] == 1 and lua_res["n_items"] == 1

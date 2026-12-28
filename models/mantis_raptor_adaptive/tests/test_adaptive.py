@@ -229,3 +229,136 @@ def test_oracle_stage2_labels_fit_backbone_immutability_and_cli(tmp_path):
         Path(__file__).parents[3] / "queues" / "mantis_raptor_adaptive_init.yaml"
     )
     assert len(manifest.jobs) == 2
+
+    exp_manifest = load_manifest(
+        Path(__file__).parents[3] / "queues" / "mantis_raptor_adaptive_experiment.yaml"
+    )
+    assert [j.name for j in exp_manifest.jobs] == [
+        "mantis_raptor_adaptive_pathA_exp_v1",
+        "mantis_raptor_adaptive_m5_exp_v1",
+    ]
+
+
+def test_decide_once_mode_and_experiment_runner_smoke(tmp_path):
+    from tokenizers import Tokenizer
+
+    from maze_loop_fuel import TOKENIZER
+    from scripts.run_raptor_adaptive_experiment import main as exp_main
+
+    torch.manual_seed(1729)
+    tok = Tokenizer.from_file(str(TOKENIZER))
+    dcfg = tiny_raptor_cfg()
+    dcfg.vocab_size = tok.get_vocab_size()
+    dcfg.max_seq_len = 128
+    donor = MantisRaptorTransformer(dcfg).eval()
+
+    adaptive_cfg = MantisRaptorAdaptiveModelConfig(
+        **{k: v for k, v in dcfg.to_dict().items() if k != "arch"},
+        controller_type="linear",
+        shallow_cycles=3,
+        deep_cycles=5,
+    )
+    adaptive = MantisRaptorAdaptiveTransformer(adaptive_cfg).eval()
+    adaptive.load_state_dict(donor.state_dict(), strict=False)
+
+    # Force token 0 to continue (benefit > threshold), and verify decide_once uses deep on token 0
+    # and shallow on trailing tokens (when sticky=False) vs deep on all tokens (when sticky=True).
+    x = torch.randint(2, 50, (1, 6))
+    gen_once = adaptive.generate_asymmetric(
+        x, 4, adaptive_mode="decide_once", threshold=-1e9, eos_id=-1, decide_once_sticky=False
+    )
+    gen_sticky = adaptive.generate_asymmetric(
+        x, 4, adaptive_mode="decide_once", threshold=-1e9, eos_id=-1, decide_once_sticky=True
+    )
+    gen_deep = adaptive.generate_asymmetric(x, 4, cycles_answer=5, eos_id=-1)
+    assert gen_once.shape == (1, 4)
+    # Token 0 matches deep exit in both modes; sticky matches full deep for all 4 tokens.
+    torch.testing.assert_close(gen_once[:, :1], gen_deep[:, :1], rtol=0, atol=0)
+    torch.testing.assert_close(gen_sticky, gen_deep, rtol=0, atol=0)
+
+    # Static-only feature masking zeroes only the final 5 dynamical columns.
+    hist_static = fit_adaptive_controller(
+        adaptive,
+        torch.randn(12, adaptive.cfg.controller_in_dim),
+        stage1_logprob_gain=torch.randn(12),
+        stage2_class_labels=torch.tensor([0, 1, 2] * 4),
+        static_only=True,
+        stage1_steps=5,
+        stage2_steps=5,
+    )
+    assert hist_static["backbone_digest_before"] == hist_static["backbone_digest_after"]
+
+    # End-to-end CPU smoke test of scripts/run_raptor_adaptive_experiment.py
+    donor_path = tmp_path / "donor.pt"
+    torch.save(
+        {
+            "arch": donor.ARCH,
+            "model_config": dcfg.to_dict(),
+            "model_state_dict": donor.state_dict(),
+            "step": 100,
+            "is_ema": True,
+        },
+        donor_path,
+    )
+    pronto_dev = tmp_path / "prontoqa_dev.jsonl"
+    pronto_dev.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "pair_id": f"p{i}",
+                        "a": {"prompt": f"Fact {i}. True or False?\nAnswer:", "answer": "True"},
+                        "b": {"prompt": f"Not Fact {i}. True or False?\nAnswer:", "answer": "False"},
+                    }
+                )
+                for i in range(3)
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    lua_train = tmp_path / "lua_train.jsonl"
+    lua_train.write_text(
+        "\n".join(
+            [
+                json.dumps({"id": f"l{i}", "prompt": f"print({i} + 1)\nOutput:", "answer": str(i + 1)})
+                for i in range(4)
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    out_dir = tmp_path / "exp_out"
+    exp_main(
+        [
+            "--donor",
+            str(donor_path),
+            "--tokenizer",
+            str(TOKENIZER),
+            "--lua-train",
+            str(lua_train),
+            "--prontoqa-dev",
+            str(pronto_dev),
+            "--out-dir",
+            str(out_dir),
+            "--device",
+            "cpu",
+            "--kernels",
+            "torch",
+            "--stage1-steps",
+            "5",
+            "--stage2-steps",
+            "5",
+            "--max-new-tokens",
+            "3",
+            "--latency-repeats",
+            "2",
+        ]
+    )
+    report = json.loads((out_dir / "adaptive_report.json").read_text())
+    assert "dev_audit" in report and "first_token" in report["dev_audit"]
+    assert "trailing_tokens" in report["dev_audit"]
+    assert len(report["controller_comparison"]) == 6
+    assert (out_dir / "ckpt_fitted.pt").exists()
+    assert "decide_once" in report["batch1_latency"]
+    assert "sync_overhead_ms_per_tok" in report["batch1_latency"]

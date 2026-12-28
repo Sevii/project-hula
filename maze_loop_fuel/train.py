@@ -25,7 +25,7 @@ from scripts.loop_fuel.schema import (
     fingerprint,
     sides,
 )
-from shared.model_api import MANTIS_ARCHES
+from shared.model_api import MANTIS_ARCHES, RAPTOR_ARCHES
 from shared.muon import MuonAdamW
 from shared.optim import (
     ModelEMA,
@@ -49,6 +49,16 @@ def _pad_id():
     pad = Tokenizer.from_file(str(TOKENIZER)).token_to_id("<|pad|>")
     check(pad is not None, "maze tokenizer is missing its pad token")
     return pad
+
+
+@cache
+def _token_decoder():
+    tok = Tokenizer.from_file(str(TOKENIZER))
+    vocab = tok.get_vocab_size()
+    pieces = [tok.decode([i], skip_special_tokens=False) for i in range(vocab)]
+    eos_id = tok.token_to_id("<|eos|>")
+    check(eos_id is not None, "maze tokenizer is missing its eos token")
+    return pieces.__getitem__, int(eos_id)
 
 
 def initialize(ckpt, device, *, kernels="torch", expected_sha=None):
@@ -97,14 +107,26 @@ def update(model, opt, step, r, batches):
     return _update_at_lr(model, opt, r, batches, lr)
 
 
-def _update_at_lr(model, opt, r, batches, lr):
+def _update_at_lr(model, opt, r, batches, lr, *, decode_token=None, eos_id=None):
     opt.set_lrs(adam_lr=lr * 1e-4, muon_lr=lr * 6e-4)
     model.reset_load_stats()
     opt.zero_grad(set_to_none=True)
     is_mantis = _is_mantis(model)
+    arch = getattr(model, "ARCH", None)
     depth_kw = {"cycles": r} if is_mantis else {"r_burrow": r}
     # At up to 15 cycles, use Raptor's Path A budget for its two expert banks.
-    max_positions = 4096 if getattr(model, "ARCH", None) == "mantis_raptor" else 8192
+    max_positions = 4096 if arch in RAPTOR_ARCHES else 8192
+    parse_events = None
+    if arch == "mantis_raptor_memory":
+        from models.mantis_raptor_memory.parser import parse_maze_events
+
+        parse_events = parse_maze_events
+        if decode_token is None:
+            decode_token, default_eos = _token_decoder()
+            if eos_id is None:
+                eos_id = default_eos
+        elif eos_id is None:
+            eos_id = int(getattr(model.cfg, "eos_id", 1))
     loss = 0.0
     for x, y, w, v, intra, _ in batches:
         # Split wide batches without changing their total weight relative
@@ -119,6 +141,12 @@ def _update_at_lr(model, opt, r, batches, lr):
             s = slice(start, start + width)
             # The loss mask also excludes prompt tokens, which still use the routers.
             load_kw = {"active_mask": x[s].ne(_pad_id())} if is_mantis else {}
+            mem_kw = {}
+            if parse_events is not None:
+                rows_cpu = x[s].detach().cpu().tolist()
+                mem_kw["events"] = [
+                    parse_events(row, decode_token, eos_id=eos_id) for row in rows_cpu
+                ]
             with torch.autocast(x.device.type, dtype=torch.bfloat16, enabled=x.is_cuda):
                 logits, _, _ = model(
                     x[s],
@@ -128,6 +156,7 @@ def _update_at_lr(model, opt, r, batches, lr):
                     use_flex_mask=intra,
                     **depth_kw,
                     **load_kw,
+                    **mem_kw,
                 )
             ce, _, _, z = weighted_cross_entropy_sum_and_z_loss(
                 logits, y[s], w[s], valid_mask=v[s]

@@ -16,7 +16,7 @@ from scripts.prepare_icot_data import render_icot_target
 from shared.evaluation import maze
 from shared.evaluation.maze.runner import prompt
 from shared.evaluation.runner import check_tokenizer
-from shared.model_api import MANTIS_ARCHES, final_hidden
+from shared.model_api import MANTIS_ARCHES, RAPTOR_ARCHES, final_hidden
 
 from . import PATH_A_SHA, TOKENIZER, TOKENIZER_SHA
 from .corpus import load
@@ -35,7 +35,8 @@ CAUSAL_INTERVENTIONS = (
 
 
 def _interventions(model):
-    if getattr(model, "ARCH", None) != "mantis_raptor":
+    arch = getattr(model, "ARCH", None)
+    if arch not in RAPTOR_ARCHES:
         yield from CAUSAL_INTERVENTIONS
         return
 
@@ -48,6 +49,21 @@ def _interventions(model):
     yield "disable_routed_b", {"compare_options": RaptorRouting(disable_routed=True)}
     yield "freeze_first_b", {"compare_options": RaptorRouting(freeze_first=True)}
     yield "flip_diff_fixed_b", {"gear": "flip_diff", "compare_options": RaptorRouting(replay=tuple(trace))}
+    if arch == "mantis_raptor_split":
+        from models.mantis_raptor_split import SplitRouting
+
+        yield "tie_writes", {"compare_options": SplitRouting(tie_writes=True)}
+        yield (
+            "disable_expert_offsets",
+            {"compare_options": SplitRouting(disable_expert_offsets=True)},
+        )
+    if arch == "mantis_raptor_memory":
+        from models.mantis_raptor_memory import MemoryIntervention
+
+        yield (
+            "close_memory_gates",
+            {"memory_intervention": MemoryIntervention(close_gates=True)},
+        )
 
 
 def wilson(success, n):
@@ -62,6 +78,8 @@ def wilson(success, n):
 
 
 class Policy:
+    _decode_token = None
+
     def __init__(self, ckpt, depths=None, device="cpu", *, kernels="torch", eval_depth=None):
         self.device = torch.device(device)
         self.kernels = kernels
@@ -71,8 +89,14 @@ class Policy:
             Path(ckpt), self.device, kernel_backend=kernels
         )
         arch = getattr(self.model, "ARCH", "")
+        self.arch = arch
         self.is_mantis = arch in MANTIS_ARCHES
         self.prefix_cycles = getattr(self.model, "prefix_cycles", 0)
+        self._decode_token = (
+            [tok.decode([i], skip_special_tokens=False) for i in range(tok.get_vocab_size())].__getitem__
+            if arch == "mantis_raptor_memory"
+            else None
+        )
         check(
             (arch == "trapdoor24" and self.model.cfg.mode == "trapdoor24")
             or (arch in MANTIS_ARCHES and arch != "mantis_turbo")
@@ -106,10 +130,16 @@ class Policy:
 
     def _prefill_cache(self, x, **kwargs):
         cuda = self.device.type == "cuda"
+        cache_kw = (
+            {"decode_token": self._decode_token}
+            if self._decode_token is not None
+            else {}
+        )
         cache = self.model.make_cache(
             max_seq_len=x.shape[1],
             device=self.device,
             dtype=torch.bfloat16 if cuda else torch.float32,
+            **cache_kw,
         )
         if x.shape[1] > 1:
             if self.is_mantis:
@@ -137,13 +167,27 @@ class Policy:
         result = {}
         with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=cuda):
             prefix = self._prefill_cache(x) if any(r >= self.prefix_cycles for r in depths) else None
+            snap = prefix.snapshot() if prefix is not None and hasattr(prefix, "snapshot") else None
             for r in depths:
                 cache = prefix if r >= self.prefix_cycles else None
                 if cache is not None:
-                    cache.seq_len = len(ids) - 1
+                    if snap is not None:
+                        cache.restore(snap)
+                    else:
+                        cache.seq_len = len(ids) - 1
                 depth_kw = {"cycles": r} if self.is_mantis else {"r_burrow": r}
+                mem_kw = (
+                    {"decode_token": self._decode_token}
+                    if cache is None and self._decode_token is not None
+                    else {}
+                )
                 h, _ = final_hidden(
-                    self.model, x[:, -1:] if cache else x, cache=cache, intra_doc_mask=False, **depth_kw
+                    self.model,
+                    x[:, -1:] if cache else x,
+                    cache=cache,
+                    intra_doc_mask=False,
+                    **depth_kw,
+                    **mem_kw,
                 )
                 logits = torch.nn.functional.linear(h[0, -1], self.model.tok_emb.weight)
                 check(torch.isfinite(logits).all().item(), "nonfinite logits")
@@ -165,17 +209,28 @@ class Policy:
         result = {}
         with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=cuda):
             cache = None if self.prefix_cycles else self._prefill_cache(x)
+            snap = cache.snapshot() if cache is not None and hasattr(cache, "snapshot") else None
             for name, kwargs in _interventions(self.model):
                 if self.prefix_cycles and c >= self.prefix_cycles:
                     cache = self._prefill_cache(x, **kwargs)
+                    snap = None
                 if cache is not None:
-                    cache.seq_len = len(ids) - 1
+                    if snap is not None:
+                        cache.restore(snap)
+                    else:
+                        cache.seq_len = len(ids) - 1
+                mem_kw = (
+                    {"decode_token": self._decode_token}
+                    if cache is None and self._decode_token is not None
+                    else {}
+                )
                 h, _ = final_hidden(
                     self.model,
                     x[:, -1:] if cache else x,
                     cycles=c,
                     cache=cache,
                     intra_doc_mask=False,
+                    **mem_kw,
                     **kwargs,
                 )
                 logits = torch.nn.functional.linear(h[0, -1], self.model.tok_emb.weight)
@@ -189,6 +244,7 @@ class Policy:
     def parity(self, text):
         ids = self.tokenizer.encode(text, add_special_tokens=False).ids
         x = torch.tensor([ids], device=self.device)
+        mem_kw = {"decode_token": self._decode_token} if self._decode_token is not None else {}
         for r, (scores, _) in self.score(text, self.depths).items():
             depth_kw = {"cycles": r} if self.is_mantis else {"r_burrow": r}
             with torch.autocast(
@@ -196,7 +252,7 @@ class Policy:
                 dtype=torch.bfloat16,
                 enabled=self.device.type == "cuda",
             ):
-                h, _ = final_hidden(self.model, x, intra_doc_mask=False, **depth_kw)
+                h, _ = final_hidden(self.model, x, intra_doc_mask=False, **depth_kw, **mem_kw)
                 logits = torch.nn.functional.linear(h[0, -1], self.model.tok_emb.weight)
             check(
                 int(logits[self.letters].argmax()) == scores.index(max(scores)),
@@ -224,10 +280,11 @@ class Policy:
             if self.is_mantis
             else {"r_burrow": self.eval_depth}
         )
+        mem_kw = {"decode_token": self._decode_token} if self._decode_token is not None else {}
         with torch.autocast(
             self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda"
         ):
-            h, _ = final_hidden(self.model, x, intra_doc_mask=False, **depth_kw)
+            h, _ = final_hidden(self.model, x, intra_doc_mask=False, **depth_kw, **mem_kw)
             logits = torch.nn.functional.linear(
                 h[0, len(ids) - 1 :], self.model.tok_emb.weight
             )

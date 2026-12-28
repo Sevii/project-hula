@@ -1,0 +1,66 @@
+# Offline C=6 vs C=9 oracle audit, Stage 1/2 controller fit, head/feature ablations,
+# and batch-1 latency profile (including decide_once 1-sync fallback) on frozen Raptor donors.
+batch: mantis_raptor_adaptive_experiment_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 15
+
+jobs:
+  - name: mantis_raptor_adaptive_pathA_exp_v1
+    est_min: 20
+    description: "Offline oracle audit + Stage 1/2 controller fit + batch-1 latency profile on frozen Path A EMA"
+    run_dir: runs/mantis_raptor_adaptive/mantis_raptor_adaptive_pathA_exp_v1
+    artifact: runs/mantis_raptor_adaptive/mantis_raptor_adaptive_pathA_exp_v1/adaptive_report.json
+    requires_paths:
+      - runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      - data/lua_sft/tokenizer.json
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+    cmd:
+      - python
+      - scripts/run_raptor_adaptive_experiment.py
+      - --donor
+      - runs/mantis_raptor/mantis_raptor_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --lua-train
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - --lua-dev
+      - data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl
+      - --prontoqa-dev
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+      - --out-dir
+      - runs/mantis_raptor_adaptive/mantis_raptor_adaptive_pathA_exp_v1
+      - --kernels
+      - custom
+
+  - name: mantis_raptor_adaptive_m5_exp_v1
+    est_min: 20
+    description: "Offline oracle audit + Stage 1/2 controller fit + batch-1 latency profile on frozen M5 EMA"
+    run_dir: runs/mantis_raptor_adaptive/mantis_raptor_adaptive_m5_exp_v1
+    artifact: runs/mantis_raptor_adaptive/mantis_raptor_adaptive_m5_exp_v1/adaptive_report.json
+    requires_paths:
+      - runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      - data/lua_sft/tokenizer.json
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+    cmd:
+      - python
+      - scripts/run_raptor_adaptive_experiment.py
+      - --donor
+      - runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --lua-train
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - --lua-dev
+      - data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl
+      - --prontoqa-dev
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+      - --out-dir
+      - runs/mantis_raptor_adaptive/mantis_raptor_adaptive_m5_exp_v1
+      - --kernels
+      - custom

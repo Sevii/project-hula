@@ -34,11 +34,30 @@ def select_pairs(path, per_family):
     return [row for key in sorted(groups) for row in sorted(groups[key], key=order)[:per_family]]
 
 
-def score(model, tok, device, cycles, item):
+def build_compare_options(model, *, tie_writes: bool = False, disable_expert_offsets: bool = False):
+    if not (tie_writes or disable_expert_offsets):
+        return None
+    if getattr(model, "ARCH", None) != "mantis_raptor_split":
+        raise ValueError(
+            f"--tie-writes / --disable-expert-offsets require mantis_raptor_split, got {getattr(model, 'ARCH', None)!r}"
+        )
+    from models.mantis_raptor_split import SplitRouting
+
+    return SplitRouting(
+        tie_writes=bool(tie_writes),
+        disable_expert_offsets=bool(disable_expert_offsets),
+    )
+
+
+def score(model, tok, device, cycles, item, *, compare_options=None):
     ids = tok.encode(item["prompt"], add_special_tokens=False).ids
     eos = tok.token_to_id("<|eos|>")
     tokens = model.generate_asymmetric(
-        torch.tensor([ids], device=device), max_new_tokens=12, cycles_answer=cycles, eos_id=eos
+        torch.tensor([ids], device=device),
+        max_new_tokens=12,
+        cycles_answer=cycles,
+        eos_id=eos,
+        compare_options=compare_options,
     )[0].tolist()
     ended = bool(tokens and tokens[-1] == eos)
     value = tok.decode(tokens[:-1] if ended else tokens, skip_special_tokens=False)
@@ -63,6 +82,12 @@ def main():
     p.add_argument("--pairs", type=Path, default=Path("data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl"))
     p.add_argument("--cycles", type=int, default=9)
     p.add_argument("--per-family", type=int, default=100)
+    p.add_argument("--tie-writes", action="store_true", help="Raptor-Split intervention: force shared read/write lane vectors")
+    p.add_argument(
+        "--disable-expert-offsets",
+        action="store_true",
+        help="Raptor-Split intervention: zero per-expert write offsets",
+    )
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     rows = select_pairs(args.pairs, args.per_family)
@@ -80,16 +105,35 @@ def main():
         "pair_ids_hash": fingerprint([r["pair_id"] for r in rows]),
         "tokenizer": TOKENIZER_SHA,
         "grading_version": "lua-exec-strict-v2",
+        "split_intervention": {
+            "tie_writes": bool(args.tie_writes),
+            "disable_expert_offsets": bool(args.disable_expert_offsets),
+        },
         "models": [],
     }
     for ckpt in args.checkpoints:
         model, state = load_model_from_ckpt(ckpt, device, kernel_backend=kernels)
         check_tokenizer(model.cfg, state, TOKENIZER_SHA, tok)
         del state
+        compare_options = build_compare_options(
+            model,
+            tie_writes=args.tie_writes,
+            disable_expert_offsets=args.disable_expert_offsets,
+        )
         hits = defaultdict(list)
         for row in rows:
             hits[row["family"]].append(
-                sum(score(model, tok, device, args.cycles, row[s]) for s in ("a", "b"))
+                sum(
+                    score(
+                        model,
+                        tok,
+                        device,
+                        args.cycles,
+                        row[s],
+                        compare_options=compare_options,
+                    )
+                    for s in ("a", "b")
+                )
             )
         overall = summarize([n for group in hits.values() for n in group])
         print(model.ARCH, overall, flush=True)
