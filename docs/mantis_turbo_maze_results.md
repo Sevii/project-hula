@@ -1,5 +1,7 @@
 # Mantis-Turbo 1B (`25.65M`) — Maze Loop-Fuel & Full-Episode Rollout Results
 
+**Historical evaluation scope.** The route and hard-fork training pools used here overlap the later Arcade v1 maze roster. Keep these checkpoints out of held-out Arcade maze comparisons. The [v3 audit](maze_rollouts_v3.md) documents the affected layouts and replacement data. The original Tiny, paired and fresh evaluations below used separate holdouts.
+
 Controlled evaluation of **Mantis-Turbo** (`25,652,976` params, 4-lane mHC + alternating Gear A Micro-MoE / Gear B signed peer-comparison loops, custom Blackwell CUDA kernels) from zero-shot pretraining through the 3-arm **Maze Loop-Fuel** counterfactual twin pilot (`continued` vs `direct` vs `drop`) and leakage-free full-episode DFS rollout continuation (**`maze_rollout_v1`**).
 
 All evaluations ran in greedy CUDA `bf16` on `popos` (`RTX 5070 Ti`) with verified asymmetric KV caching (`Policy.parity()` passed on every checkpoint). Frozen held-out evaluation sets — **Tiny MazeEval** (`20` boards across `2×2`/`3×3`/`4×4` × 4 rotations, `16` recovery probes), **12 Demo A/B pairs**, **500 `maze_loop_fuel` paired layouts** (`300` `val`, `150` OOD `long`, `50` `control`), and **36 fresh `4×4–6×6` episodes** — had **`0` layout overlaps** (checked up to all 8 dihedral symmetries) with any training set.

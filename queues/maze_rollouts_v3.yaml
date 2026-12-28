@@ -1,0 +1,36 @@
+# CPU-only release. The builders replay the files before publishing manifests.
+batch: maze_rollouts_v3
+defaults:
+  group: cpu
+  snapshot: true
+  min_free_disk_gb: 2
+
+jobs:
+  - name: maze_rollouts_v3_routes
+    description: "Build 16,000 route decisions excluding all Arcade v1 maze layouts"
+    est_min: 1
+    run_dir: data/loop_fuel/maze_rollouts_v3
+    artifact: data/loop_fuel/maze_rollouts_v3/manifest.json
+    requires_paths: &sources
+      - data/lua_sft/tokenizer.json
+      - ~/Projects/hula/maze_loop_fuel/outputs/pilot/manifest.json
+      - ~/Projects/hula/maze_loop_fuel/outputs/pilot/boards.jsonl
+    cmd: >-
+      python -m maze_loop_fuel.rollout build
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --out-dir data/loop_fuel/maze_rollouts_v3 --target-rows 16000
+      --fresh-holdout 128
+
+  - name: maze_rollouts_v3_hard
+    description: "Mine 12,000 hard-fork decisions disjoint from v3 routes and all holdouts"
+    depends_on: [maze_rollouts_v3_routes]
+    est_min: 5
+    run_dir: data/loop_fuel/maze_rollouts_v3_hard
+    artifact: data/loop_fuel/maze_rollouts_v3_hard/manifest.json
+    requires_paths: *sources
+    cmd: >-
+      python -m maze_loop_fuel.rollout build-hard
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --out-dir data/loop_fuel/maze_rollouts_v3_hard --target-rows 12000
+      --fresh-holdout 128
+      --extra-exclude data/loop_fuel/maze_rollouts_v3/train_rollouts.jsonl

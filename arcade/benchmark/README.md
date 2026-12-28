@@ -38,6 +38,8 @@ Use `--game ferry` or another ID for a focused check. The runner labels single-g
 
 There are 646 distinct cases. The smoke check is a subset. All cases are visible in the repository, so this is a reproducible evaluation set with no secrecy guarantees. Keep it out of training, prompts and retrieval. Development and test use distinct scenario families under the definitions below. A maze may share its initial view with another layout.
 
+**Maze training overlap.** The `maze_rollouts_v1` and `maze_rollouts_v2_hard` pools include Arcade layouts. Exclude checkpoints trained on these pools and their descendants from held-out maze and overall comparisons. The [maze release audit](../../docs/maze_rollouts_v3.md) lists affected cases and the replacement training pools.
+
 | ID | Game | Skill | Progression across tiers 1–5 |
 |---|---|---|---|
 | `crate` | Crate Escape | Spatial planning | Shortest solutions of 2, 4, 6, 8, 10 moves |

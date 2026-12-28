@@ -72,9 +72,12 @@ def main():
     common = {"device": args.device, "workers": args.workers}
     if args.cmd == "audit":
         lua.preflight()
-        schedule = roster.schedule(steps=30, batch_size=1, seed=1729, source="mixed")
+        from scripts.loop_fuel.schema import fingerprint
+
+        schedule = roster.schedule(steps=30, batch_size=2, seed=1729, source="mixed")
         result = {
-            "excluded_layouts": len(roster.excluded),
+            **roster.holdouts.metadata(),
+            "schedule": fingerprint([batch_id(batch) for batch in schedule]),
             "training_pairs": len(roster.training_pairs()),
             "eval_episodes": {s: len(roster.evaluation(s)) for s in EVAL_SPLITS},
             "first_batch": batch_id(schedule[0]),

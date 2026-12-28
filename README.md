@@ -121,6 +121,8 @@ All Hula evaluations—including the bundled original Quick/Mid suite (`core`), 
 
 ## Models & training plans
 
+The [Hula training curriculum v1 proposal](plans/training_curriculum_v1.md) separates pre-training, supervised demonstrations and live sandbox post-training. The [stage and suite catalog](plans/training_curriculum_v1.yaml) lists checkpoint parents and pilot budgets.
+
 - **Mantis-50M** will compare [Prime](docs/model_concepts/mantis_prime_concept.md), [Raptor](docs/model_concepts/mantis_raptor_concept.md) and [Hive](docs/model_concepts/mantis_hive_concept.md) on a shared 100M pilot and 2B pretraining recipe. [Prime pretraining guide](models/mantis_prime/README.md) · [Raptor pretraining guide](models/mantis_raptor/README.md) · [Hive pretraining guide](models/mantis_hive/README.md) · [Build plan and data review](MANTIS50_TRAINING_PLAN.md) · [Data configuration](models/mantis50/data.py) · [2B CPU replay](docs/audits/mantis50_full_v1.json)
 - **Kestrel-Mantis (26.03M, design concept)** combines Kestrel’s once-per-token FiLM specialists with Mantis’s four-lane comparison. [Design and pilot plan](docs/model_concepts/kestrel_mantis_concept.md) · [CPU reference](scripts/check_kestrel_mantis.py)
 - **Mantis-Turbo (`mantis_turbo`, `25.65M` Two-Gear alternating Micro-MoE + signed 4-lane comparison):** [Technical Report](docs/mantis_turbo_technical_report.md) · [Maze Results](docs/mantis_turbo_maze_results.md) · [21-Model Scorecard](docs/math_lua_model_comparison.md) · [Package](models/mantis_turbo/)

@@ -103,12 +103,14 @@ def _update_at_lr(model, opt, r, batches, lr):
     opt.zero_grad(set_to_none=True)
     is_mantis = _is_mantis(model)
     depth_kw = {"cycles": r} if is_mantis else {"r_burrow": r}
+    # At up to 15 cycles, use Raptor's Path A budget for its two expert banks.
+    max_positions = 4096 if getattr(model, "ARCH", None) == "mantis_raptor" else 8192
     loss = 0.0
     for x, y, w, v, intra, _ in batches:
         # Split wide batches without changing their total weight relative
         # to the other logical batches and the replay batch.
         if is_mantis:
-            width = max(1, min(len(x), 8192 // max(1, int(x.shape[1]))))
+            width = max(1, min(len(x), max_positions // max(1, int(x.shape[1]))))
         else:
             width = 10 if x.shape[1] > 512 else 20
         w_sum, n = w.sum(), v.sum()

@@ -55,7 +55,7 @@ The observation contains the goal and a copy of the history. Each turn contains 
 
 The default `mixed` schedule alternates a batch of procedural games with a batch of complete training pairs. The game curriculum moves from 4×4 through 5×5 to 6×6. `--batch-size` counts games or whole pairs. Select `--source games` or `--source pairs` to isolate one task. The schedule is generated before sampling and has a fingerprint. Repeating the seed, number of groups, source and batch size gives matched starts across modes.
 
-Procedural training rejects all 12,039 reserved layout classes, including symmetries of the original pilot, Tiny MazeEval, the demo boards and the first 128 fresh boards. Twins come from the 600-pair checked training roster. Training has no evaluation split argument. The evaluation command uses one greedy policy on the chosen splits. It never updates weights or selects candidates. For Lua, the same generated program plays every evaluation split.
+Procedural training rejects all 12,089 protected layouts, including symmetries of the original pilot, Tiny MazeEval, demo boards, the first 128 fresh boards and all 50 Arcade v1 dev/test mazes. It also rejects matching opening observations for Tiny, fresh and Arcade. This changes the [seed-1729 schedule](../../docs/maze_rollouts_v3.md). Twins come from the 600-pair checked training roster. Training has no evaluation split argument. The evaluation command uses one greedy policy on the chosen splits. It never updates weights or selects candidates. For Lua, the same generated program plays every evaluation split.
 
 | Evaluation split | Unit | Main measurement |
 | --- | ---: | --- |

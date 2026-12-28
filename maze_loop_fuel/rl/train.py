@@ -180,6 +180,7 @@ def train(
         "version": VERSION,
         "recipe": asdict(cfg),
         "schedule": fingerprint(schedule),
+        "holdouts": roster.holdouts.metadata(),
         "boards": BOARDS_SHA,
         "rewards": REWARDS_SHA,
         "tokenizer_sha256": TOKENIZER_SHA,

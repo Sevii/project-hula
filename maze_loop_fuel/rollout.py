@@ -4,7 +4,8 @@ Strictly holds out:
   - All 5 Tiny MazeEval base layouts (all 8 dihedral symmetries)
   - All 24 demo A/B layouts (all 8 symmetries)
   - All 6,500 layout pairs in `pilot/boards.jsonl` (train/val/long/control)
-  - The first 128 deterministic `fresh()` evaluation episodes
+  - The first 128 deterministic `fresh()` evaluation episodes by default
+  - All Arcade Benchmark v1 dev/test maze layouts and opening observations
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 from random import Random
 
@@ -27,14 +28,13 @@ from shared.evaluation.maze.runner import prompt
 from shared.optim import ModelEMA, cosine_lr_at_step, save_checkpoint
 
 from . import TOKENIZER, TOKENIZER_SHA
-from .corpus import load
-from .evaluate import fresh
-from .layouts import layout_id, pack, reserved
-from .observations import direction
-from .schedule import SEED, direct
+from .corpus import SPLITS, exclusion, load, verify_files
+from .holdouts import Holdouts, board_key, opening
+from .observations import direction, parse
 from .train import _is_mantis, _update_at_lr, batch, draw, initialize, inputs
 
 ROLLOUT_SEED = 20261227
+VERSION = "maze-rollouts-v3"
 
 
 def visible_goal_direction(goal, pos, view) -> str | None:
@@ -91,15 +91,187 @@ def dfs_goal_policy(goal, history, choices=tuple(DIRECTIONS)):
 
 
 def collect_excluded_layouts(pilot_folder: Path, fresh_holdout: int = 128) -> set[str]:
-    """Union of Tiny MazeEval, demo boards, all pilot boards, and first `fresh_holdout` fresh boards."""
-    excluded = set(reserved()[0])
-    with (pilot_folder / "boards.jsonl").open() as f:
-        for line in f:
+    return Holdouts(pilot_folder, fresh_holdout).layouts
+
+
+def _extra_layouts(path):
+    if path is None:
+        return set()
+    with path.open() as stream:
+        keys = {json.loads(line)["board_key"] for line in stream}
+    check(
+        keys and all(isinstance(k, str) and len(k) == 32 for k in keys),
+        "invalid extra exclusions",
+    )
+    return keys
+
+
+def _write_corpus(pilot, out, rows, holdouts, *, seed, mode, extra=None):
+    out.mkdir(parents=True, exist_ok=False)
+    path = out / "train_rollouts.jsonl"
+    with path.open("x") as stream:
+        for row in rows:
+            print(json.dumps(row), file=stream)
+    manifest = {
+        "version": VERSION,
+        "mode": mode,
+        "seed": seed,
+        "target_rows": len(rows),
+        "rows": len(rows),
+        "distinct_boards": len({r["board_key"] for r in rows}),
+        "fresh_holdout": len(holdouts.fresh),
+        **holdouts.metadata(),
+        "extra_exclude_sha256": digest(extra) if extra else None,
+        "overlaps_with_excluded": len(
+            holdouts.layouts.intersection(r["board_key"] for r in rows)
+        ),
+        "kinds": dict(sorted(Counter(r["kind"] for r in rows).items())),
+        "sizes": dict(sorted(Counter(str(r["size"]) for r in rows).items())),
+        "tokenizer_sha256": TOKENIZER_SHA,
+        "pilot_manifest_sha256": digest(pilot / "manifest.json"),
+        "train_rollouts_sha256": digest(path),
+    }
+    # Publish the manifest only after checking the persisted rows.
+    _verify_rows(path, manifest, holdouts, pilot)
+    pending = out / "manifest.json.tmp"
+    pending.write_text(json.dumps(manifest, indent=2) + "\n")
+    pending.rename(out / "manifest.json")
+    return manifest
+
+
+def _held_out_prompts(pilot):
+    _, prompts, _ = exclusion()
+    for split in SPLITS:
+        if split != "train":
+            with (pilot / f"{split}.jsonl").open() as stream:
+                for line in stream:
+                    prompts.update(side["prompt"] for side in sides(json.loads(line)))
+    return prompts
+
+
+def _verify_rows(path, manifest, holdouts, pilot):
+    """Reconstruct geometry and observed history. Never trust board_key alone."""
+    check(digest(path) == manifest["train_rollouts_sha256"], "changed rollout rows")
+    protected_prompts = _held_out_prompts(pilot)
+    boards, turns, rows = {}, defaultdict(dict), []
+    check(manifest["mode"] in ("routes", "hard_fork_mining"), "unknown rollout mode")
+    with path.open() as stream:
+        for line in stream:
             row = json.loads(line)
-            excluded.update(layout_id(b[0]) for b in row["boards"])
-    for b in fresh(pilot_folder, fresh_holdout):
-        excluded.add(layout_id(pack(b, "")[0]))
-    return excluded
+            key = row["board_key"]
+            spec = row["size"], row["board_seed"], row["rotation"]
+            if key not in boards:
+                board = maze.generate(*spec)
+                check(board_key(board) == key, "incorrect rollout layout ID")
+                check(key not in holdouts.layouts, "reserved rollout layout")
+                check(opening(board) not in holdouts.openings, "reserved opening")
+                boards[key] = spec, board
+            original, board = boards[key]
+            check(original == spec, "layout reused across boards")
+            check(row["prompt"] not in protected_prompts, "held-out maze prompt")
+            goal, history = parse(row["prompt"])
+            turn = row["turn"]
+            check(
+                goal == board.goal and turn == len(history) - 1,
+                "wrong rollout position",
+            )
+            check(turn not in turns[key] and turn < 2 * board.size**2, "invalid turn")
+            check(all("action" in h for h in history[:-1]), "incomplete move history")
+            pos = board.start
+            visits = Counter()
+            for h in history:
+                visits[pos] += 1
+                check(
+                    pos != goal and visits[pos] < VISIT_LIMIT, "history past terminal"
+                )
+                check(
+                    h["position"] == pos and h["view"] == board.view(pos),
+                    "wrong observation",
+                )
+                if "action" in h and h["view"][h["action"]]:
+                    pos = move(pos, h["action"])
+            check(
+                row["answer"] == dfs_goal_policy(goal, history)[0],
+                "wrong rollout answer",
+            )
+            prefix = "".join(h["action"] for h in history[:-1])
+            turns[key][turn] = (prefix, move(pos, row["answer"]) == goal)
+            rows.append(row)
+    if manifest["mode"] == "routes":
+        # Earlier actions may include one deliberately injected mistake. Check
+        # the actual prefixes, not a replay that follows only teacher labels.
+        for route in turns.values():
+            prefix, solved = route[max(route)]
+            check(solved and len(route) == len(prefix) + 1, "incomplete route")
+            check(
+                all(prefix[:t] == v[0] for t, v in route.items()), "inconsistent route"
+            )
+    check(
+        len(rows) == manifest["rows"] == manifest["target_rows"] > 0, "wrong row count"
+    )
+    check(len(boards) == manifest["distinct_boards"], "wrong board count")
+    check(Counter(r["kind"] for r in rows) == manifest["kinds"], "wrong kind counts")
+    check(
+        Counter(str(r["size"]) for r in rows) == manifest["sizes"], "wrong size counts"
+    )
+    return rows
+
+
+def audit_rollouts(pilot, out, extra_exclude_jsonl=None):
+    """Validate the exact data used by training, including the current benchmark."""
+    manifest = json.loads((out / "manifest.json").read_text())
+    check(
+        manifest.get("version") == VERSION,
+        "legacy rollout corpus, rebuild with Arcade exclusions",
+    )
+    verify_files(pilot)
+    check(
+        digest(pilot / "manifest.json") == manifest["pilot_manifest_sha256"],
+        "wrong pilot",
+    )
+    check(
+        digest(TOKENIZER) == manifest["tokenizer_sha256"] == TOKENIZER_SHA,
+        "wrong tokenizer",
+    )
+    extra = extra_exclude_jsonl
+    check(
+        (digest(extra) if extra else None) == manifest["extra_exclude_sha256"],
+        "wrong extra exclusions",
+    )
+    holdouts = Holdouts(pilot, manifest["fresh_holdout"])
+    holdouts.layouts.update(_extra_layouts(extra))
+    check(
+        all(manifest.get(k) == v for k, v in holdouts.metadata().items()),
+        "changed holdouts",
+    )
+    check(manifest["overlaps_with_excluded"] == 0, "reported layout overlap")
+    return _verify_rows(out / "train_rollouts.jsonl", manifest, holdouts, pilot)
+
+
+def decision_summary(rows):
+    """Expose action preferences that are easy to miss in overall counts."""
+    counts = {
+        k: Counter(dict.fromkeys(DIRECTIONS, 0))
+        for k in ("all", "multiple_exits", "opening_with_multiple_exits")
+    }
+    first_open = 0
+    for row in rows:
+        answer = row["answer"]
+        counts["all"][answer] += 1
+        _, history = parse(row["prompt"])
+        exits = [d for d, n in history[-1]["view"].items() if n > 0]
+        if len(exits) > 1:
+            counts["multiple_exits"][answer] += 1
+            first_open += answer == exits[0]
+            if row["turn"] == 0:
+                counts["opening_with_multiple_exits"][answer] += 1
+    return {
+        "verified": len(rows),
+        "boards": len({r["board_key"] for r in rows}),
+        "distinct_prompts": len({r["prompt"] for r in rows}),
+        "answers": counts,
+        "first_open_matches_on_multiple_exits": first_open,
+    }
 
 
 def generate_episode_rows(
@@ -117,7 +289,9 @@ def generate_episode_rows(
     rows: list[dict] = []
     budget = 2 * board.size**2
     perturbed = False
-    perturb_turn = rng.randint(0, max(0, min(8, board.size * 2))) if inject_perturbation else -1
+    perturb_turn = (
+        rng.randint(0, max(0, min(8, board.size * 2))) if inject_perturbation else -1
+    )
 
     for turn_idx in range(budget):
         view = board.view(pos)
@@ -170,7 +344,7 @@ def generate_episode_rows(
         if pos == board.goal or visits[pos] >= VISIT_LIMIT:
             break
 
-    return rows
+    return rows if pos == board.goal else []
 
 
 def build_rollout_corpus(
@@ -184,67 +358,46 @@ def build_rollout_corpus(
     """Build an audited, leakage-free full-episode DFS rollout corpus."""
     check(digest(TOKENIZER) == TOKENIZER_SHA, "wrong tokenizer")
     tok = Tokenizer.from_file(str(TOKENIZER))
-    excluded = collect_excluded_layouts(pilot_folder, fresh_holdout=fresh_holdout)
+    verify_files(pilot_folder)
+    check(target_rows > 0, "expected positive target_rows")
+    check(not out_dir.exists(), "refusing to overwrite rollout corpus")
+    holdouts = Holdouts(pilot_folder, fresh_holdout)
+    excluded = holdouts.layouts
     seen_new: set[str] = set()
     rng = Random(seed)
 
-    # Size mix matches Tiny MazeEval (2,3,4) and fresh() (4,5,6)
+    # Proposal frequencies precede the layout and opening exclusions.
     size_pool = [2] * 5 + [3] * 15 + [4] * 30 + [5] * 25 + [6] * 25
     board_seed = 200_000
     all_rows: list[dict] = []
-    kind_counts: Counter[str] = Counter()
-    size_counts: Counter[int] = Counter()
-    n_boards = 0
-
     while len(all_rows) < target_rows:
+        check(
+            board_seed - 200_000 < max(1000, target_rows * 10),
+            "cannot fill complete routes",
+        )
         size = rng.choice(size_pool)
         rotation = rng.randrange(4)
         board_seed += 1
         board = maze.generate(size, board_seed, rotation)
-        key = layout_id(pack(board, "")[0])
-        if key in excluded or key in seen_new:
+        key = board_key(board)
+        if key in excluded or key in seen_new or opening(board) in holdouts.openings:
             continue
         seen_new.add(key)
         ep_rows = generate_episode_rows(
             board, rng, tok, inject_perturbation=(rng.random() < 0.30)
         )
-        if not ep_rows:
+        # Do not cut off the final trajectory or keep an unsuccessful prefix.
+        remaining = target_rows - len(all_rows) - len(ep_rows)
+        if not ep_rows or remaining < 0 or 0 < remaining < 8:
             continue
-        n_boards += 1
         for row in ep_rows:
-            row["board_key"] = key
-            all_rows.append(row)
-            kind_counts[row["kind"]] += 1
-            size_counts[row["size"]] += 1
-            if len(all_rows) >= target_rows:
-                break
+            row.update(board_key=key, board_seed=board_seed, rotation=rotation)
+        all_rows.extend(ep_rows)
 
-    # Final independent zero-overlap verification
-    check(not (seen_new & excluded), "LEAKAGE DETECTED in rollout corpus!")
     rng.shuffle(all_rows)
-
-    out_dir.mkdir(parents=True, exist_ok=True)
-    train_path = out_dir / "train_rollouts.jsonl"
-    with train_path.open("w") as f:
-        for row in all_rows:
-            print(json.dumps(row), file=f)
-
-    manifest = {
-        "seed": seed,
-        "target_rows": target_rows,
-        "rows": len(all_rows),
-        "distinct_boards": n_boards,
-        "excluded_layouts": len(excluded),
-        "fresh_holdout": fresh_holdout,
-        "overlaps_with_excluded": len(seen_new & excluded),
-        "kinds": dict(sorted(kind_counts.items())),
-        "sizes": {str(k): v for k, v in sorted(size_counts.items())},
-        "tokenizer_sha256": TOKENIZER_SHA,
-        "pilot_manifest_sha256": digest(pilot_folder / "manifest.json"),
-        "train_rollouts_sha256": digest(train_path),
-    }
-    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    return manifest
+    return _write_corpus(
+        pilot_folder, out_dir, all_rows, holdouts, seed=seed, mode="routes"
+    )
 
 
 def build_hard_fork_corpus(
@@ -257,58 +410,59 @@ def build_hard_fork_corpus(
     extra_exclude_jsonl: Path | None = None,
 ) -> dict:
     """Build a leakage-free dataset oversampling hard multi-visit junction turns:
-      - 40% hard_exhausted_fork: 3rd/4th visit to a degree>=3 fork where all child branches are
-        exhausted and the model must backtrack to the first-entry parent.
-      - 30% hard_remaining_branch: 2nd/3rd visit to a degree>=3 fork where >=1 child branch was
-        cleared and >=1 unvisited side-branch still remains (must NOT backtrack early).
-      - 30% general_episode: regular DFS explore / visible-goal / forced / wall-recovery turns.
+    - 40% hard_exhausted_fork: 3rd/4th visit to a degree>=3 fork where all child branches are
+      exhausted and the model must backtrack to the first-entry parent.
+    - 30% hard_remaining_branch: 2nd/3rd visit to a degree>=3 fork where >=1 child branch was
+      cleared and >=1 unvisited side-branch still remains (must NOT backtrack early).
+    - 30% general_episode: regular DFS explore / visible-goal / forced / wall-recovery turns.
     """
     check(digest(TOKENIZER) == TOKENIZER_SHA, "wrong tokenizer")
     tok = Tokenizer.from_file(str(TOKENIZER))
-    excluded = collect_excluded_layouts(pilot_folder, fresh_holdout=fresh_holdout)
-    if extra_exclude_jsonl and extra_exclude_jsonl.is_file():
-        for line in extra_exclude_jsonl.read_text().splitlines():
-            if line.strip():
-                k = json.loads(line).get("board_key")
-                if k:
-                    excluded.add(k)
+    verify_files(pilot_folder)
+    check(target_rows > 0, "expected positive target_rows")
+    check(not out_dir.exists(), "refusing to overwrite rollout corpus")
+    holdouts = Holdouts(pilot_folder, fresh_holdout)
+    excluded = holdouts.layouts
+    excluded.update(_extra_layouts(extra_exclude_jsonl))
 
+    exhausted, remaining = round(0.40 * target_rows), round(0.30 * target_rows)
     quotas = {
-        "hard_exhausted_fork": int(round(0.40 * target_rows)),
-        "hard_remaining_branch": int(round(0.30 * target_rows)),
-        "general_episode": target_rows
-        - int(round(0.40 * target_rows))
-        - int(round(0.30 * target_rows)),
+        "hard_exhausted_fork": exhausted,
+        "hard_remaining_branch": remaining,
+        "general_episode": target_rows - exhausted - remaining,
     }
     buckets: dict[str, list[dict]] = {k: [] for k in quotas}
     seen_new: set[str] = set()
     rng = Random(seed)
     size_pool = [3] * 10 + [4] * 35 + [5] * 30 + [6] * 25
     board_seed = 500_000
-    n_boards = 0
-    size_counts: Counter[int] = Counter()
 
     def _done() -> bool:
         return all(len(buckets[k]) >= quotas[k] for k in quotas)
 
     while not _done():
+        check(
+            board_seed - 500_000 < max(5000, target_rows * 100),
+            "cannot fill fork quotas",
+        )
         size = rng.choice(size_pool)
         rotation = rng.randrange(4)
         board_seed += 1
         board = maze.generate(size, board_seed, rotation)
-        key = layout_id(pack(board, "")[0])
-        if key in excluded or key in seen_new:
+        key = board_key(board)
+        if key in excluded or key in seen_new or opening(board) in holdouts.openings:
             continue
         seen_new.add(key)
 
         pos = board.start
         visits = Counter([pos])
         history: list[dict] = []
-        used_board = False
         budget = 2 * board.size**2
         inject_wall = rng.random() < 0.20
         wall_done = False
-        wall_turn = rng.randint(0, max(0, min(8, board.size * 2))) if inject_wall else -1
+        wall_turn = (
+            rng.randint(0, max(0, min(8, board.size * 2))) if inject_wall else -1
+        )
 
         for turn_idx in range(budget):
             view = board.view(pos)
@@ -352,10 +506,10 @@ def build_hard_fork_corpus(
                         "turn": turn_idx,
                         "prior_visits_here": prior_visits_here,
                         "board_key": key,
+                        "board_seed": board_seed,
+                        "rotation": rotation,
                     }
                 )
-                size_counts[board.size] += 1
-                used_board = True
 
             exec_action = opt_action
             if inject_wall and (not wall_done) and turn_idx >= wall_turn:
@@ -370,36 +524,17 @@ def build_hard_fork_corpus(
             if pos == board.goal or visits[pos] >= VISIT_LIMIT:
                 break
 
-        if used_board:
-            n_boards += 1
-
-    check(not (seen_new & excluded), "LEAKAGE DETECTED in hard-fork corpus!")
     all_rows = [r for k in quotas for r in buckets[k]]
     rng.shuffle(all_rows)
-
-    out_dir.mkdir(parents=True, exist_ok=True)
-    train_path = out_dir / "train_rollouts.jsonl"
-    with train_path.open("w") as f:
-        for row in all_rows:
-            print(json.dumps(row), file=f)
-
-    manifest = {
-        "mode": "hard_fork_mining",
-        "seed": seed,
-        "target_rows": target_rows,
-        "rows": len(all_rows),
-        "distinct_boards": n_boards,
-        "excluded_layouts": len(excluded),
-        "fresh_holdout": fresh_holdout,
-        "overlaps_with_excluded": len(seen_new & excluded),
-        "kinds": {k: len(buckets[k]) for k in sorted(buckets)},
-        "sizes": {str(k): v for k, v in sorted(size_counts.items())},
-        "tokenizer_sha256": TOKENIZER_SHA,
-        "pilot_manifest_sha256": digest(pilot_folder / "manifest.json"),
-        "train_rollouts_sha256": digest(train_path),
-    }
-    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    return manifest
+    return _write_corpus(
+        pilot_folder,
+        out_dir,
+        all_rows,
+        holdouts,
+        seed=seed,
+        mode="hard_fork_mining",
+        extra=extra_exclude_jsonl,
+    )
 
 
 def train_rollout(
@@ -414,33 +549,56 @@ def train_rollout(
     kernels: str = "custom",
     lr_scale: float = 0.6,
     rollout_frac: float = 0.5,
+    extra_exclude_jsonl: Path | None = None,
+    parent_sha256: str | None = None,
+    manifest_sha256: str | None = None,
 ) -> dict:
     """Continue from `ckpt` mixing full-episode DFS rollouts + counterfactual twins + Stage 2 & pretrain replay."""
+    check(0 <= rollout_frac <= 1, "rollout fraction must be in [0, 1]")
+    if manifest_sha256 is not None:
+        check(
+            digest(rollout_dir / "manifest.json") == manifest_sha256,
+            "wrong rollout manifest",
+        )
+    verified = audit_rollouts(pilot_folder, rollout_dir, extra_exclude_jsonl)
+    manifest = json.loads((rollout_dir / "manifest.json").read_text())
+    check(
+        manifest["fresh_holdout"] >= 128,
+        "training requires all 128 fresh holdouts",
+    )
+    check(
+        manifest["mode"] != "hard_fork_mining" or extra_exclude_jsonl is not None,
+        "hard-fork training requires route exclusions",
+    )
+    ckpt = Path(ckpt)
+    initial_sha = digest(ckpt)
+    check(
+        parent_sha256 is None or initial_sha == parent_sha256, "wrong parent checkpoint"
+    )
     check(torch.cuda.is_available(), "rollout training requires CUDA")
     device = torch.device("cuda")
     torch.cuda.reset_peak_memory_stats(device)
 
-    ckpt = Path(ckpt)
-    initial_sha = digest(ckpt)
     model, tok, opt = initialize(ckpt, device, kernels=kernels)
     is_mantis = _is_mantis(model)
     arch = getattr(model, "ARCH", "trapdoor24")
     source, replay = inputs(release_root, shards, tok)
 
     # Load full-episode rollouts + pilot counterfactual twins
-    rollout_rows = [
-        (r["prompt"], [], r["answer"], 0)
-        for line in (rollout_dir / "train_rollouts.jsonl").read_text().splitlines()
-        if line.strip()
-        for r in (json.loads(line),)
-    ]
+    rollout_rows = [(r["prompt"], [], r["answer"], 0) for r in verified]
+    board_by_row = [r["board_key"] for r in verified]
+    board_sizes = Counter(board_by_row)
+    del verified
     twin_groups = load(pilot_folder, "train")
     twin_rows = [
         (s["prompt"], s["trace"], s["answer"], len(s["trace"]))
         for g in twin_groups
         for s in sides(g)
     ]
-    check(len(rollout_rows) >= 2000 and len(twin_rows) == 12000, "unexpected maze corpus sizes")
+    check(
+        len(rollout_rows) >= 2000 and len(twin_rows) == 12000,
+        "unexpected maze corpus sizes",
+    )
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -469,17 +627,20 @@ def train_rollout(
     depth_rng = Random(ROLLOUT_SEED + 77)
     r_idx = 0
     t_idx = 0
-    rng.shuffle(rollout_rows)
+    order = list(range(len(rollout_rows)))
+    rng.shuffle(order)
+    consumed = Counter()
     rng.shuffle(twin_rows)
 
     def next_rollout_batch(n: int = 20):
         nonlocal r_idx
         if r_idx + n > len(rollout_rows):
-            rng.shuffle(rollout_rows)
+            rng.shuffle(order)
             r_idx = 0
-        out_items = rollout_rows[r_idx : r_idx + n]
+        indices = order[r_idx : r_idx + n]
+        consumed.update(indices)
         r_idx += n
-        return out_items
+        return [rollout_rows[i] for i in indices]
 
     def next_twin_batch(n: int = 20):
         nonlocal t_idx
@@ -500,21 +661,34 @@ def train_rollout(
             if step == ema_start:
                 ema = ModelEMA(model)
             r = _sample_r_burrow(
-                step, int(0.25 * steps), ema_start, depth_rng, allow_r20=True, is_mantis=is_mantis
+                step,
+                int(0.25 * steps),
+                ema_start,
+                depth_rng,
+                allow_r20=True,
+                is_mantis=is_mantis,
             )
 
             # 2 Stage 2 release_v1 batches + 1 Maze batch (rollout or twin) + 1 5-domain replay batch
-            use_rollout = (step % 2 == 0) if rollout_frac == 0.5 else (rng.random() < rollout_frac)
+            use_rollout = (
+                (step % 2 == 0)
+                if rollout_frac == 0.5
+                else (rng.random() < rollout_frac)
+            )
             maze_items = next_rollout_batch(20) if use_rollout else next_twin_batch(20)
             maze_tag = "rollout" if use_rollout else "twin"
             rows = [draw(source), draw(source), maze_items]
 
             batches = [batch(tok, items, device) for items in rows]
             x, y, w, v, intra, domain = replay.next_microbatch(device)
-            batches.append((x, y, w, v, intra, int((x != tok.token_to_id("<|pad|>")).sum())))
+            batches.append(
+                (x, y, w, v, intra, int((x != tok.token_to_id("<|pad|>")).sum()))
+            )
 
             # Apply lr_scale smoothly via cosine LR inside update, scaling base LRs
-            metrics = _update_scaled(model, opt, step, steps, r, batches, lr_scale=lr_scale)
+            metrics = _update_scaled(
+                model, opt, step, steps, r, batches, lr_scale=lr_scale
+            )
             if ema:
                 ema.update(model)
 
@@ -523,7 +697,8 @@ def train_rollout(
                 inputs=sum(b[-1] for b in batches),
                 padded=sum(b[0].numel() for b in batches),
                 flops=sum(
-                    model.cfg.training_flops_per_token(b[0].shape[1], **flops_kw) * b[0].numel()
+                    model.cfg.training_flops_per_token(b[0].shape[1], **flops_kw)
+                    * b[0].numel()
                     for b in batches
                 ),
             )
@@ -570,12 +745,17 @@ def train_rollout(
             arch=arch,
             extra_payload={"is_ema": True, "tokenizer_sha256": TOKENIZER_SHA},
         )
+    by_board = Counter(board_by_row[i] for i in consumed)
     summary = {
         "run": str(out),
         "arch": arch,
         "arm": "rollout_mix",
         "kernels": kernels,
         "steps": steps,
+        "rollout_presentations": sum(consumed.values()),
+        "distinct_rollout_rows": len(consumed),
+        "distinct_rollout_boards": len(by_board),
+        "fully_sampled_boards": sum(n == board_sizes[k] for k, n in by_board.items()),
         "lr_scale": lr_scale,
         "seconds": time.monotonic() - start,
         "tokens": total["inputs"],
@@ -586,7 +766,9 @@ def train_rollout(
     return summary
 
 
-def _update_scaled(model, opt, step: int, total_steps: int, r: int, batches, *, lr_scale: float):
+def _update_scaled(
+    model, opt, step: int, total_steps: int, r: int, batches, *, lr_scale: float
+):
     warmup = min(50, max(1, total_steps // 10))
     lr = cosine_lr_at_step(step, warmup, total_steps, 1.0, 0.05) * lr_scale
     return {**_update_at_lr(model, opt, r, batches, lr), "lr_mult": lr}
@@ -611,7 +793,15 @@ def main() -> None:
     bh.add_argument("--fresh-holdout", type=int, default=128)
     bh.add_argument("--extra-exclude", type=Path, default=None)
 
+    a = sub.add_parser("audit")
+    a.add_argument("--pilot", type=Path, required=True)
+    a.add_argument("--rollout-dir", type=Path, required=True)
+    a.add_argument("--extra-exclude", type=Path, default=None)
+
     t = sub.add_parser("train")
+    t.add_argument("--parent-sha256")
+    t.add_argument("--manifest-sha256")
+    t.add_argument("--extra-exclude", type=Path, default=None)
     t.add_argument("--pilot", type=Path, required=True)
     t.add_argument("--rollout-dir", type=Path, required=True)
     t.add_argument("--ckpt", type=Path, required=True)
@@ -641,6 +831,9 @@ def main() -> None:
             fresh_holdout=args.fresh_holdout,
             extra_exclude_jsonl=args.extra_exclude,
         )
+    elif args.cmd == "audit":
+        rows = audit_rollouts(args.pilot, args.rollout_dir, args.extra_exclude)
+        res = decision_summary(rows)
     else:
         res = train_rollout(
             args.pilot,
@@ -653,6 +846,9 @@ def main() -> None:
             kernels=args.kernels,
             lr_scale=args.lr_scale,
             rollout_frac=args.rollout_frac,
+            extra_exclude_jsonl=args.extra_exclude,
+            parent_sha256=args.parent_sha256,
+            manifest_sha256=args.manifest_sha256,
         )
     print(json.dumps(res, indent=2))
 

@@ -1,5 +1,7 @@
 # Maze Loop Fuel pilot
 
+For full-route supervision use [maze_rollouts_v3](../docs/maze_rollouts_v3.md). Earlier route and hard-fork pools contain layouts later selected for Arcade v1. The original paired-history corpus remains separate.
+
 For online training, see the [50M maze RL pilot](rl/README.md). It supports both direct actions and reusable Lua programs with the same simulator and training starts. The [Maze Reuse dataset](reuse/README.md) supplies the paired starts.
 
 Can Trapdoor24 use an old observation to choose the only unfinished branch? This directory implements the [maze plan](../docs/maze_loop_fuel.md) as an isolated experiment. It imports Hula's prompt, sampler, renderer, model and optimizer. It leaves the shared family registry, release, checkpoints and trainers unchanged. All generated files live in the ignored `maze_loop_fuel/outputs/` directory.

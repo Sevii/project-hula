@@ -6,7 +6,8 @@ from random import Random
 from scripts.loop_fuel.schema import check, digest, fingerprint
 from shared.evaluation.maze import generate, suite
 
-from ..layouts import layout_id, pack, reserved, unpack
+from ..holdouts import Holdouts, board_key, opening
+from ..layouts import pack, unpack
 from ..reuse import DEST, PARENT, SEED
 from ..reuse.positions import rows, sample
 from .environment import Start
@@ -26,23 +27,20 @@ def batch_id(starts):
 
 class Roster:
     def __init__(self, pilot=PARENT, reuse=DEST):
-        from ..evaluate import fresh
-
         self.pilot, self.reuse = pilot, reuse
         path = pilot / "boards.jsonl"
         check(digest(path) == BOARDS_SHA, "Expected the audited 1729 pilot boards")
-        self.excluded = reserved()[0]
+        self.holdouts = Holdouts(pilot)
+        self.excluded = self.holdouts.layouts
+        self.fresh = self.holdouts.fresh
         self.holdout = defaultdict(list)
         self.train_ids = set()
         for record in rows(path):
             pair = record["boards"]
-            self.excluded.update(layout_id(b[0]) for b in pair)
             if record["split"] == "train":
                 self.train_ids.add(fingerprint(pair))
             else:
                 self.holdout[record["split"]].append(pair)
-        self.fresh = fresh(pilot, 128)
-        self.excluded.update(layout_id(pack(b, "")[0]) for b in self.fresh)
 
     def training_pairs(self):
         path = self.reuse / "train/rewards.jsonl"
@@ -94,8 +92,8 @@ class Roster:
             for _ in range(batch_size):
                 for _ in range(10000):
                     board = generate(size, rng.getrandbits(48), rng.randrange(4))
-                    key = layout_id(pack(board, "")[0])
-                    if key not in used:
+                    key = board_key(board)
+                    if key not in used and opening(board) not in self.holdouts.openings:
                         used.add(key)
                         batch.append(Start(board))
                         break

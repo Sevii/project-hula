@@ -3,8 +3,10 @@ from random import Random
 
 import pytest
 
+from scripts.loop_fuel.schema import fingerprint
 from shared.evaluation import maze
 
+from ..holdouts import opening
 from ..layouts import layout_id, pack
 from ..lua_policy.__main__ import REFERENCE
 from ..reuse import PARENT
@@ -94,7 +96,8 @@ def roster():
 
 
 def test_roster_isolation_and_reproduction(roster, tmp_path):
-    assert len(roster.excluded) == 12039
+    assert len(roster.excluded) == 12089
+    assert set(roster.holdouts.arcade.values()) <= roster.excluded
     assert len(roster.training_pairs()) == 600
     args = {"steps": 12, "source": "mixed", "seed": 42, "batch_size": 2}
     batches = roster.schedule(**args)
@@ -103,6 +106,7 @@ def test_roster_isolation_and_reproduction(roster, tmp_path):
     assert {s.board.size for s in games} == {4, 5, 6}
     ids = {layout_id(pack(s.board, "")[0]) for s in games}
     assert len(ids) == len(games) and ids.isdisjoint(roster.excluded)
+    assert roster.holdouts.openings.isdisjoint(opening(s.board) for s in games)
     assert all(len(b) == 4 and all(s.paired for s in b) for b in batches[1::2])
     assert [
         len(roster.evaluation(s)) for s in ("tiny", "fresh", "val", "long", "control")
@@ -113,6 +117,21 @@ def test_roster_isolation_and_reproduction(roster, tmp_path):
         roster.evaluation("train")
     with pytest.raises(ValueError):
         Roster(pilot=_corrupt_pilot(tmp_path))
+
+
+def test_clean_comparison_schedule(roster):
+    batches = roster.schedule(steps=30, source="mixed", seed=1729, batch_size=2)
+    assert (
+        fingerprint(list(map(batch_id, batches))) == "a9c2a1e385cb658ec5ef83f20f6895c4"
+    )
+    for batch in batches:
+        for start in batch:
+            assert (
+                layout_id(pack(start.board, "")[0])
+                not in roster.holdouts.arcade.values()
+            )
+            if not start.paired:
+                assert opening(start.board) not in roster.holdouts.openings
 
 
 def _corrupt_pilot(path: Path):

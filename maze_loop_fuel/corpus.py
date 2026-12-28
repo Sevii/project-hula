@@ -19,6 +19,7 @@ from shared.evaluation.maze import suite
 from shared.evaluation.maze.runner import prompt
 
 from . import TOKENIZER, TOKENIZER_SHA
+from .holdouts import arcade_boards, board_key
 from .layouts import Retry, candidate, layout_id, reserved, unpack
 from .observations import direction, infer, parse, replay
 
@@ -52,6 +53,7 @@ def partition(ids):
 
 def exclusion():
     used, demo = reserved()
+    used.update(map(board_key, arcade_boards().values()))
     demo_prompts = set()
     for data in demo:
         b, moves = unpack(data)

@@ -1,6 +1,12 @@
 # Planning catalog for training_curriculum_v1.md. No jobs or release approvals.
 id: hula_curriculum_v1
 status: proposed
+# Resolve paths and full hashes from these pinned records at run creation.
+checkpoint_audit: docs/audits/mantis50_1b_design_comparison_v1.json
+checkpoint_keys:
+  pretrain_v1/base: {prime: prime_raw, raptor: raptor_raw, hive: hive_raw}
+  sft_v1/reasoning: {prime: prime_pathA, raptor: raptor_pathA, hive: hive_pathA}
+  legacy/raptor_m5_ema: {raptor: raptor_m5}
 stages:
   pretrain_v1:
     name: Foundation
@@ -20,6 +26,7 @@ stages:
         updates: 10000
       choices:
         parent: sft_v1/reasoning
+        pilot_model: prime
         rows: 6600
         unchanged_nonchoice_rows: 5400
         tasks: [ordering, tracking]
@@ -28,12 +35,21 @@ stages:
         orders_per_fact: 3
       maze:
         parent: legacy/raptor_m5_ema
+        pilot_model: raptor
         paired_updates: 1000
         route_updates: 1000
         paired_rows: 12000
         route_pool_target_rows: 16000
+        paired_ema: runs/mantis_raptor/mantis_raptor_1b_m5_maze_direct_1k_v1/ckpt_final_ema.pt
+        paired_ema_sha256: 4fd4695ddccfe8bf6d4294c59c9fb8408554b36e259503992f7b12f51ab62519
+        route_pool: data/loop_fuel/maze_rollouts_v3
+        route_manifest_sha256: 86d7228d966c287d9a20e5c62d329cc0d1c8c02880dbb3691d8b9091c4be5de9
+        hard_fork_pool: data/loop_fuel/maze_rollouts_v3_hard
+        comparison_queue: queues/mantis_raptor_maze_routes_v3.yaml
+        route_release_audit: docs/audits/maze_rollouts_v3.json
       tools:
         parent: sft_v1/reasoning
+        pilot_model: raptor
         train_families: 200
         variants: [base, change, control]
         interfaces: [sqlite_v1, lua_files_v1, bash_v1]
@@ -62,15 +78,21 @@ stages:
     profiles:
       maze:
         parent: sft_v1/maze
+        reference: docs/audits/mantis_raptor_1b_m5_maze_rl_pilot_v1.json
+        historical_schedule: "8b6978e38c074afbb99360c17472253f"
+        schedule: "a9c2a1e385cb658ec5ef83f20f6895c4"
         suites: [maze_v1]
         groups: 30
         source: mixed
         starts_per_group: 2
+        microbatch: 1
         seed: 1729
         learning_rate: 0.000003
       tools:
         parent: sft_v1/tools
         suites: [sqlite_v1, lua_files_v1, bash_v1]
+        groups_per_interface: 30
+        reward: correct_final_answer
       mixed:
         parent: sft_v1/mixed
         suites: [maze_v1, arcade_chance_v1, arcade_puzzles_v1, expedition_v1,
@@ -80,6 +102,7 @@ stages:
     probe_per_suite_and_tier:
       groups: 64
       minimum_mixed_groups: 16
+      graded_minimum_successful_starts: 8
     # Per eligible suite, after the small comparison. Stop at either limit.
     expansion:
       updates: 100
@@ -102,3 +125,10 @@ suites:
   sqlite_v1:         [sft_v1, sandbox_v1]
   lua_files_v1:      [sft_v1, sandbox_v1]
   bash_v1:           [sft_v1, sandbox_v1]
+
+selection:
+  evaluation_cycles: 9
+  family_bootstrap_resamples: 2000
+  maximum_accuracy_drop_percentage_points: 2
+  maximum_original_validation_loss_increase: 0.05
+  training_seeds_for_expansion: 2
