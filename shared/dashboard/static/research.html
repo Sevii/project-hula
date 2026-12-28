@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Research · Project Hula</title>
+    <link rel="stylesheet" href="/static/style.css" />
+    <link rel="stylesheet" href="/static/research.css" />
+    <script defer src="/static/research.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 36 36" width="34" height="34" aria-hidden="true">
+          <g
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            transform="rotate(-30 18 18)"
+          >
+            <ellipse cx="18" cy="13" rx="15" ry="7" />
+            <ellipse cx="18" cy="22" rx="15" ry="7" />
+          </g></svg
+        >Project Hula
+      </div>
+      <nav class="nav-tabs" aria-label="Primary">
+        <a class="nav-tab" href="/">Runs</a
+        ><a class="nav-tab" href="/queue">Queue</a>
+        <a class="nav-tab" href="/xray">X-Ray</a
+        ><a class="nav-tab active" aria-current="page" href="/research"
+          >Research</a
+        >
+      </nav>
+      <div class="hdr-right">
+        <button id="copy">Copy link</button><button id="csv">Export CSV</button>
+      </div>
+    </header>
+    <main id="research">
+      <div class="bar title">
+        <h1>Activation explorer</h1>
+        <span id="summary"></span
+        ><a href="/research" id="reset">Reset filters</a>
+      </div>
+      <p id="status" role="status">Reading captures…</p>
+      <div id="controls" hidden>
+        <div class="filters">
+          <label>Model &amp; capture<select id="capture"></select></label>
+          <div class="switcher" role="group" aria-label="Representation">
+            <button id="native">Neurons</button
+            ><button id="features">SAE features</button>
+          </div>
+          <label
+            ><span id="siteTitle">Capture site</span
+            ><select id="site"></select
+          ></label>
+          <label
+            >Domain<select id="domain">
+              <option value="">All domains</option>
+            </select></label
+          >
+          <label
+            >Prompt search<input
+              type="search"
+              id="q"
+              placeholder="Text or sample ID"
+              maxlength="140"
+          /></label>
+          <label
+            >Token ID<input type="number" id="token" placeholder="Any" min="0"
+          /></label>
+        </div>
+        <details id="catalog">
+          <summary id="meta"></summary>
+          <input
+            id="modelSearch"
+            type="search"
+            placeholder="Filter by run, architecture, split, depth, EMA or step"
+            aria-label="Filter captures"
+          />
+          <div id="models"></div>
+        </details>
+      </div>
+      <div id="workspace" hidden>
+        <section id="rank" class="panel">
+          <div class="bar">
+            <h2 id="unitTitle">Neurons</h2>
+            <span id="total"></span>
+          </div>
+          <input
+            id="find"
+            type="search"
+            aria-label="Find a unit"
+            placeholder="Find neuron by ID"
+            maxlength="80"
+          />
+          <select id="sort" aria-label="Rank by">
+            <option value="mean">Mean absolute activation</option>
+            <option value="peak">Peak magnitude</option>
+            <option value="magnitude">Magnitude at token</option>
+            <option value="value">Highest at token</option>
+            <option value="negative">Lowest at token</option>
+            <option value="std">Standard deviation</option>
+            <option value="rate">Nonzero rate</option>
+          </select>
+          <div id="ranking"></div>
+          <div class="bar pager">
+            <button id="prev" aria-label="Previous units">‹</button
+            ><span id="page"></span
+            ><button id="next" aria-label="Next units">›</button>
+          </div>
+        </section>
+        <section class="panel" id="center">
+          <div class="bar">
+            <h2>Token heatmap</h2>
+            <select id="sample" aria-label="Sample"></select
+            ><button id="png">PNG</button>
+          </div>
+          <div id="sequence"></div>
+          <div class="bar" id="brush">
+            <span>Shift-click a token to select a range</span
+            ><button id="clearRange" hidden>Clear range</button>
+          </div>
+          <div class="bar">
+            <div class="bar pager">
+              <button id="back" aria-label="Previous tokens">‹</button
+              ><span id="range"></span
+              ><button id="forward" aria-label="Next tokens">›</button>
+            </div>
+            <label id="roundToggle" hidden
+              ><input type="checkbox" id="rounds" />Rounds</label
+            >
+            <div class="bar" id="legend">
+              <span id="low"></span><i></i><span id="high"></span>
+            </div>
+          </div>
+          <canvas
+            id="map"
+            role="grid"
+            tabindex="0"
+            aria-label="Token activations. Use arrows to move and Enter to select."
+          ></canvas>
+          <div id="readout" aria-live="polite"></div>
+          <div id="compareBox" hidden>
+            <div class="bar">
+              <h2>Compare features</h2>
+              <button id="clear">Clear</button>
+            </div>
+            <form id="compareForm" class="bar">
+              <select id="otherSae" aria-label="Second dictionary"></select>
+              <input
+                id="other"
+                type="number"
+                min="0"
+                placeholder="Feature ID"
+                required
+                aria-label="Second feature ID"
+              /><button>Compare</button>
+            </form>
+            <div id="comparison"></div>
+          </div>
+        </section>
+        <section class="panel" id="detail">
+          <div class="bar">
+            <h2 id="unit"></h2>
+            <span class="tag">Selected</span>
+          </div>
+          <div id="value"></div>
+          <div id="position"></div>
+          <div id="explanation" hidden></div>
+          <div class="bar divider">
+            <h2>Distribution</h2>
+            <button id="unbrush" hidden>Clear bin</button>
+          </div>
+          <div id="histogram"></div>
+          <div id="axis" class="bar"></div>
+          <div id="binText"></div>
+          <div id="metrics"></div>
+          <div id="quality"></div>
+        </section>
+        <section class="panel" id="contexts">
+          <div class="bar">
+            <h2>Activation examples</h2>
+            <span id="contextNote"></span>
+          </div>
+          <div id="examples"></div>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

@@ -8,16 +8,19 @@ from typing import Any
 
 import torch
 
-from shared.model_api import evaluation_kwargs, final_hidden
+from shared.benchmarks import resolve_depth_kwargs
+from shared.model_api import final_hidden
 
 
 @torch.inference_mode()
-def profile_model(model: Any, device: torch.device, suite: str = "mid") -> dict[str, Any]:
+def profile_model(
+    model: Any, device: torch.device, suite: str = "mid", *, depth: int | None = None
+) -> dict[str, Any]:
     """Profile any Project Hula model implementing `make_cache`, `forward_hidden`, and `tok_emb`."""
     cfg = model.cfg
     cuda = device.type == "cuda"
     dtype = torch.bfloat16 if cuda else next(model.parameters()).dtype
-    kwargs = evaluation_kwargs(model)
+    kwargs = resolve_depth_kwargs(model, depth)
 
     def sync() -> None:
         if cuda:

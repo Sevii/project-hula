@@ -7,7 +7,7 @@ from pathlib import Path
 from .lua import WASM, Sandbox
 from .report import compare
 from .runner import merge, regrade
-from .suite import DEFAULT, SPLITS
+from .suite import CHOICE_SPLITS, DEFAULT, SPLITS
 
 
 def main(argv=None):
@@ -17,7 +17,7 @@ def main(argv=None):
     execute.add_argument("--ckpt", type=Path, required=True)
     execute.add_argument("--tokenizer", type=Path, required=True)
     execute.add_argument("--tokenizer-sha256", help="Original hash for legacy checkpoints")
-    execute.add_argument("--split", choices=SPLITS, default="smoke")
+    execute.add_argument("--split", choices=(*SPLITS, *CHOICE_SPLITS), default="smoke")
     execute.add_argument("--device", help="Defaults to CUDA if available, otherwise CPU")
     execute.add_argument("--passes", type=int, choices=(1, 2, 3), help="Gecko50 only")
     execute.add_argument("--depth", type=int, default=None, help="Universal recurrence depth override (cycles/r_burrow/n_passes)")
@@ -25,7 +25,7 @@ def main(argv=None):
     execute.add_argument("--samples", type=int, default=1, help="Number of sampled rollouts for GSM8K maj@k/pass@k (default: 1 = greedy only)")
     execute.add_argument("--temperature", type=float, default=0.6)
     execute.add_argument("--top-p", type=float, default=0.95)
-    execute.add_argument("--seed", type=int, default=1729)
+    execute.add_argument("--seed", type=int, default=1729, help="Seed for choice ordering or GSM8K sampling")
     execute.add_argument("--strip-think", action="store_true", help="Strip <think>...</think> blocks before grading")
     execute.add_argument("--chat", action="store_true", help="Separate pilot with SFT formatting")
     grade = sub.add_parser("regrade", help="Score saved generations with a new sandbox")

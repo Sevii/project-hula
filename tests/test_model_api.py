@@ -155,3 +155,12 @@ def test_profile_counts_prefill_and_all_decode_steps(length):
     assert ("1024" in result["decode_ms"]) == (length == 1089)
     cache = model.make_cache(device=CPU, dtype=torch.float32, n_passes=6, kv_policy="per_loop")
     assert result["kv_mib"] == cache.persistent_bytes() / 2**20
+
+
+def test_profile_uses_requested_depth_for_cache_and_inference():
+    model = tiny("shrew16", 1089)
+    result = profile_model(model, CPU, "quick", depth=2)
+    cache = model.make_cache(device=CPU, dtype=torch.float32, n_passes=2, kv_policy="per_loop")
+    assert result["kv_mib"] == cache.persistent_bytes() / 2**20
+    assert result["decode_ms"]["1024"] > 0
+    assert evaluation_kwargs(model)["n_passes"] == 6

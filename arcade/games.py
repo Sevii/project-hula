@@ -72,8 +72,14 @@ def _rail(level, moves):
         if result:
             break
     left = level["limit"] - len(moves)
+
+    def label(position):
+        if position < 1 and min(level["start"]) < 0:
+            return f"{1 - position} to junction"
+        return POSITIONS[position]
+
     lines = [
-        f"A {POSITIONS[positions[0]]} B {POSITIONS[positions[1]]}",
+        f"A {label(positions[0])} B {label(positions[1])}",
         f"Exit {exit_to} Flips left {flips} Ticks left {left}",
     ]
     return lines, "ABFG" if flips else "ABG", result or ("timeout" if not left else "")
@@ -133,13 +139,23 @@ _GAMES = {
 }
 
 
-def _state(game, stage, moves):
-    spec = GAMES[game]
-    lines, alphabet, result = _GAMES[game](spec["rounds"][stage], moves)
+def puzzle_state(game, level, moves=""):
+    """Render a supplied level after a legal prefix, using the same rules as the demos."""
+    rule = GAMES[game]["rule"]
+    if game == "rail" and min(level["start"]) < 0:
+        rule = rule.replace(
+            "moves start -> junction -> selected station.",
+            "moves one step toward the junction or from the junction to the selected station.",
+        )
+    lines, alphabet, result = _GAMES[game](level, moves)
     if result:
         return Observation("", "", result)
-    prompt = "\n".join([spec["rule"], *lines, "Choose one of " + " ".join(alphabet)])
+    prompt = "\n".join([rule, *lines, "Choose one of " + " ".join(alphabet)])
     return Observation(prompt, alphabet)
+
+
+def _state(game, stage, moves):
+    return puzzle_state(game, GAMES[game]["rounds"][stage], moves)
 
 
 def observe(game: str, stage: int, moves: str = "") -> Observation:

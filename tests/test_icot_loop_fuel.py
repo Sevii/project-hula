@@ -12,6 +12,7 @@ from tokenizers import Tokenizer
 from models.trapdoor24.icot import (
     LOOP_FUEL_BUCKETS,
     LoopFuelBatchSampler,
+    _lf_slices,
     collate_icot_batch,
     load_loop_fuel_val,
     sample_drop_steps,
@@ -20,6 +21,7 @@ from models.trapdoor24.icot import (
 from scripts.loop_fuel.schema import BOOL, LOGIC, MATH, PILOT_FAMILIES
 from scripts.prepare_icot_data import render_icot_target
 from scripts.run_loop_fuel_bridge import M06_MATH_OVERRIDE, gate
+from shared.optim import weighted_cross_entropy_sum_and_z_loss
 
 TOK_PATH = Path("data/lua_sft/tokenizer.json")
 PILOT_TRAIN = Path("data/loop_fuel/pilot_10k_v2/train.jsonl")
@@ -27,6 +29,33 @@ PILOT_TRAIN = Path("data/loop_fuel/pilot_10k_v2/train.jsonl")
 
 def _tok() -> Tokenizer:
     return Tokenizer.from_file(str(TOK_PATH))
+
+
+def test_prime_long_bucket_splits_keep_twins_and_loss_weights():
+    for length, sizes in [(128, [20]), (288, [20]), (512, [12, 8]), (1024, [6, 6, 6, 2])]:
+        inputs = torch.empty(20, length)
+        parts = list(_lf_slices(inputs, 6144))
+        assert [len(inputs[s]) for s in parts] == sizes
+        assert all((s.start or 0) % 2 == 0 for s in parts)
+    with pytest.raises(ValueError, match="two padded rows"):
+        list(_lf_slices(inputs, 1024))
+
+    x = torch.randn(20, 8, 12, requires_grad=True)
+    target = torch.randint(12, (20, 8))
+    weights = torch.rand(20, 8)
+    valid = weights > 0.3
+    weights[~valid] = 0
+
+    def gradient(limit):
+        x.grad = None
+        for part in _lf_slices(target, limit):
+            ce, _, _, z = weighted_cross_entropy_sum_and_z_loss(
+                x[part], target[part], weights[part], valid_mask=valid[part], z_loss_coeff=1e-4
+            )
+            (ce / weights.sum() + z / valid.sum()).backward()
+        return x.grad
+
+    torch.testing.assert_close(gradient(48), gradient(None))
 
 
 def test_row_sampling_counts_twins_and_reports_rendered_tokens_by_window():

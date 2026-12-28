@@ -1,0 +1,104 @@
+# Planning catalog for training_curriculum_v1.md. No jobs or release approvals.
+id: hula_curriculum_v1
+status: proposed
+stages:
+  pretrain_v1:
+    name: Foundation
+    unit: scheduled_position
+    recipe: mantis50_v1
+    profiles:
+      pilot: {positions: 100007936}
+      base: {positions: 1000013824, includes: pilot}
+    handoff: raw
+  sft_v1:
+    name: Verified demonstrations
+    unit: supervised_prediction
+    profiles:
+      reasoning:
+        parent: pretrain_v1/base
+        reuse: loop_fuel_release_v1_path_a
+        updates: 10000
+      choices:
+        parent: sft_v1/reasoning
+        rows: 6600
+        unchanged_nonchoice_rows: 5400
+        tasks: [ordering, tracking]
+        families_per_task: 100
+        facts_per_family: 2
+        orders_per_fact: 3
+      maze:
+        parent: legacy/raptor_m5_ema
+        paired_updates: 1000
+        route_updates: 1000
+        paired_rows: 12000
+        route_pool_target_rows: 16000
+      tools:
+        parent: sft_v1/reasoning
+        train_families: 200
+        variants: [base, change, control]
+        interfaces: [sqlite_v1, lua_files_v1, bash_v1]
+        episodes: 1800
+      mixed:
+        parent: sft_v1/reasoning
+        rows: 48000
+        # Each row has one prediction target, which may span many tokens.
+        allocation:
+          reasoning_v1: 9600
+          choices_v1: 7200
+          lua_code_v1: 4800
+          maze_v1: 7200
+          arcade_chance_v1: 2400
+          arcade_puzzles_v1: 1200
+          expedition_v1: 1200
+          sqlite_v1: 3600
+          lua_files_v1: 3600
+          bash_v1: 3600
+          reading_v1: 1800
+          dialogue_v1: 1800
+    handoff: ema
+  sandbox_v1:
+    name: Live sandbox post-training
+    unit: sampled_group
+    profiles:
+      maze:
+        parent: sft_v1/maze
+        suites: [maze_v1]
+        groups: 30
+        source: mixed
+        starts_per_group: 2
+        seed: 1729
+        learning_rate: 0.000003
+      tools:
+        parent: sft_v1/tools
+        suites: [sqlite_v1, lua_files_v1, bash_v1]
+      mixed:
+        parent: sft_v1/mixed
+        suites: [maze_v1, arcade_chance_v1, arcade_puzzles_v1, expedition_v1,
+                 sqlite_v1, lua_files_v1, bash_v1, dialogue_v1]
+    samples_per_group: 4
+    temperature: 1.0
+    probe_per_suite_and_tier:
+      groups: 64
+      minimum_mixed_groups: 16
+    # Per eligible suite, after the small comparison. Stop at either limit.
+    expansion:
+      updates: 100
+      group_cap: 400
+      validation_every_updates: 25
+    handoff: raw
+
+# Eligibility by stage. Suite names describe tasks, not dataset filenames.
+suites:
+  text_code_v1:      [pretrain_v1]
+  reasoning_v1:      [pretrain_v1, sft_v1]
+  lua_code_v1:       [pretrain_v1, sft_v1]
+  choices_v1:        [sft_v1]
+  reading_v1:        [sft_v1]
+  dialogue_v1:       [sft_v1, sandbox_v1]
+  maze_v1:           [sft_v1, sandbox_v1]
+  arcade_chance_v1:  [sft_v1, sandbox_v1]
+  arcade_puzzles_v1: [sft_v1, sandbox_v1]
+  expedition_v1:     [sft_v1, sandbox_v1]
+  sqlite_v1:         [sft_v1, sandbox_v1]
+  lua_files_v1:      [sft_v1, sandbox_v1]
+  bash_v1:           [sft_v1, sandbox_v1]

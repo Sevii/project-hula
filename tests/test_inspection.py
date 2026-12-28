@@ -149,3 +149,33 @@ def test_end_to_end_runner_html_export_and_dashboard_discovery(tmp_path: Path, a
     assert items[0]["arch"] == arch and items[0]["tier"] == "deep"
     loaded = load_inspection_report(runs_dir, items[0]["id"])
     assert loaded is not None and loaded["meta"]["arch"] == arch
+
+
+@pytest.mark.parametrize("factory", [_tiny_loop30, _tiny_probeloop50])
+def test_research_repeated_hooks(factory):
+    from shared.inspection.research.sites import collect, sites
+
+    model = factory(257)
+    tokens = torch.randint(0, 257, (2, 13))
+    registry, kwargs, depth = sites(model)
+    assert depth == 2
+    observed = []
+    block = model.core_blocks[0].w_down
+    handle = block.register_forward_pre_hook(lambda _, inputs: observed.append(inputs[0].detach().clone()))
+    with torch.inference_mode():
+        baseline = model.forward_hidden(tokens, **kwargs)[0]
+    handle.remove()
+    saved = collect(model, tokens, registry, registry, kwargs)
+    assert not block._forward_pre_hooks
+    for i, tensor in enumerate(observed):
+        prefix = f"core0.r{i+1}"
+        if factory is _tiny_loop30:
+            torch.testing.assert_close(torch.from_numpy(saved[prefix + ".mlp_hidden"]), tensor)
+        else:
+            for suffix, batch in zip(("pos", "neg"), tensor.chunk(2), strict=True):
+                torch.testing.assert_close(torch.from_numpy(saved[f"{prefix}.{suffix}.mlp_hidden"]), batch)
+    with torch.inference_mode():
+        torch.testing.assert_close(model.forward_hidden(tokens, **kwargs)[0], baseline)
+    with pytest.raises(ValueError):
+        collect(model, tokens.repeat(1, 30), registry, registry, kwargs)
+    assert not block._forward_pre_hooks

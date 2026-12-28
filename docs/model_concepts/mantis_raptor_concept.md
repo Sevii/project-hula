@@ -4,7 +4,7 @@
 
 Raptor splits [Prime's](mantis_prime_concept.md) 64 experts into two banks of 32. Gear A selects two experts after reading the prompt. Gear B selects two more after seeing the updated lanes. A second decision can depend on what the first one just produced.
 
-**Status** — The [model and trainer](../../models/mantis_raptor/README.md) are implemented. [GPU readiness checks](../audits/mantis_raptor_preflight_v1.json) verified both routers, the two-input dispatch and the cache. Comparing quality and transfer still requires trained checkpoints.
+**Status** — [Raptor](../../models/mantis_raptor/README.md) passed its [GPU readiness checks](../audits/mantis_raptor_preflight_v1.json) and completed the 1B run, Loop Fuel Path A and M5. The [checkpoint comparison](../mantis50_1b_design_comparison.md) covers both routing interventions and the results against Prime and Hive. The [successor experiments](mantis_raptor_successor_experiments.md) describe four proposed follow-ups.
 
 | Design quantity | Raptor |
 | --- | ---: |

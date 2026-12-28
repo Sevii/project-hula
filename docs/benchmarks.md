@@ -13,6 +13,7 @@ uv run hula-bench list
 
 | Suite | Subcommand | What It Measures |
 |---|---|---|
+| [Context trial](context_trial.md) | `hula-bench context` | 1,000 development episodes covering live conversation, reading and interactive Lua, Bash and SQLite investigations |
 | **Core (Legacy Quick / Mid)** | `hula-bench core` | Retention & loop diagnostics: synth ID/OOD, 2D pointer grid, paired edits, bAbI, Reasoning Gym, LAMBADA, BLiMP, HellaSwag-256, Python `pass@1`, private code ([details](evaluation.md)) |
 | **Math + Logic + Lua** | `hula-bench math-lua` | Frozen `math_lua_v1`: GSM8K (1,319, now with optional `--samples 8` `maj@4`/`maj@8`/`pass@8`), BBH (750 + 3-shot), MBPP-Lua (397), HumanEval-Lua (161), diagnostics (96) ([details](math_lua.md)) |
 | **MATH-500** | `hula-bench math500` | Frozen `HuggingFaceH4/MATH-500` (500 test items, levels 1–5) with balanced `\boxed{}` / canonical / SymPy grading and `pass@1`, `maj@4`, `maj@8`, `pass@8` |

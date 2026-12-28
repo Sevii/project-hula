@@ -1,0 +1,30 @@
+# Install the optional worker on the queue host before submission.
+batch: hive_research_k32
+defaults:
+  group: cpu
+  snapshot: true
+  min_free_disk_gb: 5
+  env:
+    SAE_PYTHON: runs/sae-env/bin/python
+jobs:
+  - name: capture_hive
+    cmd: [bash, scripts/research_pilot.sh, capture]
+    requires_paths:
+      - runs/mantis_hive/mantis_hive_continue_1b_h100_v1/ckpt_final_ema.pt
+      - data/lua_sft/tokenizer.json
+      - data/sft_reviewed_v9/assistant_sft/candidates_1000/records.jsonl
+      - data/sft_reviewed_v9/lua_sft/candidates_1000/records.jsonl
+      - runs/sae-env/bin/python
+    artifact: runs/research_pilots/hive_k32/discovery.path
+  - name: train_dictionary
+    depends_on: [capture_hive]
+    cmd: [bash, scripts/research_pilot.sh, train]
+    artifact: runs/research_pilots/hive_k32/dictionary/model/provenance.json
+  - name: validate_dictionary
+    depends_on: [train_dictionary]
+    cmd: [bash, scripts/research_pilot.sh, evaluate]
+    artifact: runs/research_pilots/hive_k32/dictionary/model/val.json
+  - name: index_features
+    depends_on: [validate_dictionary]
+    cmd: [bash, scripts/research_pilot.sh, index]
+    artifact: runs/research_pilots/hive_k32/index.path

@@ -44,21 +44,35 @@ from models.mantis_turbo.eval import eval_lua_exec as eval_lua_exec_mantis
 from models.mantis_turbo.model import MantisTurboTransformer
 from models.trapdoor24.eval import eval_lua_exec
 from models.trapdoor24.model import Trapdoor24Transformer
-from shared.model_api import ZERO_PREFIX_MANTIS_ARCHES
+from shared.model_api import MANTIS_ARCHES
 
 ICoTModel = Trapdoor24Transformer | MantisTurboTransformer | Kestrel25Transformer
 
 
 def _is_mantis(model: Any) -> bool:
-    return getattr(model, "ARCH", "") in ZERO_PREFIX_MANTIS_ARCHES
+    return getattr(model, "ARCH", "") in MANTIS_ARCHES
 
 
 def _depth_kw(model: Any, depth: int) -> dict[str, int]:
     return {"cycles": int(depth)} if _is_mantis(model) else {"r_burrow": int(depth)}
 
 
+@torch.no_grad()
 def _gen_asym(model: Any, inp: torch.Tensor, max_new_tokens: int, depth: int, eos_id: int | None) -> torch.Tensor:
     if _is_mantis(model):
+        if depth < getattr(model, "prefix_cycles", 0):
+            # The zero-cycle control cannot populate Hive's cycle-three snapshot.
+            # Recompute the short probe without a cache, keeping its true depth.
+            ids = inp
+            stop = model.cfg.eos_id if eos_id is None else eos_id
+            with torch.amp.autocast(inp.device.type, dtype=torch.bfloat16, enabled=inp.is_cuda):
+                for _ in range(max_new_tokens):
+                    logits, _, _ = model(ids, cycles=depth)
+                    token = logits[:, -1].argmax(dim=-1, keepdim=True)
+                    ids = torch.cat((ids, token), dim=1)
+                    if token.size(0) == 1 and token.item() == stop:
+                        break
+            return ids[:, inp.size(1):]
         return model.generate_asymmetric(inp, max_new_tokens=max_new_tokens, cycles_answer=int(depth), eos_id=eos_id)
     return model.generate_asymmetric(inp, max_new_tokens=max_new_tokens, r_burrow_answer=int(depth), eos_id=eos_id)
 from scripts.prepare_icot_data import render_icot_target
@@ -112,6 +126,7 @@ class Trapdoor24ICoTConfig:
     lf_batch_size: int = 16
     lf_mbs_per_step: int = 3
     lf_max_len: int = 512
+    lf_microbatch_tokens: int | None = None  # Split padded rows for backward, preserving the logical batch.
     balance_mode: str = "uniform"  # "row" follows corpus row quotas, including both twins
     lf_eval_per_family: int = 40
     replay_batch_size: int = 2
@@ -951,7 +966,24 @@ def _compute_teacher_kl(
     return F.kl_div(log_p_s, p_t, reduction="batchmean") * (kl_temp * kl_temp)
 
 
+def _lf_slices(xs: torch.Tensor, token_limit: int | None):
+    """Keep adjacent twins together, even when a long bucket needs several backward passes."""
+    if token_limit is None or xs.numel() <= token_limit:
+        yield slice(None)
+        return
+    rows = (token_limit // xs.size(1)) // 2 * 2
+    if rows < 2:
+        raise ValueError("Loop Fuel token limit must fit at least two padded rows")
+    for start in range(0, len(xs), rows):
+        yield slice(start, start + rows)
+
+
 def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
+    if cfg.lf_microbatch_tokens is not None:
+        if cfg.kl_coeff:
+            raise ValueError("Loop Fuel row splitting requires teacher KL to be disabled")
+        if cfg.lf_microbatch_tokens < 2 * cfg.lf_max_len:
+            raise ValueError("Loop Fuel token limit must fit two rows from the longest bucket")
     console = Console()
     torch.manual_seed(cfg.seed)
     rng = random.Random(cfg.seed + 77)
@@ -1404,44 +1436,50 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             step_kl = 0.0
             step_toks = 0
             step_flops = 0.0
-            for mb_index, (xs, ys, ws, vm, use_intra, ss, sl, t_pack) in enumerate(mbs):
-                w_sum = max(float(ws.sum().item()), 1e-6)
-                v_cnt = max(int(vm.sum().item()), 1)
-                # Count real prompt and target inputs, excluding right padding from router stats.
-                load_kw = {"active_mask": xs.ne(pad_id)} if arch_name in ("kestrel25", "mantis_raptor", "mantis_prime") else {}
-                with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
-                    logits, _, _ = compiled_model(
-                        xs,
-                        targets=None,
-                        **_depth_kw(raw_model, r_burrow),
-                        intra_doc_mask=use_intra,
-                        use_flex_mask=use_intra,
-                        track_load=True,
-                        **load_kw,
+            for mb_index, (inputs, targets, weights, valid, use_intra, ss, sl, t_pack) in enumerate(mbs):
+                w_sum = max(float(weights.sum().item()), 1e-6)
+                v_cnt = max(int(valid.sum().item()), 1)
+                # Normalize each chunk by the full logical batch, including the z-loss.
+                limit = cfg.lf_microbatch_tokens if mb_index < len(lf_mb_families) else None
+                mb_ce = 0.0
+                for rows in _lf_slices(inputs, limit):
+                    xs, ys, ws, vm = inputs[rows], targets[rows], weights[rows], valid[rows]
+                    # Count real prompt and target inputs, excluding right padding from router stats.
+                    mask_router = arch_name in ("kestrel25", "mantis_raptor", "mantis_prime", "mantis_hive")
+                    load_kw = {"active_mask": xs.ne(pad_id)} if mask_router else {}
+                    with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
+                        logits, _, _ = compiled_model(
+                            xs,
+                            targets=None,
+                            **_depth_kw(raw_model, r_burrow),
+                            intra_doc_mask=use_intra,
+                            use_flex_mask=use_intra,
+                            track_load=True,
+                            **load_kw,
+                        )
+                    ce_sum, unwt_sum, _, z_sum = weighted_cross_entropy_sum_and_z_loss(
+                        logits, ys, ws, valid_mask=vm, z_loss_coeff=cfg.z_loss_coeff
                     )
-                ce_sum, unwt_sum, _, z_sum = weighted_cross_entropy_sum_and_z_loss(
-                    logits, ys, ws, valid_mask=vm, z_loss_coeff=cfg.z_loss_coeff
-                )
-                mb_loss = (ce_sum / w_sum + z_sum / v_cnt) / float(n_mbs)
-                if t_pack is not None and teacher_model is not None:
-                    txs, ts, tl = t_pack
-                    kl_val = _compute_teacher_kl(
-                        logits, ss, sl, teacher_model, txs, ts, tl,
-                        teacher_r_burrow=cfg.teacher_r_burrow,
-                        kl_temp=cfg.kl_temp,
-                        use_bf16=use_bf16,
-                        device_type=device.type,
-                    )
-                    mb_loss = mb_loss + (cfg.kl_coeff / float(cfg.pq_mbs_per_step)) * kl_val
-                    step_kl += float(kl_val.detach().item()) / float(cfg.pq_mbs_per_step)
-                mb_loss.backward()
-                mb_ce = float((unwt_sum.detach() / v_cnt).item())
+                    mb_loss = (ce_sum / w_sum + z_sum / v_cnt) / float(n_mbs)
+                    if t_pack is not None and teacher_model is not None:
+                        txs, ts, tl = t_pack
+                        kl_val = _compute_teacher_kl(
+                            logits, ss, sl, teacher_model, txs, ts, tl,
+                            teacher_r_burrow=cfg.teacher_r_burrow,
+                            kl_temp=cfg.kl_temp,
+                            use_bf16=use_bf16,
+                            device_type=device.type,
+                        )
+                        mb_loss = mb_loss + (cfg.kl_coeff / float(cfg.pq_mbs_per_step)) * kl_val
+                        step_kl += float(kl_val.detach().item()) / float(cfg.pq_mbs_per_step)
+                    mb_loss.backward()
+                    mb_ce += float((unwt_sum.detach() / v_cnt).item())
                 step_ce += mb_ce / float(n_mbs)
                 if mb_index < len(lf_mb_families):
                     lf_family_losses.setdefault(lf_mb_families[mb_index], []).append(mb_ce)
-                btoks = int(xs.numel())
+                btoks = int(inputs.numel())
                 step_toks += btoks
-                step_flops += raw_model.cfg.training_flops_per_token(xs.shape[1], **_depth_kw(raw_model, r_burrow)) * btoks
+                step_flops += raw_model.cfg.training_flops_per_token(inputs.shape[1], **_depth_kw(raw_model, r_burrow)) * btoks
 
             grad_norm = float(torch.nn.utils.clip_grad_norm_(raw_model.parameters(), cfg.grad_clip).item())
             if not math.isfinite(grad_norm):

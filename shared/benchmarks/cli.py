@@ -244,12 +244,16 @@ def main(argv: list[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
     if not raw or raw[0] in ("-h", "--help"):
         print(__doc__.strip())
-        print("\nSubcommands: list | core | math-lua | math500 | lm-eval | instructions | maze | hf-baseline | compare")
+        print("\nSubcommands: list | context | core | math-lua | math500 | lm-eval | instructions | maze | hf-baseline | compare")
         return 0
 
     subcmd, rest = raw[0], raw[1:]
     if subcmd == "list":
         return _cmd_list(rest)
+    if subcmd == "context":
+        from shared.evaluation.context.cli import main as context_main
+
+        return context_main(rest)
     if subcmd == "core":
         from models.loop30.eval import main as core_main
 

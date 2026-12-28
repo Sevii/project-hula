@@ -9,9 +9,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from shared.model_api import MANTIS_ARCHES, evaluation_kwargs
-
 BENCHMARK_CATALOG: list[dict[str, Any]] = [
+    {
+        "name": "context",
+        "category": "interactive-reasoning",
+        "description": "Context trial: live conversations, reading, Lua, Bash and SQLite",
+        "command": "uv run hula-bench context build",
+    },
     {
         "name": "core",
         "category": "hula-legacy-bundled",
@@ -65,6 +69,8 @@ BENCHMARK_CATALOG: list[dict[str, Any]] = [
 
 def resolve_depth_kwargs(model: Any, depth: int | None = None) -> dict[str, Any]:
     """Map a model-agnostic `--depth` integer to each Hula architecture's recurrence kwargs."""
+    from shared.model_api import MANTIS_ARCHES, evaluation_kwargs
+
     base = evaluation_kwargs(model)
     if depth is None:
         return base

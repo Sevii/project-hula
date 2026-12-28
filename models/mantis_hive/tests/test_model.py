@@ -47,6 +47,21 @@ def model():
     return MantisHiveTransformer(tiny()).eval()
 
 
+@torch.no_grad()
+def test_loop_fuel_hive_probes(model):
+    from models.trapdoor24.icot import _depth_kw, _gen_asym
+
+    ids = torch.tensor([[4, 5, 6]])
+    assert _depth_kw(model, 9) == {"cycles": 9}
+    # Match greedy full-sequence evaluation, including the uncached control.
+    for depth in (0, 3, 9, 12):
+        first = model(ids, cycles=depth)[0][:, -1].argmax(-1, keepdim=True)
+        second = model(torch.cat((ids, first), dim=1), cycles=depth)[0][:, -1].argmax(-1, keepdim=True)
+        expected = torch.cat((first, second), dim=1)
+        assert torch.equal(_gen_asym(model, ids, 2, depth, -1), expected)
+        assert torch.equal(_gen_asym(model, ids, 2, depth, first.item()), first)
+
+
 def test_budget_and_optimizer_groups():
     cfg = MantisHiveModelConfig()
     model = MantisHiveTransformer(cfg)

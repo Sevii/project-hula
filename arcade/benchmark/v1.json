@@ -1,0 +1,8345 @@
+{
+  "version": "arcade-benchmark-v1",
+  "sources": {
+    "chance": "2f67f417eeb8e9a7a3c87e10319eac1312a677b9c56065779ef12043046e3e67",
+    "islands": "4c0053eee975237b5c89ecb445487463786aa0c1d5dfd6e8837480fcd0dd95ca",
+    "routes": "72cb7ce2fdd5fb6f1e200ae6a4458bad73b04663aef79a609e137f00a9690666",
+    "maze": "08ffce1cd6e29cb8d318206efb826d66e204010e3c7b9c9a3042be659d1cd3bf"
+  },
+  "cases": [
+    {
+      "id": "dev/crate/1/0",
+      "game": "crate",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "board": [
+          "#######",
+          "#PC.X.#",
+          "#.....#",
+          "#.....#",
+          "#.....#",
+          "##....#",
+          "#######"
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "dev/crate/1/1",
+      "game": "crate",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "board": [
+          "#######",
+          "#...P.#",
+          "##.C..#",
+          "#..X..#",
+          "#.....#",
+          "#.....#",
+          "#######"
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/crate/1/0",
+      "game": "crate",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#.....#",
+          "#.....#",
+          "#...#.#",
+          "#.....#",
+          "#X.CP.#",
+          "#######"
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/crate/1/1",
+      "game": "crate",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#.....#",
+          "#..X..#",
+          "#..C#.#",
+          "#.P...#",
+          "#.....#",
+          "#######"
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/crate/1/2",
+      "game": "crate",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#.....#",
+          "##....#",
+          "#P.CX.#",
+          "#.....#",
+          "#.....#",
+          "#######"
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/crate/1/3",
+      "game": "crate",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#.....#",
+          "#.....#",
+          "#....P#",
+          "#.#.C.#",
+          "#...X.#",
+          "#######"
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/crate/1/4",
+      "game": "crate",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#.....#",
+          "#.....#",
+          "#.X...#",
+          "#.C..##",
+          "#P....#",
+          "#######"
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/crate/1/5",
+      "game": "crate",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#.....#",
+          "#..#P.#",
+          "#...C.#",
+          "#.....#",
+          "#...X.#",
+          "#######"
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/crate/1/6",
+      "game": "crate",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "##.X..#",
+          "#..C..#",
+          "#.....#",
+          "#..P..#",
+          "#.....#",
+          "#######"
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/crate/1/7",
+      "game": "crate",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "##....#",
+          "#...P.#",
+          "#.XC..#",
+          "#.....#",
+          "#.....#",
+          "#######"
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "dev/crate/2/0",
+      "game": "crate",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "board": [
+          "#######",
+          "#.....#",
+          "#.....#",
+          "#..#.X#",
+          "#..P.C#",
+          "#..#..#",
+          "#######"
+        ],
+        "limit": 4
+      }
+    },
+    {
+      "id": "dev/crate/2/1",
+      "game": "crate",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "board": [
+          "#######",
+          "#.....#",
+          "#.....#",
+          "#..PC.#",
+          "#..#.X#",
+          "##....#",
+          "#######"
+        ],
+        "limit": 4
+      }
+    },
+    {
+      "id": "test/crate/2/0",
+      "game": "crate",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#P...##",
+          "#...CX#",
+          "#.....#",
+          "##....#",
+          "#.....#",
+          "#######"
+        ],
+        "limit": 4
+      }
+    },
+    {
+      "id": "test/crate/2/1",
+      "game": "crate",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#.X.###",
+          "#.....#",
+          "#.C...#",
+          "#...P.#",
+          "#.....#",
+          "#######"
+        ],
+        "limit": 4
+      }
+    },
+    {
+      "id": "test/crate/2/2",
+      "game": "crate",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "###...#",
+          "#.P...#",
+          "#.....#",
+          "#...C.#",
+          "#...X.#",
+          "#######"
+        ],
+        "limit": 4
+      }
+    },
+    {
+      "id": "test/crate/2/3",
+      "game": "crate",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#..#..#",
+          "#..C.X#",
+          "#..P.##",
+          "#.....#",
+          "#.....#",
+          "#######"
+        ],
+        "limit": 4
+      }
+    },
+    {
+      "id": "test/crate/2/4",
+      "game": "crate",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#....##",
+          "#.....#",
+          "#.X...#",
+          "#..C.##",
+          "#..P..#",
+          "#######"
+        ],
+        "limit": 4
+      }
+    },
+    {
+      "id": "test/crate/2/5",
+      "game": "crate",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#.....#",
+          "#...P.#",
+          "#..##.#",
+          "#..XC.#",
+          "#.....#",
+          "#######"
+        ],
+        "limit": 4
+      }
+    },
+    {
+      "id": "test/crate/2/6",
+      "game": "crate",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#...P.#",
+          "#.....#",
+          "#X.C..#",
+          "#..#..#",
+          "#....##",
+          "#######"
+        ],
+        "limit": 4
+      }
+    },
+    {
+      "id": "test/crate/2/7",
+      "game": "crate",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#..#..#",
+          "#....P#",
+          "#..#..#",
+          "#.X.C.#",
+          "#.....#",
+          "#######"
+        ],
+        "limit": 4
+      }
+    },
+    {
+      "id": "dev/crate/3/0",
+      "game": "crate",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "board": [
+          "#######",
+          "#.#...#",
+          "#.P...#",
+          "#..#..#",
+          "#XC..##",
+          "#.....#",
+          "#######"
+        ],
+        "limit": 6
+      }
+    },
+    {
+      "id": "dev/crate/3/1",
+      "game": "crate",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "board": [
+          "#######",
+          "##....#",
+          "##....#",
+          "#PC...#",
+          "#....X#",
+          "##....#",
+          "#######"
+        ],
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/crate/3/0",
+      "game": "crate",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "##..P.#",
+          "#.....#",
+          "###.C.#",
+          "#.X...#",
+          "#.....#",
+          "#######"
+        ],
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/crate/3/1",
+      "game": "crate",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#X....#",
+          "#C#..P#",
+          "#.....#",
+          "#...#.#",
+          "#..#..#",
+          "#######"
+        ],
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/crate/3/2",
+      "game": "crate",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#..C.X#",
+          "#..#..#",
+          "#..#..#",
+          "#P....#",
+          "#....##",
+          "#######"
+        ],
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/crate/3/3",
+      "game": "crate",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#....P#",
+          "#.....#",
+          "###.X.#",
+          "#...C.#",
+          "##....#",
+          "#######"
+        ],
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/crate/3/4",
+      "game": "crate",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "##..#.#",
+          "#.#..P#",
+          "#..C..#",
+          "#.X...#",
+          "#.....#",
+          "#######"
+        ],
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/crate/3/5",
+      "game": "crate",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "##....#",
+          "#.P...#",
+          "#...C.#",
+          "#.#X..#",
+          "#....##",
+          "#######"
+        ],
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/crate/3/6",
+      "game": "crate",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#.#P..#",
+          "#..C.##",
+          "##....#",
+          "#X....#",
+          "#.....#",
+          "#######"
+        ],
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/crate/3/7",
+      "game": "crate",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#...#.#",
+          "#..C..#",
+          "#X..P.#",
+          "#..#..#",
+          "##....#",
+          "#######"
+        ],
+        "limit": 6
+      }
+    },
+    {
+      "id": "dev/crate/4/0",
+      "game": "crate",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "board": [
+          "#######",
+          "#X...##",
+          "#....##",
+          "##....#",
+          "#.C...#",
+          "##..P.#",
+          "#######"
+        ],
+        "limit": 8
+      }
+    },
+    {
+      "id": "dev/crate/4/1",
+      "game": "crate",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "board": [
+          "#######",
+          "#X..P.#",
+          "#C....#",
+          "#.##..#",
+          "#.....#",
+          "##..#.#",
+          "#######"
+        ],
+        "limit": 8
+      }
+    },
+    {
+      "id": "test/crate/4/0",
+      "game": "crate",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "##....#",
+          "#X....#",
+          "#.#.C.#",
+          "#..#..#",
+          "#..#.P#",
+          "#######"
+        ],
+        "limit": 8
+      }
+    },
+    {
+      "id": "test/crate/4/1",
+      "game": "crate",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#.....#",
+          "#.X...#",
+          "##..C.#",
+          "#P....#",
+          "###.#.#",
+          "#######"
+        ],
+        "limit": 8
+      }
+    },
+    {
+      "id": "test/crate/4/2",
+      "game": "crate",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#..#.P#",
+          "#.....#",
+          "#.....#",
+          "#..C.X#",
+          "##..###",
+          "#######"
+        ],
+        "limit": 8
+      }
+    },
+    {
+      "id": "test/crate/4/3",
+      "game": "crate",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#...PX#",
+          "##.C..#",
+          "##....#",
+          "#.....#",
+          "#..##.#",
+          "#######"
+        ],
+        "limit": 8
+      }
+    },
+    {
+      "id": "test/crate/4/4",
+      "game": "crate",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#.....#",
+          "#..##.#",
+          "#.C...#",
+          "##XP.##",
+          "#.....#",
+          "#######"
+        ],
+        "limit": 8
+      }
+    },
+    {
+      "id": "test/crate/4/5",
+      "game": "crate",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#X..C.#",
+          "##.#..#",
+          "#.P...#",
+          "#....##",
+          "##....#",
+          "#######"
+        ],
+        "limit": 8
+      }
+    },
+    {
+      "id": "test/crate/4/6",
+      "game": "crate",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#..P..#",
+          "##....#",
+          "##.C..#",
+          "#.....#",
+          "#.#.X##",
+          "#######"
+        ],
+        "limit": 8
+      }
+    },
+    {
+      "id": "test/crate/4/7",
+      "game": "crate",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#X....#",
+          "##..C.#",
+          "#....##",
+          "##.#.P#",
+          "#.....#",
+          "#######"
+        ],
+        "limit": 8
+      }
+    },
+    {
+      "id": "dev/crate/5/0",
+      "game": "crate",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "board": [
+          "#######",
+          "#.#...#",
+          "##.X#.#",
+          "#P....#",
+          "#..C#.#",
+          "#.#...#",
+          "#######"
+        ],
+        "limit": 10
+      }
+    },
+    {
+      "id": "dev/crate/5/1",
+      "game": "crate",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "board": [
+          "#######",
+          "#.X..##",
+          "#....##",
+          "#.#...#",
+          "#.#.C.#",
+          "#.#..P#",
+          "#######"
+        ],
+        "limit": 10
+      }
+    },
+    {
+      "id": "test/crate/5/0",
+      "game": "crate",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "##X..##",
+          "#.#..##",
+          "#...#P#",
+          "#...C.#",
+          "#.....#",
+          "#######"
+        ],
+        "limit": 10
+      }
+    },
+    {
+      "id": "test/crate/5/1",
+      "game": "crate",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#..X..#",
+          "###P..#",
+          "##..C.#",
+          "#.##..#",
+          "#.....#",
+          "#######"
+        ],
+        "limit": 10
+      }
+    },
+    {
+      "id": "test/crate/5/2",
+      "game": "crate",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#P..X##",
+          "#.#..##",
+          "#.....#",
+          "#...C##",
+          "#....##",
+          "#######"
+        ],
+        "limit": 10
+      }
+    },
+    {
+      "id": "test/crate/5/3",
+      "game": "crate",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#..#..#",
+          "##.X#.#",
+          "#.#P..#",
+          "#.C.#.#",
+          "#.....#",
+          "#######"
+        ],
+        "limit": 10
+      }
+    },
+    {
+      "id": "test/crate/5/4",
+      "game": "crate",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#.#...#",
+          "#.X.C.#",
+          "#....##",
+          "#P.#.##",
+          "#...#.#",
+          "#######"
+        ],
+        "limit": 10
+      }
+    },
+    {
+      "id": "test/crate/5/5",
+      "game": "crate",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "#.P...#",
+          "#.##..#",
+          "#.#...#",
+          "#.#.#.#",
+          "#X..C.#",
+          "#######"
+        ],
+        "limit": 10
+      }
+    },
+    {
+      "id": "test/crate/5/6",
+      "game": "crate",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "###.#.#",
+          "#X....#",
+          "#.....#",
+          "#.P.C##",
+          "##....#",
+          "#######"
+        ],
+        "limit": 10
+      }
+    },
+    {
+      "id": "test/crate/5/7",
+      "game": "crate",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "board": [
+          "#######",
+          "###...#",
+          "##....#",
+          "#..#C.#",
+          "##....#",
+          "#.X..P#",
+          "#######"
+        ],
+        "limit": 10
+      }
+    },
+    {
+      "id": "dev/rail/1/0",
+      "game": "rail",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "start": [
+          -3,
+          -2
+        ],
+        "exit": "B",
+        "limit": 5
+      }
+    },
+    {
+      "id": "dev/rail/1/1",
+      "game": "rail",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "start": [
+          -1,
+          -3
+        ],
+        "exit": "B",
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/rail/1/0",
+      "game": "rail",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": [
+          -2,
+          -2
+        ],
+        "exit": "B",
+        "limit": 5
+      }
+    },
+    {
+      "id": "test/rail/1/1",
+      "game": "rail",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": [
+          -2,
+          -1
+        ],
+        "exit": "A",
+        "limit": 5
+      }
+    },
+    {
+      "id": "test/rail/1/2",
+      "game": "rail",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": [
+          -3,
+          -3
+        ],
+        "exit": "B",
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/rail/1/3",
+      "game": "rail",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": [
+          -3,
+          -2
+        ],
+        "exit": "A",
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/rail/1/4",
+      "game": "rail",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": [
+          -2,
+          0
+        ],
+        "exit": "B",
+        "limit": 4
+      }
+    },
+    {
+      "id": "test/rail/1/5",
+      "game": "rail",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": [
+          0,
+          -2
+        ],
+        "exit": "B",
+        "limit": 5
+      }
+    },
+    {
+      "id": "test/rail/1/6",
+      "game": "rail",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": [
+          -1,
+          -2
+        ],
+        "exit": "A",
+        "limit": 4
+      }
+    },
+    {
+      "id": "test/rail/1/7",
+      "game": "rail",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": [
+          -3,
+          0
+        ],
+        "exit": "A",
+        "limit": 6
+      }
+    },
+    {
+      "id": "dev/rail/2/0",
+      "game": "rail",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "start": [
+          -4,
+          -3
+        ],
+        "exit": "B",
+        "limit": 6
+      }
+    },
+    {
+      "id": "dev/rail/2/1",
+      "game": "rail",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "start": [
+          -5,
+          -1
+        ],
+        "exit": "A",
+        "limit": 8
+      }
+    },
+    {
+      "id": "test/rail/2/0",
+      "game": "rail",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": [
+          0,
+          -4
+        ],
+        "exit": "A",
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/rail/2/1",
+      "game": "rail",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": [
+          -4,
+          -4
+        ],
+        "exit": "B",
+        "limit": 7
+      }
+    },
+    {
+      "id": "test/rail/2/2",
+      "game": "rail",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": [
+          -4,
+          -2
+        ],
+        "exit": "B",
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/rail/2/3",
+      "game": "rail",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": [
+          -4,
+          -2
+        ],
+        "exit": "A",
+        "limit": 7
+      }
+    },
+    {
+      "id": "test/rail/2/4",
+      "game": "rail",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": [
+          -5,
+          -3
+        ],
+        "exit": "B",
+        "limit": 7
+      }
+    },
+    {
+      "id": "test/rail/2/5",
+      "game": "rail",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": [
+          -2,
+          -5
+        ],
+        "exit": "B",
+        "limit": 8
+      }
+    },
+    {
+      "id": "test/rail/2/6",
+      "game": "rail",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": [
+          -1,
+          -4
+        ],
+        "exit": "A",
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/rail/2/7",
+      "game": "rail",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": [
+          -1,
+          -4
+        ],
+        "exit": "B",
+        "limit": 7
+      }
+    },
+    {
+      "id": "dev/rail/3/0",
+      "game": "rail",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "start": [
+          -7,
+          -5
+        ],
+        "exit": "B",
+        "limit": 9
+      }
+    },
+    {
+      "id": "dev/rail/3/1",
+      "game": "rail",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "start": [
+          -5,
+          -6
+        ],
+        "exit": "B",
+        "limit": 9
+      }
+    },
+    {
+      "id": "test/rail/3/0",
+      "game": "rail",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": [
+          0,
+          -6
+        ],
+        "exit": "A",
+        "limit": 8
+      }
+    },
+    {
+      "id": "test/rail/3/1",
+      "game": "rail",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": [
+          -6,
+          -6
+        ],
+        "exit": "A",
+        "limit": 9
+      }
+    },
+    {
+      "id": "test/rail/3/2",
+      "game": "rail",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": [
+          -6,
+          -5
+        ],
+        "exit": "B",
+        "limit": 8
+      }
+    },
+    {
+      "id": "test/rail/3/3",
+      "game": "rail",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": [
+          -6,
+          -2
+        ],
+        "exit": "A",
+        "limit": 9
+      }
+    },
+    {
+      "id": "test/rail/3/4",
+      "game": "rail",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": [
+          -6,
+          -3
+        ],
+        "exit": "B",
+        "limit": 8
+      }
+    },
+    {
+      "id": "test/rail/3/5",
+      "game": "rail",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": [
+          -7,
+          -7
+        ],
+        "exit": "A",
+        "limit": 10
+      }
+    },
+    {
+      "id": "test/rail/3/6",
+      "game": "rail",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": [
+          -4,
+          -6
+        ],
+        "exit": "A",
+        "limit": 8
+      }
+    },
+    {
+      "id": "test/rail/3/7",
+      "game": "rail",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": [
+          -6,
+          -7
+        ],
+        "exit": "B",
+        "limit": 10
+      }
+    },
+    {
+      "id": "dev/rail/4/0",
+      "game": "rail",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "start": [
+          -9,
+          0
+        ],
+        "exit": "B",
+        "limit": 11
+      }
+    },
+    {
+      "id": "dev/rail/4/1",
+      "game": "rail",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "start": [
+          -6,
+          -8
+        ],
+        "exit": "B",
+        "limit": 11
+      }
+    },
+    {
+      "id": "test/rail/4/0",
+      "game": "rail",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": [
+          -5,
+          -9
+        ],
+        "exit": "A",
+        "limit": 11
+      }
+    },
+    {
+      "id": "test/rail/4/1",
+      "game": "rail",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": [
+          -2,
+          -9
+        ],
+        "exit": "B",
+        "limit": 12
+      }
+    },
+    {
+      "id": "test/rail/4/2",
+      "game": "rail",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": [
+          -8,
+          -6
+        ],
+        "exit": "B",
+        "limit": 10
+      }
+    },
+    {
+      "id": "test/rail/4/3",
+      "game": "rail",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": [
+          -5,
+          -9
+        ],
+        "exit": "B",
+        "limit": 12
+      }
+    },
+    {
+      "id": "test/rail/4/4",
+      "game": "rail",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": [
+          -8,
+          -8
+        ],
+        "exit": "B",
+        "limit": 11
+      }
+    },
+    {
+      "id": "test/rail/4/5",
+      "game": "rail",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": [
+          -8,
+          -7
+        ],
+        "exit": "A",
+        "limit": 11
+      }
+    },
+    {
+      "id": "test/rail/4/6",
+      "game": "rail",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": [
+          -8,
+          -3
+        ],
+        "exit": "B",
+        "limit": 10
+      }
+    },
+    {
+      "id": "test/rail/4/7",
+      "game": "rail",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": [
+          -8,
+          -2
+        ],
+        "exit": "A",
+        "limit": 11
+      }
+    },
+    {
+      "id": "dev/rail/5/0",
+      "game": "rail",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "start": [
+          -10,
+          -10
+        ],
+        "exit": "B",
+        "limit": 13
+      }
+    },
+    {
+      "id": "dev/rail/5/1",
+      "game": "rail",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "start": [
+          -7,
+          -10
+        ],
+        "exit": "B",
+        "limit": 13
+      }
+    },
+    {
+      "id": "test/rail/5/0",
+      "game": "rail",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": [
+          -11,
+          -2
+        ],
+        "exit": "B",
+        "limit": 13
+      }
+    },
+    {
+      "id": "test/rail/5/1",
+      "game": "rail",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": [
+          -10,
+          -2
+        ],
+        "exit": "A",
+        "limit": 13
+      }
+    },
+    {
+      "id": "test/rail/5/2",
+      "game": "rail",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": [
+          -8,
+          -10
+        ],
+        "exit": "A",
+        "limit": 12
+      }
+    },
+    {
+      "id": "test/rail/5/3",
+      "game": "rail",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": [
+          -7,
+          -11
+        ],
+        "exit": "B",
+        "limit": 14
+      }
+    },
+    {
+      "id": "test/rail/5/4",
+      "game": "rail",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": [
+          -1,
+          -11
+        ],
+        "exit": "A",
+        "limit": 13
+      }
+    },
+    {
+      "id": "test/rail/5/5",
+      "game": "rail",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": [
+          -11,
+          -8
+        ],
+        "exit": "A",
+        "limit": 14
+      }
+    },
+    {
+      "id": "test/rail/5/6",
+      "game": "rail",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": [
+          -11,
+          0
+        ],
+        "exit": "B",
+        "limit": 13
+      }
+    },
+    {
+      "id": "test/rail/5/7",
+      "game": "rail",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": [
+          -3,
+          -11
+        ],
+        "exit": "B",
+        "limit": 14
+      }
+    },
+    {
+      "id": "dev/code/1/0",
+      "game": "code",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "clues": [
+          "452",
+          "435"
+        ],
+        "answers": [
+          [
+            1,
+            0
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "limit": 1
+      }
+    },
+    {
+      "id": "dev/code/1/1",
+      "game": "code",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "clues": [
+          "145",
+          "524"
+        ],
+        "answers": [
+          [
+            1,
+            2
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "limit": 1
+      }
+    },
+    {
+      "id": "test/code/1/0",
+      "game": "code",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "clues": [
+          "215",
+          "531"
+        ],
+        "answers": [
+          [
+            1,
+            1
+          ],
+          [
+            1,
+            0
+          ]
+        ],
+        "limit": 1
+      }
+    },
+    {
+      "id": "test/code/1/1",
+      "game": "code",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "clues": [
+          "321",
+          "214"
+        ],
+        "answers": [
+          [
+            1,
+            0
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "limit": 1
+      }
+    },
+    {
+      "id": "test/code/1/2",
+      "game": "code",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "clues": [
+          "512",
+          "435"
+        ],
+        "answers": [
+          [
+            0,
+            3
+          ],
+          [
+            1,
+            0
+          ]
+        ],
+        "limit": 1
+      }
+    },
+    {
+      "id": "test/code/1/3",
+      "game": "code",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "clues": [
+          "354",
+          "512"
+        ],
+        "answers": [
+          [
+            2,
+            0
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "limit": 1
+      }
+    },
+    {
+      "id": "test/code/1/4",
+      "game": "code",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "clues": [
+          "124",
+          "231"
+        ],
+        "answers": [
+          [
+            1,
+            0
+          ],
+          [
+            1,
+            0
+          ]
+        ],
+        "limit": 1
+      }
+    },
+    {
+      "id": "test/code/1/5",
+      "game": "code",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "clues": [
+          "312",
+          "542"
+        ],
+        "answers": [
+          [
+            1,
+            2
+          ],
+          [
+            1,
+            0
+          ]
+        ],
+        "limit": 1
+      }
+    },
+    {
+      "id": "test/code/1/6",
+      "game": "code",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "clues": [
+          "534",
+          "251"
+        ],
+        "answers": [
+          [
+            1,
+            1
+          ],
+          [
+            2,
+            0
+          ]
+        ],
+        "limit": 1
+      }
+    },
+    {
+      "id": "test/code/1/7",
+      "game": "code",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "clues": [
+          "413",
+          "543"
+        ],
+        "answers": [
+          [
+            1,
+            0
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "limit": 1
+      }
+    },
+    {
+      "id": "dev/code/2/0",
+      "game": "code",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "clues": [
+          "415",
+          "134"
+        ],
+        "answers": [
+          [
+            0,
+            2
+          ],
+          [
+            2,
+            0
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "dev/code/2/1",
+      "game": "code",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "clues": [
+          "431",
+          "415"
+        ],
+        "answers": [
+          [
+            1,
+            1
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/2/0",
+      "game": "code",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "clues": [
+          "431",
+          "451"
+        ],
+        "answers": [
+          [
+            1,
+            0
+          ],
+          [
+            2,
+            0
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/2/1",
+      "game": "code",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "clues": [
+          "215",
+          "154"
+        ],
+        "answers": [
+          [
+            2,
+            0
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/2/2",
+      "game": "code",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "clues": [
+          "341",
+          "245"
+        ],
+        "answers": [
+          [
+            1,
+            2
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/2/3",
+      "game": "code",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "clues": [
+          "234",
+          "542"
+        ],
+        "answers": [
+          [
+            2,
+            0
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/2/4",
+      "game": "code",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "clues": [
+          "543",
+          "154"
+        ],
+        "answers": [
+          [
+            2,
+            0
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/2/5",
+      "game": "code",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "clues": [
+          "341",
+          "124"
+        ],
+        "answers": [
+          [
+            1,
+            2
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/2/6",
+      "game": "code",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "clues": [
+          "423",
+          "245"
+        ],
+        "answers": [
+          [
+            0,
+            2
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/2/7",
+      "game": "code",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "clues": [
+          "534",
+          "213"
+        ],
+        "answers": [
+          [
+            1,
+            2
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "dev/code/3/0",
+      "game": "code",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "clues": [
+          "124",
+          "351"
+        ],
+        "answers": [
+          [
+            0,
+            2
+          ],
+          [
+            2,
+            0
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "dev/code/3/1",
+      "game": "code",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "clues": [
+          "534",
+          "142"
+        ],
+        "answers": [
+          [
+            0,
+            2
+          ],
+          [
+            2,
+            0
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/3/0",
+      "game": "code",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "clues": [
+          "543",
+          "413"
+        ],
+        "answers": [
+          [
+            1,
+            1
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/3/1",
+      "game": "code",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "clues": [
+          "351",
+          "142"
+        ],
+        "answers": [
+          [
+            0,
+            1
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/3/2",
+      "game": "code",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "clues": [
+          "215",
+          "253"
+        ],
+        "answers": [
+          [
+            1,
+            1
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/3/3",
+      "game": "code",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "clues": [
+          "524",
+          "152"
+        ],
+        "answers": [
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/3/4",
+      "game": "code",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "clues": [
+          "245",
+          "512"
+        ],
+        "answers": [
+          [
+            2,
+            0
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/3/5",
+      "game": "code",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "clues": [
+          "532",
+          "251"
+        ],
+        "answers": [
+          [
+            1,
+            1
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/3/6",
+      "game": "code",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "clues": [
+          "342",
+          "425"
+        ],
+        "answers": [
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/3/7",
+      "game": "code",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "clues": [
+          "243",
+          "314"
+        ],
+        "answers": [
+          [
+            1,
+            0
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "dev/code/4/0",
+      "game": "code",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "clues": [
+          "542",
+          "123"
+        ],
+        "answers": [
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "dev/code/4/1",
+      "game": "code",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "clues": [
+          "345",
+          "215"
+        ],
+        "answers": [
+          [
+            0,
+            2
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/4/0",
+      "game": "code",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "clues": [
+          "352",
+          "145"
+        ],
+        "answers": [
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/4/1",
+      "game": "code",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "clues": [
+          "152",
+          "245"
+        ],
+        "answers": [
+          [
+            0,
+            2
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/4/2",
+      "game": "code",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "clues": [
+          "531",
+          "421"
+        ],
+        "answers": [
+          [
+            0,
+            2
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/4/3",
+      "game": "code",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "clues": [
+          "153",
+          "352"
+        ],
+        "answers": [
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/4/4",
+      "game": "code",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "clues": [
+          "253",
+          "312"
+        ],
+        "answers": [
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/4/5",
+      "game": "code",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "clues": [
+          "412",
+          "453"
+        ],
+        "answers": [
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/4/6",
+      "game": "code",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "clues": [
+          "425",
+          "143"
+        ],
+        "answers": [
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/4/7",
+      "game": "code",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "clues": [
+          "423",
+          "541"
+        ],
+        "answers": [
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "dev/code/5/0",
+      "game": "code",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "clues": [
+          "413",
+          "235"
+        ],
+        "answers": [
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "dev/code/5/1",
+      "game": "code",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "clues": [
+          "324",
+          "541"
+        ],
+        "answers": [
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/5/0",
+      "game": "code",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "clues": [
+          "521",
+          "425"
+        ],
+        "answers": [
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/5/1",
+      "game": "code",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "clues": [
+          "152",
+          "413"
+        ],
+        "answers": [
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/5/2",
+      "game": "code",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "clues": [
+          "531",
+          "124"
+        ],
+        "answers": [
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/5/3",
+      "game": "code",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "clues": [
+          "514",
+          "315"
+        ],
+        "answers": [
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/5/4",
+      "game": "code",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "clues": [
+          "253",
+          "543"
+        ],
+        "answers": [
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/5/5",
+      "game": "code",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "clues": [
+          "214",
+          "312"
+        ],
+        "answers": [
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/5/6",
+      "game": "code",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "clues": [
+          "345",
+          "132"
+        ],
+        "answers": [
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/code/5/7",
+      "game": "code",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "clues": [
+          "154",
+          "523"
+        ],
+        "answers": [
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "limit": 2
+      }
+    },
+    {
+      "id": "dev/shell/1/0",
+      "game": "shell",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "start": "B",
+        "swaps": [
+          "BD",
+          "BC",
+          "AD"
+        ]
+      }
+    },
+    {
+      "id": "dev/shell/1/1",
+      "game": "shell",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "start": "C",
+        "swaps": [
+          "BD",
+          "AC",
+          "AB"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/1/0",
+      "game": "shell",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": "D",
+        "swaps": [
+          "BC",
+          "AC",
+          "CD"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/1/1",
+      "game": "shell",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": "D",
+        "swaps": [
+          "AD",
+          "BD",
+          "AD"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/1/2",
+      "game": "shell",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": "B",
+        "swaps": [
+          "AC",
+          "AB",
+          "BD"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/1/3",
+      "game": "shell",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": "D",
+        "swaps": [
+          "AD",
+          "BC",
+          "AB"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/1/4",
+      "game": "shell",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": "A",
+        "swaps": [
+          "AD",
+          "BD",
+          "BC"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/1/5",
+      "game": "shell",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": "D",
+        "swaps": [
+          "CD",
+          "AB",
+          "CD"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/1/6",
+      "game": "shell",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": "C",
+        "swaps": [
+          "CD",
+          "AD",
+          "CD"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/1/7",
+      "game": "shell",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": "A",
+        "swaps": [
+          "CD",
+          "AB",
+          "AD"
+        ]
+      }
+    },
+    {
+      "id": "dev/shell/2/0",
+      "game": "shell",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "start": "D",
+        "swaps": [
+          "CD",
+          "AC",
+          "BC",
+          "AC",
+          "BD",
+          "AD"
+        ]
+      }
+    },
+    {
+      "id": "dev/shell/2/1",
+      "game": "shell",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "start": "A",
+        "swaps": [
+          "AB",
+          "AC",
+          "BD",
+          "CD",
+          "BD",
+          "CD"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/2/0",
+      "game": "shell",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": "B",
+        "swaps": [
+          "AD",
+          "BC",
+          "CD",
+          "AD",
+          "CD",
+          "BC"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/2/1",
+      "game": "shell",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": "D",
+        "swaps": [
+          "AB",
+          "BD",
+          "BC",
+          "CD",
+          "AC",
+          "BD"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/2/2",
+      "game": "shell",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": "C",
+        "swaps": [
+          "AD",
+          "AC",
+          "BD",
+          "AD",
+          "CD",
+          "BD"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/2/3",
+      "game": "shell",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": "D",
+        "swaps": [
+          "CD",
+          "AB",
+          "CD",
+          "AD",
+          "AC",
+          "CD"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/2/4",
+      "game": "shell",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": "B",
+        "swaps": [
+          "CD",
+          "BD",
+          "AB",
+          "CD",
+          "AD",
+          "AC"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/2/5",
+      "game": "shell",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": "C",
+        "swaps": [
+          "AC",
+          "AD",
+          "AB",
+          "AD",
+          "AB",
+          "AD"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/2/6",
+      "game": "shell",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": "C",
+        "swaps": [
+          "AC",
+          "CD",
+          "AD",
+          "CD",
+          "BD",
+          "AD"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/2/7",
+      "game": "shell",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": "B",
+        "swaps": [
+          "AB",
+          "CD",
+          "AB",
+          "BC",
+          "BD",
+          "CD"
+        ]
+      }
+    },
+    {
+      "id": "dev/shell/3/0",
+      "game": "shell",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "start": "A",
+        "swaps": [
+          "AB",
+          "BD",
+          "CD",
+          "AD",
+          "CD",
+          "BD",
+          "AD",
+          "BC",
+          "AB",
+          "AC"
+        ]
+      }
+    },
+    {
+      "id": "dev/shell/3/1",
+      "game": "shell",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "start": "D",
+        "swaps": [
+          "AB",
+          "BD",
+          "BC",
+          "AD",
+          "BC",
+          "AD",
+          "BC",
+          "BD",
+          "AD",
+          "BC"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/3/0",
+      "game": "shell",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": "A",
+        "swaps": [
+          "BD",
+          "AC",
+          "BD",
+          "AD",
+          "CD",
+          "AB",
+          "BD",
+          "BC",
+          "AD",
+          "BD"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/3/1",
+      "game": "shell",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": "C",
+        "swaps": [
+          "AD",
+          "BD",
+          "CD",
+          "BC",
+          "BD",
+          "CD",
+          "AD",
+          "CD",
+          "AC",
+          "BD"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/3/2",
+      "game": "shell",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": "D",
+        "swaps": [
+          "AC",
+          "AB",
+          "AC",
+          "BD",
+          "AB",
+          "CD",
+          "BD",
+          "BC",
+          "CD",
+          "BC"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/3/3",
+      "game": "shell",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": "C",
+        "swaps": [
+          "AB",
+          "AD",
+          "AC",
+          "CD",
+          "AB",
+          "BC",
+          "AD",
+          "CD",
+          "BC",
+          "BD"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/3/4",
+      "game": "shell",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": "A",
+        "swaps": [
+          "AD",
+          "AC",
+          "BC",
+          "AD",
+          "BC",
+          "BD",
+          "AD",
+          "BD",
+          "AB",
+          "AC"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/3/5",
+      "game": "shell",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": "A",
+        "swaps": [
+          "AC",
+          "BC",
+          "CD",
+          "AB",
+          "BC",
+          "CD",
+          "AD",
+          "AC",
+          "BC",
+          "AB"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/3/6",
+      "game": "shell",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": "A",
+        "swaps": [
+          "CD",
+          "BD",
+          "BC",
+          "BD",
+          "BC",
+          "AB",
+          "AD",
+          "BD",
+          "AD",
+          "CD"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/3/7",
+      "game": "shell",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": "B",
+        "swaps": [
+          "AD",
+          "CD",
+          "BC",
+          "AD",
+          "CD",
+          "AB",
+          "AD",
+          "BC",
+          "BD",
+          "AB"
+        ]
+      }
+    },
+    {
+      "id": "dev/shell/4/0",
+      "game": "shell",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "start": "A",
+        "swaps": [
+          "AC",
+          "AD",
+          "BC",
+          "AD",
+          "BC",
+          "AC",
+          "AD",
+          "BC",
+          "AD",
+          "BD",
+          "BC",
+          "AC",
+          "BC",
+          "BD",
+          "CD",
+          "AB"
+        ]
+      }
+    },
+    {
+      "id": "dev/shell/4/1",
+      "game": "shell",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "start": "A",
+        "swaps": [
+          "BD",
+          "CD",
+          "AD",
+          "AB",
+          "CD",
+          "BD",
+          "AD",
+          "AB",
+          "BC",
+          "CD",
+          "BD",
+          "CD",
+          "AC",
+          "BC",
+          "AC",
+          "CD"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/4/0",
+      "game": "shell",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": "A",
+        "swaps": [
+          "AB",
+          "CD",
+          "BD",
+          "AB",
+          "CD",
+          "AB",
+          "BC",
+          "CD",
+          "BD",
+          "AD",
+          "BC",
+          "BD",
+          "AC",
+          "AB",
+          "AC",
+          "BC"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/4/1",
+      "game": "shell",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": "D",
+        "swaps": [
+          "AC",
+          "AD",
+          "CD",
+          "AC",
+          "CD",
+          "AC",
+          "AD",
+          "CD",
+          "AB",
+          "AD",
+          "AC",
+          "CD",
+          "AC",
+          "AB",
+          "AD",
+          "BD"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/4/2",
+      "game": "shell",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": "A",
+        "swaps": [
+          "BC",
+          "AB",
+          "CD",
+          "BC",
+          "AB",
+          "CD",
+          "BC",
+          "AC",
+          "AB",
+          "AD",
+          "AC",
+          "BD",
+          "AB",
+          "AC",
+          "BD",
+          "AC"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/4/3",
+      "game": "shell",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": "B",
+        "swaps": [
+          "AC",
+          "AB",
+          "BC",
+          "AC",
+          "AD",
+          "AC",
+          "BC",
+          "AC",
+          "AD",
+          "AB",
+          "AC",
+          "AD",
+          "BD",
+          "AD",
+          "BD",
+          "BC"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/4/4",
+      "game": "shell",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": "C",
+        "swaps": [
+          "CD",
+          "AC",
+          "CD",
+          "AD",
+          "AB",
+          "BC",
+          "CD",
+          "BD",
+          "CD",
+          "BC",
+          "AC",
+          "AD",
+          "CD",
+          "AD",
+          "AB",
+          "BD"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/4/5",
+      "game": "shell",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": "C",
+        "swaps": [
+          "AC",
+          "BC",
+          "AC",
+          "BD",
+          "CD",
+          "BC",
+          "AB",
+          "AC",
+          "BC",
+          "CD",
+          "BC",
+          "BD",
+          "AD",
+          "BC",
+          "AC",
+          "BC"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/4/6",
+      "game": "shell",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": "C",
+        "swaps": [
+          "BD",
+          "CD",
+          "AB",
+          "BD",
+          "CD",
+          "AB",
+          "BD",
+          "AC",
+          "CD",
+          "AC",
+          "CD",
+          "BC",
+          "BD",
+          "AD",
+          "AC",
+          "AB"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/4/7",
+      "game": "shell",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": "A",
+        "swaps": [
+          "BC",
+          "AD",
+          "CD",
+          "AC",
+          "AD",
+          "AB",
+          "AC",
+          "CD",
+          "AB",
+          "CD",
+          "AD",
+          "AC",
+          "AD",
+          "BD",
+          "AB",
+          "CD"
+        ]
+      }
+    },
+    {
+      "id": "dev/shell/5/0",
+      "game": "shell",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "start": "D",
+        "swaps": [
+          "CD",
+          "AB",
+          "BD",
+          "AD",
+          "AC",
+          "AB",
+          "BC",
+          "AC",
+          "BD",
+          "AC",
+          "AD",
+          "CD",
+          "BC",
+          "AC",
+          "CD",
+          "AD",
+          "BD",
+          "CD",
+          "BD",
+          "CD",
+          "BD",
+          "AB",
+          "BC",
+          "AD"
+        ]
+      }
+    },
+    {
+      "id": "dev/shell/5/1",
+      "game": "shell",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "start": "C",
+        "swaps": [
+          "AD",
+          "BC",
+          "AB",
+          "BC",
+          "BD",
+          "AC",
+          "BC",
+          "CD",
+          "AB",
+          "AC",
+          "BC",
+          "AB",
+          "BC",
+          "BD",
+          "AB",
+          "BC",
+          "BD",
+          "AB",
+          "BC",
+          "AC",
+          "BC",
+          "AD",
+          "AC",
+          "AB"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/5/0",
+      "game": "shell",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": "C",
+        "swaps": [
+          "CD",
+          "AC",
+          "BD",
+          "AB",
+          "BD",
+          "BC",
+          "CD",
+          "BC",
+          "CD",
+          "BC",
+          "CD",
+          "AB",
+          "BD",
+          "CD",
+          "AB",
+          "AD",
+          "CD",
+          "BD",
+          "AB",
+          "AD",
+          "AB",
+          "AD",
+          "BD",
+          "AC"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/5/1",
+      "game": "shell",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": "C",
+        "swaps": [
+          "AD",
+          "CD",
+          "AB",
+          "AD",
+          "BD",
+          "AB",
+          "CD",
+          "BD",
+          "CD",
+          "BD",
+          "AB",
+          "BD",
+          "AB",
+          "AD",
+          "BC",
+          "AD",
+          "AB",
+          "BD",
+          "BC",
+          "AC",
+          "CD",
+          "AB",
+          "AC",
+          "AB"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/5/2",
+      "game": "shell",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": "D",
+        "swaps": [
+          "AB",
+          "AC",
+          "AB",
+          "CD",
+          "AB",
+          "BC",
+          "AC",
+          "BD",
+          "AD",
+          "BD",
+          "AD",
+          "CD",
+          "BD",
+          "AD",
+          "BD",
+          "AC",
+          "AB",
+          "BC",
+          "AD",
+          "CD",
+          "BC",
+          "BD",
+          "AD",
+          "AB"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/5/3",
+      "game": "shell",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": "C",
+        "swaps": [
+          "BC",
+          "AC",
+          "BC",
+          "BD",
+          "BC",
+          "AC",
+          "AD",
+          "BC",
+          "BD",
+          "AC",
+          "CD",
+          "BD",
+          "AC",
+          "AB",
+          "AD",
+          "AC",
+          "BD",
+          "CD",
+          "AC",
+          "AB",
+          "AD",
+          "BC",
+          "AD",
+          "AC"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/5/4",
+      "game": "shell",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": "D",
+        "swaps": [
+          "AD",
+          "BD",
+          "AB",
+          "CD",
+          "AB",
+          "AC",
+          "BD",
+          "BC",
+          "AB",
+          "CD",
+          "AB",
+          "AD",
+          "AB",
+          "AC",
+          "BC",
+          "AD",
+          "AC",
+          "CD",
+          "AB",
+          "CD",
+          "AD",
+          "BD",
+          "AD",
+          "BC"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/5/5",
+      "game": "shell",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": "C",
+        "swaps": [
+          "BC",
+          "BD",
+          "AC",
+          "AB",
+          "BD",
+          "BC",
+          "AD",
+          "BD",
+          "AC",
+          "AB",
+          "BC",
+          "AC",
+          "BD",
+          "AB",
+          "AC",
+          "AD",
+          "BC",
+          "AD",
+          "AC",
+          "BD",
+          "BC",
+          "AB",
+          "AC",
+          "BD"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/5/6",
+      "game": "shell",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": "B",
+        "swaps": [
+          "AD",
+          "AB",
+          "BD",
+          "BC",
+          "AB",
+          "AD",
+          "CD",
+          "AB",
+          "BD",
+          "BC",
+          "BD",
+          "AD",
+          "AB",
+          "CD",
+          "BD",
+          "AD",
+          "AC",
+          "AB",
+          "CD",
+          "AC",
+          "BC",
+          "AC",
+          "BD",
+          "BC"
+        ]
+      }
+    },
+    {
+      "id": "test/shell/5/7",
+      "game": "shell",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": "A",
+        "swaps": [
+          "CD",
+          "AD",
+          "BD",
+          "BC",
+          "AC",
+          "CD",
+          "AD",
+          "BC",
+          "AC",
+          "AB",
+          "BC",
+          "AB",
+          "BC",
+          "AB",
+          "BC",
+          "CD",
+          "AC",
+          "CD",
+          "BC",
+          "AD",
+          "BC",
+          "AC",
+          "BD",
+          "AC"
+        ]
+      }
+    },
+    {
+      "id": "dev/forge/1/0",
+      "game": "forge",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "start": 81,
+        "target": 75,
+        "limit": 2
+      }
+    },
+    {
+      "id": "dev/forge/1/1",
+      "game": "forge",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "start": 8,
+        "target": 10,
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/forge/1/0",
+      "game": "forge",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": 43,
+        "target": 37,
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/forge/1/1",
+      "game": "forge",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": 68,
+        "target": 31,
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/forge/1/2",
+      "game": "forge",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": 52,
+        "target": 54,
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/forge/1/3",
+      "game": "forge",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": 31,
+        "target": 14,
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/forge/1/4",
+      "game": "forge",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": 93,
+        "target": 45,
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/forge/1/5",
+      "game": "forge",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": 65,
+        "target": 59,
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/forge/1/6",
+      "game": "forge",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": 29,
+        "target": 39,
+        "limit": 2
+      }
+    },
+    {
+      "id": "test/forge/1/7",
+      "game": "forge",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "start": 31,
+        "target": 72,
+        "limit": 2
+      }
+    },
+    {
+      "id": "dev/forge/2/0",
+      "game": "forge",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "start": 86,
+        "target": 45,
+        "limit": 3
+      }
+    },
+    {
+      "id": "dev/forge/2/1",
+      "game": "forge",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "start": 38,
+        "target": 91,
+        "limit": 3
+      }
+    },
+    {
+      "id": "test/forge/2/0",
+      "game": "forge",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": 34,
+        "target": 75,
+        "limit": 3
+      }
+    },
+    {
+      "id": "test/forge/2/1",
+      "game": "forge",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": 25,
+        "target": 41,
+        "limit": 3
+      }
+    },
+    {
+      "id": "test/forge/2/2",
+      "game": "forge",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": 97,
+        "target": 52,
+        "limit": 3
+      }
+    },
+    {
+      "id": "test/forge/2/3",
+      "game": "forge",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": 70,
+        "target": 69,
+        "limit": 3
+      }
+    },
+    {
+      "id": "test/forge/2/4",
+      "game": "forge",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": 33,
+        "target": 48,
+        "limit": 3
+      }
+    },
+    {
+      "id": "test/forge/2/5",
+      "game": "forge",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": 34,
+        "target": 67,
+        "limit": 3
+      }
+    },
+    {
+      "id": "test/forge/2/6",
+      "game": "forge",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": 28,
+        "target": 24,
+        "limit": 3
+      }
+    },
+    {
+      "id": "test/forge/2/7",
+      "game": "forge",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "start": 41,
+        "target": 24,
+        "limit": 3
+      }
+    },
+    {
+      "id": "dev/forge/3/0",
+      "game": "forge",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "start": 47,
+        "target": 59,
+        "limit": 4
+      }
+    },
+    {
+      "id": "dev/forge/3/1",
+      "game": "forge",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "start": 48,
+        "target": 60,
+        "limit": 4
+      }
+    },
+    {
+      "id": "test/forge/3/0",
+      "game": "forge",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": 30,
+        "target": 18,
+        "limit": 4
+      }
+    },
+    {
+      "id": "test/forge/3/1",
+      "game": "forge",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": 68,
+        "target": 11,
+        "limit": 4
+      }
+    },
+    {
+      "id": "test/forge/3/2",
+      "game": "forge",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": 73,
+        "target": 69,
+        "limit": 4
+      }
+    },
+    {
+      "id": "test/forge/3/3",
+      "game": "forge",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": 82,
+        "target": 21,
+        "limit": 4
+      }
+    },
+    {
+      "id": "test/forge/3/4",
+      "game": "forge",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": 42,
+        "target": 30,
+        "limit": 4
+      }
+    },
+    {
+      "id": "test/forge/3/5",
+      "game": "forge",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": 41,
+        "target": 78,
+        "limit": 4
+      }
+    },
+    {
+      "id": "test/forge/3/6",
+      "game": "forge",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": 45,
+        "target": 91,
+        "limit": 4
+      }
+    },
+    {
+      "id": "test/forge/3/7",
+      "game": "forge",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "start": 58,
+        "target": 14,
+        "limit": 4
+      }
+    },
+    {
+      "id": "dev/forge/4/0",
+      "game": "forge",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "start": 74,
+        "target": 27,
+        "limit": 5
+      }
+    },
+    {
+      "id": "dev/forge/4/1",
+      "game": "forge",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "start": 58,
+        "target": 59,
+        "limit": 5
+      }
+    },
+    {
+      "id": "test/forge/4/0",
+      "game": "forge",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": 61,
+        "target": 78,
+        "limit": 5
+      }
+    },
+    {
+      "id": "test/forge/4/1",
+      "game": "forge",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": 18,
+        "target": 64,
+        "limit": 5
+      }
+    },
+    {
+      "id": "test/forge/4/2",
+      "game": "forge",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": 24,
+        "target": 40,
+        "limit": 5
+      }
+    },
+    {
+      "id": "test/forge/4/3",
+      "game": "forge",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": 39,
+        "target": 4,
+        "limit": 5
+      }
+    },
+    {
+      "id": "test/forge/4/4",
+      "game": "forge",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": 9,
+        "target": 57,
+        "limit": 5
+      }
+    },
+    {
+      "id": "test/forge/4/5",
+      "game": "forge",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": 94,
+        "target": 36,
+        "limit": 5
+      }
+    },
+    {
+      "id": "test/forge/4/6",
+      "game": "forge",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": 25,
+        "target": 96,
+        "limit": 5
+      }
+    },
+    {
+      "id": "test/forge/4/7",
+      "game": "forge",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "start": 33,
+        "target": 31,
+        "limit": 5
+      }
+    },
+    {
+      "id": "dev/forge/5/0",
+      "game": "forge",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "start": 35,
+        "target": 97,
+        "limit": 6
+      }
+    },
+    {
+      "id": "dev/forge/5/1",
+      "game": "forge",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "start": 14,
+        "target": 87,
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/forge/5/0",
+      "game": "forge",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": 66,
+        "target": 18,
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/forge/5/1",
+      "game": "forge",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": 11,
+        "target": 77,
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/forge/5/2",
+      "game": "forge",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": 32,
+        "target": 82,
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/forge/5/3",
+      "game": "forge",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": 63,
+        "target": 58,
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/forge/5/4",
+      "game": "forge",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": 68,
+        "target": 47,
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/forge/5/5",
+      "game": "forge",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": 2,
+        "target": 47,
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/forge/5/6",
+      "game": "forge",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": 53,
+        "target": 56,
+        "limit": 6
+      }
+    },
+    {
+      "id": "test/forge/5/7",
+      "game": "forge",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "start": 20,
+        "target": 86,
+        "limit": 6
+      }
+    },
+    {
+      "id": "dev/maze/1/0",
+      "game": "maze",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "seed": 92602144656867
+      }
+    },
+    {
+      "id": "dev/maze/1/1",
+      "game": "maze",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "seed": 9828875850170
+      }
+    },
+    {
+      "id": "test/maze/1/0",
+      "game": "maze",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 207186093155258
+      }
+    },
+    {
+      "id": "test/maze/1/1",
+      "game": "maze",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 151827019246864
+      }
+    },
+    {
+      "id": "test/maze/1/2",
+      "game": "maze",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 265568818191801
+      }
+    },
+    {
+      "id": "test/maze/1/3",
+      "game": "maze",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 157842630477952
+      }
+    },
+    {
+      "id": "test/maze/1/4",
+      "game": "maze",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 63617909538984
+      }
+    },
+    {
+      "id": "test/maze/1/5",
+      "game": "maze",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 130253196974977
+      }
+    },
+    {
+      "id": "test/maze/1/6",
+      "game": "maze",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 32339001829706
+      }
+    },
+    {
+      "id": "test/maze/1/7",
+      "game": "maze",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 145761912181383
+      }
+    },
+    {
+      "id": "dev/maze/2/0",
+      "game": "maze",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "seed": 177106261674083
+      }
+    },
+    {
+      "id": "dev/maze/2/1",
+      "game": "maze",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "seed": 53139352923740
+      }
+    },
+    {
+      "id": "test/maze/2/0",
+      "game": "maze",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 110237121444944
+      }
+    },
+    {
+      "id": "test/maze/2/1",
+      "game": "maze",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 31960709423655
+      }
+    },
+    {
+      "id": "test/maze/2/2",
+      "game": "maze",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 188598073563730
+      }
+    },
+    {
+      "id": "test/maze/2/3",
+      "game": "maze",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 191771548328087
+      }
+    },
+    {
+      "id": "test/maze/2/4",
+      "game": "maze",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 200682516512547
+      }
+    },
+    {
+      "id": "test/maze/2/5",
+      "game": "maze",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 141102422335185
+      }
+    },
+    {
+      "id": "test/maze/2/6",
+      "game": "maze",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 164141014194128
+      }
+    },
+    {
+      "id": "test/maze/2/7",
+      "game": "maze",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 38788863927973
+      }
+    },
+    {
+      "id": "dev/maze/3/0",
+      "game": "maze",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "seed": 237679355802338
+      }
+    },
+    {
+      "id": "dev/maze/3/1",
+      "game": "maze",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "seed": 58389509388085
+      }
+    },
+    {
+      "id": "test/maze/3/0",
+      "game": "maze",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 179751706360129
+      }
+    },
+    {
+      "id": "test/maze/3/1",
+      "game": "maze",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 110433715260031
+      }
+    },
+    {
+      "id": "test/maze/3/2",
+      "game": "maze",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 108911329673002
+      }
+    },
+    {
+      "id": "test/maze/3/3",
+      "game": "maze",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 201146997787292
+      }
+    },
+    {
+      "id": "test/maze/3/4",
+      "game": "maze",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 200452257757144
+      }
+    },
+    {
+      "id": "test/maze/3/5",
+      "game": "maze",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 5289861123426
+      }
+    },
+    {
+      "id": "test/maze/3/6",
+      "game": "maze",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 268040447374421
+      }
+    },
+    {
+      "id": "test/maze/3/7",
+      "game": "maze",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 52881838089049
+      }
+    },
+    {
+      "id": "dev/maze/4/0",
+      "game": "maze",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "seed": 163762191014045
+      }
+    },
+    {
+      "id": "dev/maze/4/1",
+      "game": "maze",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "seed": 35580063583631
+      }
+    },
+    {
+      "id": "test/maze/4/0",
+      "game": "maze",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 153219098045942
+      }
+    },
+    {
+      "id": "test/maze/4/1",
+      "game": "maze",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 149570831159395
+      }
+    },
+    {
+      "id": "test/maze/4/2",
+      "game": "maze",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 247161886441967
+      }
+    },
+    {
+      "id": "test/maze/4/3",
+      "game": "maze",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 151999522061110
+      }
+    },
+    {
+      "id": "test/maze/4/4",
+      "game": "maze",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 64587581123852
+      }
+    },
+    {
+      "id": "test/maze/4/5",
+      "game": "maze",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 64198659208637
+      }
+    },
+    {
+      "id": "test/maze/4/6",
+      "game": "maze",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 212270786517617
+      }
+    },
+    {
+      "id": "test/maze/4/7",
+      "game": "maze",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 50552638211136
+      }
+    },
+    {
+      "id": "dev/maze/5/0",
+      "game": "maze",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "seed": 85515779631106
+      }
+    },
+    {
+      "id": "dev/maze/5/1",
+      "game": "maze",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "seed": 33986360672189
+      }
+    },
+    {
+      "id": "test/maze/5/0",
+      "game": "maze",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 275787308057847
+      }
+    },
+    {
+      "id": "test/maze/5/1",
+      "game": "maze",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 225414454979449
+      }
+    },
+    {
+      "id": "test/maze/5/2",
+      "game": "maze",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 224770585420469
+      }
+    },
+    {
+      "id": "test/maze/5/3",
+      "game": "maze",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 85717863906894
+      }
+    },
+    {
+      "id": "test/maze/5/4",
+      "game": "maze",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 159006054570957
+      }
+    },
+    {
+      "id": "test/maze/5/5",
+      "game": "maze",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 223386892533533
+      }
+    },
+    {
+      "id": "test/maze/5/6",
+      "game": "maze",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 222067410929588
+      }
+    },
+    {
+      "id": "test/maze/5/7",
+      "game": "maze",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 220647772094499
+      }
+    },
+    {
+      "id": "dev/orchard/1/0",
+      "game": "orchard",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "seed": 325
+      }
+    },
+    {
+      "id": "dev/orchard/1/1",
+      "game": "orchard",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "seed": 124
+      }
+    },
+    {
+      "id": "test/orchard/1/0",
+      "game": "orchard",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 96
+      }
+    },
+    {
+      "id": "test/orchard/1/1",
+      "game": "orchard",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 38
+      }
+    },
+    {
+      "id": "test/orchard/1/2",
+      "game": "orchard",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 74
+      }
+    },
+    {
+      "id": "test/orchard/1/3",
+      "game": "orchard",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 184
+      }
+    },
+    {
+      "id": "test/orchard/1/4",
+      "game": "orchard",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 296
+      }
+    },
+    {
+      "id": "test/orchard/1/5",
+      "game": "orchard",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 205
+      }
+    },
+    {
+      "id": "test/orchard/1/6",
+      "game": "orchard",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 169
+      }
+    },
+    {
+      "id": "test/orchard/1/7",
+      "game": "orchard",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 69
+      }
+    },
+    {
+      "id": "dev/orchard/2/0",
+      "game": "orchard",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "seed": 238
+      }
+    },
+    {
+      "id": "dev/orchard/2/1",
+      "game": "orchard",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "seed": 169
+      }
+    },
+    {
+      "id": "test/orchard/2/0",
+      "game": "orchard",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 189
+      }
+    },
+    {
+      "id": "test/orchard/2/1",
+      "game": "orchard",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 522
+      }
+    },
+    {
+      "id": "test/orchard/2/2",
+      "game": "orchard",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 61
+      }
+    },
+    {
+      "id": "test/orchard/2/3",
+      "game": "orchard",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 69
+      }
+    },
+    {
+      "id": "test/orchard/2/4",
+      "game": "orchard",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 442
+      }
+    },
+    {
+      "id": "test/orchard/2/5",
+      "game": "orchard",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 214
+      }
+    },
+    {
+      "id": "test/orchard/2/6",
+      "game": "orchard",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 10
+      }
+    },
+    {
+      "id": "test/orchard/2/7",
+      "game": "orchard",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 258
+      }
+    },
+    {
+      "id": "dev/orchard/3/0",
+      "game": "orchard",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "seed": 549
+      }
+    },
+    {
+      "id": "dev/orchard/3/1",
+      "game": "orchard",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "seed": 1293
+      }
+    },
+    {
+      "id": "test/orchard/3/0",
+      "game": "orchard",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 752
+      }
+    },
+    {
+      "id": "test/orchard/3/1",
+      "game": "orchard",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 718
+      }
+    },
+    {
+      "id": "test/orchard/3/2",
+      "game": "orchard",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 364
+      }
+    },
+    {
+      "id": "test/orchard/3/3",
+      "game": "orchard",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 1091
+      }
+    },
+    {
+      "id": "test/orchard/3/4",
+      "game": "orchard",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 641
+      }
+    },
+    {
+      "id": "test/orchard/3/5",
+      "game": "orchard",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 1115
+      }
+    },
+    {
+      "id": "test/orchard/3/6",
+      "game": "orchard",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 1072
+      }
+    },
+    {
+      "id": "test/orchard/3/7",
+      "game": "orchard",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 172
+      }
+    },
+    {
+      "id": "dev/orchard/4/0",
+      "game": "orchard",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "seed": 282
+      }
+    },
+    {
+      "id": "dev/orchard/4/1",
+      "game": "orchard",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "seed": 553
+      }
+    },
+    {
+      "id": "test/orchard/4/0",
+      "game": "orchard",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 330
+      }
+    },
+    {
+      "id": "test/orchard/4/1",
+      "game": "orchard",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 468
+      }
+    },
+    {
+      "id": "test/orchard/4/2",
+      "game": "orchard",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 132
+      }
+    },
+    {
+      "id": "test/orchard/4/3",
+      "game": "orchard",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 11
+      }
+    },
+    {
+      "id": "test/orchard/4/4",
+      "game": "orchard",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 151
+      }
+    },
+    {
+      "id": "test/orchard/4/5",
+      "game": "orchard",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 334
+      }
+    },
+    {
+      "id": "test/orchard/4/6",
+      "game": "orchard",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 233
+      }
+    },
+    {
+      "id": "test/orchard/4/7",
+      "game": "orchard",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 262
+      }
+    },
+    {
+      "id": "dev/orchard/5/0",
+      "game": "orchard",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "seed": 136
+      }
+    },
+    {
+      "id": "dev/orchard/5/1",
+      "game": "orchard",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "seed": 156
+      }
+    },
+    {
+      "id": "test/orchard/5/0",
+      "game": "orchard",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 72
+      }
+    },
+    {
+      "id": "test/orchard/5/1",
+      "game": "orchard",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 278
+      }
+    },
+    {
+      "id": "test/orchard/5/2",
+      "game": "orchard",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 222
+      }
+    },
+    {
+      "id": "test/orchard/5/3",
+      "game": "orchard",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 277
+      }
+    },
+    {
+      "id": "test/orchard/5/4",
+      "game": "orchard",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 78
+      }
+    },
+    {
+      "id": "test/orchard/5/5",
+      "game": "orchard",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 291
+      }
+    },
+    {
+      "id": "test/orchard/5/6",
+      "game": "orchard",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 70
+      }
+    },
+    {
+      "id": "test/orchard/5/7",
+      "game": "orchard",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 206
+      }
+    },
+    {
+      "id": "dev/lantern/1/0",
+      "game": "lantern",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "seed": 185
+      }
+    },
+    {
+      "id": "dev/lantern/1/1",
+      "game": "lantern",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "seed": 181
+      }
+    },
+    {
+      "id": "test/lantern/1/0",
+      "game": "lantern",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 164
+      }
+    },
+    {
+      "id": "test/lantern/1/1",
+      "game": "lantern",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 69
+      }
+    },
+    {
+      "id": "test/lantern/1/2",
+      "game": "lantern",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 195
+      }
+    },
+    {
+      "id": "test/lantern/1/3",
+      "game": "lantern",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 116
+      }
+    },
+    {
+      "id": "test/lantern/1/4",
+      "game": "lantern",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 4
+      }
+    },
+    {
+      "id": "test/lantern/1/5",
+      "game": "lantern",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 96
+      }
+    },
+    {
+      "id": "test/lantern/1/6",
+      "game": "lantern",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 48
+      }
+    },
+    {
+      "id": "test/lantern/1/7",
+      "game": "lantern",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 39
+      }
+    },
+    {
+      "id": "dev/lantern/2/0",
+      "game": "lantern",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "seed": 166
+      }
+    },
+    {
+      "id": "dev/lantern/2/1",
+      "game": "lantern",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "seed": 373
+      }
+    },
+    {
+      "id": "test/lantern/2/0",
+      "game": "lantern",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 28
+      }
+    },
+    {
+      "id": "test/lantern/2/1",
+      "game": "lantern",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 509
+      }
+    },
+    {
+      "id": "test/lantern/2/2",
+      "game": "lantern",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 411
+      }
+    },
+    {
+      "id": "test/lantern/2/3",
+      "game": "lantern",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 488
+      }
+    },
+    {
+      "id": "test/lantern/2/4",
+      "game": "lantern",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 96
+      }
+    },
+    {
+      "id": "test/lantern/2/5",
+      "game": "lantern",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 95
+      }
+    },
+    {
+      "id": "test/lantern/2/6",
+      "game": "lantern",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 169
+      }
+    },
+    {
+      "id": "test/lantern/2/7",
+      "game": "lantern",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 131
+      }
+    },
+    {
+      "id": "dev/lantern/3/0",
+      "game": "lantern",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "seed": 503
+      }
+    },
+    {
+      "id": "dev/lantern/3/1",
+      "game": "lantern",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "seed": 444
+      }
+    },
+    {
+      "id": "test/lantern/3/0",
+      "game": "lantern",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 111
+      }
+    },
+    {
+      "id": "test/lantern/3/1",
+      "game": "lantern",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 750
+      }
+    },
+    {
+      "id": "test/lantern/3/2",
+      "game": "lantern",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 814
+      }
+    },
+    {
+      "id": "test/lantern/3/3",
+      "game": "lantern",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 666
+      }
+    },
+    {
+      "id": "test/lantern/3/4",
+      "game": "lantern",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 498
+      }
+    },
+    {
+      "id": "test/lantern/3/5",
+      "game": "lantern",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 635
+      }
+    },
+    {
+      "id": "test/lantern/3/6",
+      "game": "lantern",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 618
+      }
+    },
+    {
+      "id": "test/lantern/3/7",
+      "game": "lantern",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 717
+      }
+    },
+    {
+      "id": "dev/lantern/4/0",
+      "game": "lantern",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "seed": 196
+      }
+    },
+    {
+      "id": "dev/lantern/4/1",
+      "game": "lantern",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "seed": 255
+      }
+    },
+    {
+      "id": "test/lantern/4/0",
+      "game": "lantern",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 98
+      }
+    },
+    {
+      "id": "test/lantern/4/1",
+      "game": "lantern",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 381
+      }
+    },
+    {
+      "id": "test/lantern/4/2",
+      "game": "lantern",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 474
+      }
+    },
+    {
+      "id": "test/lantern/4/3",
+      "game": "lantern",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 70
+      }
+    },
+    {
+      "id": "test/lantern/4/4",
+      "game": "lantern",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 177
+      }
+    },
+    {
+      "id": "test/lantern/4/5",
+      "game": "lantern",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 107
+      }
+    },
+    {
+      "id": "test/lantern/4/6",
+      "game": "lantern",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 78
+      }
+    },
+    {
+      "id": "test/lantern/4/7",
+      "game": "lantern",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 105
+      }
+    },
+    {
+      "id": "dev/lantern/5/0",
+      "game": "lantern",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "seed": 17
+      }
+    },
+    {
+      "id": "dev/lantern/5/1",
+      "game": "lantern",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "seed": 281
+      }
+    },
+    {
+      "id": "test/lantern/5/0",
+      "game": "lantern",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 210
+      }
+    },
+    {
+      "id": "test/lantern/5/1",
+      "game": "lantern",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 68
+      }
+    },
+    {
+      "id": "test/lantern/5/2",
+      "game": "lantern",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 152
+      }
+    },
+    {
+      "id": "test/lantern/5/3",
+      "game": "lantern",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 145
+      }
+    },
+    {
+      "id": "test/lantern/5/4",
+      "game": "lantern",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 33
+      }
+    },
+    {
+      "id": "test/lantern/5/5",
+      "game": "lantern",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 276
+      }
+    },
+    {
+      "id": "test/lantern/5/6",
+      "game": "lantern",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 266
+      }
+    },
+    {
+      "id": "test/lantern/5/7",
+      "game": "lantern",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 64
+      }
+    },
+    {
+      "id": "dev/ferry/1/0",
+      "game": "ferry",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "seed": 39
+      }
+    },
+    {
+      "id": "dev/ferry/1/1",
+      "game": "ferry",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "seed": 158
+      }
+    },
+    {
+      "id": "test/ferry/1/0",
+      "game": "ferry",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 68
+      }
+    },
+    {
+      "id": "test/ferry/1/1",
+      "game": "ferry",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 174
+      }
+    },
+    {
+      "id": "test/ferry/1/2",
+      "game": "ferry",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 89
+      }
+    },
+    {
+      "id": "test/ferry/1/3",
+      "game": "ferry",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 58
+      }
+    },
+    {
+      "id": "test/ferry/1/4",
+      "game": "ferry",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 121
+      }
+    },
+    {
+      "id": "test/ferry/1/5",
+      "game": "ferry",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 65
+      }
+    },
+    {
+      "id": "test/ferry/1/6",
+      "game": "ferry",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 47
+      }
+    },
+    {
+      "id": "test/ferry/1/7",
+      "game": "ferry",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 97
+      }
+    },
+    {
+      "id": "dev/ferry/2/0",
+      "game": "ferry",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "seed": 475
+      }
+    },
+    {
+      "id": "dev/ferry/2/1",
+      "game": "ferry",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "seed": 240
+      }
+    },
+    {
+      "id": "test/ferry/2/0",
+      "game": "ferry",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 23
+      }
+    },
+    {
+      "id": "test/ferry/2/1",
+      "game": "ferry",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 50
+      }
+    },
+    {
+      "id": "test/ferry/2/2",
+      "game": "ferry",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 285
+      }
+    },
+    {
+      "id": "test/ferry/2/3",
+      "game": "ferry",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 318
+      }
+    },
+    {
+      "id": "test/ferry/2/4",
+      "game": "ferry",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 501
+      }
+    },
+    {
+      "id": "test/ferry/2/5",
+      "game": "ferry",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 171
+      }
+    },
+    {
+      "id": "test/ferry/2/6",
+      "game": "ferry",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 359
+      }
+    },
+    {
+      "id": "test/ferry/2/7",
+      "game": "ferry",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 97
+      }
+    },
+    {
+      "id": "dev/ferry/3/0",
+      "game": "ferry",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "seed": 472
+      }
+    },
+    {
+      "id": "dev/ferry/3/1",
+      "game": "ferry",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "seed": 524
+      }
+    },
+    {
+      "id": "test/ferry/3/0",
+      "game": "ferry",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 189
+      }
+    },
+    {
+      "id": "test/ferry/3/1",
+      "game": "ferry",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 747
+      }
+    },
+    {
+      "id": "test/ferry/3/2",
+      "game": "ferry",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 963
+      }
+    },
+    {
+      "id": "test/ferry/3/3",
+      "game": "ferry",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 317
+      }
+    },
+    {
+      "id": "test/ferry/3/4",
+      "game": "ferry",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 442
+      }
+    },
+    {
+      "id": "test/ferry/3/5",
+      "game": "ferry",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 351
+      }
+    },
+    {
+      "id": "test/ferry/3/6",
+      "game": "ferry",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 146
+      }
+    },
+    {
+      "id": "test/ferry/3/7",
+      "game": "ferry",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 344
+      }
+    },
+    {
+      "id": "dev/ferry/4/0",
+      "game": "ferry",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "seed": 568
+      }
+    },
+    {
+      "id": "dev/ferry/4/1",
+      "game": "ferry",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "seed": 184
+      }
+    },
+    {
+      "id": "test/ferry/4/0",
+      "game": "ferry",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 78
+      }
+    },
+    {
+      "id": "test/ferry/4/1",
+      "game": "ferry",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 540
+      }
+    },
+    {
+      "id": "test/ferry/4/2",
+      "game": "ferry",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 75
+      }
+    },
+    {
+      "id": "test/ferry/4/3",
+      "game": "ferry",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 574
+      }
+    },
+    {
+      "id": "test/ferry/4/4",
+      "game": "ferry",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 98
+      }
+    },
+    {
+      "id": "test/ferry/4/5",
+      "game": "ferry",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 302
+      }
+    },
+    {
+      "id": "test/ferry/4/6",
+      "game": "ferry",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 44
+      }
+    },
+    {
+      "id": "test/ferry/4/7",
+      "game": "ferry",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 567
+      }
+    },
+    {
+      "id": "dev/ferry/5/0",
+      "game": "ferry",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "seed": 447
+      }
+    },
+    {
+      "id": "dev/ferry/5/1",
+      "game": "ferry",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "seed": 168
+      }
+    },
+    {
+      "id": "test/ferry/5/0",
+      "game": "ferry",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 7
+      }
+    },
+    {
+      "id": "test/ferry/5/1",
+      "game": "ferry",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 109
+      }
+    },
+    {
+      "id": "test/ferry/5/2",
+      "game": "ferry",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 256
+      }
+    },
+    {
+      "id": "test/ferry/5/3",
+      "game": "ferry",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 469
+      }
+    },
+    {
+      "id": "test/ferry/5/4",
+      "game": "ferry",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 429
+      }
+    },
+    {
+      "id": "test/ferry/5/5",
+      "game": "ferry",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 450
+      }
+    },
+    {
+      "id": "test/ferry/5/6",
+      "game": "ferry",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 56
+      }
+    },
+    {
+      "id": "test/ferry/5/7",
+      "game": "ferry",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 285
+      }
+    },
+    {
+      "id": "dev/beacon/1/0",
+      "game": "beacon",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "seed": 207
+      }
+    },
+    {
+      "id": "dev/beacon/1/1",
+      "game": "beacon",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "seed": 77
+      }
+    },
+    {
+      "id": "test/beacon/1/0",
+      "game": "beacon",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 230
+      }
+    },
+    {
+      "id": "test/beacon/1/1",
+      "game": "beacon",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 174
+      }
+    },
+    {
+      "id": "test/beacon/1/2",
+      "game": "beacon",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 229
+      }
+    },
+    {
+      "id": "test/beacon/1/3",
+      "game": "beacon",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 97
+      }
+    },
+    {
+      "id": "test/beacon/1/4",
+      "game": "beacon",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 61
+      }
+    },
+    {
+      "id": "test/beacon/1/5",
+      "game": "beacon",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 157
+      }
+    },
+    {
+      "id": "test/beacon/1/6",
+      "game": "beacon",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 180
+      }
+    },
+    {
+      "id": "test/beacon/1/7",
+      "game": "beacon",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 130
+      }
+    },
+    {
+      "id": "dev/beacon/2/0",
+      "game": "beacon",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "seed": 387
+      }
+    },
+    {
+      "id": "dev/beacon/2/1",
+      "game": "beacon",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "seed": 283
+      }
+    },
+    {
+      "id": "test/beacon/2/0",
+      "game": "beacon",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 368
+      }
+    },
+    {
+      "id": "test/beacon/2/1",
+      "game": "beacon",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 272
+      }
+    },
+    {
+      "id": "test/beacon/2/2",
+      "game": "beacon",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 228
+      }
+    },
+    {
+      "id": "test/beacon/2/3",
+      "game": "beacon",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 405
+      }
+    },
+    {
+      "id": "test/beacon/2/4",
+      "game": "beacon",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 496
+      }
+    },
+    {
+      "id": "test/beacon/2/5",
+      "game": "beacon",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 409
+      }
+    },
+    {
+      "id": "test/beacon/2/6",
+      "game": "beacon",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 445
+      }
+    },
+    {
+      "id": "test/beacon/2/7",
+      "game": "beacon",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 460
+      }
+    },
+    {
+      "id": "dev/beacon/3/0",
+      "game": "beacon",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "seed": 470
+      }
+    },
+    {
+      "id": "dev/beacon/3/1",
+      "game": "beacon",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "seed": 820
+      }
+    },
+    {
+      "id": "test/beacon/3/0",
+      "game": "beacon",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 798
+      }
+    },
+    {
+      "id": "test/beacon/3/1",
+      "game": "beacon",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 760
+      }
+    },
+    {
+      "id": "test/beacon/3/2",
+      "game": "beacon",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 361
+      }
+    },
+    {
+      "id": "test/beacon/3/3",
+      "game": "beacon",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 160
+      }
+    },
+    {
+      "id": "test/beacon/3/4",
+      "game": "beacon",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 37
+      }
+    },
+    {
+      "id": "test/beacon/3/5",
+      "game": "beacon",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 612
+      }
+    },
+    {
+      "id": "test/beacon/3/6",
+      "game": "beacon",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 387
+      }
+    },
+    {
+      "id": "test/beacon/3/7",
+      "game": "beacon",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 72
+      }
+    },
+    {
+      "id": "dev/beacon/4/0",
+      "game": "beacon",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "seed": 363
+      }
+    },
+    {
+      "id": "dev/beacon/4/1",
+      "game": "beacon",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "seed": 692
+      }
+    },
+    {
+      "id": "test/beacon/4/0",
+      "game": "beacon",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 100
+      }
+    },
+    {
+      "id": "test/beacon/4/1",
+      "game": "beacon",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 357
+      }
+    },
+    {
+      "id": "test/beacon/4/2",
+      "game": "beacon",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 272
+      }
+    },
+    {
+      "id": "test/beacon/4/3",
+      "game": "beacon",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 227
+      }
+    },
+    {
+      "id": "test/beacon/4/4",
+      "game": "beacon",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 71
+      }
+    },
+    {
+      "id": "test/beacon/4/5",
+      "game": "beacon",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 743
+      }
+    },
+    {
+      "id": "test/beacon/4/6",
+      "game": "beacon",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 618
+      }
+    },
+    {
+      "id": "test/beacon/4/7",
+      "game": "beacon",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 427
+      }
+    },
+    {
+      "id": "dev/beacon/5/0",
+      "game": "beacon",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "seed": 296
+      }
+    },
+    {
+      "id": "dev/beacon/5/1",
+      "game": "beacon",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "seed": 300
+      }
+    },
+    {
+      "id": "test/beacon/5/0",
+      "game": "beacon",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 64
+      }
+    },
+    {
+      "id": "test/beacon/5/1",
+      "game": "beacon",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 122
+      }
+    },
+    {
+      "id": "test/beacon/5/2",
+      "game": "beacon",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 52
+      }
+    },
+    {
+      "id": "test/beacon/5/3",
+      "game": "beacon",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 100
+      }
+    },
+    {
+      "id": "test/beacon/5/4",
+      "game": "beacon",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 243
+      }
+    },
+    {
+      "id": "test/beacon/5/5",
+      "game": "beacon",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 110
+      }
+    },
+    {
+      "id": "test/beacon/5/6",
+      "game": "beacon",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 242
+      }
+    },
+    {
+      "id": "test/beacon/5/7",
+      "game": "beacon",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 138
+      }
+    },
+    {
+      "id": "dev/scout/1/0",
+      "game": "scout",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "seed": 34
+      }
+    },
+    {
+      "id": "dev/scout/1/1",
+      "game": "scout",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "seed": 225
+      }
+    },
+    {
+      "id": "test/scout/1/0",
+      "game": "scout",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 153
+      }
+    },
+    {
+      "id": "test/scout/1/1",
+      "game": "scout",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 209
+      }
+    },
+    {
+      "id": "test/scout/1/2",
+      "game": "scout",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 206
+      }
+    },
+    {
+      "id": "test/scout/1/3",
+      "game": "scout",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 48
+      }
+    },
+    {
+      "id": "test/scout/1/4",
+      "game": "scout",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 166
+      }
+    },
+    {
+      "id": "test/scout/1/5",
+      "game": "scout",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 23
+      }
+    },
+    {
+      "id": "test/scout/1/6",
+      "game": "scout",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 174
+      }
+    },
+    {
+      "id": "test/scout/1/7",
+      "game": "scout",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 24
+      }
+    },
+    {
+      "id": "dev/scout/2/0",
+      "game": "scout",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "seed": 158
+      }
+    },
+    {
+      "id": "dev/scout/2/1",
+      "game": "scout",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "seed": 891
+      }
+    },
+    {
+      "id": "test/scout/2/0",
+      "game": "scout",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 176
+      }
+    },
+    {
+      "id": "test/scout/2/1",
+      "game": "scout",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 3
+      }
+    },
+    {
+      "id": "test/scout/2/2",
+      "game": "scout",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 1008
+      }
+    },
+    {
+      "id": "test/scout/2/3",
+      "game": "scout",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 799
+      }
+    },
+    {
+      "id": "test/scout/2/4",
+      "game": "scout",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 498
+      }
+    },
+    {
+      "id": "test/scout/2/5",
+      "game": "scout",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 40
+      }
+    },
+    {
+      "id": "test/scout/2/6",
+      "game": "scout",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 764
+      }
+    },
+    {
+      "id": "test/scout/2/7",
+      "game": "scout",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 317
+      }
+    },
+    {
+      "id": "dev/scout/3/0",
+      "game": "scout",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "seed": 850
+      }
+    },
+    {
+      "id": "dev/scout/3/1",
+      "game": "scout",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "seed": 437
+      }
+    },
+    {
+      "id": "test/scout/3/0",
+      "game": "scout",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 498
+      }
+    },
+    {
+      "id": "test/scout/3/1",
+      "game": "scout",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 843
+      }
+    },
+    {
+      "id": "test/scout/3/2",
+      "game": "scout",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 809
+      }
+    },
+    {
+      "id": "test/scout/3/3",
+      "game": "scout",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 648
+      }
+    },
+    {
+      "id": "test/scout/3/4",
+      "game": "scout",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 990
+      }
+    },
+    {
+      "id": "test/scout/3/5",
+      "game": "scout",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 7
+      }
+    },
+    {
+      "id": "test/scout/3/6",
+      "game": "scout",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 196
+      }
+    },
+    {
+      "id": "test/scout/3/7",
+      "game": "scout",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 249
+      }
+    },
+    {
+      "id": "dev/scout/4/0",
+      "game": "scout",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "seed": 161
+      }
+    },
+    {
+      "id": "dev/scout/4/1",
+      "game": "scout",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "seed": 295
+      }
+    },
+    {
+      "id": "test/scout/4/0",
+      "game": "scout",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 369
+      }
+    },
+    {
+      "id": "test/scout/4/1",
+      "game": "scout",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 172
+      }
+    },
+    {
+      "id": "test/scout/4/2",
+      "game": "scout",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 219
+      }
+    },
+    {
+      "id": "test/scout/4/3",
+      "game": "scout",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 400
+      }
+    },
+    {
+      "id": "test/scout/4/4",
+      "game": "scout",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 104
+      }
+    },
+    {
+      "id": "test/scout/4/5",
+      "game": "scout",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 407
+      }
+    },
+    {
+      "id": "test/scout/4/6",
+      "game": "scout",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 472
+      }
+    },
+    {
+      "id": "test/scout/4/7",
+      "game": "scout",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 163
+      }
+    },
+    {
+      "id": "dev/scout/5/0",
+      "game": "scout",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "seed": 178
+      }
+    },
+    {
+      "id": "dev/scout/5/1",
+      "game": "scout",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "seed": 207
+      }
+    },
+    {
+      "id": "test/scout/5/0",
+      "game": "scout",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 132
+      }
+    },
+    {
+      "id": "test/scout/5/1",
+      "game": "scout",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 99
+      }
+    },
+    {
+      "id": "test/scout/5/2",
+      "game": "scout",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 179
+      }
+    },
+    {
+      "id": "test/scout/5/3",
+      "game": "scout",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 311
+      }
+    },
+    {
+      "id": "test/scout/5/4",
+      "game": "scout",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 113
+      }
+    },
+    {
+      "id": "test/scout/5/5",
+      "game": "scout",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 224
+      }
+    },
+    {
+      "id": "test/scout/5/6",
+      "game": "scout",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 243
+      }
+    },
+    {
+      "id": "test/scout/5/7",
+      "game": "scout",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 332
+      }
+    },
+    {
+      "id": "dev/towers/1/0",
+      "game": "towers",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "seed": 43
+      }
+    },
+    {
+      "id": "dev/towers/1/1",
+      "game": "towers",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "seed": 74
+      }
+    },
+    {
+      "id": "test/towers/1/0",
+      "game": "towers",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 148
+      }
+    },
+    {
+      "id": "test/towers/1/1",
+      "game": "towers",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 32
+      }
+    },
+    {
+      "id": "test/towers/1/2",
+      "game": "towers",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 44
+      }
+    },
+    {
+      "id": "test/towers/1/3",
+      "game": "towers",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 128
+      }
+    },
+    {
+      "id": "test/towers/1/4",
+      "game": "towers",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 62
+      }
+    },
+    {
+      "id": "test/towers/1/5",
+      "game": "towers",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 42
+      }
+    },
+    {
+      "id": "test/towers/1/6",
+      "game": "towers",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 18
+      }
+    },
+    {
+      "id": "test/towers/1/7",
+      "game": "towers",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "seed": 85
+      }
+    },
+    {
+      "id": "dev/towers/2/0",
+      "game": "towers",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "seed": 7
+      }
+    },
+    {
+      "id": "dev/towers/2/1",
+      "game": "towers",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "seed": 174
+      }
+    },
+    {
+      "id": "test/towers/2/0",
+      "game": "towers",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 28
+      }
+    },
+    {
+      "id": "test/towers/2/1",
+      "game": "towers",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 378
+      }
+    },
+    {
+      "id": "test/towers/2/2",
+      "game": "towers",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 90
+      }
+    },
+    {
+      "id": "test/towers/2/3",
+      "game": "towers",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 100
+      }
+    },
+    {
+      "id": "test/towers/2/4",
+      "game": "towers",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 279
+      }
+    },
+    {
+      "id": "test/towers/2/5",
+      "game": "towers",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 91
+      }
+    },
+    {
+      "id": "test/towers/2/6",
+      "game": "towers",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 13
+      }
+    },
+    {
+      "id": "test/towers/2/7",
+      "game": "towers",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "seed": 446
+      }
+    },
+    {
+      "id": "dev/towers/3/0",
+      "game": "towers",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "seed": 39
+      }
+    },
+    {
+      "id": "dev/towers/3/1",
+      "game": "towers",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "seed": 648
+      }
+    },
+    {
+      "id": "test/towers/3/0",
+      "game": "towers",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 335
+      }
+    },
+    {
+      "id": "test/towers/3/1",
+      "game": "towers",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 710
+      }
+    },
+    {
+      "id": "test/towers/3/2",
+      "game": "towers",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 313
+      }
+    },
+    {
+      "id": "test/towers/3/3",
+      "game": "towers",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 475
+      }
+    },
+    {
+      "id": "test/towers/3/4",
+      "game": "towers",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 559
+      }
+    },
+    {
+      "id": "test/towers/3/5",
+      "game": "towers",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 649
+      }
+    },
+    {
+      "id": "test/towers/3/6",
+      "game": "towers",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 30
+      }
+    },
+    {
+      "id": "test/towers/3/7",
+      "game": "towers",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "seed": 194
+      }
+    },
+    {
+      "id": "dev/towers/4/0",
+      "game": "towers",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "seed": 307
+      }
+    },
+    {
+      "id": "dev/towers/4/1",
+      "game": "towers",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "seed": 91
+      }
+    },
+    {
+      "id": "test/towers/4/0",
+      "game": "towers",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 124
+      }
+    },
+    {
+      "id": "test/towers/4/1",
+      "game": "towers",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 362
+      }
+    },
+    {
+      "id": "test/towers/4/2",
+      "game": "towers",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 329
+      }
+    },
+    {
+      "id": "test/towers/4/3",
+      "game": "towers",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 176
+      }
+    },
+    {
+      "id": "test/towers/4/4",
+      "game": "towers",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 221
+      }
+    },
+    {
+      "id": "test/towers/4/5",
+      "game": "towers",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 136
+      }
+    },
+    {
+      "id": "test/towers/4/6",
+      "game": "towers",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 275
+      }
+    },
+    {
+      "id": "test/towers/4/7",
+      "game": "towers",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "seed": 468
+      }
+    },
+    {
+      "id": "dev/towers/5/0",
+      "game": "towers",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "seed": 66
+      }
+    },
+    {
+      "id": "dev/towers/5/1",
+      "game": "towers",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "seed": 93
+      }
+    },
+    {
+      "id": "test/towers/5/0",
+      "game": "towers",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 194
+      }
+    },
+    {
+      "id": "test/towers/5/1",
+      "game": "towers",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 233
+      }
+    },
+    {
+      "id": "test/towers/5/2",
+      "game": "towers",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 4
+      }
+    },
+    {
+      "id": "test/towers/5/3",
+      "game": "towers",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 249
+      }
+    },
+    {
+      "id": "test/towers/5/4",
+      "game": "towers",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 54
+      }
+    },
+    {
+      "id": "test/towers/5/5",
+      "game": "towers",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 151
+      }
+    },
+    {
+      "id": "test/towers/5/6",
+      "game": "towers",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 215
+      }
+    },
+    {
+      "id": "test/towers/5/7",
+      "game": "towers",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "seed": 101
+      }
+    },
+    {
+      "id": "dev/expedition/1/0",
+      "game": "expedition",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "rows": [
+          "H~6",
+          "2.#",
+          "?.#"
+        ],
+        "ticks": 4
+      }
+    },
+    {
+      "id": "dev/expedition/1/1",
+      "game": "expedition",
+      "tier": 1,
+      "split": "dev",
+      "params": {
+        "rows": [
+          "?##",
+          ".#3",
+          "7~H"
+        ],
+        "ticks": 4
+      }
+    },
+    {
+      "id": "test/expedition/1/0",
+      "game": "expedition",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "rows": [
+          "8~H",
+          ".?5",
+          "###"
+        ],
+        "ticks": 5
+      }
+    },
+    {
+      "id": "test/expedition/1/1",
+      "game": "expedition",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "rows": [
+          "8?#",
+          "~##",
+          "H6#"
+        ],
+        "ticks": 6
+      }
+    },
+    {
+      "id": "test/expedition/1/2",
+      "game": "expedition",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "rows": [
+          "?4H",
+          "#.~",
+          "##9"
+        ],
+        "ticks": 4
+      }
+    },
+    {
+      "id": "test/expedition/1/3",
+      "game": "expedition",
+      "tier": 1,
+      "split": "test",
+      "params": {
+        "rows": [
+          "#?#",
+          "5.#",
+          "H~9"
+        ],
+        "ticks": 4
+      }
+    },
+    {
+      "id": "dev/expedition/2/0",
+      "game": "expedition",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "rows": [
+          ".~5H",
+          ".82.",
+          ".##.",
+          ".#.?"
+        ],
+        "ticks": 8
+      }
+    },
+    {
+      "id": "dev/expedition/2/1",
+      "game": "expedition",
+      "tier": 2,
+      "split": "dev",
+      "params": {
+        "rows": [
+          "H.4#",
+          "~?4.",
+          ".#.#",
+          "9..."
+        ],
+        "ticks": 7
+      }
+    },
+    {
+      "id": "test/expedition/2/0",
+      "game": "expedition",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "rows": [
+          "###.",
+          "##.8",
+          "7.?~",
+          "#.5H"
+        ],
+        "ticks": 6
+      }
+    },
+    {
+      "id": "test/expedition/2/1",
+      "game": "expedition",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "rows": [
+          "H1..",
+          "2#.?",
+          ".~#7",
+          "...."
+        ],
+        "ticks": 6
+      }
+    },
+    {
+      "id": "test/expedition/2/2",
+      "game": "expedition",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "rows": [
+          "..2H",
+          "...~",
+          "#..7",
+          "?6.#"
+        ],
+        "ticks": 8
+      }
+    },
+    {
+      "id": "test/expedition/2/3",
+      "game": "expedition",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "rows": [
+          "####",
+          "##.9",
+          "#.#6",
+          "?~6H"
+        ],
+        "ticks": 7
+      }
+    },
+    {
+      "id": "test/expedition/2/4",
+      "game": "expedition",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "rows": [
+          ".7.H",
+          "#?..",
+          ".7.3",
+          "..#~"
+        ],
+        "ticks": 8
+      }
+    },
+    {
+      "id": "test/expedition/2/5",
+      "game": "expedition",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "rows": [
+          "...9",
+          "..84",
+          "###.",
+          ".?~H"
+        ],
+        "ticks": 6
+      }
+    },
+    {
+      "id": "test/expedition/2/6",
+      "game": "expedition",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "rows": [
+          "5...",
+          "2#.#",
+          ".#5#",
+          "H.~?"
+        ],
+        "ticks": 6
+      }
+    },
+    {
+      "id": "test/expedition/2/7",
+      "game": "expedition",
+      "tier": 2,
+      "split": "test",
+      "params": {
+        "rows": [
+          ".6~H",
+          "##4.",
+          "###5",
+          "#..?"
+        ],
+        "ticks": 7
+      }
+    },
+    {
+      "id": "dev/expedition/3/0",
+      "game": "expedition",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "rows": [
+          ".#.##",
+          ".7..#",
+          "#..4#",
+          ".~~..",
+          "H47.?"
+        ],
+        "ticks": 8
+      }
+    },
+    {
+      "id": "dev/expedition/3/1",
+      "game": "expedition",
+      "tier": 3,
+      "split": "dev",
+      "params": {
+        "rows": [
+          "##..#",
+          "#.9#?",
+          "#9?2.",
+          "#~5.~",
+          "##..H"
+        ],
+        "ticks": 10
+      }
+    },
+    {
+      "id": "test/expedition/3/0",
+      "game": "expedition",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "rows": [
+          "H.4?~",
+          "4...7",
+          ".8..#",
+          "....~",
+          "#..#."
+        ],
+        "ticks": 12
+      }
+    },
+    {
+      "id": "test/expedition/3/1",
+      "game": "expedition",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "rows": [
+          ".####",
+          ".#?##",
+          "~#8##",
+          ".?1~#",
+          "H13.#"
+        ],
+        "ticks": 9
+      }
+    },
+    {
+      "id": "test/expedition/3/2",
+      "game": "expedition",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "rows": [
+          "H.?#.",
+          "5..9.",
+          ".~...",
+          "82.~#",
+          "#...#"
+        ],
+        "ticks": 12
+      }
+    },
+    {
+      "id": "test/expedition/3/3",
+      "game": "expedition",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "rows": [
+          "~..##",
+          "...#?",
+          "9.~..",
+          "1..94",
+          "H...."
+        ],
+        "ticks": 9
+      }
+    },
+    {
+      "id": "test/expedition/3/4",
+      "game": "expedition",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "rows": [
+          "###.4",
+          "..##2",
+          "#4##.",
+          "#.?#.",
+          "?5~~H"
+        ],
+        "ticks": 10
+      }
+    },
+    {
+      "id": "test/expedition/3/5",
+      "game": "expedition",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "rows": [
+          "#?..H",
+          "#?6~~",
+          "##6##",
+          "##4..",
+          "###.#"
+        ],
+        "ticks": 11
+      }
+    },
+    {
+      "id": "test/expedition/3/6",
+      "game": "expedition",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "rows": [
+          "?4.~H",
+          "...~.",
+          "..43.",
+          ".#...",
+          "....8"
+        ],
+        "ticks": 8
+      }
+    },
+    {
+      "id": "test/expedition/3/7",
+      "game": "expedition",
+      "tier": 3,
+      "split": "test",
+      "params": {
+        "rows": [
+          ".#..H",
+          ".45#~",
+          "..?.#",
+          "##..#",
+          "#####"
+        ],
+        "ticks": 8
+      }
+    },
+    {
+      "id": "dev/expedition/4/0",
+      "game": "expedition",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "rows": [
+          "##.~~H",
+          "#.#.~.",
+          ".647..",
+          ".#.5#.",
+          "###?.5",
+          "######"
+        ],
+        "ticks": 12
+      }
+    },
+    {
+      "id": "dev/expedition/4/1",
+      "game": "expedition",
+      "tier": 4,
+      "split": "dev",
+      "params": {
+        "rows": [
+          "??.~.H",
+          ".....~",
+          "...6.~",
+          "#.968.",
+          "###?.7",
+          "######"
+        ],
+        "ticks": 13
+      }
+    },
+    {
+      "id": "test/expedition/4/0",
+      "game": "expedition",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "rows": [
+          "###~2H",
+          "...?41",
+          ".?1.#.",
+          "###.#.",
+          "##.8#~",
+          "###~#."
+        ],
+        "ticks": 13
+      }
+    },
+    {
+      "id": "test/expedition/4/1",
+      "game": "expedition",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "rows": [
+          "######",
+          "######",
+          "...4##",
+          "7?..#.",
+          "~~1.7.",
+          "H1..~#"
+        ],
+        "ticks": 12
+      }
+    },
+    {
+      "id": "test/expedition/4/2",
+      "game": "expedition",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "rows": [
+          "#.####",
+          "..##~#",
+          "~..#.#",
+          "5.##61",
+          "..~?5?",
+          "H2...?"
+        ],
+        "ticks": 13
+      }
+    },
+    {
+      "id": "test/expedition/4/3",
+      "game": "expedition",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "rows": [
+          "H45.~~",
+          ".9?...",
+          "?#.~..",
+          ".?#4#3",
+          "#..###",
+          "######"
+        ],
+        "ticks": 15
+      }
+    },
+    {
+      "id": "test/expedition/4/4",
+      "game": "expedition",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "rows": [
+          "#?...H",
+          "#64.~.",
+          "##~5~.",
+          "###4#.",
+          "#####?",
+          "#####7"
+        ],
+        "ticks": 14
+      }
+    },
+    {
+      "id": "test/expedition/4/5",
+      "game": "expedition",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "rows": [
+          "6..~~H",
+          "#??.~.",
+          "......",
+          "..#.4.",
+          "#.#?4.",
+          "##..58"
+        ],
+        "ticks": 12
+      }
+    },
+    {
+      "id": "test/expedition/4/6",
+      "game": "expedition",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "rows": [
+          "H...5?",
+          "~..?~4",
+          "..27#?",
+          ".~....",
+          ".4##..",
+          "...#.."
+        ],
+        "ticks": 14
+      }
+    },
+    {
+      "id": "test/expedition/4/7",
+      "game": "expedition",
+      "tier": 4,
+      "split": "test",
+      "params": {
+        "rows": [
+          "?#.~~H",
+          "4?..~.",
+          "#75...",
+          ".?.#..",
+          "###.95",
+          "######"
+        ],
+        "ticks": 15
+      }
+    },
+    {
+      "id": "dev/expedition/5/0",
+      "game": "expedition",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "rows": [
+          "H~~~...",
+          ".~..8.#",
+          "...#.##",
+          "..5.##.",
+          ".1.8...",
+          "?.9.#.#",
+          ".6....#"
+        ],
+        "ticks": 16
+      }
+    },
+    {
+      "id": "dev/expedition/5/1",
+      "game": "expedition",
+      "tier": 5,
+      "split": "dev",
+      "params": {
+        "rows": [
+          "#######",
+          "...##4#",
+          "##?9??~",
+          "#####.~",
+          "##64...",
+          "###..~~",
+          "##....H"
+        ],
+        "ticks": 16
+      }
+    },
+    {
+      "id": "test/expedition/5/0",
+      "game": "expedition",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "rows": [
+          "....8..",
+          "..~~...",
+          "...3.2#",
+          ".~...6.",
+          "...~?..",
+          "......5",
+          "H5....."
+        ],
+        "ticks": 16
+      }
+    },
+    {
+      "id": "test/expedition/5/1",
+      "game": "expedition",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "rows": [
+          "......#",
+          "4..##?.",
+          ".3.....",
+          "..~....",
+          "7....#?",
+          "~4..5.#",
+          "H1.~..~"
+        ],
+        "ticks": 16
+      }
+    },
+    {
+      "id": "test/expedition/5/2",
+      "game": "expedition",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "rows": [
+          "###?7~#",
+          "#~....#",
+          ".#..###",
+          "......#",
+          "76..#~.",
+          "~..5#4.",
+          "H1....."
+        ],
+        "ticks": 16
+      }
+    },
+    {
+      "id": "test/expedition/5/3",
+      "game": "expedition",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "rows": [
+          "#.?#6##",
+          "#.?..##",
+          "..##..#",
+          "32~...#",
+          "..~3~~.",
+          "..#..22",
+          ".#....H"
+        ],
+        "ticks": 16
+      }
+    },
+    {
+      "id": "test/expedition/5/4",
+      "game": "expedition",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "rows": [
+          "......H",
+          "#.4..~~",
+          "4?.4#.~",
+          "....6#~",
+          "..6....",
+          "...5#?.",
+          "##....."
+        ],
+        "ticks": 16
+      }
+    },
+    {
+      "id": "test/expedition/5/5",
+      "game": "expedition",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "rows": [
+          "~.#####",
+          "4.#####",
+          "..#.###",
+          "..34###",
+          "~..?.##",
+          "..~#649",
+          "H.~..?."
+        ],
+        "ticks": 16
+      }
+    },
+    {
+      "id": "test/expedition/5/6",
+      "game": "expedition",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "rows": [
+          "#######",
+          "7######",
+          "~6#####",
+          ".~##??.",
+          "..#58#.",
+          "....7##",
+          "H..~~5#"
+        ],
+        "ticks": 16
+      }
+    },
+    {
+      "id": "test/expedition/5/7",
+      "game": "expedition",
+      "tier": 5,
+      "split": "test",
+      "params": {
+        "rows": [
+          "#######",
+          "#######",
+          "#####5#",
+          "##?6?..",
+          "6??..~~",
+          "#7#~~..",
+          "44....H"
+        ],
+        "ticks": 16
+      }
+    }
+  ]
+}

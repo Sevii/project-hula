@@ -35,6 +35,19 @@ The first new update uses the pilot's last learning rates. Both rates rise linea
 
 Use `--resume-from` with a raw checkpoint from the continuation for subsequent recovery. The first recovery file is `ckpt_step_2000.pt`, sixteen updates into the extension.
 
+The [1B benchmark report](../../docs/mantis_prime_1b_benchmarks.md) compares raw Prime and Turbo at six, nine and twelve cycles. The [evaluation queue](../../queues/mantis_prime_1b_benchmarks.yaml) reproduces the depth sweep, shared validation, paired Lua tests and nine-cycle math, logic and Lua pilot.
+
+### Post-training and supervised fine-tuning
+
+The [Prime post-training results and recommendations](../../docs/mantis_prime_1b_posttraining_results.md) follow the model from the 1B base through Loop Fuel and M5. They include the training-time probes, comparisons with Hive and Turbo, and the proposed M5.1 experiment.
+
+The [two-stage queue](../../queues/mantis_prime_1b_stage2_m5.yaml) starts from the raw 1B checkpoint used for the [Prime and Hive comparison](../../docs/mantis_prime_vs_hive_1b.md). Both stages write to separate directories under `runs/mantis_prime/`.
+
+1. `mantis_prime_1b_stage2_pathA_v1` runs 10,000 Loop Fuel Path A updates with three 20-row reasoning batches and one replay batch per update. It uses custom kernels and eager model execution. Batches over 6,144 padded positions split into smaller backward passes with the original loss denominators. Phase checkpoints are saved at steps 2,500, 5,000 and 7,500.
+2. `mantis_prime_1b_m5_align_sft_v1` starts after the first job succeeds. It initializes from the Path A `ckpt_final_ema.pt` and runs one epoch of M5 plain-prompt SFT on 6,600 examples at nine or twelve cycles. The batch size is 16 and the peak learning rate is 3e-5.
+
+Each stage produces `ckpt_final.pt` and `ckpt_final_ema.pt`. Path A logs step metrics in `metrics.jsonl` and evaluations in `evals.jsonl`. M5 reports progress in the queue log.
+
 ### Recovery
 
 The pilot writes to `runs/mantis_prime/mantis_prime_pilot_100m_v1/` on the desktop. To resume in the same directory, use a trusted raw checkpoint in a recovery job. A fresh run name branches from that checkpoint.

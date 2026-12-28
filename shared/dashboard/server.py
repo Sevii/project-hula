@@ -28,6 +28,10 @@ def make_handler(
     *,
     pueue_runner: PueueRunner | None = None,
 ):
+    from shared.dashboard.research_api import ResearchAPI
+
+    research = ResearchAPI(runs_dir)
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
             return
@@ -57,6 +61,19 @@ def make_handler(
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             path = parsed.path
+
+            if path in ("/research", "/research/"):
+                self._serve_static("research.html")
+                return
+            if path.startswith("/api/research"):
+                try:
+                    params = parse_qs(parsed.query, max_num_fields=24)
+                    if any(len(v) != 1 or len(v[0]) > 256 for v in params.values()):
+                        raise ValueError("Invalid query")
+                    self._send_json(research.get(path, {k: v[0] for k, v in params.items()}))
+                except (ValueError, IndexError, TypeError, KeyError, OSError):
+                    self._send_json({"error": "Invalid selection or damaged capture. Reset filters or regenerate the capture."}, 400)
+                return
 
             if path in ("/", "/index.html", "/queue", "/queue/"):
                 self._serve_static("index.html")

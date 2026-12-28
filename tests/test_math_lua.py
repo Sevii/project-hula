@@ -127,6 +127,62 @@ def test_split_ids_without_private_data():
     assert groups("pilot").isdisjoint(groups("confirm"))
 
 
+def test_choice_orders_distinguish_position_from_content():
+    item = dict(
+        id="toy", task=suite.BBH[1], group="scenario",
+        prompt="Q: Which?\nOptions:\n(A) red\n(B) blue\n(C) green\nA:",
+    )
+    variants = list(suite.choice_variants(item, "choice-orders", 42))
+    assert list(suite.choice_variants(item, "choice-shuffle", 42)) == variants[:1]
+    assert {p["option_order"] for p in variants} == set(suite.ORDERS)
+    assert len({p["id"] for p in variants}) == 6
+    rows = []
+    for p in variants:
+        assert p["group"] == "scenario" and p["source_id"] == "toy"
+        answer = next(line[:3] for line in p["prompt"].splitlines() if line.endswith(" green"))
+        # Greedy decoding always emits B, while ranking follows the green option.
+        scores = {label: float(label == answer) for label in suite.CHOICE_LABELS}
+        gen = dict(completion="B", stop="eos", choice_logp=scores)
+        rows.append(grading.grade(p, {"answer": answer}, gen))
+    stats = report.choice_summary(rows)
+    assert stats["hits"] == stats["constant_b_hits"] == 2
+    assert stats["same_letter_all"] == 1
+    assert stats["same_option_all"] == stats["correct_all"] == 0
+    assert stats["rank_hits"] == 6 and stats["ranked_same_letter_all"] == 0
+    assert stats["ranked_same_option_all"] == stats["ranked_correct_all"] == 1
+    rows[0].update(valid=0, prediction=None, correct=0)
+    assert report.choice_summary(rows)["same_letter_all"] == 0
+    with pytest.raises(ValueError, match="Incomplete"):
+        report.choice_summary(rows[:-1])
+    with pytest.raises(ValueError, match="Malformed"):
+        list(suite.choice_variants(dict(item, prompt="no options"), "choice-orders", 42))
+
+
+@frozen
+def test_choice_split_remaps_every_pilot_key():
+    manifest, pilot = suite.load_prompts(DATA, "pilot")
+    originals = {p["id"]: p for p in pilot if p["task"] in suite.BBH[1:]}
+    _, variants = suite.load_prompts(DATA, "choice-orders", seed=7)
+    _, shuffled = suite.load_prompts(DATA, "choice-shuffle", seed=7)
+    assert len(variants) == 1200 and len(shuffled) == 200
+    assert shuffled == variants[::6]
+    assert shuffled != suite.load_prompts(DATA, "choice-shuffle", seed=8)[1]
+    assert {p["source_id"] for p in shuffled} == originals.keys()
+    keys = suite.load_keys(DATA, manifest, variants)
+
+    def correct_text(prompt):
+        label = keys[prompt["id"]]["answer"]
+        return next(s[4:] for s in prompt["prompt"].splitlines() if s.startswith(label + " "))
+
+    for p in variants:
+        source = originals[p["source_id"]]
+        assert "answer" not in p and p["group"] == source["group"]
+        assert correct_text(p) == correct_text(source)
+        if p["option_order"] == "ABC":
+            assert p["prompt"] == source["prompt"]
+    assert Counter(keys[p["id"]]["answer"] for p in variants) == dict.fromkeys(suite.CHOICE_LABELS, 400)
+
+
 @frozen
 def test_frozen_suite_contract(tmp_path):
     manifest, prompts = suite.load_prompts(DATA, "pilot")

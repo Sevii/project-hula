@@ -1,0 +1,1458 @@
+{
+  "schema_version": 1,
+  "queue": {
+    "107": {
+      "start": "2026-12-27T20:22:27.981284293-07:00",
+      "end": "2026-12-27T21:39:39.046451675-07:00",
+      "result": "Success"
+    },
+    "108": {
+      "start": "2026-12-27T21:39:39.048793419-07:00",
+      "end": "2026-12-27T21:40:26.640123227-07:00",
+      "result": "Success"
+    },
+    "109": {
+      "start": "2026-12-27T22:31:55.987014744-07:00",
+      "end": "2026-12-27T22:35:13.294757806-07:00",
+      "result": "Success"
+    },
+    "110": {
+      "start": "2026-12-27T22:35:13.297025799-07:00",
+      "end": "2026-12-27T22:38:30.277439560-07:00",
+      "result": "Success"
+    },
+    "111": {
+      "start": "2026-12-27T22:38:30.279794388-07:00",
+      "end": "2026-12-27T22:39:33.541138006-07:00",
+      "result": "Success"
+    },
+    "112": {
+      "start": "2026-12-27T22:39:33.543414826-07:00",
+      "end": "2026-12-27T22:40:32.282691657-07:00",
+      "result": "Success"
+    },
+    "113": {
+      "start": "2026-12-27T22:40:32.284655009-07:00",
+      "end": "2026-12-27T22:44:35.954640280-07:00",
+      "result": "Success"
+    },
+    "114": {
+      "start": "2026-12-27T22:44:35.956740714-07:00",
+      "end": "2026-12-27T22:46:26.801262114-07:00",
+      "result": "Success"
+    }
+  },
+  "pretraining": {
+    "mantis_prime_pilot_100m_v1": {
+      "summary": {
+        "stage": "pilot",
+        "resumed_at": 0,
+        "seed": 1729,
+        "updates": 1984,
+        "tokens_seen": 100007936,
+        "param_count": 50068592,
+        "manifest_sha256": "2f623c4b590c17b8656b3f6cccf2d336e96b12e90d7a77c3a6449ac9d0a8832d",
+        "tokenizer_sha256": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+        "recipe": "mantis50_v1"
+      },
+      "evals_sha256": "4d56d3ba5872340a9c1af839e8576b3f465ef9795ea2a041b99f59185d9a7fa3",
+      "full_validation": [
+        {
+          "step": 92,
+          "tokens_seen": 3014656,
+          "is_ema": false,
+          "val_loss_c6": 5.02090504963926,
+          "val_loss_c9": 5.026982036649351,
+          "val_loss_c12": 5.04426551852135
+        },
+        {
+          "step": 611,
+          "tokens_seen": 20021248,
+          "is_ema": false,
+          "val_loss_c6": 3.742126340599749,
+          "val_loss_c9": 3.784816344978243,
+          "val_loss_c12": 3.839678678935306
+        },
+        {
+          "step": 916,
+          "tokens_seen": 30015488,
+          "is_ema": false,
+          "val_loss_c6": 3.403465318599619,
+          "val_loss_c9": 3.448096502837752,
+          "val_loss_c12": 3.5036062139272754
+        },
+        {
+          "step": 1450,
+          "tokens_seen": 65011712,
+          "is_ema": false,
+          "val_loss_c6": 2.544191862780376,
+          "val_loss_c9": 2.607000888703636,
+          "val_loss_c12": 2.6936639602551025
+        },
+        {
+          "step": 1679,
+          "tokens_seen": 80019456,
+          "is_ema": false,
+          "val_loss_c6": 2.609857851589634,
+          "val_loss_c9": 2.4946540279460354,
+          "val_loss_c12": 2.4744709089674055
+        },
+        {
+          "step": 1984,
+          "tokens_seen": 100007936,
+          "is_ema": false,
+          "val_loss_c6": 2.371235697099569,
+          "val_loss_c9": 2.363681487170977,
+          "val_loss_c12": 2.367163136254736
+        },
+        {
+          "step": 1984,
+          "tokens_seen": 100007936,
+          "is_ema": true,
+          "val_loss_c6": 2.3721864637021133,
+          "val_loss_c9": 2.36505240315934,
+          "val_loss_c12": 2.3686232769491293
+        }
+      ],
+      "final_training_sample": {
+        "step": 1984,
+        "tokens_seen": 100007936,
+        "train_loss": 1.795037258528022,
+        "grad_norm": 0.33576738834381104,
+        "load_max": 0.0949661135673523,
+        "inactive_experts": 3
+      }
+    },
+    "mantis_prime_continue_1b_v1": {
+      "summary": {
+        "stage": "continue_1b",
+        "resumed_at": 14000,
+        "seed": 1729,
+        "updates": 15717,
+        "tokens_seen": 1000013824,
+        "param_count": 50068592,
+        "manifest_sha256": "2f623c4b590c17b8656b3f6cccf2d336e96b12e90d7a77c3a6449ac9d0a8832d",
+        "tokenizer_sha256": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+        "recipe": "mantis50_v1"
+      },
+      "evals_sha256": "7f3f5c4addcfbb4700cff6a1c45de84c45538555d5c630a4631ba57b4b31b600",
+      "full_validation": [
+        {
+          "step": 2396,
+          "tokens_seen": 127008768,
+          "is_ema": false,
+          "val_loss_c6": 2.3941599345024143,
+          "val_loss_c9": 2.4135694842484314,
+          "val_loss_c12": 2.4459394424075374
+        },
+        {
+          "step": 3510,
+          "tokens_seen": 200015872,
+          "is_ema": false,
+          "val_loss_c6": 2.2688973828275887,
+          "val_loss_c9": 2.2999920009170487,
+          "val_loss_c12": 2.367889072259121
+        },
+        {
+          "step": 5036,
+          "tokens_seen": 300023808,
+          "is_ema": false,
+          "val_loss_c6": 2.1734462417721803,
+          "val_loss_c9": 2.2078155773281685,
+          "val_loss_c12": 2.276294722829395
+        },
+        {
+          "step": 6562,
+          "tokens_seen": 400031744,
+          "is_ema": false,
+          "val_loss_c6": 2.1207190495626227,
+          "val_loss_c9": 2.15555694125148,
+          "val_loss_c12": 2.204848001221935
+        },
+        {
+          "step": 8088,
+          "tokens_seen": 500039680,
+          "is_ema": false,
+          "val_loss_c6": 2.080534058738202,
+          "val_loss_c9": 2.130686992337512,
+          "val_loss_c12": 2.1905780419292378
+        },
+        {
+          "step": 9614,
+          "tokens_seen": 600047616,
+          "is_ema": false,
+          "val_loss_c6": 2.0523349296821465,
+          "val_loss_c9": 2.112868213329116,
+          "val_loss_c12": 2.1758267934795397
+        },
+        {
+          "step": 10377,
+          "tokens_seen": 650051584,
+          "is_ema": false,
+          "val_loss_c6": 2.0428603611733998,
+          "val_loss_c9": 2.1063615629637895,
+          "val_loss_c12": 2.1728890484273005
+        },
+        {
+          "step": 11140,
+          "tokens_seen": 700055552,
+          "is_ema": false,
+          "val_loss_c6": 2.3247798782399447,
+          "val_loss_c9": 2.0539746019783642,
+          "val_loss_c12": 2.028455973473134
+        },
+        {
+          "step": 12666,
+          "tokens_seen": 800063488,
+          "is_ema": false,
+          "val_loss_c6": 3.3625330380214513,
+          "val_loss_c9": 2.103380960154144,
+          "val_loss_c12": 2.018792960006625
+        },
+        {
+          "step": 14191,
+          "tokens_seen": 900005888,
+          "is_ema": false,
+          "val_loss_c6": 1.946525734954524,
+          "val_loss_c9": 1.9413611902251633,
+          "val_loss_c12": 1.9411537196280377
+        },
+        {
+          "step": 15717,
+          "tokens_seen": 1000013824,
+          "is_ema": false,
+          "val_loss_c6": 1.91093301772927,
+          "val_loss_c9": 1.9053983208947762,
+          "val_loss_c12": 1.9051639301032042
+        },
+        {
+          "step": 15717,
+          "tokens_seen": 1000013824,
+          "is_ema": true,
+          "val_loss_c6": 1.9113253263184737,
+          "val_loss_c9": 1.9058831766538589,
+          "val_loss_c12": 1.905675270195444
+        }
+      ],
+      "final_training_sample": {
+        "step": 15717,
+        "tokens_seen": 1000013824,
+        "train_loss": 1.52795448706169,
+        "grad_norm": 0.3078424036502838,
+        "load_max": 0.07345353811979294,
+        "inactive_experts": 3
+      }
+    }
+  },
+  "checkpoint_sha256": {
+    "mantis_prime_pilot_100m_v1": {
+      "ckpt_final.pt": "d0feababcd894f1df70ac1df48f4a7d44f26e7e31812d0ef6cf00745d2130f8f",
+      "ckpt_final_ema.pt": "e08a77f32cfa01d14c1726bd6d8fa93b0d3d3a8cc5e8f018c9d889c4bb385985"
+    },
+    "mantis_prime_continue_1b_v1": {
+      "ckpt_final.pt": "7c4a0047b4cb9f9fb96324ae00cf38ccc962ff32574c6e01d506c8f0fc0b3883",
+      "ckpt_final_ema.pt": "22fa189547041ff49916f41a62be8c5df179a40a2a217311635efb5b51c94c51"
+    },
+    "mantis_prime_1b_stage2_pathA_v1": {
+      "ckpt_final.pt": "7409226de818aa73c9208d317fb8d77e84cfa7d3da9fe5beba9cd678baea4b5e",
+      "ckpt_final_ema.pt": "0ce483931cede37c46eee9b1787d442a5b51ade981183d75fdc3e081d8c78d8c"
+    },
+    "mantis_prime_1b_m5_align_sft_v1": {
+      "ckpt_final.pt": "37ce0c94b247759619fd3c6a4d9faad2ee079d09b2fa188750db4efbc820f76c",
+      "ckpt_final_ema.pt": "7fc5a2750755ec5086b2223318a054cfa9fcc664cab9e5275c919930ba40e3ad"
+    }
+  },
+  "path_A": {
+    "run_name": "mantis_prime_1b_stage2_pathA_v1",
+    "evals_sha256": "b42f9f4158e46b0d098b1a6e4bd2a06d115f5a398bff63a361d18dd08f6f431f",
+    "metrics_sha256": "332505a3c13edfbf35c37ecf0e79e5a480107e45e0e8bcdb68c408e7cc2c9ee3",
+    "config": {
+      "init_from": "runs/mantis_prime/mantis_prime_continue_1b_v1/ckpt_final.pt",
+      "arch": "mantis_prime",
+      "total_steps": 10000,
+      "p2a_end": 2500,
+      "p2b_end": 7500,
+      "lf_batch_size": 20,
+      "lf_mbs_per_step": 3,
+      "lf_microbatch_tokens": 6144,
+      "loop_fuel_families": [
+        "bool_expr_tree",
+        "code_trace_to_output",
+        "entity_tracking_swaps",
+        "lua_exec_trace",
+        "lua_plan_to_code",
+        "order_constraints",
+        "pointer_chasing_trace",
+        "state_automata",
+        "syllogism_multi_template",
+        "word_math_steps"
+      ],
+      "lf_train_rows": 1200000,
+      "replay_batch_size": 2,
+      "replay_seq_len": 2048,
+      "replay_domains": [
+        "lua_exec_pairs",
+        "lua_exec",
+        "synth",
+        "prose",
+        "code"
+      ],
+      "family_drop_overrides": {
+        "word_math_steps": {
+          "phase2a_frac": 1.0
+        }
+      },
+      "phase2c_anchor_prob": 0.1,
+      "seed": 20261225,
+      "eval_pq_pairs": 100,
+      "eval_ptr_items": 60,
+      "eval_lua_items": 60,
+      "lf_eval_per_family": 40,
+      "ema_decay": 0.995,
+      "muon_lr": 0.0006,
+      "adam_lr": 0.0001,
+      "kl_coeff": 0.0
+    },
+    "mantis_cycles_by_log_key": {
+      "rb0": 0,
+      "rb4": 3,
+      "rb12": 9,
+      "rb16": 12
+    },
+    "metrics_samples": 501,
+    "peak_mib": 11360.58447265625,
+    "metrics_summary": [
+      {
+        "step": 1,
+        "tokens_seen": 11776,
+        "phase": "2A",
+        "lr": 5e-07,
+        "train_loss": 4.013173207640648,
+        "train_loss_ema": 4.013173207640648,
+        "grad_norm": 20.646421432495117,
+        "r_burrow": 6,
+        "wall_sec": 80.69595129496884
+      },
+      {
+        "step": 2000,
+        "tokens_seen": 25798400,
+        "phase": "2A",
+        "lr": 9.231748985516268e-05,
+        "train_loss": 0.4790875995531678,
+        "train_loss_ema": 0.4027477757927831,
+        "grad_norm": 0.5502516627311707,
+        "r_burrow": 6,
+        "wall_sec": 677.1886049479945
+      },
+      {
+        "step": 2500,
+        "tokens_seen": 32247680,
+        "phase": "2A",
+        "lr": 8.767344025187892e-05,
+        "train_loss": 0.5368768335320055,
+        "train_loss_ema": 0.4146890622247502,
+        "grad_norm": 0.6680347323417664,
+        "r_burrow": 6,
+        "wall_sec": 1029.6771252100007
+      },
+      {
+        "step": 4000,
+        "tokens_seen": 51605760,
+        "phase": "2B",
+        "lr": 6.891912940115393e-05,
+        "train_loss": 0.44989682734012604,
+        "train_loss_ema": 0.4807732380655393,
+        "grad_norm": 0.923550546169281,
+        "r_burrow": 15,
+        "wall_sec": 1767.938773064001
+      },
+      {
+        "step": 5000,
+        "tokens_seen": 64504320,
+        "phase": "2B",
+        "lr": 5.403766913997378e-05,
+        "train_loss": 0.3451280141598545,
+        "train_loss_ema": 0.4869258147391398,
+        "grad_norm": 0.3652813732624054,
+        "r_burrow": 9,
+        "wall_sec": 2290.5742364340113
+      },
+      {
+        "step": 6000,
+        "tokens_seen": 77345280,
+        "phase": "2B",
+        "lr": 3.899953806743218e-05,
+        "train_loss": 0.5030060335993767,
+        "train_loss_ema": 0.5371754691771939,
+        "grad_norm": 0.7512606382369995,
+        "r_burrow": 15,
+        "wall_sec": 2660.869214625971
+      },
+      {
+        "step": 7500,
+        "tokens_seen": 96613120,
+        "phase": "2B",
+        "lr": 1.9466018926683533e-05,
+        "train_loss": 0.6412395015358925,
+        "train_loss_ema": 0.5744125964966771,
+        "grad_norm": 1.5912842750549316,
+        "r_burrow": 12,
+        "wall_sec": 3320.3797346359934
+      },
+      {
+        "step": 8000,
+        "tokens_seen": 102982400,
+        "phase": "2C",
+        "lr": 1.4441962410306765e-05,
+        "train_loss": 0.42953253706218675,
+        "train_loss_ema": 0.5300364595339243,
+        "grad_norm": 1.425842046737671,
+        "r_burrow": 9,
+        "wall_sec": 3596.517303460976
+      },
+      {
+        "step": 10000,
+        "tokens_seen": 128523520,
+        "phase": "2C",
+        "lr": 5.000002440682036e-06,
+        "train_loss": 0.31520969420671463,
+        "train_loss_ema": 0.5089076519035555,
+        "grad_norm": 1.089592695236206,
+        "r_burrow": 9,
+        "wall_sec": 4420.842718861997
+      }
+    ],
+    "evaluations": [
+      {
+        "ts": 1798429127.4659593,
+        "step": 2000,
+        "tokens_seen": 25798400,
+        "tag": "",
+        "pq_dev_trace_paired_rb12": 0.99,
+        "pq_dev_trace_by_hop": {
+          "1": 1.0,
+          "2": 1.0,
+          "3": 0.9696969696969697
+        },
+        "pq_dev_zerocot_paired_rb0": 0.0,
+        "pq_dev_zerocot_paired_rb4": 0.0,
+        "pq_dev_zerocot_paired_rb12": 0.0,
+        "pq_dev_zerocot_single_rb12": 0.0,
+        "pq_dev_zerocot_by_hop_rb12": {
+          "1": 0.0,
+          "2": 0.0,
+          "3": 0.0
+        },
+        "pq_dev_zerocot_paired_rb16": 0.0,
+        "ptr_val_trace_em_rb12": 1.0,
+        "ptr_val_zerocot_em_rb12": 0.0,
+        "lf_val_trace_rb12": {
+          "bool_expr_tree": {
+            "row_acc": 0.8983050847457628,
+            "n_rows": 59.0,
+            "paired_acc": 0.8421052631578947,
+            "n_pairs": 19.0
+          },
+          "code_trace_to_output": {
+            "row_acc": 0.7,
+            "n_rows": 40.0
+          },
+          "entity_tracking_swaps": {
+            "row_acc": 0.6721311475409836,
+            "n_rows": 61.0,
+            "paired_acc": 0.5238095238095238,
+            "n_pairs": 21.0
+          },
+          "lua_exec_trace": {
+            "row_acc": 0.3050847457627119,
+            "n_rows": 59.0,
+            "paired_acc": 0.10526315789473684,
+            "n_pairs": 19.0
+          },
+          "lua_plan_to_code": {
+            "row_acc": 0.1,
+            "n_rows": 40.0
+          },
+          "order_constraints": {
+            "row_acc": 0.6290322580645161,
+            "n_rows": 62.0,
+            "paired_acc": 0.45454545454545453,
+            "n_pairs": 22.0
+          },
+          "pointer_chasing_trace": {
+            "row_acc": 1.0,
+            "n_rows": 59.0,
+            "paired_acc": 1.0,
+            "n_pairs": 19.0
+          },
+          "state_automata": {
+            "row_acc": 0.725,
+            "n_rows": 40.0
+          },
+          "syllogism_multi_template": {
+            "row_acc": 0.9875,
+            "n_rows": 80.0,
+            "paired_acc": 0.975,
+            "n_pairs": 40.0
+          },
+          "word_math_steps": {
+            "row_acc": 1.0,
+            "n_rows": 59.0,
+            "paired_acc": 1.0,
+            "n_pairs": 19.0
+          }
+        },
+        "lf_val_zerocot_rb12": {
+          "bool_expr_tree": {
+            "row_acc": 0.0,
+            "n_rows": 59.0,
+            "paired_acc": 0.0,
+            "n_pairs": 19.0
+          },
+          "code_trace_to_output": {
+            "row_acc": 0.0,
+            "n_rows": 40.0
+          },
+          "entity_tracking_swaps": {
+            "row_acc": 0.0,
+            "n_rows": 61.0,
+            "paired_acc": 0.0,
+            "n_pairs": 21.0
+          },
+          "lua_exec_trace": {
+            "row_acc": 0.13559322033898305,
+            "n_rows": 59.0,
+            "paired_acc": 0.05263157894736842,
+            "n_pairs": 19.0
+          },
+          "lua_plan_to_code": {
+            "row_acc": 0.0,
+            "n_rows": 40.0
+          },
+          "order_constraints": {
+            "row_acc": 0.0,
+            "n_rows": 62.0,
+            "paired_acc": 0.0,
+            "n_pairs": 22.0
+          },
+          "pointer_chasing_trace": {
+            "row_acc": 0.0,
+            "n_rows": 59.0,
+            "paired_acc": 0.0,
+            "n_pairs": 19.0
+          },
+          "state_automata": {
+            "row_acc": 0.0,
+            "n_rows": 40.0
+          },
+          "syllogism_multi_template": {
+            "row_acc": 0.0,
+            "n_rows": 80.0,
+            "paired_acc": 0.0,
+            "n_pairs": 40.0
+          },
+          "word_math_steps": {
+            "row_acc": 0.0,
+            "n_rows": 59.0,
+            "paired_acc": 0.0,
+            "n_pairs": 19.0
+          }
+        },
+        "lua_exec_id_em_rb12": 0.36666666666666664
+      },
+      {
+        "ts": 1798429456.8976805,
+        "step": 2500,
+        "tokens_seen": 32247680,
+        "tag": "phase2a_end",
+        "pq_dev_trace_paired_rb12": 1.0,
+        "pq_dev_trace_by_hop": {
+          "1": 1.0,
+          "2": 1.0,
+          "3": 1.0
+        },
+        "pq_dev_zerocot_paired_rb0": 0.0,
+        "pq_dev_zerocot_paired_rb4": 0.0,
+        "pq_dev_zerocot_paired_rb12": 0.0,
+        "pq_dev_zerocot_single_rb12": 0.0,
+        "pq_dev_zerocot_by_hop_rb12": {
+          "1": 0.0,
+          "2": 0.0,
+          "3": 0.0
+        },
+        "pq_dev_zerocot_paired_rb16": 0.0,
+        "ptr_val_trace_em_rb12": 0.9833333333333333,
+        "ptr_val_zerocot_em_rb12": 0.0,
+        "lf_val_trace_rb12": {
+          "bool_expr_tree": {
+            "row_acc": 0.9322033898305084,
+            "n_rows": 59.0,
+            "paired_acc": 0.9473684210526315,
+            "n_pairs": 19.0
+          },
+          "code_trace_to_output": {
+            "row_acc": 0.725,
+            "n_rows": 40.0
+          },
+          "entity_tracking_swaps": {
+            "row_acc": 0.5737704918032787,
+            "n_rows": 61.0,
+            "paired_acc": 0.5238095238095238,
+            "n_pairs": 21.0
+          },
+          "lua_exec_trace": {
+            "row_acc": 0.4067796610169492,
+            "n_rows": 59.0,
+            "paired_acc": 0.15789473684210525,
+            "n_pairs": 19.0
+          },
+          "lua_plan_to_code": {
+            "row_acc": 0.125,
+            "n_rows": 40.0
+          },
+          "order_constraints": {
+            "row_acc": 0.6290322580645161,
+            "n_rows": 62.0,
+            "paired_acc": 0.45454545454545453,
+            "n_pairs": 22.0
+          },
+          "pointer_chasing_trace": {
+            "row_acc": 1.0,
+            "n_rows": 59.0,
+            "paired_acc": 1.0,
+            "n_pairs": 19.0
+          },
+          "state_automata": {
+            "row_acc": 0.85,
+            "n_rows": 40.0
+          },
+          "syllogism_multi_template": {
+            "row_acc": 0.9875,
+            "n_rows": 80.0,
+            "paired_acc": 0.975,
+            "n_pairs": 40.0
+          },
+          "word_math_steps": {
+            "row_acc": 0.9661016949152542,
+            "n_rows": 59.0,
+            "paired_acc": 0.9473684210526315,
+            "n_pairs": 19.0
+          }
+        },
+        "lf_val_zerocot_rb12": {
+          "bool_expr_tree": {
+            "row_acc": 0.0,
+            "n_rows": 59.0,
+            "paired_acc": 0.0,
+            "n_pairs": 19.0
+          },
+          "code_trace_to_output": {
+            "row_acc": 0.0,
+            "n_rows": 40.0
+          },
+          "entity_tracking_swaps": {
+            "row_acc": 0.0,
+            "n_rows": 61.0,
+            "paired_acc": 0.0,
+            "n_pairs": 21.0
+          },
+          "lua_exec_trace": {
+            "row_acc": 0.2033898305084746,
+            "n_rows": 59.0,
+            "paired_acc": 0.10526315789473684,
+            "n_pairs": 19.0
+          },
+          "lua_plan_to_code": {
+            "row_acc": 0.0,
+            "n_rows": 40.0
+          },
+          "order_constraints": {
+            "row_acc": 0.0,
+            "n_rows": 62.0,
+            "paired_acc": 0.0,
+            "n_pairs": 22.0
+          },
+          "pointer_chasing_trace": {
+            "row_acc": 0.0,
+            "n_rows": 59.0,
+            "paired_acc": 0.0,
+            "n_pairs": 19.0
+          },
+          "state_automata": {
+            "row_acc": 0.0,
+            "n_rows": 40.0
+          },
+          "syllogism_multi_template": {
+            "row_acc": 0.0,
+            "n_rows": 80.0,
+            "paired_acc": 0.0,
+            "n_pairs": 40.0
+          },
+          "word_math_steps": {
+            "row_acc": 0.0,
+            "n_rows": 59.0,
+            "paired_acc": 0.0,
+            "n_pairs": 19.0
+          }
+        },
+        "lua_exec_id_em_rb12": 0.35
+      },
+      {
+        "ts": 1798430167.5783913,
+        "step": 4000,
+        "tokens_seen": 51605760,
+        "tag": "",
+        "pq_dev_trace_paired_rb12": 0.59,
+        "pq_dev_trace_by_hop": {
+          "1": 0.12121212121212122,
+          "2": 0.7941176470588235,
+          "3": 0.8484848484848485
+        },
+        "pq_dev_zerocot_paired_rb0": 0.0,
+        "pq_dev_zerocot_paired_rb4": 0.0,
+        "pq_dev_zerocot_paired_rb12": 0.02,
+        "pq_dev_zerocot_single_rb12": 0.155,
+        "pq_dev_zerocot_by_hop_rb12": {
+          "1": 0.06060606060606061,
+          "2": 0.0,
+          "3": 0.0
+        },
+        "pq_dev_zerocot_paired_rb16": 0.02,
+        "ptr_val_trace_em_rb12": 0.25,
+        "ptr_val_zerocot_em_rb12": 0.0,
+        "lf_val_trace_rb12": {
+          "bool_expr_tree": {
+            "row_acc": 0.8135593220338984,
+            "n_rows": 59.0,
+            "paired_acc": 0.6842105263157895,
+            "n_pairs": 19.0
+          },
+          "code_trace_to_output": {
+            "row_acc": 0.275,
+            "n_rows": 40.0
+          },
+          "entity_tracking_swaps": {
+            "row_acc": 0.6885245901639344,
+            "n_rows": 61.0,
+            "paired_acc": 0.5238095238095238,
+            "n_pairs": 21.0
+          },
+          "lua_exec_trace": {
+            "row_acc": 0.23728813559322035,
+            "n_rows": 59.0,
+            "paired_acc": 0.10526315789473684,
+            "n_pairs": 19.0
+          },
+          "lua_plan_to_code": {
+            "row_acc": 0.175,
+            "n_rows": 40.0
+          },
+          "order_constraints": {
+            "row_acc": 0.8548387096774194,
+            "n_rows": 62.0,
+            "paired_acc": 0.7727272727272727,
+            "n_pairs": 22.0
+          },
+          "pointer_chasing_trace": {
+            "row_acc": 0.1694915254237288,
+            "n_rows": 59.0,
+            "paired_acc": 0.05263157894736842,
+            "n_pairs": 19.0
+          },
+          "state_automata": {
+            "row_acc": 0.55,
+            "n_rows": 40.0
+          },
+          "syllogism_multi_template": {
+            "row_acc": 0.8125,
+            "n_rows": 80.0,
+            "paired_acc": 0.625,
+            "n_pairs": 40.0
+          },
+          "word_math_steps": {
+            "row_acc": 0.9830508474576272,
+            "n_rows": 59.0,
+            "paired_acc": 0.9473684210526315,
+            "n_pairs": 19.0
+          }
+        },
+        "lf_val_zerocot_rb12": {
+          "bool_expr_tree": {
+            "row_acc": 0.01694915254237288,
+            "n_rows": 59.0,
+            "paired_acc": 0.0,
+            "n_pairs": 19.0
+          },
+          "code_trace_to_output": {
+            "row_acc": 0.025,
+            "n_rows": 40.0
+          },
+          "entity_tracking_swaps": {
+            "row_acc": 0.0,
+            "n_rows": 61.0,
+            "paired_acc": 0.0,
+            "n_pairs": 21.0
+          },
+          "lua_exec_trace": {
+            "row_acc": 0.22033898305084745,
+            "n_rows": 59.0,
+            "paired_acc": 0.10526315789473684,
+            "n_pairs": 19.0
+          },
+          "lua_plan_to_code": {
+            "row_acc": 0.0,
+            "n_rows": 40.0
+          },
+          "order_constraints": {
+            "row_acc": 0.0,
+            "n_rows": 62.0,
+            "paired_acc": 0.0,
+            "n_pairs": 22.0
+          },
+          "pointer_chasing_trace": {
+            "row_acc": 0.0,
+            "n_rows": 59.0,
+            "paired_acc": 0.0,
+            "n_pairs": 19.0
+          },
+          "state_automata": {
+            "row_acc": 0.0,
+            "n_rows": 40.0
+          },
+          "syllogism_multi_template": {
+            "row_acc": 0.0625,
+            "n_rows": 80.0,
+            "paired_acc": 0.025,
+            "n_pairs": 40.0
+          },
+          "word_math_steps": {
+            "row_acc": 0.0,
+            "n_rows": 59.0,
+            "paired_acc": 0.0,
+            "n_pairs": 19.0
+          }
+        },
+        "lua_exec_id_em_rb12": 0.45
+      },
+      {
+        "ts": 1798431014.3057346,
+        "step": 6000,
+        "tokens_seen": 77345280,
+        "tag": "",
+        "pq_dev_trace_paired_rb12": 0.36,
+        "pq_dev_trace_by_hop": {
+          "1": 0.3939393939393939,
+          "2": 0.35294117647058826,
+          "3": 0.3333333333333333
+        },
+        "pq_dev_zerocot_paired_rb0": 0.0,
+        "pq_dev_zerocot_paired_rb4": 0.01,
+        "pq_dev_zerocot_paired_rb12": 0.24,
+        "pq_dev_zerocot_single_rb12": 0.48,
+        "pq_dev_zerocot_by_hop_rb12": {
+          "1": 0.30303030303030304,
+          "2": 0.20588235294117646,
+          "3": 0.21212121212121213
+        },
+        "pq_dev_zerocot_paired_rb16": 0.24,
+        "ptr_val_trace_em_rb12": 0.18333333333333332,
+        "ptr_val_zerocot_em_rb12": 0.08333333333333333,
+        "lf_val_trace_rb12": {
+          "bool_expr_tree": {
+            "row_acc": 0.7796610169491526,
+            "n_rows": 59.0,
+            "paired_acc": 0.631578947368421,
+            "n_pairs": 19.0
+          },
+          "code_trace_to_output": {
+            "row_acc": 0.325,
+            "n_rows": 40.0
+          },
+          "entity_tracking_swaps": {
+            "row_acc": 0.6065573770491803,
+            "n_rows": 61.0,
+            "paired_acc": 0.5238095238095238,
+            "n_pairs": 21.0
+          },
+          "lua_exec_trace": {
+            "row_acc": 0.3728813559322034,
+            "n_rows": 59.0,
+            "paired_acc": 0.21052631578947367,
+            "n_pairs": 19.0
+          },
+          "lua_plan_to_code": {
+            "row_acc": 0.175,
+            "n_rows": 40.0
+          },
+          "order_constraints": {
+            "row_acc": 0.7096774193548387,
+            "n_rows": 62.0,
+            "paired_acc": 0.7272727272727273,
+            "n_pairs": 22.0
+          },
+          "pointer_chasing_trace": {
+            "row_acc": 0.22033898305084745,
+            "n_rows": 59.0,
+            "paired_acc": 0.15789473684210525,
+            "n_pairs": 19.0
+          },
+          "state_automata": {
+            "row_acc": 0.7,
+            "n_rows": 40.0
+          },
+          "syllogism_multi_template": {
+            "row_acc": 0.575,
+            "n_rows": 80.0,
+            "paired_acc": 0.35,
+            "n_pairs": 40.0
+          },
+          "word_math_steps": {
+            "row_acc": 0.9830508474576272,
+            "n_rows": 59.0,
+            "paired_acc": 0.9473684210526315,
+            "n_pairs": 19.0
+          }
+        },
+        "lf_val_zerocot_rb12": {
+          "bool_expr_tree": {
+            "row_acc": 0.1694915254237288,
+            "n_rows": 59.0,
+            "paired_acc": 0.10526315789473684,
+            "n_pairs": 19.0
+          },
+          "code_trace_to_output": {
+            "row_acc": 0.075,
+            "n_rows": 40.0
+          },
+          "entity_tracking_swaps": {
+            "row_acc": 0.3442622950819672,
+            "n_rows": 61.0,
+            "paired_acc": 0.3333333333333333,
+            "n_pairs": 21.0
+          },
+          "lua_exec_trace": {
+            "row_acc": 0.3220338983050847,
+            "n_rows": 59.0,
+            "paired_acc": 0.15789473684210525,
+            "n_pairs": 19.0
+          },
+          "lua_plan_to_code": {
+            "row_acc": 0.175,
+            "n_rows": 40.0
+          },
+          "order_constraints": {
+            "row_acc": 0.08064516129032258,
+            "n_rows": 62.0,
+            "paired_acc": 0.0,
+            "n_pairs": 22.0
+          },
+          "pointer_chasing_trace": {
+            "row_acc": 0.06779661016949153,
+            "n_rows": 59.0,
+            "paired_acc": 0.0,
+            "n_pairs": 19.0
+          },
+          "state_automata": {
+            "row_acc": 0.125,
+            "n_rows": 40.0
+          },
+          "syllogism_multi_template": {
+            "row_acc": 0.5125,
+            "n_rows": 80.0,
+            "paired_acc": 0.275,
+            "n_pairs": 40.0
+          },
+          "word_math_steps": {
+            "row_acc": 0.0,
+            "n_rows": 59.0,
+            "paired_acc": 0.0,
+            "n_pairs": 19.0
+          }
+        },
+        "lua_exec_id_em_rb12": 0.4666666666666667
+      },
+      {
+        "ts": 1798431649.0317435,
+        "step": 7500,
+        "tokens_seen": 96613120,
+        "tag": "phase2b_end",
+        "pq_dev_trace_paired_rb12": 0.97,
+        "pq_dev_trace_by_hop": {
+          "1": 1.0,
+          "2": 0.9705882352941176,
+          "3": 0.9393939393939394
+        },
+        "pq_dev_zerocot_paired_rb0": 0.0,
+        "pq_dev_zerocot_paired_rb4": 0.1,
+        "pq_dev_zerocot_paired_rb12": 0.97,
+        "pq_dev_zerocot_single_rb12": 0.985,
+        "pq_dev_zerocot_by_hop_rb12": {
+          "1": 1.0,
+          "2": 0.9705882352941176,
+          "3": 0.9393939393939394
+        },
+        "pq_dev_zerocot_paired_rb16": 0.97,
+        "ptr_val_trace_em_rb12": 0.15,
+        "ptr_val_zerocot_em_rb12": 0.15,
+        "lf_val_trace_rb12": {
+          "bool_expr_tree": {
+            "row_acc": 0.7796610169491526,
+            "n_rows": 59.0,
+            "paired_acc": 0.5789473684210527,
+            "n_pairs": 19.0
+          },
+          "code_trace_to_output": {
+            "row_acc": 0.3,
+            "n_rows": 40.0
+          },
+          "entity_tracking_swaps": {
+            "row_acc": 0.5901639344262295,
+            "n_rows": 61.0,
+            "paired_acc": 0.5238095238095238,
+            "n_pairs": 21.0
+          },
+          "lua_exec_trace": {
+            "row_acc": 0.3898305084745763,
+            "n_rows": 59.0,
+            "paired_acc": 0.21052631578947367,
+            "n_pairs": 19.0
+          },
+          "lua_plan_to_code": {
+            "row_acc": 0.2,
+            "n_rows": 40.0
+          },
+          "order_constraints": {
+            "row_acc": 0.5806451612903226,
+            "n_rows": 62.0,
+            "paired_acc": 0.36363636363636365,
+            "n_pairs": 22.0
+          },
+          "pointer_chasing_trace": {
+            "row_acc": 0.15254237288135594,
+            "n_rows": 59.0,
+            "paired_acc": 0.0,
+            "n_pairs": 19.0
+          },
+          "state_automata": {
+            "row_acc": 0.675,
+            "n_rows": 40.0
+          },
+          "syllogism_multi_template": {
+            "row_acc": 0.95,
+            "n_rows": 80.0,
+            "paired_acc": 0.9,
+            "n_pairs": 40.0
+          },
+          "word_math_steps": {
+            "row_acc": 1.0,
+            "n_rows": 59.0,
+            "paired_acc": 1.0,
+            "n_pairs": 19.0
+          }
+        },
+        "lf_val_zerocot_rb12": {
+          "bool_expr_tree": {
+            "row_acc": 0.7796610169491526,
+            "n_rows": 59.0,
+            "paired_acc": 0.5789473684210527,
+            "n_pairs": 19.0
+          },
+          "code_trace_to_output": {
+            "row_acc": 0.3,
+            "n_rows": 40.0
+          },
+          "entity_tracking_swaps": {
+            "row_acc": 0.5901639344262295,
+            "n_rows": 61.0,
+            "paired_acc": 0.5238095238095238,
+            "n_pairs": 21.0
+          },
+          "lua_exec_trace": {
+            "row_acc": 0.3898305084745763,
+            "n_rows": 59.0,
+            "paired_acc": 0.21052631578947367,
+            "n_pairs": 19.0
+          },
+          "lua_plan_to_code": {
+            "row_acc": 0.2,
+            "n_rows": 40.0
+          },
+          "order_constraints": {
+            "row_acc": 0.5806451612903226,
+            "n_rows": 62.0,
+            "paired_acc": 0.36363636363636365,
+            "n_pairs": 22.0
+          },
+          "pointer_chasing_trace": {
+            "row_acc": 0.15254237288135594,
+            "n_rows": 59.0,
+            "paired_acc": 0.0,
+            "n_pairs": 19.0
+          },
+          "state_automata": {
+            "row_acc": 0.675,
+            "n_rows": 40.0
+          },
+          "syllogism_multi_template": {
+            "row_acc": 0.95,
+            "n_rows": 80.0,
+            "paired_acc": 0.9,
+            "n_pairs": 40.0
+          },
+          "word_math_steps": {
+            "row_acc": 0.0,
+            "n_rows": 59.0,
+            "paired_acc": 0.0,
+            "n_pairs": 19.0
+          }
+        },
+        "lua_exec_id_em_rb12": 0.55
+      },
+      {
+        "ts": 1798431898.1126168,
+        "step": 8000,
+        "tokens_seen": 102982400,
+        "tag": "",
+        "pq_dev_zerocot_paired_rb0": 0.0,
+        "pq_dev_zerocot_paired_rb4": 0.05,
+        "pq_dev_zerocot_paired_rb12": 0.97,
+        "pq_dev_zerocot_single_rb12": 0.985,
+        "pq_dev_zerocot_by_hop_rb12": {
+          "1": 1.0,
+          "2": 0.9411764705882353,
+          "3": 0.9696969696969697
+        },
+        "pq_dev_zerocot_paired_rb16": 0.97,
+        "ptr_val_trace_em_rb12": 0.15,
+        "ptr_val_zerocot_em_rb12": 0.15,
+        "lf_val_trace_rb12": {
+          "word_math_steps": {
+            "row_acc": 1.0,
+            "n_rows": 59.0,
+            "paired_acc": 1.0,
+            "n_pairs": 19.0
+          }
+        },
+        "lf_val_zerocot_rb12": {
+          "bool_expr_tree": {
+            "row_acc": 0.7457627118644068,
+            "n_rows": 59.0,
+            "paired_acc": 0.631578947368421,
+            "n_pairs": 19.0
+          },
+          "code_trace_to_output": {
+            "row_acc": 0.35,
+            "n_rows": 40.0
+          },
+          "entity_tracking_swaps": {
+            "row_acc": 0.6229508196721312,
+            "n_rows": 61.0,
+            "paired_acc": 0.5238095238095238,
+            "n_pairs": 21.0
+          },
+          "lua_exec_trace": {
+            "row_acc": 0.4067796610169492,
+            "n_rows": 59.0,
+            "paired_acc": 0.2631578947368421,
+            "n_pairs": 19.0
+          },
+          "lua_plan_to_code": {
+            "row_acc": 0.125,
+            "n_rows": 40.0
+          },
+          "order_constraints": {
+            "row_acc": 0.5806451612903226,
+            "n_rows": 62.0,
+            "paired_acc": 0.36363636363636365,
+            "n_pairs": 22.0
+          },
+          "pointer_chasing_trace": {
+            "row_acc": 0.22033898305084745,
+            "n_rows": 59.0,
+            "paired_acc": 0.0,
+            "n_pairs": 19.0
+          },
+          "state_automata": {
+            "row_acc": 0.8,
+            "n_rows": 40.0
+          },
+          "syllogism_multi_template": {
+            "row_acc": 0.9625,
+            "n_rows": 80.0,
+            "paired_acc": 0.925,
+            "n_pairs": 40.0
+          },
+          "word_math_steps": {
+            "row_acc": 0.0,
+            "n_rows": 59.0,
+            "paired_acc": 0.0,
+            "n_pairs": 19.0
+          }
+        },
+        "lua_exec_id_em_rb12": 0.5833333333333334
+      },
+      {
+        "ts": 1798432722.41036,
+        "step": 10000,
+        "tokens_seen": 128523520,
+        "tag": "final",
+        "pq_dev_zerocot_paired_rb0": 0.0,
+        "pq_dev_zerocot_paired_rb4": 0.03,
+        "pq_dev_zerocot_paired_rb12": 0.98,
+        "pq_dev_zerocot_single_rb12": 0.99,
+        "pq_dev_zerocot_by_hop_rb12": {
+          "1": 1.0,
+          "2": 0.9705882352941176,
+          "3": 0.9696969696969697
+        },
+        "pq_dev_zerocot_paired_rb16": 0.98,
+        "ptr_val_trace_em_rb12": 0.15,
+        "ptr_val_zerocot_em_rb12": 0.15,
+        "lf_val_trace_rb12": {
+          "word_math_steps": {
+            "row_acc": 1.0,
+            "n_rows": 59.0,
+            "paired_acc": 1.0,
+            "n_pairs": 19.0
+          }
+        },
+        "lf_val_zerocot_rb12": {
+          "bool_expr_tree": {
+            "row_acc": 0.8305084745762712,
+            "n_rows": 59.0,
+            "paired_acc": 0.7368421052631579,
+            "n_pairs": 19.0
+          },
+          "code_trace_to_output": {
+            "row_acc": 0.375,
+            "n_rows": 40.0
+          },
+          "entity_tracking_swaps": {
+            "row_acc": 0.6885245901639344,
+            "n_rows": 61.0,
+            "paired_acc": 0.5238095238095238,
+            "n_pairs": 21.0
+          },
+          "lua_exec_trace": {
+            "row_acc": 0.4576271186440678,
+            "n_rows": 59.0,
+            "paired_acc": 0.21052631578947367,
+            "n_pairs": 19.0
+          },
+          "lua_plan_to_code": {
+            "row_acc": 0.25,
+            "n_rows": 40.0
+          },
+          "order_constraints": {
+            "row_acc": 0.6451612903225806,
+            "n_rows": 62.0,
+            "paired_acc": 0.45454545454545453,
+            "n_pairs": 22.0
+          },
+          "pointer_chasing_trace": {
+            "row_acc": 0.3050847457627119,
+            "n_rows": 59.0,
+            "paired_acc": 0.05263157894736842,
+            "n_pairs": 19.0
+          },
+          "state_automata": {
+            "row_acc": 0.775,
+            "n_rows": 40.0
+          },
+          "syllogism_multi_template": {
+            "row_acc": 0.9625,
+            "n_rows": 80.0,
+            "paired_acc": 0.925,
+            "n_pairs": 40.0
+          },
+          "word_math_steps": {
+            "row_acc": 0.0,
+            "n_rows": 59.0,
+            "paired_acc": 0.0,
+            "n_pairs": 19.0
+          }
+        },
+        "lua_exec_id_em_rb12": 0.6
+      },
+      {
+        "ts": 1798432776.8376634,
+        "step": 10000,
+        "tokens_seen": 128523520,
+        "tag": "final_ema",
+        "pq_dev_zerocot_paired_rb0": 0.0,
+        "pq_dev_zerocot_paired_rb4": 0.02,
+        "pq_dev_zerocot_paired_rb12": 0.98,
+        "pq_dev_zerocot_single_rb12": 0.99,
+        "pq_dev_zerocot_by_hop_rb12": {
+          "1": 1.0,
+          "2": 0.9705882352941176,
+          "3": 0.9696969696969697
+        },
+        "pq_dev_zerocot_paired_rb16": 0.98,
+        "ptr_val_trace_em_rb12": 0.2,
+        "ptr_val_zerocot_em_rb12": 0.2,
+        "lf_val_trace_rb12": {
+          "word_math_steps": {
+            "row_acc": 1.0,
+            "n_rows": 59.0,
+            "paired_acc": 1.0,
+            "n_pairs": 19.0
+          }
+        },
+        "lf_val_zerocot_rb12": {
+          "bool_expr_tree": {
+            "row_acc": 0.8305084745762712,
+            "n_rows": 59.0,
+            "paired_acc": 0.7368421052631579,
+            "n_pairs": 19.0
+          },
+          "code_trace_to_output": {
+            "row_acc": 0.35,
+            "n_rows": 40.0
+          },
+          "entity_tracking_swaps": {
+            "row_acc": 0.639344262295082,
+            "n_rows": 61.0,
+            "paired_acc": 0.5238095238095238,
+            "n_pairs": 21.0
+          },
+          "lua_exec_trace": {
+            "row_acc": 0.423728813559322,
+            "n_rows": 59.0,
+            "paired_acc": 0.21052631578947367,
+            "n_pairs": 19.0
+          },
+          "lua_plan_to_code": {
+            "row_acc": 0.225,
+            "n_rows": 40.0
+          },
+          "order_constraints": {
+            "row_acc": 0.5645161290322581,
+            "n_rows": 62.0,
+            "paired_acc": 0.4090909090909091,
+            "n_pairs": 22.0
+          },
+          "pointer_chasing_trace": {
+            "row_acc": 0.288135593220339,
+            "n_rows": 59.0,
+            "paired_acc": 0.05263157894736842,
+            "n_pairs": 19.0
+          },
+          "state_automata": {
+            "row_acc": 0.8,
+            "n_rows": 40.0
+          },
+          "syllogism_multi_template": {
+            "row_acc": 0.9625,
+            "n_rows": 80.0,
+            "paired_acc": 0.925,
+            "n_pairs": 40.0
+          },
+          "word_math_steps": {
+            "row_acc": 0.0,
+            "n_rows": 59.0,
+            "paired_acc": 0.0,
+            "n_pairs": 19.0
+          }
+        },
+        "lua_exec_id_em_rb12": 0.6333333333333333
+      }
+    ]
+  },
+  "m5": {
+    "run_name": "mantis_prime_1b_m5_align_sft_v1",
+    "encoded_rows": 6600,
+    "manifest": {
+      "counts": {
+        "anchor_bool_expr_tree": 300,
+        "anchor_lua_exec_trace": 300,
+        "anchor_syllogism_multi_template": 400,
+        "anchor_word_math_steps": 200,
+        "direct_arith": 400,
+        "gsm_math": 1600,
+        "lua_code": 1800,
+        "lua_expr": 400,
+        "mc_order": 600,
+        "mc_tracking": 600
+      },
+      "overlaps": 0,
+      "sft_sha256": "fd7595197743c19d5404099b450666b957b466a35a2ff3b4d632f067a8f7eb45",
+      "sft_rows": 6600,
+      "training_cleared": true
+    },
+    "samples": [
+      {
+        "step": 50,
+        "loss": 0.4233,
+        "lr": 2.96e-05,
+        "grad_norm": 2.0,
+        "cycles": 9,
+        "elapsed_s": 5.9
+      },
+      {
+        "step": 100,
+        "loss": 0.2639,
+        "lr": 2.74e-05,
+        "grad_norm": 2.22,
+        "cycles": 12,
+        "elapsed_s": 11.2
+      },
+      {
+        "step": 150,
+        "loss": 0.1159,
+        "lr": 2.34e-05,
+        "grad_norm": 1.11,
+        "cycles": 9,
+        "elapsed_s": 16.5
+      },
+      {
+        "step": 200,
+        "loss": 0.1179,
+        "lr": 1.84e-05,
+        "grad_norm": 1.59,
+        "cycles": 12,
+        "elapsed_s": 21.9
+      },
+      {
+        "step": 250,
+        "loss": 0.1077,
+        "lr": 1.3e-05,
+        "grad_norm": 1.48,
+        "cycles": 9,
+        "elapsed_s": 27.2
+      },
+      {
+        "step": 300,
+        "loss": 0.1059,
+        "lr": 8.23e-06,
+        "grad_norm": 1.73,
+        "cycles": 12,
+        "elapsed_s": 32.5
+      },
+      {
+        "step": 350,
+        "loss": 0.1378,
+        "lr": 4.73e-06,
+        "grad_norm": 1.31,
+        "cycles": 9,
+        "elapsed_s": 37.9
+      },
+      {
+        "step": 400,
+        "loss": 0.1168,
+        "lr": 3.08e-06,
+        "grad_norm": 1.33,
+        "cycles": 9,
+        "elapsed_s": 43.3
+      },
+      {
+        "step": 413,
+        "loss": 0.0862,
+        "lr": 3e-06,
+        "grad_norm": 1.23,
+        "cycles": 9,
+        "elapsed_s": 44.6
+      }
+    ]
+  }
+}

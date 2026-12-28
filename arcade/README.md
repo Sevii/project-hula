@@ -1,5 +1,7 @@
 # Hula Arcade
 
+**[Arcade Benchmark v1](benchmark/README.md)** evaluates a one-letter policy across all 13 games and five difficulty tiers. Run `python3 -m arcade.benchmark run --baseline random --split smoke` for a quick check. See the [CPU baseline results](benchmark/RESULTS.md).
+
 **[Expedition](expedition/index.html)** combines navigation, exploration and weather on five islands. Use [one-letter text actions, Lua or a shell pipeline](expedition/README.md) to control a player. The original five games below keep their own replay format.
 
 The [RL package](rl/README.md) shares a step API across all 13 games, including the five puzzles, Maze, six games of chance and Expedition. Expedition also has generated islands, matched rollouts and a direct-action CPU trainer. See the [longer routes and first training results](rl/ROUTES.md) and the [development plan](RL_PLAN.md).

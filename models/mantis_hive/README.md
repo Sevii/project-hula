@@ -53,6 +53,13 @@ python -m models.mantis_hive.train --run-name mantis_hive_pilot_100m_v1 \
   --resume-from runs/mantis_hive/mantis_hive_pilot_100m_v1/ckpt_step_500.pt
 ```
 
+## Post-training on Pop!_OS
+
+The [Hive post-training queue](../../queues/mantis_hive_1b_stage2_m5.yaml) uses the raw 1B checkpoint from the [Prime and Hive comparison](../../docs/mantis_prime_vs_hive_1b.md). The input is `runs/mantis_hive/mantis_hive_continue_1b_h100_v1/ckpt_final.pt` on the desktop. Both stages use the local GPU and write separate directories under `runs/mantis_hive/`.
+
+1. `mantis_hive_1b_stage2_pathA_v1` runs the same 10,000 Loop Fuel updates as Prime with three reasoning batches and one replay batch per update. Monitor `metrics.jsonl` and `evals.jsonl`. The zero-cycle control recomputes its prefix without a cache because Hive publishes its second memory at cycle three.
+2. After Path A succeeds, `mantis_hive_1b_m5_align_sft_v1` starts from its `ckpt_final_ema.pt` and runs one epoch on 6,600 M5 examples. Both stages save raw and averaged final weights.
+
 ## Model interface
 
 `load_model_from_ckpt` recognizes `mantis_hive`. Default evaluation uses nine cycles. For a single document, `model.generate_asymmetric(prompt_ids, max_new_tokens=32)` runs the prefix through cycle three, then processes the last prompt token and subsequent predictions at the requested depth. A seven-bank BF16 cache costs 14 MiB at batch one and length 2,048. Set `cache.seq_len = 0` between independent prompts. A depth below three requires an uncached call.

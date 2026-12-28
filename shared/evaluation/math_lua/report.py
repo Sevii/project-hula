@@ -7,7 +7,7 @@ from statistics import mean
 import numpy as np
 
 from ..manifest import digest, fingerprint, records
-from .suite import BBH, CORE, DIAG, LUA, SIZES, VERSION
+from .suite import BBH, CHOICE_LABELS, CORE, DIAG, LUA, ORDERS, SIZES, VERSION
 
 
 def by_task(rows):
@@ -24,6 +24,41 @@ def domains(values):
             result[domain] = sum(values[t] for t in tasks) / len(tasks)
     if len(result) == 3:
         result["overall"] = sum(result.values()) / 3
+    return result
+
+
+def choice_summary(rows):
+    """Count repeated presentations separately from underlying pilot questions."""
+    questions = defaultdict(list)
+    for row in rows:
+        questions[row["source_id"]].append(row)
+    result = {
+        "n_questions": len(questions),
+        "n_prompts": len(rows),
+        "valid": sum(r["valid"] for r in rows),
+        "hits": sum(r["correct"] for r in rows),
+        "rank_hits": sum(r["rank_hit"] for r in rows),
+        "constant_b_hits": sum(r["constant"] for r in rows),
+        "predictions": dict(Counter(r["prediction"] or "invalid" for r in rows)),
+        "ranked_predictions": dict(Counter(r["ranked"] for r in rows)),
+    }
+    if len(rows) == len(questions):
+        return result
+    for group in questions.values():
+        if sorted(r["option_order"] for r in group) != list(ORDERS):
+            raise ValueError("Incomplete choice permutations")
+    for field, hit, prefix in (("prediction", "correct", ""), ("ranked", "rank_hit", "ranked_")):
+        correct = same_letter = same_option = 0
+        for group in questions.values():
+            if not all(r[field] for r in group):
+                continue
+            correct += all(r[hit] for r in group)
+            same_letter += len({r[field] for r in group}) == 1
+            original = {r["option_order"][CHOICE_LABELS.index(r[field])] for r in group}
+            same_option += len(original) == 1
+        result[prefix + "correct_all"] = correct
+        result[prefix + "same_letter_all"] = same_letter
+        result[prefix + "same_option_all"] = same_option
     return result
 
 
@@ -73,6 +108,8 @@ def summarize(rows):
     }
     if all(t in stats for t in BBH):
         result["constant_logic"] = mean(stats[t]["constant"] for t in BBH)
+    if rows and "option_order" in rows[0]:
+        result["choices"] = choice_summary(rows)
     if "swap1" in stats:
         pairs = defaultdict(list)
         for r in rows:

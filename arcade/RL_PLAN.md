@@ -102,6 +102,8 @@ The trainer currently supports terminal reward. Keep three experiments separatel
 
 The solver-assisted reward is zero for each optimal choice and negative for missed value. Never put the solver's advice into the player observation. Score every experiment using the original game rules.
 
+Use [Arcade Benchmark v1](benchmark/README.md) for cross-game retention checks. Use development for iteration and keep test cases out of training and recipe selection.
+
 ## 5. Decide whether to scale
 
 Select the recipe on validation families. Freeze it before testing. Compare the chosen policy and its parent greedily on exactly the same unseen islands and worlds. For small maps enumerate every world, average within each layout, then aggregate by family. Use paired confidence intervals resampling whole families. Report tiers 4–5 separately as transfer tests.

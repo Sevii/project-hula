@@ -120,7 +120,7 @@ def grade_run(args, meta, out, prompts, keys, gens):
 
 def regrade(args):
     meta = json.loads((args.run / "run.json").read_text())
-    manifest, prompts = load_prompts(args.bundle, meta["split"])
+    manifest, prompts = load_prompts(args.bundle, meta["split"], seed=meta.get("choice_seed", 1729))
     if (
         meta["manifest_hash"] != digest(args.bundle / "manifest.json")
         or meta["generations_hash"] != digest(args.run / "generations.jsonl")
@@ -131,7 +131,7 @@ def regrade(args):
     out = output_dir(args.output or args.run.resolve().parents[3], meta)
     meta["regraded_from"] = str(args.run)
     save_generations(out, meta, gens)
-    return grade_run(args, meta, out, prompts, load_keys(args.bundle, manifest), gens)
+    return grade_run(args, meta, out, prompts, load_keys(args.bundle, manifest, prompts), gens)
 
 
 def merge(args):

@@ -1,0 +1,113 @@
+"""Compare strict output accuracy on both programs in each held-out Lua pair."""
+
+import argparse
+import hashlib
+import json
+from collections import defaultdict
+from pathlib import Path
+
+import torch
+from tokenizers import Tokenizer
+
+from maze_loop_fuel import TOKENIZER_SHA
+from models import load_model_from_ckpt
+from shared.evaluation.lua_exec import check_lua_exec
+from shared.evaluation.manifest import digest, fingerprint
+from shared.evaluation.runner import check_tokenizer
+
+
+def select_pairs(path, per_family):
+    groups = defaultdict(list)
+    seen = set()
+    for line in path.read_text().splitlines():
+        row = json.loads(line)
+        if row["pair_id"] in seen or row["a"]["answer"].strip() == row["b"]["answer"].strip():
+            raise ValueError(f"Invalid pair {row['pair_id']}")
+        seen.add(row["pair_id"])
+        groups[row["family"]].append(row)
+    if not groups or per_family < 1 or any(len(g) < per_family for g in groups.values()):
+        raise ValueError("Expected enough pairs in every family")
+
+    def order(row):
+        return hashlib.sha256(("1729|" + row["pair_id"]).encode()).digest()
+
+    return [row for key in sorted(groups) for row in sorted(groups[key], key=order)[:per_family]]
+
+
+def score(model, tok, device, cycles, item):
+    ids = tok.encode(item["prompt"], add_special_tokens=False).ids
+    eos = tok.token_to_id("<|eos|>")
+    tokens = model.generate_asymmetric(
+        torch.tensor([ids], device=device), max_new_tokens=12, cycles_answer=cycles, eos_id=eos
+    )[0].tolist()
+    ended = bool(tokens and tokens[-1] == eos)
+    value = tok.decode(tokens[:-1] if ended else tokens, skip_special_tokens=False)
+    return check_lua_exec(item["answer"], value, ended) == "exact_match"
+
+
+def summarize(rows):
+    return {
+        "pairs": len(rows),
+        "both": rows.count(2),
+        "one": rows.count(1),
+        "neither": rows.count(0),
+        "paired_acc": rows.count(2) / len(rows),
+        "single_acc": sum(rows) / (2 * len(rows)),
+    }
+
+
+@torch.inference_mode()
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--checkpoints", type=Path, nargs="+", required=True)
+    p.add_argument("--pairs", type=Path, default=Path("data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl"))
+    p.add_argument("--cycles", type=int, default=9)
+    p.add_argument("--per-family", type=int, default=100)
+    p.add_argument("--out", type=Path, required=True)
+    args = p.parse_args()
+    rows = select_pairs(args.pairs, args.per_family)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    kernels = "custom" if device.type == "cuda" else "torch"
+    path = Path("data/lua_sft/tokenizer.json")
+    if digest(path) != TOKENIZER_SHA:
+        p.error("Wrong tokenizer")
+    tok = Tokenizer.from_file(str(path))
+    tok.no_truncation()
+    tok.no_padding()
+    result = {
+        "cycles": args.cycles,
+        "source": digest(args.pairs),
+        "pair_ids_hash": fingerprint([r["pair_id"] for r in rows]),
+        "tokenizer": TOKENIZER_SHA,
+        "grading_version": "lua-exec-strict-v2",
+        "models": [],
+    }
+    for ckpt in args.checkpoints:
+        model, state = load_model_from_ckpt(ckpt, device, kernel_backend=kernels)
+        check_tokenizer(model.cfg, state, TOKENIZER_SHA, tok)
+        del state
+        hits = defaultdict(list)
+        for row in rows:
+            hits[row["family"]].append(
+                sum(score(model, tok, device, args.cycles, row[s]) for s in ("a", "b"))
+            )
+        overall = summarize([n for group in hits.values() for n in group])
+        print(model.ARCH, overall, flush=True)
+        result["models"].append(
+            {
+                "arch": model.ARCH,
+                "ckpt": str(ckpt),
+                "checkpoint_hash": digest(ckpt),
+                "overall": overall,
+                "by_family": {k: summarize(v) for k, v in hits.items()},
+            }
+        )
+        del model
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = args.out.with_suffix(".tmp")
+    tmp.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
+    tmp.replace(args.out)
+
+
+if __name__ == "__main__":
+    main()

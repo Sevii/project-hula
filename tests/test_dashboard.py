@@ -384,3 +384,13 @@ def test_queue_before_metrics_and_eval_sharing_run_dir(tmp_path: Path):
     assert tasks[11]["method"] == "Pretraining"
     assert tasks[12]["method"] is None and tasks[12]["live_run"] is None
     assert tasks[13]["method"] == "RLOO" and tasks[13]["run_id"] == "shrew16/new"
+
+
+def test_research_routes(tmp_path: Path):
+    handler = make_handler(tmp_path)
+    status, _, body = _dispatch_http(handler, "GET", "/research")
+    assert status == 200 and b"Activation explorer" in body
+    status, _, body = _dispatch_http(handler, "GET", "/api/research")
+    assert status == 200 and json.loads(body)["captures"] == []
+    for query in ("capture=../foo", "site=1&site=2", "q=" + "x" * 257):
+        assert _dispatch_http(handler, "GET", "/api/research/view?" + query)[0] == 400

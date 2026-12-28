@@ -168,6 +168,8 @@ uv run hula-q submit queues/examples/smoke_test.yaml
 
 Training runs write flushed JSONL telemetry (`metrics.jsonl`, `evals.jsonl`, `config.json`) under `runs/<run_name>/` on `popos`. The modular self-hosted dashboard (`shared.dashboard`, zero external dependencies) integrates **Runs & Charts**, live **Queue** control + log viewer, live RTX 5070 Ti host telemetry, and the **Model X-Ray** tab (`/xray`, see [INSPECTION_PLAN.md](INSPECTION_PLAN.md)).
 
+The [Research dashboard](docs/research.md) at `/research` explores saved neuron activations and sparse autoencoder features. It includes a model catalog, searchable examples, token heatmaps, distributions and feature comparisons. See the [design plan](plans/research_dashboard_and_feature_discovery_plan.md) for the original scope.
+
 ### Start on `popos`
 ```bash
 ssh popos 'cd ~/Projects/hula && nohup ~/.local/bin/uv run python -m hula.dashboard --runs-dir runs --host 127.0.0.1 --port 8787 > runs/dashboard.log 2>&1 &'

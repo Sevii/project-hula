@@ -1,0 +1,481 @@
+{
+  "directory": "runs/mantis_raptor/mantis_raptor_1b_m5_maze_rl_pilot_v1",
+  "snapshot": "20261228_070027_mantis_hive_raptor_1b_post_benchmarks_v1",
+  "jobs": {
+    "143": {
+      "label": "raptor_m5_maze_baseline_v1",
+      "enqueued_at": "2026-12-28T08:51:29.077242634-07:00",
+      "start": "2026-12-28T08:51:29.191513838-07:00",
+      "end": "2026-12-28T08:51:42.445574919-07:00",
+      "result": "Success"
+    },
+    "144": {
+      "label": "raptor_m5_maze_direct_30_v1",
+      "enqueued_at": "2026-12-28T08:51:29.211386801-07:00",
+      "start": "2026-12-28T08:51:42.447674562-07:00",
+      "end": "2026-12-28T08:53:24.888113675-07:00",
+      "result": "Success"
+    },
+    "145": {
+      "label": "raptor_m5_maze_direct_eval_v1",
+      "enqueued_at": "2026-12-28T08:51:29.320094760-07:00",
+      "start": "2026-12-28T08:53:24.890503651-07:00",
+      "end": "2026-12-28T08:53:37.241990384-07:00",
+      "result": "Success"
+    },
+    "146": {
+      "label": "raptor_m5_maze_retention_v1",
+      "enqueued_at": "2026-12-28T08:52:10.370592395-07:00",
+      "start": "2026-12-28T08:53:37.244201239-07:00",
+      "end": "2026-12-28T08:54:40.512127431-07:00",
+      "result": "Success"
+    }
+  },
+  "configuration": {
+    "version": "maze_rl_v1",
+    "recipe": {
+      "mode": "direct",
+      "source": "mixed",
+      "steps": 30,
+      "batch_size": 2,
+      "group_size": 4,
+      "microbatch": 1,
+      "temperature": 1.0,
+      "max_tokens": 640,
+      "lr": 3e-06,
+      "seed": 1729
+    },
+    "schedule": "8b6978e38c074afbb99360c17472253f",
+    "boards": "08ffce1cd6e29cb8d318206efb826d66e204010e3c7b9c9a3042be659d1cd3bf",
+    "rewards": "a321915f82a242ddb5b52c902d1d28ef82b076255eb20f4a4469a2082d045849",
+    "tokenizer_sha256": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+    "inference": {
+      "cycles": 9,
+      "intra_doc_mask": false
+    },
+    "device": "cuda",
+    "kernels": "custom",
+    "arch": "mantis_raptor",
+    "parent_sha256": "f5fd1da730aea563e7c7c2befc5066a9262fa5f83dc94742ab1e669a2df03fdc",
+    "parent": "runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt",
+    "resume": false,
+    "probe": false,
+    "workers": 2,
+    "start": 0
+  },
+  "summary": {
+    "arch": "mantis_raptor",
+    "mode": "direct",
+    "probe": false,
+    "groups_this_run": 30,
+    "mean_reward_this_run": 0.04178446669071669,
+    "groups_with_reward_variation": 28,
+    "episode_stops_this_run": {
+      "loop": 356,
+      "goal": 4
+    },
+    "cumulative_updates": 28,
+    "train_inputs": 243819,
+    "seconds": 99.81428236799547,
+    "peak_vram_bytes": 1951449088
+  },
+  "training": {
+    "games": {
+      "groups": 15,
+      "updates": 14,
+      "varied_groups": 14,
+      "sampled": {
+        "episodes": 120,
+        "stops": {
+          "loop": 120
+        },
+        "solved": 0,
+        "steps": 671,
+        "wall_hits": 419,
+        "efficiency": 0.0,
+        "reward": 0.00839532227032227,
+        "wall_rate": 0.624441132637854,
+        "success": 0.0
+      }
+    },
+    "pairs": {
+      "groups": 15,
+      "updates": 14,
+      "varied_groups": 14,
+      "sampled": {
+        "episodes": 240,
+        "stops": {
+          "loop": 236,
+          "goal": 4
+        },
+        "solved": 4,
+        "steps": 767,
+        "wall_hits": 436,
+        "efficiency": 0.013194444444444444,
+        "reward": 0.07517361111111111,
+        "wall_rate": 0.5684485006518905,
+        "success": 0.016666666666666666,
+        "first_correct": 49,
+        "both": 8,
+        "pairs": 120,
+        "same_first": 51
+      }
+    }
+  },
+  "progress": {
+    "10": {
+      "updates": 10,
+      "path": "runs/mantis_raptor/mantis_raptor_1b_m5_maze_rl_pilot_v1/direct/step10.pt",
+      "sha256": "5fbe104274281e7c310cb5d621385ca83738cab5376092aae926006084b24a33"
+    },
+    "20": {
+      "updates": 20,
+      "path": "runs/mantis_raptor/mantis_raptor_1b_m5_maze_rl_pilot_v1/direct/step20.pt",
+      "sha256": "9f3b02a8b28f3b84fd4b9c54132d994e6580a0081ef6107efa2eaa356d23aeab"
+    },
+    "30": {
+      "updates": 28,
+      "path": "runs/mantis_raptor/mantis_raptor_1b_m5_maze_rl_pilot_v1/direct/ckpt_final.pt",
+      "sha256": "d644031d8a07629944c7d560b5a2907b5de73fc2aff39cc96a96aa3a27a0e54b"
+    }
+  },
+  "peak_logp_replay_error": 0.0,
+  "training_layouts": 82,
+  "heldout_overlap": 0,
+  "arcade_maze_overlap": 0,
+  "evaluation": {
+    "baseline": {
+      "version": "maze_rl_v1",
+      "mode": "direct",
+      "arch": "mantis_raptor",
+      "ckpt_sha256": "f5fd1da730aea563e7c7c2befc5066a9262fa5f83dc94742ab1e669a2df03fdc",
+      "inference": {
+        "cycles": 9,
+        "intra_doc_mask": false
+      },
+      "scores": {
+        "fresh": {
+          "episodes": 36,
+          "stops": {
+            "loop": 36
+          },
+          "solved": 0,
+          "steps": 152,
+          "wall_hits": 108,
+          "efficiency": 0.0,
+          "reward": 0.006453118640618641,
+          "wall_rate": 0.7105263157894737,
+          "success": 0.0,
+          "batch_id": "0a5a9cabee220401c5c61f8ba1dd0fb6",
+          "move_counts": {
+            "E": 152
+          }
+        },
+        "tiny": {
+          "episodes": 20,
+          "stops": {
+            "loop": 20
+          },
+          "solved": 0,
+          "steps": 71,
+          "wall_hits": 60,
+          "efficiency": 0.0,
+          "reward": 0.00875,
+          "wall_rate": 0.8450704225352113,
+          "success": 0.0,
+          "batch_id": "4e8ff8ebf280118e4de79f8d15bcabe0",
+          "move_counts": {
+            "E": 71
+          }
+        },
+        "val": {
+          "episodes": 600,
+          "stops": {
+            "loop": 593,
+            "goal": 7
+          },
+          "solved": 7,
+          "steps": 1777,
+          "wall_hits": 1112,
+          "efficiency": 0.010952380952380953,
+          "reward": 0.07607142857142857,
+          "wall_rate": 0.6257737760270118,
+          "success": 0.011666666666666667,
+          "first_correct": 161,
+          "both": 4,
+          "pairs": 300,
+          "same_first": 275,
+          "batch_id": "f66d38e1eaa61f399275f1966ee4813c",
+          "move_counts": {
+            "N": 99,
+            "E": 1424,
+            "S": 254
+          }
+        },
+        "long": {
+          "episodes": 300,
+          "stops": {
+            "loop": 300
+          },
+          "solved": 0,
+          "steps": 931,
+          "wall_hits": 473,
+          "efficiency": 0.0,
+          "reward": 0.0625,
+          "wall_rate": 0.5080558539205156,
+          "success": 0.0,
+          "first_correct": 75,
+          "both": 0,
+          "pairs": 150,
+          "same_first": 122,
+          "batch_id": "a578b19b8d1a3c33de472ff192f16b42",
+          "move_counts": {
+            "E": 554,
+            "S": 206,
+            "N": 171
+          }
+        },
+        "control": {
+          "episodes": 100,
+          "stops": {
+            "loop": 100
+          },
+          "solved": 0,
+          "steps": 275,
+          "wall_hits": 123,
+          "efficiency": 0.0,
+          "reward": 0.115,
+          "wall_rate": 0.44727272727272727,
+          "success": 0.0,
+          "first_correct": 26,
+          "both": 10,
+          "pairs": 50,
+          "same_first": 41,
+          "batch_id": "d9a22eb62b11a01cdfac1274c273c304",
+          "move_counts": {
+            "N": 59,
+            "E": 178,
+            "S": 38
+          }
+        }
+      },
+      "limit": null,
+      "max_tokens": 640
+    },
+    "after": {
+      "version": "maze_rl_v1",
+      "mode": "direct",
+      "arch": "mantis_raptor",
+      "ckpt_sha256": "d644031d8a07629944c7d560b5a2907b5de73fc2aff39cc96a96aa3a27a0e54b",
+      "inference": {
+        "cycles": 9,
+        "intra_doc_mask": false
+      },
+      "scores": {
+        "fresh": {
+          "episodes": 36,
+          "stops": {
+            "loop": 36
+          },
+          "solved": 0,
+          "steps": 152,
+          "wall_hits": 108,
+          "efficiency": 0.0,
+          "reward": 0.006453118640618641,
+          "wall_rate": 0.7105263157894737,
+          "success": 0.0,
+          "batch_id": "0a5a9cabee220401c5c61f8ba1dd0fb6",
+          "move_counts": {
+            "E": 152
+          }
+        },
+        "tiny": {
+          "episodes": 20,
+          "stops": {
+            "loop": 20
+          },
+          "solved": 0,
+          "steps": 71,
+          "wall_hits": 60,
+          "efficiency": 0.0,
+          "reward": 0.00875,
+          "wall_rate": 0.8450704225352113,
+          "success": 0.0,
+          "batch_id": "4e8ff8ebf280118e4de79f8d15bcabe0",
+          "move_counts": {
+            "E": 71
+          }
+        },
+        "val": {
+          "episodes": 600,
+          "stops": {
+            "loop": 594,
+            "goal": 6
+          },
+          "solved": 6,
+          "steps": 1593,
+          "wall_hits": 1072,
+          "efficiency": 0.01,
+          "reward": 0.0675,
+          "wall_rate": 0.6729441305712492,
+          "success": 0.01,
+          "first_correct": 150,
+          "both": 0,
+          "pairs": 300,
+          "same_first": 300,
+          "batch_id": "f66d38e1eaa61f399275f1966ee4813c",
+          "move_counts": {
+            "E": 1590,
+            "N": 2,
+            "S": 1
+          }
+        },
+        "long": {
+          "episodes": 300,
+          "stops": {
+            "loop": 300
+          },
+          "solved": 0,
+          "steps": 930,
+          "wall_hits": 560,
+          "efficiency": 0.0,
+          "reward": 0.0675,
+          "wall_rate": 0.6021505376344086,
+          "success": 0.0,
+          "first_correct": 81,
+          "both": 0,
+          "pairs": 150,
+          "same_first": 150,
+          "batch_id": "a578b19b8d1a3c33de472ff192f16b42",
+          "move_counts": {
+            "E": 927,
+            "S": 3
+          }
+        },
+        "control": {
+          "episodes": 100,
+          "stops": {
+            "loop": 100
+          },
+          "solved": 0,
+          "steps": 254,
+          "wall_hits": 130,
+          "efficiency": 0.0,
+          "reward": 0.07,
+          "wall_rate": 0.5118110236220472,
+          "success": 0.0,
+          "first_correct": 14,
+          "both": 7,
+          "pairs": 50,
+          "same_first": 50,
+          "batch_id": "d9a22eb62b11a01cdfac1274c273c304",
+          "move_counts": {
+            "E": 254
+          }
+        }
+      },
+      "limit": null,
+      "max_tokens": 640
+    }
+  },
+  "paired_changes": {
+    "fresh": {
+      "gained": 0,
+      "lost": 0,
+      "retained": 0,
+      "unit": "games solved"
+    },
+    "tiny": {
+      "gained": 0,
+      "lost": 0,
+      "retained": 0,
+      "unit": "games solved"
+    },
+    "val": {
+      "gained": 0,
+      "lost": 4,
+      "retained": 0,
+      "unit": "pairs with both first actions correct"
+    },
+    "long": {
+      "gained": 0,
+      "lost": 0,
+      "retained": 0,
+      "unit": "pairs with both first actions correct"
+    },
+    "control": {
+      "gained": 5,
+      "lost": 8,
+      "retained": 2,
+      "unit": "pairs with both first actions correct"
+    }
+  },
+  "retention": {
+    "parent_sha256": "f5fd1da730aea563e7c7c2befc5066a9262fa5f83dc94742ab1e669a2df03fdc",
+    "path": "runs/mantis_raptor/mantis_raptor_1b_m5_maze_rl_pilot_v1/direct/ckpt_final.pt",
+    "reference": "runs/mantis50_comparison/paired_1b_c9_v1/raptor_m5.json",
+    "scores": {
+      "lua": {
+        "after": {
+          "both": 215,
+          "neither": 219,
+          "one": 166,
+          "paired_acc": 0.35833333333333334,
+          "pairs": 600,
+          "single_acc": 0.49666666666666665
+        },
+        "before": {
+          "both": 212,
+          "neither": 224,
+          "one": 164,
+          "paired_acc": 0.35333333333333333,
+          "pairs": 600,
+          "single_acc": 0.49
+        },
+        "gained": 5,
+        "lost": 2
+      },
+      "test_depth": {
+        "after": {
+          "both": 83,
+          "neither": 8,
+          "one": 109,
+          "paired_acc": 0.415,
+          "pairs": 200,
+          "single_acc": 0.6875
+        },
+        "before": {
+          "both": 83,
+          "neither": 9,
+          "one": 108,
+          "paired_acc": 0.415,
+          "pairs": 200,
+          "single_acc": 0.685
+        },
+        "gained": 1,
+        "lost": 1
+      },
+      "test_in_range": {
+        "after": {
+          "both": 194,
+          "neither": 0,
+          "one": 6,
+          "paired_acc": 0.97,
+          "pairs": 200,
+          "single_acc": 0.985
+        },
+        "before": {
+          "both": 195,
+          "neither": 0,
+          "one": 5,
+          "paired_acc": 0.975,
+          "pairs": 200,
+          "single_acc": 0.9875
+        },
+        "gained": 0,
+        "lost": 1
+      }
+    },
+    "sha256": "d644031d8a07629944c7d560b5a2907b5de73fc2aff39cc96a96aa3a27a0e54b"
+  }
+}

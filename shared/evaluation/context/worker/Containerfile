@@ -1,0 +1,14 @@
+FROM alpine:3.22 AS bash
+RUN apk add --no-cache bash
+ENTRYPOINT ["/bin/sh", "/worker.sh"]
+COPY files.sh /worker.sh
+
+FROM alpine:3.22 AS lua
+RUN apk add --no-cache lua5.4
+ENTRYPOINT ["/bin/sh", "/worker.sh"]
+COPY files.sh /worker.sh
+COPY lua.lua /worker.lua
+
+FROM python:3.12-alpine AS sqlite
+COPY database.py /database.py
+ENTRYPOINT ["python", "-I", "-B", "/database.py"]

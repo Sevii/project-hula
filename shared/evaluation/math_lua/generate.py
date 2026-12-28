@@ -18,7 +18,7 @@ from ..scoring import decode, nll
 from .grading import choices
 from .lua import ROOT
 from .runner import describe, grade_run, output_dir, save_generations
-from .suite import BBH, LUA, VERSION, load_keys, load_prompts
+from .suite import BBH, CHOICE_SPLITS, LUA, VERSION, load_keys, load_prompts
 
 
 def code_hash():
@@ -94,7 +94,8 @@ def run(args):
     start = time.perf_counter()
     if args.chat and args.split != "pilot":
         raise ValueError("Use --chat only for a separate pilot")
-    manifest, prompts = load_prompts(args.bundle, args.split)
+    seed = int(getattr(args, "seed", 1729))
+    manifest, prompts = load_prompts(args.bundle, args.split, seed=seed)
     device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
@@ -107,7 +108,6 @@ def run(args):
     samples = int(getattr(args, "samples", 1) or 1)
     temperature = float(getattr(args, "temperature", 0.6))
     top_p = float(getattr(args, "top_p", 0.95))
-    seed = int(getattr(args, "seed", 1729))
     strip_think_flag = bool(getattr(args, "strip_think", False))
 
     model, state = load_model_from_ckpt(
@@ -146,6 +146,8 @@ def run(args):
         code_hash=code_hash(),
         **describe(prompts),
     )
+    if args.split in CHOICE_SPLITS:
+        meta["choice_seed"] = seed
     del state
     out = output_dir(args.output or args.ckpt.parent, meta)
     gens = []
@@ -180,7 +182,7 @@ def run(args):
             gens.append(rec)
         meta["generation_s"] = time.perf_counter() - t
         # The model has finished every free-running answer before opening the answer file.
-        keys = load_keys(args.bundle, manifest)
+        keys = load_keys(args.bundle, manifest, prompts)
         for g, p, ids in zip(gens, prompts, inputs, strict=True):
             g.update(diagnostic(model, tok, ids, p, keys[p["id"]], device, settings, args.split))
     meta["peak_vram_bytes"] = torch.cuda.max_memory_allocated(device) if device.type == "cuda" else None

@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from shared.benchmarks.sampling import strip_think, summarize_voting
 
-from .suite import BBH, CONSTANT, LUA
+from .suite import BBH, CHOICE_LABELS, CONSTANT, LUA
 
 NUMBER = r"(?:[+-]?\$?|\$[+-])(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"
 FINAL = re.compile(rf"(?:^|(?:####|\bthe answer is)\s*)({NUMBER})\.?$", re.IGNORECASE)
@@ -31,7 +31,7 @@ def decimal(token):
 def choices(task):
     if task == BBH[0]:
         return ("True", "False")
-    return ("(A)", "(B)", "(C)", "(D)") if task.startswith("swap") else ("(A)", "(B)", "(C)")
+    return (*CHOICE_LABELS, "(D)") if task.startswith("swap") else CHOICE_LABELS
 
 
 def label(task, text, three_shot=False):
@@ -76,7 +76,12 @@ def grade(item, key, gen, *, sandbox=None, three_shot=False, strip_thinking=Fals
             extras["constant"] = int(CONSTANT[task] == target)
             if not three_shot:
                 scores = gen["choice_logp"]
-                extras["rank_hit"] = int(max(choices(task), key=scores.get) == target)
+                ranked = max(choices(task), key=scores.get)
+                extras["rank_hit"] = int(ranked == target)
+                if "option_order" in item:
+                    extras.update(
+                        source_id=item["source_id"], option_order=item["option_order"], ranked=ranked
+                    )
     elif task == "gsm8k":
         target = Decimal(target)
         parsed = None if failed else number(text)
