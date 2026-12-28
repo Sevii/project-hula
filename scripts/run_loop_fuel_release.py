@@ -261,6 +261,8 @@ def main() -> None:
     parser.add_argument("--eval-every", type=int, default=2_000)
     parser.add_argument("--lf-batch-size", type=int, default=20)
     parser.add_argument("--lf-microbatch-tokens", type=int, help="Limit padded positions per Loop Fuel backward pass")
+    parser.add_argument("--pack-lf-batches", action="store_true", help="Pack Loop Fuel rows with intra-doc EOS masks to cut padding waste")
+    parser.add_argument("--compile-cycle", action="store_true", help="Compile inner Gear B cycle body (no cycle-count recompilation)")
     parser.add_argument("--no-compile", action="store_true", help="Use eager training with custom CUDA kernels")
     parser.add_argument("--save-mid-phase2b-ckpt", action="store_true")
     parser.add_argument("--muon-lr", type=float, default=6e-4)
@@ -319,6 +321,8 @@ def main() -> None:
             eval_every=args.eval_every,
             kernels="custom",
             compile_model=not args.no_compile,
+            compile_cycle_body=args.compile_cycle,
+            pack_lf_batches=args.pack_lf_batches,
             save_mid_phase2b_ckpt=args.save_mid_phase2b_ckpt,
             lf_batch_size=args.lf_batch_size,
             lf_microbatch_tokens=args.lf_microbatch_tokens,

@@ -180,6 +180,50 @@ class EpisodicInteractionMemory(nn.Module):
             "doc_id": evt_doc_id,
         }
 
+    @torch.no_grad()
+    def prepare_read_meta(
+        self,
+        event_state: dict[str, torch.Tensor] | None,
+        *,
+        tok_pos: torch.Tensor,
+        tok_doc_id: torch.Tensor,
+    ) -> dict[str, Any] | None:
+        """Precompute cycle-invariant causal masks and log-age tables once per forward pass."""
+        if event_state is None:
+            return None
+        device = tok_pos.device
+        valid = event_state["valid"]
+        end_pos = event_state["end_pos"]
+        evt_doc = event_state["doc_id"]
+        e_len = int(valid.shape[1])
+
+        pos_ok = end_pos.unsqueeze(1) <= tok_pos.unsqueeze(-1)
+        doc_ok = evt_doc.unsqueeze(1) == tok_doc_id.unsqueeze(-1)
+        causal_ok = valid.unsqueeze(1) & pos_ok & doc_ok
+
+        idx_grid = torch.arange(e_len, device=device).view(1, 1, e_len)
+        latest = torch.where(
+            causal_ok, idx_grid, torch.full_like(idx_grid, -1)
+        ).amax(dim=-1, keepdim=True)
+        age = (latest - idx_grid).clamp_min(0)
+        eligible = causal_ok & (age < self.max_events)
+        has_any = eligible.any(dim=-1)
+        log_age = torch.log1p(age.float()).unsqueeze(1)
+        is_newest = (age == 0).float().unsqueeze(1)
+        head_mask = (
+            torch.tensor([1.0, 0.0, 1.0, 0.0], device=device)
+            if self.zero_content_recency
+            else None
+        )
+        return {
+            "eligible": eligible,
+            "has_any": has_any,
+            "any_eligible": None if torch.is_grad_enabled() else bool(has_any.any().item()),
+            "log_age": log_age,
+            "is_newest": is_newest,
+            "head_mask": head_mask,
+        }
+
     def read(
         self,
         z_a: torch.Tensor,
@@ -190,6 +234,7 @@ class EpisodicInteractionMemory(nn.Module):
         tok_doc_id: torch.Tensor,
         intervention: MemoryIntervention | None = None,
         return_null_mass: bool = False,
+        read_meta: dict[str, Any] | None = None,
     ) -> tuple[torch.Tensor | None, float | None]:
         """Vectorized causal rolling-window read `[B, T, E_seq]` with learned null key."""
         if cycle not in self.cycle_to_idx or event_state is None:
@@ -202,25 +247,17 @@ class EpisodicInteractionMemory(nn.Module):
         b, t, _ = z_a.shape
         k_hat = event_state["k_hat"]  # [B, E, 4, H_d]
         v_raw = event_state["v_raw"]  # [B, E, 4, H_d]
-        valid = event_state["valid"]  # [B, E]
-        end_pos = event_state["end_pos"]  # [B, E]
-        evt_doc = event_state["doc_id"]  # [B, E]
-        e_len = k_hat.shape[1]
 
-        # Causal + document-isolated eligibility: [B, T, E]
-        pos_ok = end_pos.unsqueeze(1) <= tok_pos.unsqueeze(-1)
-        doc_ok = evt_doc.unsqueeze(1) == tok_doc_id.unsqueeze(-1)
-        causal_ok = valid.unsqueeze(1) & pos_ok & doc_ok  # [B, T, E]
-
-        # Relative event age (0 = newest eligible event at position t)
-        idx_grid = torch.arange(e_len, device=z_a.device).view(1, 1, e_len)
-        latest = torch.where(
-            causal_ok, idx_grid, torch.full_like(idx_grid, -1)
-        ).amax(dim=-1, keepdim=True)  # [B, T, 1]
-        age = (latest - idx_grid).clamp_min(0)  # [B, T, E]
-        eligible = causal_ok & (age < self.max_events)
-        has_any = eligible.any(dim=-1)  # [B, T]
-        if not bool(has_any.any().item()) and not torch.is_grad_enabled():
+        meta = (
+            read_meta
+            if read_meta is not None
+            else self.prepare_read_meta(event_state, tok_pos=tok_pos, tok_doc_id=tok_doc_id)
+        )
+        assert meta is not None
+        eligible = meta["eligible"]
+        has_any = meta["has_any"]
+        any_eligible = meta["any_eligible"]
+        if any_eligible is False and not torch.is_grad_enabled():
             return None, None
 
         q = self.w_q(z_a.to(self.w_q.weight.dtype)).view(b, t, self.n_heads, self.head_dim)
@@ -229,14 +266,13 @@ class EpisodicInteractionMemory(nn.Module):
 
         # Scores over events [B, 4, T, E] and null slot [B, 4, T, 1]
         scores = torch.einsum("bthd,behd->bhte", q, k_hat.float()) * self.scale
-        log_age = torch.log1p(age.float()).unsqueeze(1)  # [B, 1, T, E]
-        is_newest = (age == 0).float().unsqueeze(1)
+        log_age = meta["log_age"]  # [B, 1, T, E]
+        is_newest = meta["is_newest"]
         slope = self.recency_slope.float()
         newest = self.recency_newest.float()
-        if self.zero_content_recency:
-            head_mask = torch.tensor([1.0, 0.0, 1.0, 0.0], device=z_a.device)
-            slope = slope * head_mask
-            newest = newest * head_mask
+        if meta["head_mask"] is not None:
+            slope = slope * meta["head_mask"]
+            newest = newest * meta["head_mask"]
         scores = scores + slope.view(1, self.n_heads, 1, 1) * log_age + newest.view(
             1, self.n_heads, 1, 1
         ) * is_newest
@@ -654,88 +690,94 @@ class MantisRaptorMemoryTransformer(MantisRaptorTransformer):
             and torch.is_grad_enabled()
         )
 
-        for cyc in range(1, c_req + 1):
-            frozen_for_step = first_idx if (freeze_burrow1_routing and cyc > 1) else None
-            read_this_cycle = (
-                cyc in self.episodic_memory.cycle_to_idx and event_state is not None
-            )
+        read_meta = self.episodic_memory.prepare_read_meta(
+            event_state, tok_pos=tok_pos, tok_doc_id=tok_doc_id
+        )
 
-            def _run_gear_a(st, hs, keys, values, frozen, c_num=cyc, do_mem=read_this_cycle):
-                bc = m.burrow_core
-                m_mat, alpha_a, beta_a, alpha_m, beta_m, gamma = bc.mhc(
-                    st, hs, collapse_lanes=collapse_lanes, sinkhorn_backend=sinkhorn_b
+        with self._moe_weight_cache(input_ids.device):
+            for cyc in range(1, c_req + 1):
+                frozen_for_step = first_idx if (freeze_burrow1_routing and cyc > 1) else None
+                read_this_cycle = (
+                    cyc in self.episodic_memory.cycle_to_idx and event_state is not None
                 )
-                u_a = (st.float() * alpha_a.unsqueeze(-1)).sum(dim=-2).to(st.dtype)
-                d_attn = bc._cross_attn(
-                    u_a,
-                    keys,
-                    values,
-                    cos,
-                    sin,
-                    rmsnorm_backend=rmsnorm_b,
-                    block_mask=block_mask,
-                    dense_mask=dense_mask,
-                    is_cached=kv_cache is not None,
-                    start_pos=start_pos,
-                )
-                if do_mem:
-                    z_a = bc.attn_norm(u_a, rmsnorm_b)
-                    evt_delta, nm = self.episodic_memory.read(
-                        z_a,
-                        c_num,
-                        event_state,
-                        tok_pos=tok_pos,
-                        tok_doc_id=tok_doc_id,
-                        intervention=memory_intervention,
-                        return_null_mass=return_diagnostics,
+
+                def _run_gear_a(st, hs, keys, values, frozen, c_num=cyc, do_mem=read_this_cycle):
+                    bc = m.burrow_core
+                    m_mat, alpha_a, beta_a, alpha_m, beta_m, gamma = bc.mhc(
+                        st, hs, collapse_lanes=collapse_lanes, sinkhorn_backend=sinkhorn_b
                     )
-                    if evt_delta is not None:
-                        d_attn = d_attn + evt_delta
-                    if nm is not None:
-                        null_masses[c_num] = nm
-                sc_fn = get_op("trapdoor_mhc_scatter_combine", mhc_sc_b)  # type: ignore[arg-type]
-                lanes_mid, u_m = sc_fn(st, d_attn, beta_a, alpha_m)
-                z_m = bc.mlp_norm(u_m, rmsnorm_b)
-                d_moe, idx = bc.moe(
-                    z_m,
-                    u_m - hs,
-                    swiglu_backend=swiglu_b,
-                    moe_decode_backend=moe_dec_b,
-                    frozen_idx=frozen,
-                    track_load=False,
-                )
-                mw_fn = get_op("trapdoor_mhc_mix_writeback", mhc_mw_b)  # type: ignore[arg-type]
-                return mw_fn(lanes_mid, m_mat, hs, d_moe, gamma, beta_m), idx
+                    u_a = (st.float() * alpha_a.unsqueeze(-1)).sum(dim=-2).to(st.dtype)
+                    d_attn = bc._cross_attn(
+                        u_a,
+                        keys,
+                        values,
+                        cos,
+                        sin,
+                        rmsnorm_backend=rmsnorm_b,
+                        block_mask=block_mask,
+                        dense_mask=dense_mask,
+                        is_cached=kv_cache is not None,
+                        start_pos=start_pos,
+                    )
+                    if do_mem:
+                        z_a = bc.attn_norm(u_a, rmsnorm_b)
+                        evt_delta, nm = self.episodic_memory.read(
+                            z_a,
+                            c_num,
+                            event_state,
+                            tok_pos=tok_pos,
+                            tok_doc_id=tok_doc_id,
+                            intervention=memory_intervention,
+                            return_null_mass=return_diagnostics,
+                            read_meta=read_meta,
+                        )
+                        if evt_delta is not None:
+                            d_attn = d_attn + evt_delta
+                        if nm is not None:
+                            null_masses[c_num] = nm
+                    sc_fn = get_op("trapdoor_mhc_scatter_combine", mhc_sc_b)  # type: ignore[arg-type]
+                    lanes_mid, u_m = sc_fn(st, d_attn, beta_a, alpha_m)
+                    z_m = bc.mlp_norm(u_m, rmsnorm_b)
+                    d_moe, idx = bc.moe(
+                        z_m,
+                        u_m - hs,
+                        swiglu_backend=swiglu_b,
+                        moe_decode_backend=moe_dec_b,
+                        frozen_idx=frozen,
+                        track_load=False,
+                    )
+                    mw_fn = get_op("trapdoor_mhc_mix_writeback", mhc_mw_b)  # type: ignore[arg-type]
+                    return mw_fn(lanes_mid, m_mat, hs, d_moe, gamma, beta_m), idx
 
-            args = (lanes, h_sync, k_mem_full, v_mem_full, frozen_for_step)
-            if use_ckpt_a:
-                lanes, idx = checkpoint(_run_gear_a, *args, use_reentrant=False)
-            else:
-                lanes, idx = _run_gear_a(*args)
-            if track_load:
-                m.burrow_core.moe.record_load(idx, active_mask)
+                args = (lanes, h_sync, k_mem_full, v_mem_full, frozen_for_step)
+                if use_ckpt_a:
+                    lanes, idx = checkpoint(_run_gear_a, *args, use_reentrant=False)
+                else:
+                    lanes, idx = _run_gear_a(*args)
+                if track_load:
+                    m.burrow_core.moe.record_load(idx, active_mask)
 
-            run_b = not (gear == "skip" or (gear == "skip_last" and cyc == c_req))
-            if run_b:
-                lanes, _, b_ids = self.compare.step(
-                    lanes,
-                    cycle=cyc,
-                    first_ids=first_b_ids,
-                    options=compare_options,
-                    track_load=track_load,
-                    active_mask=active_mask,
-                    checkpointed=use_ckpt_b and not return_diagnostics,
-                    mode=gear,
-                    swiglu_backend=swiglu_b,
-                    prep_backend=cmp_prep_b,
-                    writeback_backend=cmp_wb_b,
-                    decode_backend=cmp_dec_b,
-                    return_stats=False,
-                )
-                if b_ids is not None and cyc == 1:
-                    first_b_ids = b_ids.detach()
-            if cyc == 1:
-                first_idx = idx.detach()
+                run_b = not (gear == "skip" or (gear == "skip_last" and cyc == c_req))
+                if run_b:
+                    lanes, _, b_ids = self.compare.step(
+                        lanes,
+                        cycle=cyc,
+                        first_ids=first_b_ids,
+                        options=compare_options,
+                        track_load=track_load,
+                        active_mask=active_mask,
+                        checkpointed=use_ckpt_b and not return_diagnostics,
+                        mode=gear,
+                        swiglu_backend=swiglu_b,
+                        prep_backend=cmp_prep_b,
+                        writeback_backend=cmp_wb_b,
+                        decode_backend=cmp_dec_b,
+                        return_stats=False,
+                    )
+                    if b_ids is not None and cyc == 1:
+                        first_b_ids = b_ids.detach()
+                if cyc == 1:
+                    first_idx = idx.detach()
 
         from models.mantis_turbo.model import exit_boundary
 

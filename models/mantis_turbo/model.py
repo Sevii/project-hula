@@ -10,6 +10,7 @@ Architecture:
 from __future__ import annotations
 
 import math
+from contextlib import nullcontext
 from typing import Any, Literal, get_args
 
 import torch
@@ -106,6 +107,16 @@ class CompareLanes(nn.Module):
         with torch.no_grad():
             self.read_bias.copy_(torch.tensor([0.6, 0.2, -0.2, -0.6], dtype=torch.float32))
             self.write_bias.copy_(torch.tensor([-0.4, -0.2, 0.2, 0.6], dtype=torch.float32))
+
+    def _moe_weight_cache(self, device: torch.device):
+        if not (device.type == "cuda" and hasattr(F, "grouped_mm")):
+            return nullcontext()
+        mm_dtype = (
+            torch.get_autocast_dtype("cuda")
+            if torch.is_autocast_enabled("cuda")
+            else next(self.parameters()).dtype
+        )
+        return self.base.burrow_core.moe.grouped_weight_cache(mm_dtype, fuse_gate_up=True)
 
     def forward(
         self,
@@ -473,71 +484,72 @@ class MantisTurboTransformer(nn.Module):
         )
 
         snapshot = None
-        for cyc in range(1, c_req + 1):
-            prev_bar = lanes.mean(dim=-2) if return_diagnostics else None
-            frozen_for_step = first_idx if (freeze_burrow1_routing and cyc > 1) else None
+        with self._moe_weight_cache(input_ids.device):
+            for cyc in range(1, c_req + 1):
+                prev_bar = lanes.mean(dim=-2) if return_diagnostics else None
+                frozen_for_step = first_idx if (freeze_burrow1_routing and cyc > 1) else None
 
-            km, vm, local_only = self._cycle_memory(cyc, (k_mem_full, v_mem_full), snapshot)
+                km, vm, local_only = self._cycle_memory(cyc, (k_mem_full, v_mem_full), snapshot)
 
-            # Bind changing inputs explicitly so checkpoint replay reads the same bank and mask.
-            def _run_gear_a(st, hs, keys, values, frozen, diagonal):
-                ln, ix, _ = m.burrow_core.step_mhc(
-                    st, hs, keys, values, cos, sin,
-                    rmsnorm_backend=rmsnorm_b, swiglu_backend=swiglu_b,
-                    sinkhorn_backend=sinkhorn_b, mhc_scatter_backend=mhc_sc_b,
-                    mhc_mix_backend=mhc_mw_b, moe_decode_backend=moe_dec_b,
-                    block_mask=None if diagonal else block_mask,
-                    dense_mask=torch.eye(t, dtype=torch.bool, device=st.device)[None, None] if diagonal else dense_mask,
-                    is_cached=cache is not None and not diagonal, start_pos=start_pos,
-                    collapse_lanes=collapse_lanes, frozen_idx=frozen,
-                    track_load=False,
-                )
-                return ln, ix
+                # Bind changing inputs explicitly so checkpoint replay reads the same bank and mask.
+                def _run_gear_a(st, hs, keys, values, frozen, diagonal):
+                    ln, ix, _ = m.burrow_core.step_mhc(
+                        st, hs, keys, values, cos, sin,
+                        rmsnorm_backend=rmsnorm_b, swiglu_backend=swiglu_b,
+                        sinkhorn_backend=sinkhorn_b, mhc_scatter_backend=mhc_sc_b,
+                        mhc_mix_backend=mhc_mw_b, moe_decode_backend=moe_dec_b,
+                        block_mask=None if diagonal else block_mask,
+                        dense_mask=torch.eye(t, dtype=torch.bool, device=st.device)[None, None] if diagonal else dense_mask,
+                        is_cached=cache is not None and not diagonal, start_pos=start_pos,
+                        collapse_lanes=collapse_lanes, frozen_idx=frozen,
+                        track_load=False,
+                    )
+                    return ln, ix
 
-            args = (lanes, h_sync, km, vm, frozen_for_step, local_only)
-            if use_ckpt_a:
-                lanes, idx = checkpoint(_run_gear_a, *args, use_reentrant=False)
-            else:
-                lanes, idx = _run_gear_a(*args)
-            if track_load:
-                m.burrow_core.moe.record_load(idx, active_mask)
+                args = (lanes, h_sync, km, vm, frozen_for_step, local_only)
+                if use_ckpt_a:
+                    lanes, idx = checkpoint(_run_gear_a, *args, use_reentrant=False)
+                else:
+                    lanes, idx = _run_gear_a(*args)
+                if track_load:
+                    m.burrow_core.moe.record_load(idx, active_mask)
 
-            run_b = not (gear == "skip" or (gear == "skip_last" and cyc == c_req))
-            if run_b:
-                lanes, b_stats, b_ids = self.compare.step(
-                    lanes, cycle=cyc, first_ids=first_b_ids, options=compare_options,
-                    track_load=track_load, active_mask=active_mask,
-                    checkpointed=use_ckpt_b and not return_diagnostics,
-                    mode=gear, swiglu_backend=swiglu_b, prep_backend=cmp_prep_b,
-                    writeback_backend=cmp_wb_b, decode_backend=cmp_dec_b,
-                    return_stats=return_diagnostics,
-                )
-                if b_ids is not None:
-                    if cyc == 1:
-                        first_b_ids = b_ids.detach()
-                    if return_diagnostics:
-                        if prev_b_ids is not None:
-                            b_switch_rates.append(_switch_rate(prev_b_ids, b_ids, active_mask))
-                        prev_b_ids = b_ids.detach()
-                if b_stats is not None:
-                    b_stats_list.append(b_stats)
+                run_b = not (gear == "skip" or (gear == "skip_last" and cyc == c_req))
+                if run_b:
+                    lanes, b_stats, b_ids = self.compare.step(
+                        lanes, cycle=cyc, first_ids=first_b_ids, options=compare_options,
+                        track_load=track_load, active_mask=active_mask,
+                        checkpointed=use_ckpt_b and not return_diagnostics,
+                        mode=gear, swiglu_backend=swiglu_b, prep_backend=cmp_prep_b,
+                        writeback_backend=cmp_wb_b, decode_backend=cmp_dec_b,
+                        return_stats=return_diagnostics,
+                    )
+                    if b_ids is not None:
+                        if cyc == 1:
+                            first_b_ids = b_ids.detach()
+                        if return_diagnostics:
+                            if prev_b_ids is not None:
+                                b_switch_rates.append(_switch_rate(prev_b_ids, b_ids, active_mask))
+                            prev_b_ids = b_ids.detach()
+                    if b_stats is not None:
+                        b_stats_list.append(b_stats)
 
-            if cyc == self.prefix_cycles:
-                snapshot = self._publish_snapshot(lanes, h_sync, cos, sin, rmsnorm_b, cache, start_pos)
-                if prefix_only:
-                    return None, None, None
+                if cyc == self.prefix_cycles:
+                    snapshot = self._publish_snapshot(lanes, h_sync, cos, sin, rmsnorm_b, cache, start_pos)
+                    if prefix_only:
+                        return None, None, None
 
-            if cyc == 1:
-                first_idx = idx.detach()
-            if return_diagnostics and prev_bar is not None:
-                with torch.no_grad():
-                    cur_bar = lanes.mean(dim=-2)
-                    delta_rms = (cur_bar.float() - prev_bar.float()).pow(2).mean().sqrt()
-                    cur_rms = cur_bar.float().pow(2).mean().sqrt().clamp_min(1e-6)
-                    rel_deltas.append(float((delta_rms / cur_rms).item()))
-                    if prev_idx is not None:
-                        switch_rates.append(_switch_rate(prev_idx, idx, active_mask))
-                    prev_idx = idx.detach()
+                if cyc == 1:
+                    first_idx = idx.detach()
+                if return_diagnostics and prev_bar is not None:
+                    with torch.no_grad():
+                        cur_bar = lanes.mean(dim=-2)
+                        delta_rms = (cur_bar.float() - prev_bar.float()).pow(2).mean().sqrt()
+                        cur_rms = cur_bar.float().pow(2).mean().sqrt().clamp_min(1e-6)
+                        rel_deltas.append(float((delta_rms / cur_rms).item()))
+                        if prev_idx is not None:
+                            switch_rates.append(_switch_rate(prev_idx, idx, active_mask))
+                        prev_idx = idx.detach()
 
         # 5. Weighted Lane Collapse + Normalized Exit Boundary + Token-Wise Coda SwiGLU
         coda = m.coda
@@ -580,6 +592,16 @@ class MantisTurboTransformer(nn.Module):
                         diag[key] = sum(d[key] for d in b_stats_list) / len(b_stats_list)
 
         return h_out, None, diag
+
+    def _moe_weight_cache(self, device: torch.device):
+        if not (device.type == "cuda" and hasattr(F, "grouped_mm")):
+            return nullcontext()
+        mm_dtype = (
+            torch.get_autocast_dtype("cuda")
+            if torch.is_autocast_enabled("cuda")
+            else next(self.parameters()).dtype
+        )
+        return self.base.burrow_core.moe.grouped_weight_cache(mm_dtype, fuse_gate_up=True)
 
     def forward(
         self,

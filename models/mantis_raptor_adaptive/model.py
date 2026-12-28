@@ -339,116 +339,117 @@ class MantisRaptorAdaptiveTransformer(MantisRaptorTransformer):
         lanes_prev = a_prev = b_prev = None
         a_cur = b_cur = None
 
-        for cyc in range(1, c_shallow + 1):
-            lanes, a_cur, b_cur = _one_cycle(
-                lanes, h_sync, k_mem_full, v_mem_full, cyc, first_a, first_b, block_mask, dense_mask
+        with self._moe_weight_cache(input_ids.device):
+            for cyc in range(1, c_shallow + 1):
+                lanes, a_cur, b_cur = _one_cycle(
+                    lanes, h_sync, k_mem_full, v_mem_full, cyc, first_a, first_b, block_mask, dense_mask
+                )
+                if cyc == 1:
+                    first_a = a_cur.detach()
+                    first_b = None if b_cur is None else b_cur.detach()
+                if cyc == c_shallow - 1:
+                    lanes_prev = lanes
+                    a_prev = a_cur
+                    b_prev = b_cur
+
+            assert lanes_prev is not None and a_prev is not None and a_cur is not None
+            if b_prev is None:
+                b_prev = torch.zeros_like(a_prev)
+            if b_cur is None:
+                b_cur = torch.zeros_like(a_cur)
+
+            p_prev, _ = self._pool_lanes_with_weights(lanes_prev)
+            p_shallow, alpha_w = self._pool_lanes_with_weights(lanes)
+            features = compute_cycle6_features(
+                lanes_prev,
+                lanes,
+                p_prev,
+                p_shallow,
+                alpha_w,
+                h_sync,
+                a_prev,
+                a_cur,
+                b_prev,
+                b_cur,
+                eps=self.cfg.rmsnorm_eps,
             )
-            if cyc == 1:
-                first_a = a_cur.detach()
-                first_b = None if b_cur is None else b_cur.detach()
-            if cyc == c_shallow - 1:
-                lanes_prev = lanes
-                a_prev = a_cur
-                b_prev = b_cur
+            ctrl_logits = self.controller(features)
+            lam = self.cfg.risk_lambda if risk_lambda is None else float(risk_lambda)
+            thr = self.cfg.exit_threshold if threshold is None else float(threshold)
+            benefit = self.controller.score_benefit(ctrl_logits, risk_lambda=lam)
 
-        assert lanes_prev is not None and a_prev is not None and a_cur is not None
-        if b_prev is None:
-            b_prev = torch.zeros_like(a_prev)
-        if b_cur is None:
-            b_cur = torch.zeros_like(a_cur)
-
-        p_prev, _ = self._pool_lanes_with_weights(lanes_prev)
-        p_shallow, alpha_w = self._pool_lanes_with_weights(lanes)
-        features = compute_cycle6_features(
-            lanes_prev,
-            lanes,
-            p_prev,
-            p_shallow,
-            alpha_w,
-            h_sync,
-            a_prev,
-            a_cur,
-            b_prev,
-            b_cur,
-            eps=self.cfg.rmsnorm_eps,
-        )
-        ctrl_logits = self.controller(features)
-        lam = self.cfg.risk_lambda if risk_lambda is None else float(risk_lambda)
-        thr = self.cfg.exit_threshold if threshold is None else float(threshold)
-        benefit = self.controller.score_benefit(ctrl_logits, risk_lambda=lam)
-
-        # Decide continuation mask
-        if mode == "force_shallow":
-            continue_mask = torch.zeros((b, t), dtype=torch.bool, device=input_ids.device)
-            do_deep = False
-        elif mode == "force_deep":
-            continue_mask = torch.ones((b, t), dtype=torch.bool, device=input_ids.device)
-            do_deep = True
-        elif mode == "force_deep_with_sync":
-            _ = float(benefit.reshape(-1)[0].item())
-            continue_mask = torch.ones((b, t), dtype=torch.bool, device=input_ids.device)
-            do_deep = True
-        elif mode == "random":
-            draws = torch.rand(
-                (b, t), generator=random_generator, device="cpu"
-            ).to(input_ids.device)
-            continue_mask = draws < float(random_continue_prob)
-            do_deep = bool(continue_mask.any().item())
-        else:
-            continue_mask = benefit > thr
-            do_deep = bool(continue_mask.any().item())
-
-        pooled = p_shallow
-        executed_cycles = c_shallow
-        if do_deep:
-            executed_cycles = c_deep
-            if bool(continue_mask.all().item()):
-                st_deep = lanes
-                for cyc in range(c_shallow + 1, c_deep + 1):
-                    st_deep, _, _ = _one_cycle(
-                        st_deep,
-                        h_sync,
-                        k_mem_full,
-                        v_mem_full,
-                        cyc,
-                        first_a,
-                        first_b,
-                        block_mask,
-                        dense_mask,
-                    )
-                pooled = self._pool_lanes(st_deep)
+            # Decide continuation mask
+            if mode == "force_shallow":
+                continue_mask = torch.zeros((b, t), dtype=torch.bool, device=input_ids.device)
+                do_deep = False
+            elif mode == "force_deep":
+                continue_mask = torch.ones((b, t), dtype=torch.bool, device=input_ids.device)
+                do_deep = True
+            elif mode == "force_deep_with_sync":
+                _ = float(benefit.reshape(-1)[0].item())
+                continue_mask = torch.ones((b, t), dtype=torch.bool, device=input_ids.device)
+                do_deep = True
+            elif mode == "random":
+                draws = torch.rand(
+                    (b, t), generator=random_generator, device="cpu"
+                ).to(input_ids.device)
+                continue_mask = draws < float(random_continue_prob)
+                do_deep = bool(continue_mask.any().item())
             else:
-                # Compact only continuing sequences (exact row compaction on batched decode).
-                active_b = continue_mask.any(dim=1).nonzero(as_tuple=False).squeeze(-1)
-                st_sub = lanes.index_select(0, active_b)
-                hs_sub = h_sync.index_select(0, active_b)
-                km_sub = k_mem_full.index_select(0, active_b)
-                vm_sub = v_mem_full.index_select(0, active_b)
-                fa_sub = None if first_a is None else first_a.index_select(0, active_b)
-                fb_sub = None if first_b is None else first_b.index_select(0, active_b)
-                sub_b_mask = None
-                sub_d_mask = None
-                if cache is None and use_intra:
-                    sub_doc_ids = compute_doc_ids(
-                        input_ids.index_select(0, active_b), eos_id=self.cfg.eos_id
-                    )
-                    sub_d_mask = build_intra_doc_dense_mask(sub_doc_ids)
-                for cyc in range(c_shallow + 1, c_deep + 1):
-                    st_sub, _, _ = _one_cycle(
-                        st_sub,
-                        hs_sub,
-                        km_sub,
-                        vm_sub,
-                        cyc,
-                        fa_sub,
-                        fb_sub,
-                        sub_b_mask,
-                        sub_d_mask,
-                    )
-                p_sub = self._pool_lanes(st_sub)
-                pooled = p_shallow.clone()
-                sub_mask = continue_mask.index_select(0, active_b).unsqueeze(-1)
-                pooled[active_b] = torch.where(sub_mask, p_sub, pooled[active_b])
+                continue_mask = benefit > thr
+                do_deep = bool(continue_mask.any().item())
+
+            pooled = p_shallow
+            executed_cycles = c_shallow
+            if do_deep:
+                executed_cycles = c_deep
+                if bool(continue_mask.all().item()):
+                    st_deep = lanes
+                    for cyc in range(c_shallow + 1, c_deep + 1):
+                        st_deep, _, _ = _one_cycle(
+                            st_deep,
+                            h_sync,
+                            k_mem_full,
+                            v_mem_full,
+                            cyc,
+                            first_a,
+                            first_b,
+                            block_mask,
+                            dense_mask,
+                        )
+                    pooled = self._pool_lanes(st_deep)
+                else:
+                    # Compact only continuing sequences (exact row compaction on batched decode).
+                    active_b = continue_mask.any(dim=1).nonzero(as_tuple=False).squeeze(-1)
+                    st_sub = lanes.index_select(0, active_b)
+                    hs_sub = h_sync.index_select(0, active_b)
+                    km_sub = k_mem_full.index_select(0, active_b)
+                    vm_sub = v_mem_full.index_select(0, active_b)
+                    fa_sub = None if first_a is None else first_a.index_select(0, active_b)
+                    fb_sub = None if first_b is None else first_b.index_select(0, active_b)
+                    sub_b_mask = None
+                    sub_d_mask = None
+                    if cache is None and use_intra:
+                        sub_doc_ids = compute_doc_ids(
+                            input_ids.index_select(0, active_b), eos_id=self.cfg.eos_id
+                        )
+                        sub_d_mask = build_intra_doc_dense_mask(sub_doc_ids)
+                    for cyc in range(c_shallow + 1, c_deep + 1):
+                        st_sub, _, _ = _one_cycle(
+                            st_sub,
+                            hs_sub,
+                            km_sub,
+                            vm_sub,
+                            cyc,
+                            fa_sub,
+                            fb_sub,
+                            sub_b_mask,
+                            sub_d_mask,
+                        )
+                    p_sub = self._pool_lanes(st_sub)
+                    pooled = p_shallow.clone()
+                    sub_mask = continue_mask.index_select(0, active_b).unsqueeze(-1)
+                    pooled[active_b] = torch.where(sub_mask, p_sub, pooled[active_b])
 
         h_out = self._run_exit(pooled, h_sync, normalize=normalize, alpha=alpha)
 

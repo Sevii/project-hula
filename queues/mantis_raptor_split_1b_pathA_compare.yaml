@@ -62,6 +62,7 @@ jobs:
       - --train-only
       - --no-compile
       - --save-mid-phase2b-ckpt
+      - --pack-lf-batches
       - --lf-microbatch-tokens
       - "4096"
 
@@ -98,6 +99,7 @@ jobs:
       - --train-only
       - --no-compile
       - --save-mid-phase2b-ckpt
+      - --pack-lf-batches
       - --lf-microbatch-tokens
       - "4096"
 

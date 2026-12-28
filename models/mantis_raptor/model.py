@@ -1,5 +1,6 @@
 """Mantis-Raptor selects a second pair of experts after comparing the four post-fetch lanes."""
 
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, replace
 from typing import NamedTuple
 
@@ -162,7 +163,8 @@ class RoutedCompare(CompareLanes):
         if checkpointed:
             out, stats, route = checkpoint(self, lanes, use_reentrant=False, **kwargs)
         else:
-            out, stats, route = self(lanes, **kwargs)
+            fn = getattr(self, "_compiled_forward", None)
+            out, stats, route = self(lanes, **kwargs) if fn is None else fn(lanes, **kwargs)
         if route is None:
             return out, stats, None
         # All mutable bookkeeping belongs outside the recomputed function.
@@ -176,6 +178,30 @@ class RoutedCompare(CompareLanes):
 class MantisRaptorTransformer(Mantis50Transformer):
     ARCH = RAPTOR_ARCH
     compare_cls = RoutedCompare
+
+    def _moe_weight_cache(self, device: torch.device):
+        if not (device.type == "cuda" and hasattr(F, "grouped_mm")):
+            return nullcontext()
+        mm_dtype = (
+            torch.get_autocast_dtype("cuda")
+            if torch.is_autocast_enabled("cuda")
+            else next(self.parameters()).dtype
+        )
+        stack = ExitStack()
+        stack.enter_context(
+            self.base.burrow_core.moe.grouped_weight_cache(mm_dtype, fuse_gate_up=True)
+        )
+        stack.enter_context(
+            self.compare.moe.grouped_weight_cache(mm_dtype, fuse_gate_up=False)
+        )
+        return stack
+
+    def compile_cycle_body(self, *, dynamic: bool = True) -> None:
+        """Compile the inner Gear B comparison body without altering state_dict keys or
+        recompiling across variable cycle counts (C=6/9/12/15)."""
+        self.compare._compiled_forward = torch.compile(
+            self.compare.forward, dynamic=dynamic
+        )
 
     def reset_load_stats(self):
         super().reset_load_stats()

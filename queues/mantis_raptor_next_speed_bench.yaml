@@ -1,0 +1,39 @@
+# Benchmark training throughput (padded 4k vs packed 4k/8k, eager vs compiled Gear B cycle body)
+# across all four Mantis-Raptor-Next models + ordinary Raptor on RTX 5070 Ti.
+batch: mantis_raptor_next_speed_bench_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 10
+
+jobs:
+  - name: mantis_raptor_next_speed_eager_v1
+    est_min: 4
+    description: "Benchmark eager + hoisted BF16 weight cache across Raptor and all 4 Raptor-Next models (padded 4k vs packed 4k/8k)"
+    run_dir: runs/mantis_raptor_next/speed_bench_v1
+    artifact: runs/mantis_raptor_next/speed_bench_v1/eager.json
+    cmd:
+      - python
+      - scripts/bench_raptor_next_throughput.py
+      - --cycles
+      - "6"
+      - "9"
+      - "12"
+      - --out
+      - runs/mantis_raptor_next/speed_bench_v1/eager.json
+
+  - name: mantis_raptor_next_speed_compile_cycle_v1
+    est_min: 6
+    description: "Benchmark --compile-cycle (inner Gear B body) across Raptor and all 4 Raptor-Next models"
+    run_dir: runs/mantis_raptor_next/speed_bench_v1
+    artifact: runs/mantis_raptor_next/speed_bench_v1/compile_cycle.json
+    cmd:
+      - python
+      - scripts/bench_raptor_next_throughput.py
+      - --cycles
+      - "6"
+      - "9"
+      - "12"
+      - --compile-cycle
+      - --out
+      - runs/mantis_raptor_next/speed_bench_v1/compile_cycle.json

@@ -76,11 +76,10 @@ class SplitComparisonExperts(ComparisonExperts):
 
         flat_idx = idx.reshape(-1)
         flat_w = weights.reshape(-1, 1).to(z_flat.dtype)
-        flat_tok = torch.arange(n_tok, device=z_flat.device).repeat_interleave(k)
 
         order = torch.argsort(flat_idx)
         sorted_exp = flat_idx[order]
-        sorted_tok = flat_tok[order]
+        sorted_tok = torch.div(order, k, rounding_mode="floor")
         sorted_w = flat_w[order]
         sorted_z = z_flat.index_select(0, sorted_tok).contiguous()
         sorted_up = sorted_z if up_flat is None else up_flat.index_select(0, sorted_tok)
@@ -95,15 +94,15 @@ class SplitComparisonExperts(ComparisonExperts):
         if use_grouped and mm_dtype in (torch.bfloat16, torch.float16):
             offs = torch.cumsum(counts, dim=0, dtype=torch.int32)
             z_mm = sorted_z.to(mm_dtype).contiguous()
-            w_d_t = self.w_down.to(mm_dtype).transpose(-2, -1)
-            if up_flat is None:
-                w_gu_t = torch.cat((self.w_gate, self.w_up), dim=1).to(mm_dtype).transpose(-2, -1)
+            w_d_t, w_gu_t, w_g_t, w_u_t = self._resolve_grouped_weights(
+                mm_dtype, has_up_flat=(up_flat is not None)
+            )
+            if w_gu_t is not None:
                 g_all, u_all = F.grouped_mm(z_mm, w_gu_t, offs=offs).chunk(2, dim=-1)
             else:
-                g_all = F.grouped_mm(z_mm, self.w_gate.to(mm_dtype).transpose(-2, -1), offs=offs)
-                u_all = F.grouped_mm(
-                    sorted_up.to(mm_dtype), self.w_up.to(mm_dtype).transpose(-2, -1), offs=offs
-                )
+                assert w_g_t is not None and w_u_t is not None
+                g_all = F.grouped_mm(z_mm, w_g_t, offs=offs)
+                u_all = F.grouped_mm(sorted_up.to(mm_dtype), w_u_t, offs=offs)
             act_all = swiglu_fn(g_all, u_all).to(mm_dtype).contiguous()
             sorted_out = F.grouped_mm(act_all, w_d_t, offs=offs).to(z_flat.dtype)
         else:
@@ -120,9 +119,9 @@ class SplitComparisonExperts(ComparisonExperts):
                 offset += cnt
             sorted_out = torch.cat(out_chunks, dim=0)
 
-        inv_order = torch.empty_like(order)
-        inv_order[order] = torch.arange(order.numel(), device=order.device)
-        return (sorted_out * sorted_w).index_select(0, inv_order).view(n_tok, k, self.d_model)
+        weighted = sorted_out * sorted_w
+        out_flat = torch.zeros_like(weighted).index_copy(0, order, weighted)
+        return out_flat.view(n_tok, k, self.d_model)
 
     def forward_per_slot(
         self, diff, context, *, frozen_idx=None, replay=None, swiglu_backend="torch"
@@ -425,7 +424,8 @@ class SplitRoutedCompare(RoutedCompare):
         if checkpointed:
             out, stats, route = checkpoint(self, lanes, use_reentrant=False, **kwargs)
         else:
-            out, stats, route = self(lanes, **kwargs)
+            fn = getattr(self, "_compiled_forward", None)
+            out, stats, route = self(lanes, **kwargs) if fn is None else fn(lanes, **kwargs)
         if route is None:
             return out, stats, None
         if track_load:

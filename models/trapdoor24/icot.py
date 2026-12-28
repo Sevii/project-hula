@@ -127,6 +127,8 @@ class Trapdoor24ICoTConfig:
     lf_mbs_per_step: int = 3
     lf_max_len: int = 512
     lf_microbatch_tokens: int | None = None  # Split padded rows for backward, preserving the logical batch.
+    pack_lf_batches: bool = False  # Pack Loop Fuel rows with intra-doc EOS boundaries to remove padding waste.
+    compile_cycle_body: bool = False  # Compile inner Gear B cycle body (state_dict-safe, zero cycle-count recompile).
     balance_mode: str = "uniform"  # "row" follows corpus row quotas, including both twins
     lf_eval_per_family: int = 40
     replay_batch_size: int = 2
@@ -175,12 +177,10 @@ class Trapdoor24ICoTConfig:
         return asdict(self)
 
 
-def _encode_icot_example(
-    tok: Tokenizer,
-    prompt: str,
-    trace: list[str],
-    answer: str,
-    drop_steps: int,
+def _encode_icot_parts(
+    p_ids: list[int],
+    t_ids: list[int],
+    a_ids: list[int],
     eos_id: int,
     max_len: int,
     *,
@@ -188,14 +188,7 @@ def _encode_icot_example(
     w_answer: float,
     w_eos: float,
 ) -> tuple[list[int], list[int], list[float], list[bool], int, int] | None:
-    """Encode one iCoT example into `(x, y, weights, valid_mask, ans_trigger_idx, n_ans_toks)`.
-
-    Returns None if total length exceeds `max_len + 1`.
-    """
-    trace_part, ans_part = render_icot_target(trace, answer, drop_steps)
-    p_ids = tok.encode(prompt, add_special_tokens=False).ids
-    t_ids = tok.encode(trace_part, add_special_tokens=False).ids if trace_part else []
-    a_ids = tok.encode(ans_part, add_special_tokens=False).ids
+    """Build shifted `(x, y, weights, valid_mask, ans_trigger_idx, n_ans_toks)` from token IDs."""
     full = p_ids + t_ids + a_ids + [eos_id]
     if len(full) > max_len + 1 or len(a_ids) == 0 or len(p_ids) == 0:
         return None
@@ -222,6 +215,172 @@ def _encode_icot_example(
     return x, y, w, valid, a_start, len(a_ids)
 
 
+def _encode_icot_example(
+    tok: Tokenizer,
+    prompt: str,
+    trace: list[str],
+    answer: str,
+    drop_steps: int,
+    eos_id: int,
+    max_len: int,
+    *,
+    w_trace: float,
+    w_answer: float,
+    w_eos: float,
+) -> tuple[list[int], list[int], list[float], list[bool], int, int] | None:
+    """Encode one iCoT example into `(x, y, weights, valid_mask, ans_trigger_idx, n_ans_toks)`.
+
+    Returns None if total length exceeds `max_len + 1`.
+    """
+    trace_part, ans_part = render_icot_target(trace, answer, drop_steps)
+    p_ids = tok.encode(prompt, add_special_tokens=False).ids
+    t_ids = tok.encode(trace_part, add_special_tokens=False).ids if trace_part else []
+    a_ids = tok.encode(ans_part, add_special_tokens=False).ids
+    return _encode_icot_parts(
+        p_ids,
+        t_ids,
+        a_ids,
+        eos_id,
+        max_len,
+        w_trace=w_trace,
+        w_answer=w_answer,
+        w_eos=w_eos,
+    )
+
+
+def _to_device(t: torch.Tensor, device: torch.device) -> torch.Tensor:
+    if device.type == "cuda":
+        return t.pin_memory().to(device, non_blocking=True)
+    return t.to(device)
+
+
+def collate_preencoded_icot_batch(
+    encoded: list[tuple[list[int], list[int], list[float], list[bool], int, int] | None],
+    *,
+    max_len: int,
+    eos_id: int,
+    pad_id: int,
+    device: torch.device,
+    pack: bool = False,
+    pack_buckets: tuple[int, ...] = (256, 512, 1024),
+) -> tuple[
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    list[int],
+    list[int],
+    int,
+    bool,
+]:
+    """Collate pre-encoded iCoT items into padded or intra-doc packed static tensors.
+
+    Returns `(xs, ys, ws, vm, ans_starts, ans_lens, nonpad_tokens, use_intra)`.
+    """
+    if not pack:
+        b = len(encoded)
+        xs = torch.full((b, max_len), pad_id, dtype=torch.long)
+        ys = torch.full((b, max_len), pad_id, dtype=torch.long)
+        ws = torch.zeros((b, max_len), dtype=torch.float32)
+        vm = torch.zeros((b, max_len), dtype=torch.bool)
+        ans_starts: list[int] = []
+        ans_lens: list[int] = []
+        nonpad = 0
+        for i, enc in enumerate(encoded):
+            if enc is None:
+                ans_starts.append(0)
+                ans_lens.append(0)
+                continue
+            x, y, w, v, a_start, a_len = enc
+            L = len(x)
+            xs[i, :L] = torch.tensor(x, dtype=torch.long)
+            ys[i, :L] = torch.tensor(y, dtype=torch.long)
+            ws[i, :L] = torch.tensor(w, dtype=torch.float32)
+            vm[i, :L] = torch.tensor(v, dtype=torch.bool)
+            ans_starts.append(a_start)
+            ans_lens.append(a_len)
+            nonpad += L
+        return (
+            _to_device(xs, device),
+            _to_device(ys, device),
+            _to_device(ws, device),
+            _to_device(vm, device),
+            ans_starts,
+            ans_lens,
+            nonpad,
+            False,
+        )
+
+    valid_items = [e for e in encoded if e is not None]
+    if not valid_items:
+        return collate_preencoded_icot_batch(
+            encoded, max_len=max_len, eos_id=eos_id, pad_id=pad_id, device=device, pack=False
+        )
+
+    # First-fit greedy packing preserving input order (and therefore twin adjacency!).
+    # Each non-final document in a packed row is followed by a single zero-weight `eos_id`
+    # separator so `compute_doc_ids(xs, eos_id=eos_id)` strictly isolates every document.
+    pack_cap = max(max_len, max(pack_buckets))
+    rows: list[list[tuple[list[int], list[int], list[float], list[bool], int, int]]] = []
+    row_lens: list[int] = []
+    for item in valid_items:
+        item_len = len(item[0])
+        placed = False
+        for ri, cur_len in enumerate(row_lens):
+            # Need 1 separator token between the previous doc and this doc.
+            if cur_len + 1 + item_len <= pack_cap:
+                rows[ri].append(item)
+                row_lens[ri] = cur_len + 1 + item_len
+                placed = True
+                break
+        if not placed:
+            rows.append([item])
+            row_lens.append(item_len)
+
+    max_row_len = max(row_lens)
+    pad_to = pack_cap
+    for bkt in sorted(pack_buckets):
+        if bkt >= max_row_len:
+            pad_to = bkt
+            break
+
+    n_rows = len(rows)
+    xs = torch.full((n_rows, pad_to), pad_id, dtype=torch.long)
+    ys = torch.full((n_rows, pad_to), pad_id, dtype=torch.long)
+    ws = torch.zeros((n_rows, pad_to), dtype=torch.float32)
+    vm = torch.zeros((n_rows, pad_to), dtype=torch.bool)
+    nonpad = 0
+    for ri, docs in enumerate(rows):
+        pos = 0
+        for di, (x, y, w, v, _a_start, _a_len) in enumerate(docs):
+            L = len(x)
+            xs[ri, pos : pos + L] = torch.tensor(x, dtype=torch.long)
+            ys[ri, pos : pos + L] = torch.tensor(y, dtype=torch.long)
+            ws[ri, pos : pos + L] = torch.tensor(w, dtype=torch.float32)
+            vm[ri, pos : pos + L] = torch.tensor(v, dtype=torch.bool)
+            pos += L
+            nonpad += L
+            if di + 1 < len(docs):
+                # Document boundary token: belongs to doc `di` under `compute_doc_ids`, zero loss.
+                xs[ri, pos] = eos_id
+                pos += 1
+                nonpad += 1
+            elif pos < pad_to:
+                # Terminate final doc before padding so padding also gets a distinct doc ID.
+                xs[ri, pos] = eos_id
+                pos += 1
+    return (
+        _to_device(xs, device),
+        _to_device(ys, device),
+        _to_device(ws, device),
+        _to_device(vm, device),
+        [],
+        [],
+        nonpad,
+        True,
+    )
+
+
 def collate_icot_batch(
     tok: Tokenizer,
     items: list[tuple[str, list[str], str, int]],
@@ -235,33 +394,30 @@ def collate_icot_batch(
     device: torch.device,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, list[int], list[int]]:
     """Right-pad a batch of `(prompt, trace, answer, drop_steps)` to static `max_len`."""
-    b = len(items)
-    xs = torch.full((b, max_len), pad_id, dtype=torch.long)
-    ys = torch.full((b, max_len), pad_id, dtype=torch.long)
-    ws = torch.zeros((b, max_len), dtype=torch.float32)
-    vm = torch.zeros((b, max_len), dtype=torch.bool)
-    ans_starts: list[int] = []
-    ans_lens: list[int] = []
-
-    for i, (prompt, trace, answer, drop_steps) in enumerate(items):
-        enc = _encode_icot_example(
-            tok, prompt, trace, answer, drop_steps, eos_id, max_len,
-            w_trace=w_trace, w_answer=w_answer, w_eos=w_eos,
+    encoded = [
+        _encode_icot_example(
+            tok,
+            prompt,
+            trace,
+            answer,
+            drop_steps,
+            eos_id,
+            max_len,
+            w_trace=w_trace,
+            w_answer=w_answer,
+            w_eos=w_eos,
         )
-        if enc is None:
-            ans_starts.append(0)
-            ans_lens.append(0)
-            continue
-        x, y, w, v, a_start, a_len = enc
-        L = len(x)
-        xs[i, :L] = torch.tensor(x, dtype=torch.long)
-        ys[i, :L] = torch.tensor(y, dtype=torch.long)
-        ws[i, :L] = torch.tensor(w, dtype=torch.float32)
-        vm[i, :L] = torch.tensor(v, dtype=torch.bool)
-        ans_starts.append(a_start)
-        ans_lens.append(a_len)
-
-    return xs.to(device), ys.to(device), ws.to(device), vm.to(device), ans_starts, ans_lens
+        for prompt, trace, answer, drop_steps in items
+    ]
+    xs, ys, ws, vm, ans_starts, ans_lens, _, _ = collate_preencoded_icot_batch(
+        encoded,
+        max_len=max_len,
+        eos_id=eos_id,
+        pad_id=pad_id,
+        device=device,
+        pack=False,
+    )
+    return xs, ys, ws, vm, ans_starts, ans_lens
 
 
 _EVERY_RULE_RE = re.compile(r"\bEvery ([a-z]+) is ([^.]+)\.")
@@ -458,10 +614,10 @@ class ReplayMixer:
                 xs.append(x); ys.append(y); ws.append(w); vms.append(v)
 
         return (
-            torch.from_numpy(np.stack(xs[: self.batch_size])).to(device),
-            torch.from_numpy(np.stack(ys[: self.batch_size])).to(device),
-            torch.from_numpy(np.stack(ws[: self.batch_size])).to(device),
-            torch.from_numpy(np.stack(vms[: self.batch_size])).to(device),
+            _to_device(torch.from_numpy(np.stack(xs[: self.batch_size])), device),
+            _to_device(torch.from_numpy(np.stack(ys[: self.batch_size])), device),
+            _to_device(torch.from_numpy(np.stack(ws[: self.batch_size])), device),
+            _to_device(torch.from_numpy(np.stack(vms[: self.batch_size])), device),
             use_intra,
             dom,
         )
@@ -659,6 +815,108 @@ class LoopFuelBatchSampler:
         rec = lst[cur]
         self.single_cursors[(fam, bucket)] = cur + 1
         return rec
+
+    def sample_encoded_microbatch(
+        self,
+        batch_size: int,
+        step: int,
+        p2a_end: int,
+        p2b_end: int,
+        *,
+        eos_id: int,
+        w_trace: float,
+        w_answer: float,
+        w_eos: float,
+        phase2c_anchor_prob: float = 0.0,
+        total_steps: int | None = None,
+        family_drop_overrides: dict[str, dict[str, float]] | None = None,
+    ) -> tuple[
+        list[tuple[list[int], list[int], list[float], list[bool], int, int] | None],
+        list[tuple[str, list[str], str, int]],
+        int,
+        str,
+        list[float],
+    ]:
+        """Single-pass tokenization variant of `sample_microbatch` avoiding duplicate encodes."""
+        if self.balance_mode == "row" and (batch_size < 2 or batch_size % 2):
+            raise ValueError("Row sampling requires a positive even batch size for paired groups")
+        if self.balance_mode == "row":
+            fam, bucket, paired = min(
+                self.bucket_rows,
+                key=lambda k: (self.drawn_rows[k] + batch_size / 2) / self.bucket_rows[k],
+            )
+        else:
+            paired = True
+            fam = self.families[self.fam_cursor % len(self.families)]
+            self.fam_cursor += 1
+            bmap = self.fam_buckets[fam]
+            b_keys = sorted(bmap.keys())
+            weights = [len(bmap[b]) for b in b_keys]
+            bucket = self.rng.choices(b_keys, weights=weights, k=1)[0]
+
+        target_bs = max(2, (batch_size // 2) & ~1) if bucket > 512 else batch_size
+
+        raw_parts: list[tuple[list[int], list[int], list[int]]] = []
+        items: list[tuple[str, list[str], str, int]] = []
+        drop_fracs: list[float] = []
+        max_actual_len = 0
+
+        while len(items) < target_bs:
+            remaining = target_bs - len(items)
+            if not paired or remaining == 1:
+                single = self._next_single_for_bucket(fam, bucket)
+                if single is None:
+                    break
+                rec = single
+            else:
+                rec = self._next_from_bucket(fam, bucket)
+
+            sides = _loop_fuel_sides(rec)
+            if len(sides) > remaining:
+                continue
+            tlen = len(sides[0]["trace"])
+            d = sample_drop_steps(
+                tlen,
+                step,
+                p2a_end,
+                p2b_end,
+                self.rng,
+                phase2c_anchor_prob=phase2c_anchor_prob,
+                total_steps=total_steps,
+                override=(family_drop_overrides or {}).get(fam),
+            )
+            drop_fracs.append(d / max(1, tlen))
+            for s in sides:
+                trace_part, ans_part = render_icot_target(s["trace"], s["answer"], d)
+                p_ids = self.tok.encode(s["prompt"], add_special_tokens=False).ids
+                t_ids = self.tok.encode(trace_part, add_special_tokens=False).ids if trace_part else []
+                a_ids = self.tok.encode(ans_part, add_special_tokens=False).ids
+                n_tok = len(p_ids) + len(t_ids) + len(a_ids) + 1
+                max_actual_len = max(max_actual_len, n_tok)
+                self.token_counts[fam] += n_tok
+                raw_parts.append((p_ids, t_ids, a_ids))
+                items.append((s["prompt"], s["trace"], s["answer"], d))
+            self.drop_totals[fam] += len(sides) * drop_fracs[-1]
+
+        pad_len = _bucket_for_len(max_actual_len, self.buckets)
+        encoded = [
+            _encode_icot_parts(
+                p_ids,
+                t_ids,
+                a_ids,
+                eos_id,
+                pad_len,
+                w_trace=w_trace,
+                w_answer=w_answer,
+                w_eos=w_eos,
+            )
+            for p_ids, t_ids, a_ids in raw_parts
+        ]
+        if self.balance_mode == "row":
+            self.drawn_rows[fam, bucket, paired] += len(items)
+        self.row_counts[fam] += len(items)
+        self.padded_counts[fam] += len(items) * pad_len
+        return encoded, items, pad_len, fam, drop_fracs
 
     def sample_microbatch(
         self,
@@ -1106,6 +1364,12 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
         torch._dynamo.config.cache_size_limit = 64 if static_buckets else 32
         compiled_model: Any = torch.compile(raw_model, dynamic=False if static_buckets else None)
     else:
+        if (
+            cfg.compile_cycle_body
+            and device.type == "cuda"
+            and hasattr(raw_model, "compile_cycle_body")
+        ):
+            raw_model.compile_cycle_body(dynamic=True)
         compiled_model = raw_model
 
     p2a_end = max(1, round(cfg.total_steps * cfg.phase2a_frac))
@@ -1342,22 +1606,32 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
 
             if lf_sampler is not None:
                 for _ in range(cfg.lf_mbs_per_step):
-                    lf_items, pad_len, family, df_list = lf_sampler.sample_microbatch(
-                        cfg.lf_batch_size,
-                        step,
-                        p2a_end,
-                        p2b_end,
-                        phase2c_anchor_prob=cfg.phase2c_anchor_prob,
-                        total_steps=cfg.total_steps,
-                        family_drop_overrides=cfg.family_drop_overrides,
+                    encoded_items, lf_items, pad_len, family, df_list = (
+                        lf_sampler.sample_encoded_microbatch(
+                            cfg.lf_batch_size,
+                            step,
+                            p2a_end,
+                            p2b_end,
+                            eos_id=eos_id,
+                            w_trace=cfg.w_trace,
+                            w_answer=cfg.w_answer,
+                            w_eos=cfg.w_eos,
+                            phase2c_anchor_prob=cfg.phase2c_anchor_prob,
+                            total_steps=cfg.total_steps,
+                            family_drop_overrides=cfg.family_drop_overrides,
+                        )
                     )
                     lf_mb_families.append(family)
                     drop_fracs.extend(df_list)
-                    xs, ys, ws, vm, ss, sl = collate_icot_batch(
-                        tok, lf_items, max_len=pad_len, eos_id=eos_id, pad_id=pad_id,
-                        w_trace=cfg.w_trace, w_answer=cfg.w_answer, w_eos=cfg.w_eos, device=device,
+                    xs, ys, ws, vm, ss, sl, mb_nonpad, mb_intra = collate_preencoded_icot_batch(
+                        encoded_items,
+                        max_len=pad_len,
+                        eos_id=eos_id,
+                        pad_id=pad_id,
+                        device=device,
+                        pack=bool(cfg.pack_lf_batches and not use_kl_now),
                     )
-                    lf_nonpad_toks += int((xs != pad_id).sum().item())
+                    lf_nonpad_toks += mb_nonpad
                     lf_total_toks += int(xs.numel())
                     t_pack = None
                     if use_kl_now:
@@ -1377,7 +1651,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                             w_trace=cfg.w_trace, w_answer=cfg.w_answer, w_eos=cfg.w_eos, device=device,
                         )
                         t_pack = (txs, ts, tl)
-                    mbs.append((xs, ys, ws, vm, False, ss, sl, t_pack))
+                    mbs.append((xs, ys, ws, vm, mb_intra, ss, sl, t_pack))
             else:
                 for _ in range(cfg.pq_mbs_per_step):
                     pairs = _next_pq_pairs(cfg.pq_pairs_per_mb)
@@ -1434,16 +1708,17 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             optimizer.zero_grad(set_to_none=True)
             raw_model.reset_load_stats()
 
-            step_ce = 0.0
-            step_kl = 0.0
+            step_ce_t = torch.zeros((), dtype=torch.float32, device=device)
+            step_kl_t = torch.zeros((), dtype=torch.float32, device=device)
+            lf_mb_ce_tensors: list[tuple[str, torch.Tensor]] = []
             step_toks = 0
             step_flops = 0.0
             for mb_index, (inputs, targets, weights, valid, use_intra, ss, sl, t_pack) in enumerate(mbs):
-                w_sum = max(float(weights.sum().item()), 1e-6)
-                v_cnt = max(int(valid.sum().item()), 1)
+                w_sum = weights.sum().clamp_min(1e-6)
+                v_cnt = valid.sum().to(torch.float32).clamp_min(1.0)
                 # Normalize each chunk by the full logical batch, including the z-loss.
                 limit = cfg.lf_microbatch_tokens if mb_index < len(lf_mb_families) else None
-                mb_ce = 0.0
+                mb_ce_t = torch.zeros((), dtype=torch.float32, device=device)
                 for rows in _lf_slices(inputs, limit):
                     xs, ys, ws, vm = inputs[rows], targets[rows], weights[rows], valid[rows]
                     # Count real prompt and target inputs, excluding right padding from router stats.
@@ -1478,12 +1753,12 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                             device_type=device.type,
                         )
                         mb_loss = mb_loss + (cfg.kl_coeff / float(cfg.pq_mbs_per_step)) * kl_val
-                        step_kl += float(kl_val.detach().item()) / float(cfg.pq_mbs_per_step)
+                        step_kl_t = step_kl_t + kl_val.detach() / float(cfg.pq_mbs_per_step)
                     mb_loss.backward()
-                    mb_ce += float((unwt_sum.detach() / v_cnt).item())
-                step_ce += mb_ce / float(n_mbs)
+                    mb_ce_t = mb_ce_t + unwt_sum.detach() / v_cnt
+                step_ce_t = step_ce_t + mb_ce_t / float(n_mbs)
                 if mb_index < len(lf_mb_families):
-                    lf_family_losses.setdefault(lf_mb_families[mb_index], []).append(mb_ce)
+                    lf_mb_ce_tensors.append((lf_mb_families[mb_index], mb_ce_t))
                 btoks = int(inputs.numel())
                 step_toks += btoks
                 step_flops += raw_model.cfg.training_flops_per_token(inputs.shape[1], **_depth_kw(raw_model, r_burrow)) * btoks
@@ -1495,6 +1770,11 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             lb_stats = raw_model.update_load_balance_biases(cfg.load_balance_eta)
             if ema is not None:
                 ema.update(raw_model)
+
+            step_ce = float(step_ce_t.item())
+            step_kl = float(step_kl_t.item())
+            for fam_name, ce_t in lf_mb_ce_tensors:
+                lf_family_losses.setdefault(fam_name, []).append(float(ce_t.item()))
 
             tokens_seen += step_toks
             cumulative_flops += step_flops

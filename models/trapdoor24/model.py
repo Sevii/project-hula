@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from typing import Any
 
 import torch
@@ -281,6 +282,7 @@ class RoutedExpertBank(nn.Module):
         self.register_buffer("load_balance_bias", torch.zeros(cfg.n_routed_experts, dtype=torch.float32))
         self.register_buffer("_load_counts", torch.zeros(cfg.n_routed_experts, dtype=torch.float32), persistent=False)
         self.register_buffer("_load_total", torch.zeros((), dtype=torch.float32), persistent=False)
+        self._cached_grouped_w: tuple[torch.dtype, torch.Tensor, torch.Tensor | None, torch.Tensor | None, torch.Tensor | None] | None = None
 
         self.reset_parameters(cfg.init_std, cfg.residual_init_std)
 
@@ -356,6 +358,47 @@ class RoutedExpertBank(nn.Module):
         self._load_counts.scatter_add_(0, idx.reshape(-1), votes.reshape(-1))
         self._load_total.add_(votes.sum())
 
+    @contextmanager
+    def grouped_weight_cache(self, dtype: torch.dtype | None, *, fuse_gate_up: bool = True):
+        """Hoist FP32->BF16/FP16 expert weight casts and transposes once per forward pass."""
+        if dtype not in (torch.bfloat16, torch.float16) or not self.w_down.is_cuda:
+            yield
+            return
+        prev = self._cached_grouped_w
+        w_d_t = self.w_down.to(dtype).transpose(-2, -1)
+        if fuse_gate_up:
+            w_gu_t = torch.cat((self.w_gate, self.w_up), dim=1).to(dtype).transpose(-2, -1)
+            self._cached_grouped_w = (dtype, w_d_t, w_gu_t, None, None)
+        else:
+            w_g_t = self.w_gate.to(dtype).transpose(-2, -1)
+            w_u_t = self.w_up.to(dtype).transpose(-2, -1)
+            self._cached_grouped_w = (dtype, w_d_t, None, w_g_t, w_u_t)
+        try:
+            yield
+        finally:
+            self._cached_grouped_w = prev
+
+    def _resolve_grouped_weights(
+        self, mm_dtype: torch.dtype, *, has_up_flat: bool
+    ) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor | None, torch.Tensor | None]:
+        cached = self._cached_grouped_w
+        if cached is not None and cached[0] == mm_dtype:
+            _, w_d_t, w_gu_t, w_g_t, w_u_t = cached
+            if not has_up_flat and w_gu_t is not None:
+                return w_d_t, w_gu_t, None, None
+            if has_up_flat and w_g_t is not None and w_u_t is not None:
+                return w_d_t, None, w_g_t, w_u_t
+        w_d_t = self.w_down.to(mm_dtype).transpose(-2, -1)
+        if not has_up_flat:
+            w_gu_t = torch.cat((self.w_gate, self.w_up), dim=1).to(mm_dtype).transpose(-2, -1)
+            return w_d_t, w_gu_t, None, None
+        return (
+            w_d_t,
+            None,
+            self.w_gate.to(mm_dtype).transpose(-2, -1),
+            self.w_up.to(mm_dtype).transpose(-2, -1),
+        )
+
     def _dispatch_routed(
         self,
         z_flat: torch.Tensor,
@@ -381,11 +424,10 @@ class RoutedExpertBank(nn.Module):
 
         flat_idx = idx.reshape(-1)
         flat_w = weights.reshape(-1, 1).to(z_flat.dtype)
-        flat_tok = torch.arange(n_tok, device=z_flat.device).repeat_interleave(k)
 
         order = torch.argsort(flat_idx)
         sorted_exp = flat_idx[order]
-        sorted_tok = flat_tok[order]
+        sorted_tok = torch.div(order, k, rounding_mode="floor")
         sorted_w = flat_w[order]
         sorted_z = z_flat.index_select(0, sorted_tok).contiguous()
         sorted_up = sorted_z if up_flat is None else up_flat.index_select(0, sorted_tok)
@@ -400,13 +442,15 @@ class RoutedExpertBank(nn.Module):
         if use_grouped and mm_dtype in (torch.bfloat16, torch.float16):
             offs = torch.cumsum(counts, dim=0, dtype=torch.int32)
             z_mm = sorted_z.to(mm_dtype).contiguous()
-            w_d_t = self.w_down.to(mm_dtype).transpose(-2, -1)
-            if up_flat is None:
-                w_gu_t = torch.cat((self.w_gate, self.w_up), dim=1).to(mm_dtype).transpose(-2, -1)
+            w_d_t, w_gu_t, w_g_t, w_u_t = self._resolve_grouped_weights(
+                mm_dtype, has_up_flat=(up_flat is not None)
+            )
+            if w_gu_t is not None:
                 g_all, u_all = F.grouped_mm(z_mm, w_gu_t, offs=offs).chunk(2, dim=-1)
             else:
-                g_all = F.grouped_mm(z_mm, self.w_gate.to(mm_dtype).transpose(-2, -1), offs=offs)
-                u_all = F.grouped_mm(sorted_up.to(mm_dtype), self.w_up.to(mm_dtype).transpose(-2, -1), offs=offs)
+                assert w_g_t is not None and w_u_t is not None
+                g_all = F.grouped_mm(z_mm, w_g_t, offs=offs)
+                u_all = F.grouped_mm(sorted_up.to(mm_dtype), w_u_t, offs=offs)
             act_all = swiglu_fn(g_all, u_all).to(mm_dtype).contiguous()
             sorted_out = F.grouped_mm(act_all, w_d_t, offs=offs).to(z_flat.dtype)
         else:
