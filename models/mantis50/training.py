@@ -57,10 +57,16 @@ class Mantis50TrainConfig(Mantis50DataConfig):
     muon_weight_decay: float = 0.05
     core_lr_mult: float = 0.7
     load_balance_eta: float = 1e-3
+    load_balance_warmup_eta: float | None = None
+    zero_center_balance_bias: bool = False
     grad_clip: float = 1.0
     z_loss_coeff: float = 1e-4
     use_ema: bool = True
     ema_decay: float = 0.995
+    horizon_scaled_ema: bool = False
+    ckpt_c12_only: bool = False
+    save_pre_growth_ckpt: bool = False
+    retry_nonfinite: bool = False
     log_every: int = 10
 
     def __post_init__(self):
@@ -94,7 +100,11 @@ class Mantis50TrainConfig(Mantis50DataConfig):
     def _resume(cls, path, name, arch, model_config):
         state = load_checkpoint(path, arch=arch)
         saved = state["train_config"]
-        kwargs = {f.name: saved[f.name] for f in fields(cls) if f.init}
+        kwargs = {
+            f.name: saved[f.name]
+            for f in fields(cls)
+            if f.init and f.name in saved
+        }
         kwargs["model"] = model_config(
             **{k: v for k, v in saved["model"].items() if k != "arch"}
         )
@@ -114,9 +124,27 @@ class Mantis50TrainConfig(Mantis50DataConfig):
         return self.peak_lr * scale, self.muon_lr * scale
 
     def balance_eta(self, seen):
-        return self.load_balance_eta * max(
+        tail_mult = max(
             0.0, min(1.0, 10 * (self.total_tokens - seen) / self.total_tokens)
         )
+        if self.load_balance_warmup_eta is None:
+            return self.load_balance_eta * tail_mult
+        if seen < self.warmup_tokens:
+            return float(self.load_balance_warmup_eta)
+        anneal_end = max(self.warmup_tokens + 1, self.total_tokens // 10)
+        if seen < anneal_end:
+            frac = (seen - self.warmup_tokens) / float(anneal_end - self.warmup_tokens)
+            return float(self.load_balance_warmup_eta) + frac * (
+                self.load_balance_eta - float(self.load_balance_warmup_eta)
+            )
+        return self.load_balance_eta * tail_mult
+
+    def effective_ema_decay(self, schedule) -> float:
+        if not self.horizon_scaled_ema:
+            return float(self.ema_decay)
+        cooldown_updates = max(1, len(schedule) - int(schedule.cooldown_step))
+        window = max(10.0, 0.12 * float(cooldown_updates))
+        return min(0.999, max(0.95, 1.0 - 1.0 / window))
 
 
 def build_optimizer(cfg, model):
@@ -201,48 +229,59 @@ def train_step(
     adam_lr, muon_lr = cfg.learning_rates(seen)
     opt.set_lrs(adam_lr=adam_lr, muon_lr=muon_lr)
     model.train()
+    prev_ckpt_flag = getattr(model.cfg, "grad_checkpoint_burrow", False)
+    if getattr(cfg, "ckpt_c12_only", False):
+        model.cfg.grad_checkpoint_burrow = cycles >= 12
     rng = capture_rng_state() if retry_nonfinite else None
     failure = None
     try:
-        weighted_loss, loss, grad_norm = _gradients(cfg, model, opt, batch, cycles)
-    except FloatingPointError as exc:
-        if not retry_nonfinite:
-            raise
-        failure = str(exc)
-
-    if failure is not None:
-        # Leave the exception scope before replay so the failed graph is released.
-        from shared.optim import restore_rng_state
-
-        print(f"Rejected update after {seen:,} positions: {failure}", flush=True)
-        restore_rng_state(rng)
         try:
-            _gradients(cfg, model, opt, batch, cycles, diagnose=True)
-        except (RuntimeError, FloatingPointError) as exc:
-            if not isinstance(exc, FloatingPointError) and "returned nan" not in str(
-                exc
-            ):
+            weighted_loss, loss, grad_norm = _gradients(cfg, model, opt, batch, cycles)
+        except FloatingPointError as exc:
+            if not retry_nonfinite:
                 raise
-            diagnostic = str(exc)
-        else:
-            diagnostic = "Nonfinite result did not repeat"
-        print(f"Diagnostic replay: {diagnostic}. Retrying in FP32.", flush=True)
-        restore_rng_state(rng)
-        original = model.kernels
-        try:
-            model.kernels = KernelConfig()
-            weighted_loss, loss, grad_norm = _gradients(
-                cfg, model, opt, batch, cycles, fp32=True
+            failure = str(exc)
+
+        if failure is not None:
+            # Leave the exception scope before replay so the failed graph is released.
+            from shared.optim import restore_rng_state
+
+            print(f"Rejected update after {seen:,} positions: {failure}", flush=True)
+            restore_rng_state(rng)
+            try:
+                _gradients(cfg, model, opt, batch, cycles, diagnose=True)
+            except (RuntimeError, FloatingPointError) as exc:
+                if not isinstance(exc, FloatingPointError) and "returned nan" not in str(
+                    exc
+                ):
+                    raise
+                diagnostic = str(exc)
+            else:
+                diagnostic = "Nonfinite result did not repeat"
+            print(f"Diagnostic replay: {diagnostic}. Retrying in FP32.", flush=True)
+            restore_rng_state(rng)
+            original = model.kernels
+            try:
+                model.kernels = KernelConfig()
+                weighted_loss, loss, grad_norm = _gradients(
+                    cfg, model, opt, batch, cycles, fp32=True
+                )
+            finally:
+                model.kernels = original
+            print(
+                f"FP32 replay passed | loss {weighted_loss:.5f} | norm {grad_norm:.5f}",
+                flush=True,
             )
-        finally:
-            model.kernels = original
-        print(
-            f"FP32 replay passed | loss {weighted_loss:.5f} | norm {grad_norm:.5f}",
-            flush=True,
-        )
+    finally:
+        if getattr(cfg, "ckpt_c12_only", False):
+            model.cfg.grad_checkpoint_burrow = prev_ckpt_flag
 
     opt.step()
-    load = model.update_load_balance_biases(cfg.balance_eta(seen))
+    eta = cfg.balance_eta(seen)
+    if getattr(cfg, "zero_center_balance_bias", False):
+        load = model.update_load_balance_biases(eta, zero_center=True)
+    else:
+        load = model.update_load_balance_biases(eta)
     if ema is not None:
         ema.update(model)
     return dict(
@@ -286,29 +325,43 @@ def validate(model, validation, kind, device):
         else:
             result[f"quick_loss_c{c}"] = metrics["val_loss"]
     if kind == "full" and hasattr(model, "routing_diagnostics"):
-        # A fixed cohort keeps per-cycle comparisons independent of the training mix.
-        domain = next(iter(batches))
-        ids, _, valid = batches[domain][0]
+        # Probe the primary domain plus Lua and rule cohorts when present.
+        primary = next(iter(batches))
+        probe_domains = [primary]
+        for extra in ("lua_exec", "prontoqa"):
+            if extra in batches and extra not in probe_domains:
+                probe_domains.append(extra)
         was_training = model.training
         model.eval()
         try:
+            by_domain = {}
             with torch.autocast(
                 device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"
             ):
-                result["routing"] = {
-                    "domain": domain,
-                    **model.routing_diagnostics(ids, valid),
-                }
+                for domain in probe_domains:
+                    ids, _, valid = batches[domain][0]
+                    by_domain[domain] = {
+                        "domain": domain,
+                        **model.routing_diagnostics(ids, valid),
+                    }
+            result["routing"] = by_domain[primary]
+            if len(by_domain) > 1:
+                result["routing_by_domain"] = by_domain
         finally:
             model.train(was_training)
     return result
 
 
-def run_training(cfg, model_cls, *, retry_nonfinite=False):
+def run_training(cfg, model_cls, *, retry_nonfinite=None):
     if cfg.model.arch != model_cls.ARCH:
         raise ValueError("Model config and training architecture disagree")
+    retry = (
+        bool(getattr(cfg, "retry_nonfinite", False))
+        if retry_nonfinite is None
+        else bool(retry_nonfinite)
+    )
     with locked_run(cfg) as directory:
-        return _train(cfg, model_cls, directory, retry_nonfinite=retry_nonfinite)
+        return _train(cfg, model_cls, directory, retry_nonfinite=retry)
 
 
 def _train(cfg, model_cls, directory, *, retry_nonfinite=False):
@@ -358,16 +411,16 @@ def _train(cfg, model_cls, directory, *, retry_nonfinite=False):
 
     monitor = GpuMonitor() if device.type == "cuda" else None
     started = time.perf_counter() - elapsed
-    metadata = dict(
+    metadata = {
         **cfg.to_dict(),
         **identity,
-        arch=model.ARCH,
-        param_count=model.count_parameters(),
-        row_budget=plan,
-        resumed_at=start,
-        retry_nonfinite=retry_nonfinite,
-        updates=len(schedule),
-    )
+        "arch": model.ARCH,
+        "param_count": model.count_parameters(),
+        "row_budget": plan,
+        "resumed_at": start,
+        "retry_nonfinite": retry_nonfinite,
+        "updates": len(schedule),
+    }
     print(
         f"{model.ARCH} {cfg.stage} | {model.count_parameters():,} parameters | {len(schedule)} updates | starting at {start}",
         flush=True,
@@ -419,12 +472,20 @@ def _train(cfg, model_cls, directory, *, retry_nonfinite=False):
         )
         return values
 
+    saved_pre_growth = start > getattr(schedule, "pre_growth_step", 1 << 30)
     with closing(TelemetryLogger(directory, metadata)) as log:
         for i in range(start, len(schedule)):
+            if (
+                getattr(cfg, "save_pre_growth_ckpt", False)
+                and i == getattr(schedule, "pre_growth_step", -1)
+                and not saved_pre_growth
+            ):
+                checkpoint("ckpt_pre_growth.pt")
+                saved_pre_growth = True
             if seen >= cfg.stable_end_tokens and not flags["cooldown"]:
                 checkpoint("ckpt_stable.pt")
                 if cfg.use_ema:
-                    ema = ModelEMA(model, decay=cfg.ema_decay)
+                    ema = ModelEMA(model, decay=cfg.effective_ema_decay(schedule))
             flags = {
                 "full": seen >= cfg.easy_split_end_tokens,
                 "ramped": seen >= cfg.batch_ramp_tokens,

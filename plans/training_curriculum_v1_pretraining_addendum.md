@@ -136,9 +136,10 @@ Per [docs/mantis_tokenizer.md](../docs/mantis_tokenizer.md), refitting an 8,192-
 
 ## Implementation checklist
 
-- [ ] Add zero-centered `load_balance_bias`, warmup-boosted `load_balance_eta` (`5e-3 → 1e-3`), and bank-relative peak load `E × load_max` to [models/trapdoor24/model.py](../models/trapdoor24/model.py) and [models/mantis50/training.py](../models/mantis50/training.py); rerun the 93-step warmup audit to confirm expert collapse is eliminated.
-- [ ] Extend `validate()` in [models/mantis50/training.py](../models/mantis50/training.py) to log routing diagnostics on fixed `prose_dclm`, `lua_exec`, and `prontoqa` batches.
-- [ ] Add `pretrain_v2` progressive depth schedule (`6 → 6/9 → 6/9/12`), `ckpt_pre_growth.pt` WSD branching, horizon-scaled `ema_decay`, depth-conditional `C=12` activation checkpointing, and CLI `--retry-nonfinite`.
-- [ ] Run the matched 100M 8K tokenizer refit pilot (bits/byte + renamed-rule transfer) and freeze the `pretrain_v2` vocabulary before repacking shards.
+- [x] Add zero-centered `load_balance_bias`, warmup-boosted `load_balance_eta` (`5e-3 → 1e-3`), and bank-relative peak load `E × load_max` to [models/trapdoor24/model.py](../models/trapdoor24/model.py) and [models/mantis50/training.py](../models/mantis50/training.py); rerun the 93-step warmup audit via [queues/mantis_raptor_v2_warmup_check.yaml](../queues/mantis_raptor_v2_warmup_check.yaml) on GPU to confirm expert collapse is eliminated.
+- [x] Extend `validate()` in [models/mantis50/training.py](../models/mantis50/training.py) to log routing diagnostics on fixed `prose_dclm`, `lua_exec`, and `prontoqa` batches.
+- [x] Add `pretrain_v2` progressive depth schedule (`6 → 6/9 → 6/9/12`), `ckpt_pre_growth.pt` WSD branching, horizon-scaled `ema_decay`, depth-conditional `C=12` activation checkpointing, `mask_all_eos_transitions`, and CLI `--retry-nonfinite` / `--pretrain-v2`.
+- [x] Add Phase 2 tokenizer refit + bits-per-UTF-8-byte evaluator ([scripts/build_mantis_tokenizer_v2.py](../scripts/build_mantis_tokenizer_v2.py), [queues/mantis_raptor_tokenizer_v2_build.yaml](../queues/mantis_raptor_tokenizer_v2_build.yaml)) and Lua 5.4 dialect / Loop Fuel disjointness / `pretrain_v2` mix tooling ([scripts/prepare_pretrain_v2_data.py](../scripts/prepare_pretrain_v2_data.py)).
+- [ ] Run the 93-step GPU warmup audit ([queues/mantis_raptor_v2_warmup_check.yaml](../queues/mantis_raptor_v2_warmup_check.yaml)) and the matched 100M 8K tokenizer refit pilot (bits/byte + renamed-rule transfer) to freeze the `pretrain_v2` vocabulary before repacking shards.
 - [ ] Expand clean Lua 5.4 (`lua_oss`) and generate disjoint Stage-2 `Loop Fuel` seeds; audit `lua_starcoder` dialect mix and ablate cooldown-only `OpenFrontier`.
-- [ ] Run the matched 100M `pretrain_v2` pilot (with Path A learning curves at 0 / 25 / 50 / 100%) and `Prime top-4` control before scheduling any 2B run.
+- [ ] Run the matched 100M `pretrain_v2` pilot ([queues/mantis_raptor_pretrain_v2_pilot_100m.yaml](../queues/mantis_raptor_pretrain_v2_pilot_100m.yaml), with Path A learning curves at 0 / 25 / 50 / 100%) and `Prime top-4` control before scheduling any 2B run.

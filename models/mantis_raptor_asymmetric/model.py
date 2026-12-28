@@ -85,28 +85,22 @@ class MantisRaptorAsymmetricTransformer(MantisRaptorTransformer):
                 )
                 target.copy_(draw.to(device=target.device, dtype=target.dtype))
 
-    def update_load_balance_biases(self, eta: float) -> dict[str, float]:
+    def update_load_balance_biases(
+        self, eta: float, *, zero_center: bool | None = None
+    ) -> dict[str, float]:
+        do_zero_center = (
+            self.cfg.zero_center_balance_bias if zero_center is None else bool(zero_center)
+        )
         metrics: dict[str, float] = {}
         for name, bank in (("a", self.base.burrow_core.moe), ("b", self.compare.moe)):
             e_count = int(bank.n_routed_experts)
-            total = float(bank._load_total.item())
             eta_bank = float(eta) * math.sqrt(32.0 / float(e_count))
             metrics[f"{name}_inactive_experts"] = int(
                 (bank._load_counts == 0).sum().item()
             )
-            stats = bank.update_load_balance_bias(eta_bank)
-            if self.cfg.zero_center_balance_bias and eta_bank > 0.0 and total > 0.0:
-                bank.load_balance_bias.sub_(bank.load_balance_bias.mean())
+            stats = bank.update_load_balance_bias(eta_bank, zero_center=do_zero_center)
             metrics.update({f"{name}_{key}": value for key, value in stats.items()})
-            metrics[f"{name}_rel_load_max"] = float(e_count) * float(stats["load_max"])
             metrics[f"{name}_eta_bank"] = eta_bank
-            bias = bank.load_balance_bias.detach().float()
-            clamp = float(bank.load_balance_clamp)
-            metrics[f"{name}_bias_mean"] = float(bias.mean().item())
-            metrics[f"{name}_bias_std"] = float(bias.std(unbiased=False).item())
-            metrics[f"{name}_bias_clamp_frac"] = float(
-                (bias.abs() >= clamp - 1e-6).float().mean().item()
-            )
         metrics["load_max"] = max(metrics["a_load_max"], metrics["b_load_max"])
         metrics["rel_load_max"] = max(
             metrics["a_rel_load_max"], metrics["b_rel_load_max"]

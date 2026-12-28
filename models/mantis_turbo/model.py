@@ -271,8 +271,10 @@ class MantisTurboTransformer(nn.Module):
     def reset_load_stats(self) -> None:
         self.base.reset_load_stats()
 
-    def update_load_balance_biases(self, eta: float) -> dict[str, float]:
-        return self.base.update_load_balance_biases(eta)
+    def update_load_balance_biases(
+        self, eta: float, *, zero_center: bool = False
+    ) -> dict[str, float]:
+        return self.base.update_load_balance_biases(eta, zero_center=zero_center)
 
     def make_cache(
         self,

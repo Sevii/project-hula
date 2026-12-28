@@ -12,6 +12,7 @@ from models.mantis50.training import Mantis50TrainConfig
 @dataclass(frozen=True)
 class Mantis50ContinuationConfig(Mantis50TrainConfig):
     horizons: ClassVar[dict[str, int]] = {**HORIZONS, "continue_1b": 1_000_000_000}
+    pre_growth_branch: bool = False
 
     def __post_init__(self):
         super().__post_init__()
@@ -23,11 +24,28 @@ class Mantis50ContinuationConfig(Mantis50TrainConfig):
         pilot = cls.resume(path, name)
         if pilot.stage != "pilot":
             raise ValueError("Expected a completed pilot")
-        return replace(pilot, stage="continue_1b", ckpt_every=1000)
+        return replace(pilot, stage="continue_1b", ckpt_every=1000, pre_growth_branch=False)
+
+    @classmethod
+    def continue_from_pre_growth(cls, path, name, *, target_stage: str = "continue_1b"):
+        """Branch a 1B or 2B continuation from a pilot's pre-growth stable checkpoint (no cooldown shock)."""
+        if target_stage not in ("continue_1b", "full"):
+            raise ValueError(f"Unsupported target_stage={target_stage!r}")
+        pilot = cls.resume(path, name)
+        if pilot.stage != "pilot":
+            raise ValueError("Pre-growth continuation requires a pilot checkpoint")
+        return replace(
+            pilot,
+            stage=target_stage,
+            ckpt_every=1000 if target_stage == "continue_1b" else 2000,
+            pre_growth_branch=True,
+        )
 
     @cached_property
     def _pilot(self):
-        return replace(self, stage="pilot") if self.stage == "continue_1b" else None
+        if self.stage == "continue_1b" or self.pre_growth_branch:
+            return replace(self, stage="pilot", pre_growth_branch=False)
+        return None
 
     @property
     def _pilot_end(self):
@@ -48,25 +66,27 @@ class Mantis50ContinuationConfig(Mantis50TrainConfig):
         return super().batch_ramp_tokens
 
     def domain_weights_at(self, seen):
-        if self._pilot and seen < self._pilot_end:
+        if self._pilot and not self.pre_growth_branch and seen < self._pilot_end:
             return self._pilot.domain_weights_at(seen)
         return super().domain_weights_at(seen)
 
     def build_depth_schedule(self):
         schedule = super().build_depth_schedule()
-        if self._pilot:
+        if self._pilot and not self.pre_growth_branch:
             prefix = self._pilot.build_depth_schedule()
             schedule.depths[: len(prefix)] = prefix.depths
         return schedule
 
     @property
     def warmup_tokens(self):
-        if self._pilot:
+        if self._pilot and not self.pre_growth_branch:
             return self._pilot_end + (self.total_tokens - self._pilot_end) * 3 // 100
+        if self._pilot and self.pre_growth_branch:
+            return self._pilot.warmup_tokens
         return super().warmup_tokens
 
     def learning_rates(self, seen):
-        if not self._pilot or seen >= self.warmup_tokens:
+        if self.pre_growth_branch or not self._pilot or seen >= self.warmup_tokens:
             return super().learning_rates(seen)
         if seen < self._pilot_end:
             return self._pilot.learning_rates(seen)
@@ -81,6 +101,17 @@ class Mantis50ContinuationConfig(Mantis50TrainConfig):
             )
 
         prefix = self._pilot.build_depth_schedule()
+        if self.pre_growth_branch:
+            if state["step"] != prefix.pre_growth_step:
+                raise ValueError(
+                    f"Pre-growth branch requires step {prefix.pre_growth_step}, got {state['step']}"
+                )
+            flags, _ = self._pilot.restore_checkpoint(
+                state, model, opt, loader, prefix, device
+            )
+            schedule.cursor = prefix.cursor
+            return {**flags, "cooldown": False}, None
+
         if state["step"] != len(prefix) or state["tokens_seen"] != self._pilot_end:
             raise ValueError(
                 "Continuation requires the completed pilot's raw checkpoint"

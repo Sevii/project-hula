@@ -181,15 +181,18 @@ class MantisRaptorTransformer(Mantis50Transformer):
         super().reset_load_stats()
         self.compare.moe.reset_load_stats()
 
-    def update_load_balance_biases(self, eta):
+    def update_load_balance_biases(self, eta, *, zero_center=False):
         metrics = {}
         for name, bank in (("a", self.base.burrow_core.moe), ("b", self.compare.moe)):
             metrics[f"{name}_inactive_experts"] = int(
                 (bank._load_counts == 0).sum().item()
             )
-            stats = bank.update_load_balance_bias(eta)
+            stats = bank.update_load_balance_bias(eta, zero_center=zero_center)
             metrics.update({f"{name}_{key}": value for key, value in stats.items()})
         metrics["load_max"] = max(metrics["a_load_max"], metrics["b_load_max"])
+        metrics["rel_load_max"] = max(
+            metrics["a_rel_load_max"], metrics["b_rel_load_max"]
+        )
         return metrics
 
     def param_groups(

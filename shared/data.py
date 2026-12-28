@@ -445,6 +445,7 @@ class MultiDomainDataLoader:
         split: str = "train",
         role_weights: dict[str, RoleWeights] | None = None,
         mask_eos_transitions: bool = True,
+        mask_all_eos_transitions: bool = False,
         prefer_binpack: bool = False,
         cumulative: bool = False,
         single_pass: bool = False,
@@ -456,6 +457,7 @@ class MultiDomainDataLoader:
         self.seed = int(seed)
         self.default_split = split
         self.mask_eos_transitions = bool(mask_eos_transitions)
+        self.mask_all_eos_transitions = bool(mask_all_eos_transitions)
         self.prefer_binpack = bool(prefer_binpack)
         self.cumulative = cumulative
         self.single_pass = single_pass
@@ -660,7 +662,9 @@ class MultiDomainDataLoader:
                 assert isinstance(stream, PairedDomainShardStream)
                 (xa, ya, ra), (xb, yb, rb) = stream.next_pair_with_roles()
                 rw = self.role_weights.get(dom, DEFAULT_UNIFORM_WEIGHTS)
-                mask_eos = self.mask_eos_transitions and (stream.pack_mode == "binpack")
+                mask_eos = self.mask_eos_transitions and (
+                    self.mask_all_eos_transitions or stream.pack_mode == "binpack"
+                )
                 wa, rao, vma = _compute_row_weights(xa, ya, ra, rw, stream.eos_id, stream.pad_id, mask_eos)
                 wb, rbo, vmb = _compute_row_weights(xb, yb, rb, rw, stream.eos_id, stream.pad_id, mask_eos)
                 xs[i], ys[i], ws[i], rs[i], vm[i] = xa, ya, wa, rao, vma
@@ -672,7 +676,9 @@ class MultiDomainDataLoader:
                 stream = self.streams[dom]
                 x, y, r = stream.next_sequence_with_roles()
                 rw = self.role_weights.get(dom, DEFAULT_UNIFORM_WEIGHTS)
-                mask_eos = self.mask_eos_transitions and (stream.pack_mode == "binpack")
+                mask_eos = self.mask_eos_transitions and (
+                    self.mask_all_eos_transitions or stream.pack_mode == "binpack"
+                )
                 w, ro, v = _compute_row_weights(x, y, r, rw, stream.eos_id, stream.pad_id, mask_eos)
                 xs[i], ys[i], ws[i], rs[i], vm[i] = x, y, w, ro, v
                 dom_labels.append(dom)
@@ -755,7 +761,9 @@ class MultiDomainDataLoader:
     ) -> list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
         """Unweighted validation batches with exact valid-token mask (excludes pad & EOS transitions)."""
         stream = self.streams[domain]
-        mask_eos = self.mask_eos_transitions and (stream.pack_mode == "binpack")
+        mask_eos = self.mask_eos_transitions and (
+            self.mask_all_eos_transitions or stream.pack_mode == "binpack"
+        )
         parts = (stream.twin_a, stream.twin_b) if isinstance(stream, PairedDomainShardStream) else (stream,)
         if block_ids is not None:
             count = batch_size * num_batches

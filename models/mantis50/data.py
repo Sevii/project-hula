@@ -72,6 +72,8 @@ class Mantis50DataConfig:
     val_batches: int = 12
     ckpt_every: int = 2_000
     mask_eos_transitions: bool = True
+    mask_all_eos_transitions: bool = False
+    depth_schedule_mode: str = "ordered"
     reasoning_w_prompt: float = 0.25
     reasoning_w_answer: float = 6.0
     reasoning_w_eos: float = 1.0
@@ -136,6 +138,12 @@ class Mantis50DataConfig:
             else self.batch_tokens
         )
 
+    @property
+    def pre_growth_tokens(self):
+        if self.depth_schedule_mode == "progressive":
+            return self.total_tokens * 40 // 100
+        return self.growth_tokens
+
     def build_depth_schedule(self):
         return MantisTurboDepthSchedule(
             total_tokens=self.total_tokens,
@@ -144,6 +152,7 @@ class Mantis50DataConfig:
             initial_batch_tokens=self.initial_batch_tokens,
             batch_tokens=self.batch_tokens,
             batch_ramp_tokens=self.batch_ramp_tokens,
+            mode=self.depth_schedule_mode,  # type: ignore[arg-type]
             seed=self.seed,
         )
 

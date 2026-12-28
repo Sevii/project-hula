@@ -13,7 +13,7 @@ from shared.kernels.registry import KernelConfig
 from shared.optim import wsd_lr_at_tokens
 
 MantisTurboOptimizer = Literal["adamw", "muon"]
-MantisTurboScheduleMode = Literal["ordered", "shuffled"]
+MantisTurboScheduleMode = Literal["ordered", "shuffled", "progressive"]
 MantisTurboDataMix = Literal["v1", "v2_1b"]
 MantisTurboStage = Literal[
     "mantis_turbo",
@@ -255,7 +255,7 @@ class MantisTurboDepthSchedule:
         mid_cycles: int = 9,
         deep_cycles: int = 12,
     ) -> None:
-        if mode not in ("ordered", "shuffled"):
+        if mode not in ("ordered", "shuffled", "progressive"):
             raise ValueError(f"Unknown schedule mode {mode!r}")
         self.mode = mode
         self.seed = int(seed)
@@ -271,7 +271,6 @@ class MantisTurboDepthSchedule:
         cooldown_blocks = math.ceil(stable_end_tokens / batch_tokens)
         end_blocks = math.ceil(total_tokens / batch_tokens)
 
-        early_blocks = [self.shallow_cycles] * growth_blocks + [self.deep_cycles] * max(0, cooldown_blocks - growth_blocks)
         n_tail = max(0, end_blocks - cooldown_blocks)
         side = round(0.30 * n_tail)
         tail_blocks = (
@@ -282,14 +281,51 @@ class MantisTurboDepthSchedule:
 
         rng = random.Random(self.seed)
         rng.shuffle(tail_blocks)
-        if self.mode == "shuffled":
-            pre_blocks = early_blocks.copy()
-            rng.shuffle(pre_blocks)
+        if self.mode == "progressive":
+            # pretrain_v2 progressive schedule:
+            #   0-40%: C=6
+            #  40-65%: shuffled 50/50 C=6 / C=9
+            #  65-80%: shuffled 25/45/30 C=6 / C=9 / C=12
+            # 80-100%: shuffled 30/40/30 C=6 / C=9 / C=12
+            pre_growth_blocks = min(
+                growth_blocks, math.ceil((total_tokens * 0.40) / batch_tokens)
+            )
+            n_mid = max(0, growth_blocks - pre_growth_blocks)
+            mid_shallow = n_mid // 2
+            mid_phase = [self.shallow_cycles] * mid_shallow + [self.mid_cycles] * (
+                n_mid - mid_shallow
+            )
+            rng.shuffle(mid_phase)
+
+            n_late = max(0, cooldown_blocks - growth_blocks)
+            late_shallow = round(0.25 * n_late)
+            late_deep = round(0.30 * n_late)
+            late_mid = max(0, n_late - late_shallow - late_deep)
+            late_phase = (
+                [self.shallow_cycles] * late_shallow
+                + [self.mid_cycles] * late_mid
+                + [self.deep_cycles] * late_deep
+            )
+            rng.shuffle(late_phase)
+            pre_blocks = [self.shallow_cycles] * pre_growth_blocks + mid_phase + late_phase
         else:
-            pre_blocks = early_blocks
+            pre_growth_blocks = growth_blocks
+            early_blocks = [self.shallow_cycles] * growth_blocks + [self.deep_cycles] * max(
+                0, cooldown_blocks - growth_blocks
+            )
+            if self.mode == "shuffled":
+                pre_blocks = early_blocks.copy()
+                rng.shuffle(pre_blocks)
+            else:
+                pre_blocks = early_blocks
 
         if has_half_ramp:
             pre_updates = [d for d in pre_blocks[:ramp_blocks] for _ in range(2)] + pre_blocks[ramp_blocks:]
+            self.pre_growth_step = (
+                2 * pre_growth_blocks
+                if pre_growth_blocks <= ramp_blocks
+                else ramp_blocks + pre_growth_blocks
+            )
             self.growth_step = (
                 2 * growth_blocks if growth_blocks <= ramp_blocks else ramp_blocks + growth_blocks
             )
@@ -298,6 +334,7 @@ class MantisTurboDepthSchedule:
             )
         else:
             pre_updates = pre_blocks
+            self.pre_growth_step = pre_growth_blocks
             self.growth_step = growth_blocks
             self.cooldown_step = cooldown_blocks
 

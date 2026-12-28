@@ -70,6 +70,7 @@ def training_loader(cfg, role_weights):
         split="train_easy" if cfg.easy_split_end_tokens else "train",
         role_weights=role_weights,
         mask_eos_transitions=cfg.mask_eos_transitions,
+        mask_all_eos_transitions=getattr(cfg, "mask_all_eos_transitions", False),
         prefer_binpack=True,
         cumulative=v3,
         single_pass=v3,
@@ -172,6 +173,7 @@ def validation_data(cfg, device):
         seed=cfg.seed + 99,
         split="val",
         mask_eos_transitions=cfg.mask_eos_transitions,
+        mask_all_eos_transitions=getattr(cfg, "mask_all_eos_transitions", False),
         prefer_binpack=True,
     )
     batches = {}

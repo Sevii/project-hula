@@ -1,0 +1,19 @@
+batch: mantis_raptor_v2_warmup_check
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 3
+jobs:
+  - name: mantis_raptor_v2_warmup_check
+    description: "93-step Raptor warmup audit under pretrain_v2 zero-centered warmup-boosted MoE balancing"
+    est_min: 3
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    artifact: runs/mantis_raptor/v2_warmup_check_v1.json
+    cmd:
+      - python
+      - scripts/check_raptor_v2_warmup.py
+      - --output
+      - runs/mantis_raptor/v2_warmup_check_v1.json
+      - --pretrain-v2

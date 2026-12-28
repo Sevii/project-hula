@@ -1,0 +1,52 @@
+# Matched 100M pilot comparing frozen pretrain_v1 against pretrain_v2 schedule/balancer/EMA/16GB safety.
+batch: mantis_raptor_pretrain_v2_pilot_100m_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 20
+
+jobs:
+  - name: mantis_raptor_pretrain_v1_ctrl_100m_v1
+    description: "Matched 100M Raptor pretrain_v1 baseline (ordered C6->C12, fixed balancer)"
+    est_min: 55
+    run_dir: runs/mantis_raptor/mantis_raptor_pretrain_v1_ctrl_100m_v1
+    artifact: runs/mantis_raptor/mantis_raptor_pretrain_v1_ctrl_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.mantis_raptor.train
+      - --stage
+      - pilot
+      - --run-name
+      - mantis_raptor_pretrain_v1_ctrl_100m_v1
+      - --micro-batch-size
+      - "4"
+      - --no-grad-ckpt
+      - --kernels
+      - custom
+
+  - name: mantis_raptor_pretrain_v2_sched_100m_v1
+    description: "Matched 100M Raptor pretrain_v2 pilot (progressive 6->6/9->6/9/12, warmup balancer, C12-only ckpt)"
+    est_min: 55
+    run_dir: runs/mantis_raptor/mantis_raptor_pretrain_v2_sched_100m_v1
+    artifact: runs/mantis_raptor/mantis_raptor_pretrain_v2_sched_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.mantis_raptor.train
+      - --stage
+      - pilot
+      - --run-name
+      - mantis_raptor_pretrain_v2_sched_100m_v1
+      - --pretrain-v2
+      - --micro-batch-size
+      - "4"
+      - --no-grad-ckpt
+      - --kernels
+      - custom

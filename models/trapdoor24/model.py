@@ -300,21 +300,41 @@ class RoutedExpertBank(nn.Module):
         self._load_total.zero_()
 
     @torch.no_grad()
-    def update_load_balance_bias(self, eta: float) -> dict[str, float]:
+    def update_load_balance_bias(
+        self, eta: float, *, zero_center: bool = False
+    ) -> dict[str, float]:
         total = float(self._load_total.item())
+        bias = self.load_balance_bias.detach().float()
+        clamp = float(self.load_balance_clamp)
         if total <= 0.0:
-            return {"load_entropy": 1.0, "load_min": 0.0, "load_max": 0.0}
+            return {
+                "load_entropy": 1.0,
+                "load_min": 0.0,
+                "load_max": 0.0,
+                "rel_load_max": 0.0,
+                "bias_mean": float(bias.mean().item()),
+                "bias_std": float(bias.std(unbiased=False).item()),
+                "bias_clamp_frac": float((bias.abs() >= clamp - 1e-6).float().mean().item()),
+            }
         fracs = (self._load_counts / total).to(torch.float32)
         target = 1.0 / float(self.n_routed_experts)
         if eta > 0.0:
             delta = float(eta) * torch.sign(target - fracs)
             self.load_balance_bias.add_(delta).clamp_(-self.load_balance_clamp, self.load_balance_clamp)
+            if zero_center:
+                self.load_balance_bias.sub_(self.load_balance_bias.mean())
         probs = fracs.clamp_min(1e-12)
         entropy = float(-(probs * probs.log()).sum().item() / torch.log(torch.tensor(float(self.n_routed_experts))).item())
+        bias = self.load_balance_bias.detach().float()
+        load_max = float(fracs.max().item())
         stats = {
             "load_entropy": entropy,
             "load_min": float(fracs.min().item()),
-            "load_max": float(fracs.max().item()),
+            "load_max": load_max,
+            "rel_load_max": float(self.n_routed_experts) * load_max,
+            "bias_mean": float(bias.mean().item()),
+            "bias_std": float(bias.std(unbiased=False).item()),
+            "bias_clamp_frac": float((bias.abs() >= clamp - 1e-6).float().mean().item()),
         }
         self.reset_load_stats()
         return stats
@@ -977,10 +997,12 @@ class Trapdoor24Transformer(nn.Module):
         if self.burrow_core is not None:
             self.burrow_core.moe.reset_load_stats()
 
-    def update_load_balance_biases(self, eta: float) -> dict[str, float]:
+    def update_load_balance_biases(
+        self, eta: float, *, zero_center: bool = False
+    ) -> dict[str, float]:
         if self.burrow_core is None:
             return {}
-        return self.burrow_core.moe.update_load_balance_bias(eta)
+        return self.burrow_core.moe.update_load_balance_bias(eta, zero_center=zero_center)
 
     def param_groups(
         self,
