@@ -61,7 +61,8 @@ function start(next,run=null) {
 }
 
 function render(){
-  const s=current=trip(board,islands[level][0],seed,moves), done=s.status!=="playing";
+  const ticks=replay ? budget(replay) : islands[level][0];
+  const s=current=trip(board,ticks,seed,moves), done=s.status!=="playing";
   $("scene").hidden=display!=="board";
   $("prompt").hidden=display==="board";
   $("prompt").textContent=observation(s,display==="brief");
@@ -82,7 +83,7 @@ function render(){
   let message="Fords cost 1 tick in sun or 3 in a storm. Both are equally likely. Each ? hides 8 supplies or a rock with equal odds.";
   if (s.sky!=="?") message=s.sky==="sun"?"Clear skies. Fords take 1 tick.":"Storm. Fords take 3 ticks.";
   if (moves.length && !done) {
-    const last=trip(board,islands[level][0],seed,moves.slice(0,-1));
+    const last=trip(board,ticks,seed,moves.slice(0,-1));
     const action=moves.at(-1);
     if (last[action]==="?") message=(last.loot===s.loot?"Rock found. Lost 1 tick. ":"Found 8 supplies. ")+message;
   }

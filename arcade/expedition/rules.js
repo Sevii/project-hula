@@ -56,14 +56,25 @@ function observation(s, brief=false) {
           [...s.actions].filter(d=>d!=="F").map(d=>d+s[d]).join(" "),"Pick "+[...s.actions].join(" ")].join("\n");
 }
 
+function budget(run) {
+  return run.version === "expedition-v2" ? run.ticks : islands[run.level][0];
+}
+
 function verify(run) {
   const {level,seed,map,moves,status,score}=run;
-  if (run.version!=="expedition-v1" || typeof level!=="string" || !Object.hasOwn(islands,level) ||
+  if (!["expedition-v1","expedition-v2"].includes(run.version) || typeof level!=="string" || !Object.hasOwn(islands,level) ||
       !Number.isInteger(seed) || !Array.isArray(map) || typeof moves!=="string") throw Error("Invalid trip");
-  const [ticks,base]=islands[level];
-  if (map.length!==base.length || moves.length>ticks+1 ||
+  const ticks=budget(run), base=islands[level][1];
+  if (!Number.isInteger(ticks) || ticks<1 || ticks>16 || map.length!==base.length || moves.length>ticks+1 ||
       map.some(r=>typeof r!=="string" || r.length!==base.length || /[^.H1-9~#?]/.test(r)) ||
       map.join("").split("H").length!==2) throw Error("Invalid map");
+  if (run.version==="expedition-v2") {
+    const n=map.length, i=map.join("").indexOf("H"), x=i%n, y=Math.floor(i/n);
+    const bits=map.join("").split("?").length;
+    if (bits>5 || seed<0 || seed>=2**bits || ![0,n-1].includes(x) || ![0,n-1].includes(y) ||
+        ("#?".includes(map[y][Math.abs(x-1)]) && "#?".includes(map[Math.abs(y-1)][x])))
+      throw Error("Invalid scenario");
+  }
   const end=trip(map,ticks,seed,moves);
   if (status!==end.status || score!==end.score) throw Error("Replay mismatch");
   return run;

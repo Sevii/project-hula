@@ -1,6 +1,6 @@
 # Games about making good decisions under uncertainty
 
-These six proposals use the same one-letter actions as the arcade. Each pair changes one fact that should reverse the decision. All rewards are in-game points or success probabilities. The player knows the objective before choosing.
+[Play these six games](chance/index.html) or use the [text, Lua and Python interfaces](chance/README.md). Each uses one-letter actions. Each pair changes one fact that should reverse the decision. All rewards are in-game points or success probabilities. The player knows the objective before choosing.
 
 **Start with Two Orchards.** The model has to recognize when learning something now will help on a future turn. The difference between one and two turns is enough to test that idea.
 

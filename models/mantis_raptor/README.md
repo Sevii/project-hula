@@ -6,6 +6,54 @@ The [model](model.py) implements the [Raptor design](../../docs/model_concepts/m
 
 ## Start with the 100M pilot
 
+### One L40S on Modal
+
+The [Modal launcher](../../scripts/modal_raptor.py) uses the same 100M schedule as
+the desktop pilot. It reuses the [staged v3 data](../../docs/modal_hive.md#first-use-in-a-workspace)
+read-only and writes to `hula-raptor-runs` under
+`/mantis_raptor/mantis_raptor_pilot_100m_l40s_v1`. Launch from the repository root.
+
+```sh
+uv run modal run --detach scripts/modal_raptor.py
+uv run modal app logs <app-id> --follow
+uv run modal volume ls hula-raptor-runs /mantis_raptor/mantis_raptor_pilot_100m_l40s_v1
+```
+
+The first command starts one billable L40S with a three-hour timeout per attempt.
+The worker checks the GPU, Sinkhorn gradients, Gear B kernels and both expert
+banks before training. The trainer checks the shard hashes and physical data
+budgets, then initializes fresh weights with seed 1729. Both banks log routing
+statistics separately. Review `a_load_max` and `b_load_max` at the end of warmup.
+
+After a stopped run with a raw checkpoint, use
+`uv run modal run --detach scripts/modal_raptor.py --resume` from the same
+snapshot. Keep one writer per run directory. The worker also recovers the
+latest raw checkpoint on Modal preemption. Look for `summary.json` after both
+final validations.
+
+### Extend the Modal pilot to 1B
+
+Once the pilot has written `ckpt_final.pt` and `summary.json`, launch the
+continuation from the same training snapshot with the 1B launcher enabled.
+
+```sh
+uv run modal run --detach scripts/modal_raptor.py --continue-to-1b
+```
+
+This uses one L40S with a ten-hour timeout per attempt. Outputs go to
+`hula-raptor-runs` under `/mantis_raptor/mantis_raptor_continue_1b_l40s_v1`.
+The raw checkpoint restores both expert banks, the optimizer, RNG and data
+cursors at step 1,984. The [continuation schedule](../mantis50/continuation.py)
+ramps learning rates back up over 27M positions, switches from six to twelve
+cycles at 650M and starts a fresh EMA during cooldown at 800M. Including the
+pilot, the last full batch ends at 1,000,013,824 positions (step 15,717).
+
+The first new recovery checkpoint is `ckpt_step_2000.pt`. After an interruption
+with a saved checkpoint, add `--resume` to the command above. Check that the
+previous worker has stopped before restarting.
+
+### Training desktop
+
 The [pilot](../../queues/mantis_raptor_pilot_100m.yaml) and [fresh 2B run](../../queues/mantis_raptor_full_2b.yaml) are separate jobs on the training desktop. Both use the pinned v3 tokenizer and shards, seed 1729, 2,048 positions per row, BF16 autocast and Muon with AdamW for the routers. Each step accumulates four microbatches of four rows, then eight after the batch ramp. Activation checkpointing is off. The trainer writes recovery checkpoints independently of this setting.
 
 | Event | Pilot | Full |

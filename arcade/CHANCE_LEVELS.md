@@ -2,7 +2,7 @@
 
 The [maze progression](../docs/maze_eval.md) goes from following a passage to recovering at a fork to taking a detour. The [chance games](CHANCE.md) can follow the same progression. Compare two choices, change course after an outcome, then sacrifice points now to improve a later decision.
 
-Use **Two Orchards** to test how far ahead a model plans and **Storm Ferry** to test whether it changes its plan during play. Keep each response to one action token. These are proposed levels and reference calculations for future generators.
+Use **Two Orchards** to test how far ahead a model plans and **Storm Ferry** to test whether it changes its plan during play. Keep each response to one action token. The [implemented tiers and catalog](chance/README.md) use these reference calculations. The design targets below also describe possible extensions, including branching ferry maps and memory tests that hide earlier observations.
 
 ## What makes a level harder?
 

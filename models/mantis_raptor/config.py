@@ -2,8 +2,8 @@
 
 from dataclasses import dataclass, field
 
+from models.mantis50.continuation import Mantis50ContinuationConfig
 from models.mantis50.model import Mantis50ModelConfig
-from models.mantis50.training import Mantis50TrainConfig
 
 RAPTOR_ARCH = "mantis_raptor"
 MANTIS_RAPTOR_EXACT_PARAMS = 50_068_592
@@ -41,7 +41,7 @@ class MantisRaptorModelConfig(Mantis50ModelConfig):
 
 
 @dataclass(frozen=True)
-class MantisRaptorTrainConfig(Mantis50TrainConfig):
+class MantisRaptorTrainConfig(Mantis50ContinuationConfig):
     model: MantisRaptorModelConfig = field(default_factory=MantisRaptorModelConfig)
     runs_dir: str = "runs/mantis_raptor"
 

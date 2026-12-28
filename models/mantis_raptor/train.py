@@ -1,4 +1,4 @@
-"""Pretrain Mantis-Raptor on the audited 100M pilot or fresh 2B schedule."""
+"""Run the Raptor 100M pilot, extend it to 1B, or train a fresh 2B model."""
 
 from models.mantis50.cli import parse_pretrain_args
 from models.mantis50.training import run_training as run_mantis50_training
@@ -16,6 +16,7 @@ def parse_args(argv=None):
         MantisRaptorTrainConfig,
         MantisRaptorModelConfig,
         dense_decode=False,
+        continue_from_pilot=MantisRaptorTrainConfig.continue_from_pilot,
     )
 
 

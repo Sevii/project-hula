@@ -4,7 +4,7 @@
 
 Start with [Expedition](expedition/README.md). It already has replayable chance events, short observations, a Lua baseline and an [exact solver](expedition/game.py) that uses only public information. That lets us measure how much value a decision gives up even when the player gets lucky. Use the [maze RL pilot](../maze_loop_fuel/rl/README.md) as the starting point for training.
 
-**Status** — The games, maze trainer and measurements below exist. The checkboxes describe proposed work. The pilot sizes and thresholds are initial engineering targets. Record any changes before opening the test set.
+**Status** — The [local RL package](rl/README.md) supports all 13 games. The [six chance games](chance/README.md) now have 15,000 generated scenarios across five tiers, exact decision grading and matched rollouts. Expedition now has two disjoint curricula, paired evaluation and an export of optimal training decisions. The [three-update CPU run](rl/ROUTES.md) showed no reliable validation gain. The 100-update pilot, held-out model tests and training across games remain open.
 
 | Milestone | Deliverable | Decision it enables |
 |---|---|---|
@@ -19,7 +19,7 @@ Start with [Expedition](expedition/README.md). It already has replayable chance 
 
 Build the first change entirely under `arcade/rl/`. Start with `environment.py`, `replay.py` and `test_environment.py`. Wrap the existing simulator so browser play, shell control, Lua and training keep the same rules.
 
-Proposed Python interface, following the [maze step convention](../maze_loop_fuel/rl/environment.py) without adding a Gymnasium dependency
+The Python interface follows the [maze step convention](../maze_loop_fuel/rl/environment.py) and uses only the standard library.
 
 ```python
 from arcade.rl import ArcadeEnv
@@ -33,10 +33,10 @@ while True:
         break
 ```
 
-- [ ] Give the policy only a fresh public observation. Keep the current full prompt as the default and track `brief` as a separate setting. Expose the same public fields to Lua and shell JSON. Preserve one-character replies and check that each action round-trips as one token with the chosen tokenizer.
-- [ ] Support a fixed scenario and world for matched runs. For seeded resets, derive independent layout and world draws. The sampler owns a separate random stream for policy choices. Keep world IDs, unrevealed outcomes, split IDs, solver values and replay metadata outside model inputs.
-- [ ] Pay zero during play. On returning home, pay `max(0, loot - fee)`. Being late pays zero. Both are terminal game outcomes, including a successful return on the last tick. Reserve truncation for external cutoffs and exclude interrupted episodes from complete training groups. Reject invalid actions without advancing the state.
-- [ ] Save a private, versioned replay with the starting board, budget, world, actions, stop reason and score. Preserve the existing `expedition-v1` reader. Support generated boards with explicit budgets before exporting them to the browser.
+- [x] Give the policy only a fresh public observation. Keep the current full prompt as the default and track `brief` as a separate setting. Expose the same public fields to Lua and shell JSON. Preserve one-character replies and check that each action round-trips as one token with the chosen tokenizer.
+- [x] Support a fixed scenario and world for matched runs. For seeded resets, derive independent layout and world draws. The sampler owns a separate random stream for policy choices. Keep world IDs, unrevealed outcomes, split IDs, solver values and replay metadata outside model inputs.
+- [x] Pay zero during play. On returning home, pay `max(0, loot - fee)`. Being late pays zero. Both are terminal game outcomes, including a successful return on the last tick. Reserve truncation for external cutoffs and exclude interrupted episodes from complete training groups. Reject invalid actions without advancing the state.
+- [x] Save a private, versioned replay with the starting board, budget, world, actions, stop reason and score. Preserve the existing `expedition-v1` reader. Support generated boards with explicit budgets before exporting them to the browser.
 
 **Pass when** every original island replays identically across all 64 worlds on fixed test policies. Compare prompts, action lists, ticks, loot and score after each step. Test that worlds with the same public history produce identical policy inputs, including after a forecast, a blocked exploration attempt and a ford crossing. Keep the existing Python, browser, Lua and shell tests green.
 
@@ -44,10 +44,10 @@ while True:
 
 Today `--seed` changes weather and unknown sites. `--variant` changes orientation and supply values. Neither provides a new route network. Add an explicit scenario containing the map and deadline, then derive the world count from that map.
 
-- [ ] Generate connected routes with a corner camp, visible supplies, alternative routes, fords and optional unknown sites. Keep at least one playable exit in every world. Vary deadline slack independently of map size. Reject unwinnable starts, forced openings in decision tests and maps with no meaningful choice.
-- [ ] Use public-state `action_values` to record the best expected score, opening action gaps, forecast value and the cost of simple strategies. Balance openings across directions and include examples where buying weather information helps, hurts or ties. Include paired maps where changing one fact flips the best action and controls where it stays the same.
-- [ ] Assign whole layout families to splits **before** sampling worlds or augmenting. Canonicalize the camp and traversable geometry across rotations and reflections, ignoring loot amounts and deadlines. Keep related twins, controls and all variants together even if a changed wall alters the geometry. Reserve the five public islands and their families for regression checks.
-- [ ] Write a versioned manifest with generation settings, family IDs, split, seed, difficulty, solver cost and rejection counts. Audit overlap and reproduce the same manifest digest from the same recipe. Keep solver labels in evaluator-side data.
+- [x] Generate connected routes with a corner camp, visible supplies, alternative routes, fords and optional unknown sites. Keep at least one playable exit in every world. Vary deadline slack independently of map size. Reject unwinnable starts, forced openings in decision tests and maps with no meaningful choice.
+- [x] Use public-state `action_values` to record the best expected score, opening action gaps, forecast value and the cost of simple strategies. Balance openings across directions and include examples where buying weather information helps, hurts or ties. Include paired maps where changing one fact flips the best action and controls where it stays the same.
+- [x] Assign whole layout families to splits **before** sampling worlds or augmenting. Canonicalize the camp and traversable geometry across rotations and reflections, ignoring loot amounts and deadlines. Keep related twins, controls and all variants together even if a changed wall alters the geometry. Reserve the five public islands and their families for regression checks.
+- [x] Write a versioned manifest with generation settings, family IDs, split, seed, difficulty, solver cost and rejection counts. Audit overlap and reproduce the same manifest digest from the same recipe. Keep solver labels in evaluator-side data.
 
 | Proposed tier | Size | Ticks | First use |
 |---|---|---|---|
@@ -77,20 +77,22 @@ An exact check of uniform random legal actions on the five original maps gives t
 
 To reproduce, propagate equal probability over the available actions to terminal scores for each fixed world. For that world's score distribution `p`, compute `1 - sum(p(score)**4)`, then average over worlds. Hard illustrates why home rate alone is misleading. A player can return empty-handed.
 
-- [ ] Add a batched direct-action sampler. Adapt [maze policy scoring](../maze_loop_fuel/rl/policy.py) to the arcade alphabets. Group live requests by action count, preserve the ordered choices per row and restore episode order when runs finish at different times. Cache deterministic evaluation decisions only. Sample every training decision independently.
-- [ ] Run a frozen checkpoint on 64 training groups per candidate tier, four samples per group. Prefer a compatible Mantis-Hive 50M checkpoint for the pilot. Verify the tokenizer, depth and context limit. Use the existing Shrew16 replay as a regression reference. Record the actual parent checkpoint digest.
-- [ ] Log score variation, positive scores, home rate, action entropy, forecast usage, failures, prompt tokens and episodes per second by tier. Compare uniform random, a fixed preference order, [Coast Lua](expedition/coast.lua), the frozen greedy policy and the public-information solver.
+- [x] Add a batched direct-action sampler. Adapt [maze policy scoring](../maze_loop_fuel/rl/policy.py) to the arcade alphabets. Group live requests by action count, preserve the ordered choices per row and restore episode order when runs finish at different times. Cache deterministic evaluation decisions only. Sample every training decision independently.
+- [x] Run a frozen checkpoint on 64 training groups per candidate tier, four samples per group. Prefer a compatible Mantis-Hive 50M checkpoint for the pilot. Verify the tokenizer, depth and context limit. Use the existing Shrew16 replay as a regression reference. Record the actual parent checkpoint digest.
+- [x] Log score variation, positive scores, home rate, action entropy, forecast usage, failures, prompt tokens and episodes per second by tier. Compare uniform random, a fixed preference order, [Coast Lua](expedition/coast.lua), the frozen greedy policy and the public-information solver.
 
 **Decision** — Begin with tiers where at least 16 of 64 groups show different scores. If few groups qualify, inspect collapsed actions and prompt errors, then try shorter routes or eight samples per group. If a supervised warm-up is needed, train on optimal actions from training families only and retain that warmed checkpoint as its own comparison baseline.
 
 ## 4. Verify one update, then run the pilot
 
-- [ ] Reuse [leave-one-out advantages](../shared/posttrain/rloo.py) and the [maze trainer's](../maze_loop_fuel/rl/train.py) probability replay checks. Replace the maze-specific outcome aggregation with each complete trip's banked score. Each sample's advantage is its score minus the mean of its peers. Weight the sum of its action log probabilities by that advantage.
-- [ ] Start with a small CPU model. Verify that a mixed-score group gives a finite gradient and changes weights. A tied group must leave weights, Adam state and update count untouched. Test variable action counts, forced moves, uneven episode lengths, identical sampling and replay distributions, and deterministic checkpoint resume.
+- [x] Reuse [leave-one-out advantages](../shared/posttrain/rloo.py) and the [maze trainer's](../maze_loop_fuel/rl/train.py) probability replay checks. Replace the maze-specific outcome aggregation with each complete trip's banked score. Each sample's advantage is its score minus the mean of its peers. Weight the sum of its action log probabilities by that advantage.
+- [x] Start with a small CPU model. Verify that a mixed-score group gives a finite gradient and changes weights. A tied group must leave weights, Adam state and update count untouched. Test variable action counts, forced moves, uneven episode lengths, identical sampling and replay distributions, and deterministic checkpoint resume.
+- [x] Train three updates on the original tier 2 set. Compare the parent and resulting checkpoint on 30 original and 24 longer-route validation families, averaging all worlds within each family.
+- [x] Remove the adjacent-cache shortcut in a separate manifest. Probe the parent on 64 four-sample groups each for tiers 2 and 3. Export optimal training decisions with all tied answers accepted.
 - [ ] Run the direct-action pilot with four samples per group, temperature 1, AdamW at `3e-6`, zero weight decay and gradient norm clipping at 1. Target 100 actual optimizer updates, capped at 400 sampled groups. Validate at update 0 and every 25 updates. Log both counters. Stop and diagnose if the cap arrives first.
-- [ ] Under `arcade/outputs/rl/<run>/`, save the recipe, manifest digest, private rollout log, summary, checkpoints, optimizer and random states. Compare policies on the same starts and report wall time and tokens alongside updates.
+- [x] Under `arcade/outputs/rl/<run>/`, save the recipe, manifest digest, private rollout log, summary, checkpoints, optimizer state and per-group random seeds. Compare policies on the same starts and report wall time and tokens alongside updates.
 
-Keep three experiments separately labeled. Run the first one before spending compute on the others.
+The trainer currently supports terminal reward. Keep three experiments separately labeled. Run the first one before spending compute on the others.
 
 | Experiment | Training signal | Question |
 |---|---|---|
@@ -117,10 +119,10 @@ Select the recipe on validation families. Freeze it before testing. Compare the 
 
 ## 6. Expand the arcade
 
-1. **Share the interface.** Wrap [the five original games](games.py) and [MazeEnv](../maze_loop_fuel/rl/environment.py). Preserve each game's action rules, including charged blocked moves, and maze termination and truncation semantics. Use win/loss for the five puzzles and retain the maze's existing scoring. Keep public examples for regression tests.
+1. **Shared interface completed.** The [adapters](rl/adapters.py) wrap [the five original games](games.py) and [MazeEnv](../maze_loop_fuel/rl/environment.py), preserving charged blocked moves, native maze rewards and stop conditions. Keep public examples for regression tests.
 2. **Add generated tasks.** Start with Shell Shuffle and Number Forge for cheap exact checks, then Switchyard, Crate Escape and Codebreaker. Give each a generator, a reference solver, matched twins and a split audit. For Codebreaker, evaluate guesses from the remaining possible secrets.
-3. **Isolate reasoning under chance.** Build [Two Orchards and Storm Ferry](CHANCE.md) first to separate exploration from deadline management. Add Scout's Fee for information purchases, then Last Lantern, Beacon Bay and Signal Towers. Use the [difficulty progression](CHANCE_LEVELS.md) to vary planning horizon, uncertainty and memory separately.
+3. **Six chance games implemented.** [Two Orchards, Storm Ferry, Scout’s Fee, Last Lantern, Beacon Bay and Signal Towers](chance/README.md) share the step API. Each has 2,000 training, 250 validation and 250 test scenarios. Measure fixed-action baselines and difficulty by tier before mixing their rewards in training.
 4. **Try Lua policies.** Start with guided choices, then generate a complete `decide(s)` once per candidate. Evaluate the same function on a matched batch of islands in the existing restricted worker. Count generated tokens once, record invalid programs and timeouts, and compare against direct actions on the same starts.
 5. **Scale the curriculum.** Target 10,000 distinct training families once generation throughput is known. Try 8×8 and 10×10 islands with longer deadlines. Keep an exact small suite and label sampled estimates on large maps. Mix games by sampling a game first and forming groups within it. Report gains by game so different score scales stay interpretable.
 
-**First change to review** — An Expedition episode can be reset, played through the shared API, saved, and replayed with identical public observations and score. This milestone needs no model checkpoint or GPU.
+**Next experiment** — Compare a supervised warm-up on training-only optimal decisions with the frozen parent, especially on returning with cargo. Recheck four-sample variation on longer tier 3 routes before training there. Keep the warmed checkpoint as its own baseline for subsequent terminal-reward updates. Test and transfer families remain reserved.

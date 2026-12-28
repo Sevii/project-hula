@@ -117,6 +117,16 @@ The offline player includes [these two recorded trips](recordings.js) under **Pl
 
 A world fixes the weather and every unknown tile before the first move. `--seed` selects one world modulo the world count. With no seed the environment samples one uniformly. `--variant N` independently changes the orientation and cache values. Variant zero uses the original board. These are five handcrafted layouts with variations. More seeds change hidden outcomes without creating new topologies.
 
+Use `--island-seed` to generate a new layout at the selected level. This works with text, shell JSON, Lua and checkpoints. The generated replay includes its deadline and can be opened in the same offline player. For training, use the [audited RL splits](../rl/README.md). Raw generated seeds can repeat a layout from another split.
+
+```sh
+python3 -m arcade.expedition --level medium --island-seed 27 --seed 1 --json
+python3 -m arcade.expedition --level easy --island-seed 27 --seed 1 \
+  --lua arcade/expedition/coast.lua --out arcade/outputs/coast-generated.json
+```
+
+For a [longer route](../rl/ROUTES.md), replace `--island-seed` with `--route-seed` at Easy through Expert. Every supply cache and unknown site requires a round trip of at least 4, 6, 8 or 10 moves respectively. A dry route always works even if every hidden site is a rock.
+
 The reference solver averages the public possibilities for each action, then plans optimally from the resulting observations. It never reads the seed. `--eval` tests every world with equal weight. Regret is the optimal expected score minus the policy's mean score. A lucky or unlucky draw alone cannot determine this metric.
 
 | Level | Map | Ticks | Worlds | Optimal mean | Coast Lua mean |

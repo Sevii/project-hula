@@ -36,6 +36,42 @@ def layout(level: str, variant: int = 0) -> tuple[int, tuple[str, ...]]:
 
 
 @dataclass(frozen=True, slots=True)
+class Scenario:
+    """A public island and deadline, independent of the private chance draw."""
+
+    rows: tuple[str, ...]
+    ticks: int
+
+    def __post_init__(self):
+        n = len(self.rows)
+        if (
+            not isinstance(self.rows, tuple)
+            or not 3 <= n <= 7
+            or any(
+                not isinstance(row, str)
+                or len(row) != n
+                or set(row) - set(".H123456789~#?")
+                for row in self.rows
+            )
+        ):
+            raise ValueError("Expected a square island of size 3 to 7")
+        if type(self.ticks) is not int or not 1 <= self.ticks <= 16:
+            raise ValueError("Expected 1 to 16 ticks")
+        tiles = "".join(self.rows)
+        if tiles.count("H") != 1 or tiles.count("?") > 4:
+            raise ValueError("Expected one camp and at most four unknown tiles")
+        y, x = divmod(tiles.index("H"), n)
+        if x not in (0, n - 1) or y not in (0, n - 1):
+            raise ValueError("Camp must be in a corner")
+        if self.rows[y][abs(x - 1)] in "#?" and self.rows[abs(y - 1)][x] in "#?":
+            raise ValueError("Camp requires a guaranteed exit")
+
+    @property
+    def level(self):
+        return tuple(ISLANDS)[len(self.rows) - 3]
+
+
+@dataclass(frozen=True, slots=True)
 class State:
     """Complete public information. Coordinates start at 1 in the upper left."""
 
@@ -157,14 +193,20 @@ def outcomes(s: State, action: str) -> tuple[State, ...]:
 
 def world_count(level):
     """One independent bit for weather and each unexplored tile."""
-    return 1 << (1 + sum(row.count("?") for row in ISLANDS[level][1]))
+    rows = level.rows if isinstance(level, Scenario) else ISLANDS[level][1]
+    return 1 << (1 + sum(row.count("?") for row in rows))
 
 
 class Expedition:
     """One replayable island. Give policies state.view() or state.prompt() only."""
 
     def __init__(self, level="tiny", seed=None, variant=0):
-        budget, rows = layout(level, variant)
+        if isinstance(level, Scenario):
+            if variant:
+                raise ValueError("A scenario already specifies its exact layout")
+            budget, rows = level.ticks, level.rows
+        else:
+            budget, rows = layout(level, variant)
         if seed is None:
             seed = randrange(world_count(level))
         self.level, self.seed, self.variant = level, seed, variant
@@ -183,8 +225,8 @@ class Expedition:
         )
         self._rocks = {pos: (seed >> i) & 1 for i, pos in enumerate(sites, 1)}
 
-    def step(self, action: str) -> State:
-        s = self.state
+    def transition(self, s: State, action: str) -> State:
+        """Private fixed-world transition for rollout and exact baseline evaluation."""
         possible = outcomes(s, action)
         index = 0
         if len(possible) > 1:
@@ -193,17 +235,21 @@ class Expedition:
                 if action == "F"
                 else self._rocks.get(s.target(action), self._storm)
             )
-        self.state = possible[index]
+        return possible[index]
+
+    def step(self, action: str) -> State:
+        self.state = self.transition(self.state, action)
         self.moves += action
         return self.state
 
     def replay(self):
+        custom = isinstance(self.level, Scenario)
         return {
-            "version": "expedition-v1",
-            "level": self.level,
+            "version": "expedition-v2" if custom else "expedition-v1",
+            "level": self.level.level if custom else self.level,
             "seed": self.seed % world_count(self.level),
             "map": list(self.start.map),
-            "variant": self.variant,
+            **({"ticks": self.start.t} if custom else {"variant": self.variant}),
             "moves": self.moves,
             "status": self.state.status,
             "score": self.state.score,
@@ -219,14 +265,41 @@ def play(choose, *, level="tiny", seed=None, variant=0):
     return game.replay()
 
 
-@lru_cache(maxsize=65536)
-def _value(s):
-    if s.done:
-        return s.score
-    hx, hy = s.home
-    if abs(hx - s.x) + abs(hy - s.y) > s.t:
-        return 0
-    return max(action_values(s).values())
+def _planner(limit=None):
+    """Use a separate cache per generated board so work limits are reproducible."""
+
+    @lru_cache(maxsize=65536)
+    def value(s):
+        if limit is not None and value.cache_info().misses > limit:
+            raise OverflowError("Solver state budget exceeded")
+        if s.done:
+            return s.score
+        hx, hy = s.home
+        if abs(hx - s.x) + abs(hy - s.y) > s.t:
+            return 0
+        return max(_action_values(s, value).values())
+
+    return value
+
+
+_value = _planner()
+
+
+def _action_values(s, value):
+    result = {}
+    for action in s.actions:
+        possible = outcomes(s, action)
+        result[action] = sum(map(value, possible)) / len(possible)
+    return result
+
+
+def opening_values(s: State, *, limit=20000):
+    """Exact opening values and count of states evaluated, or OverflowError."""
+    value = _planner(limit)
+    try:
+        return _action_values(s, value), value.cache_info().misses
+    finally:
+        value.cache_clear()
 
 
 def action_values(s: State) -> dict[str, float]:
@@ -235,11 +308,7 @@ def action_values(s: State) -> dict[str, float]:
     Each random branch is a fair binary event. The small dyadic values are exactly
     representable as floats on these levels. Never choose with the hidden seed.
     """
-    result = {}
-    for action in s.actions:
-        possible = outcomes(s, action)
-        result[action] = sum(map(_value, possible)) / len(possible)
-    return result
+    return _action_values(s, _value)
 
 
 def optimal(s):

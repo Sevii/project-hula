@@ -18,6 +18,17 @@ def parser():
         default=0,
         help="Map variation, independent of the weather",
     )
+    layout = p.add_mutually_exclusive_group()
+    layout.add_argument(
+        "--island-seed",
+        type=int,
+        help="Generate a new topology at the selected level, independent of --seed",
+    )
+    layout.add_argument(
+        "--route-seed",
+        type=int,
+        help="Generate a longer trip without adjacent loot, Easy through Expert",
+    )
     p.add_argument(
         "--seed", type=int, help="Reproducible hidden world, random by default"
     )
@@ -74,13 +85,25 @@ def get_policy(args):
 def run(args):
     if args.eval and (args.out or args.seed is not None):
         raise ValueError("--eval uses every world. Omit --out and --seed.")
+    level = args.level
+    if args.island_seed is not None or args.route_seed is not None:
+        if args.variant:
+            raise ValueError("Choose a generated island or a demo variant")
+        from ..rl.islands import generate, generate_route
+
+        tier = tuple(ISLANDS).index(level) + 1
+        level = (
+            generate_route(tier, args.route_seed)
+            if args.route_seed is not None
+            else generate(tier, args.island_seed)
+        )
     policy = get_policy(args)
     if args.eval:
         if not policy:
             raise ValueError("--eval requires --lua, --ckpt or --oracle")
-        print(json.dumps(evaluate(policy, args.level, args.variant)))
+        print(json.dumps(evaluate(policy, level, args.variant)))
         return
-    game = Expedition(args.level, args.seed, args.variant)
+    game = Expedition(level, args.seed, args.variant)
     moves = iter(args.moves.upper()) if args.moves is not None else None
     while True:
         s = game.state

@@ -1,6 +1,7 @@
 """Raptor launcher, model registry, two-bank persistence and exact training recovery."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -43,6 +44,31 @@ def test_launch(stage, size, updates):
     assert cfg.resume_from is None and len(cfg.build_depth_schedule()) == updates
     assert job.run_dir == f"{cfg.runs_dir}/{cfg.run_name}"
     assert job.artifact == f"{job.run_dir}/summary.json"
+
+
+def test_continue_pilot_and_recover_both_banks(recipe, monkeypatch):
+    cls = type(recipe)
+    monkeypatch.setitem(cls.horizons, "pilot", 630)
+    monkeypatch.setitem(cls.horizons, "continue_1b", 1000)
+    pilot = run_training(replace(recipe, stage="pilot"))
+    with pytest.raises(ValueError, match="resumable"):
+        cls.continue_from_pilot(pilot / "ckpt_final_ema.pt", "ema")
+    with pytest.raises(ValueError, match="completed pilot"):
+        run_training(cls.continue_from_pilot(pilot / "ckpt_stable.pt", "early"))
+    cfg = cls.continue_from_pilot(pilot / "ckpt_final.pt", "long")
+    run = run_training(replace(cfg, ckpt_every=2))
+    summary = json.loads((run / "summary.json").read_text())
+    assert (summary["resumed_at"], summary["tokens_seen"]) == (13, 1024)
+    first = torch.load(run / "ckpt_step_14.pt", weights_only=False)
+    assert first["tokens_seen"] == 704 and "ema_state" not in first
+    assert first["loader_state"]["weights"] == cfg.domain_weights
+    branch = run_training(cls.resume(run / "ckpt_step_14.pt", "recovered"))
+    expected = torch.load(run / "ckpt_final.pt", weights_only=False)
+    actual = torch.load(branch / "ckpt_final.pt", weights_only=False)
+    for key in ("model_state_dict", "optimizer_state_dict", "ema_state"):
+        torch.testing.assert_close(expected[key], actual[key], rtol=0, atol=0)
+    assert expected["loader_state"] == actual["loader_state"]
+    assert expected["schedule_state"] == actual["schedule_state"]
 
 
 def test_exact_resume_across_cooldown_and_both_biases(recipe):

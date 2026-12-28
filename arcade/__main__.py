@@ -5,6 +5,7 @@ import json
 import random
 from pathlib import Path
 
+from . import ACTION_KEYS
 from .games import GAMES, play
 
 
@@ -36,7 +37,7 @@ def checkpoint_policy(args):
         raise ValueError("Legacy checkpoint requires the original --tokenizer-sha256")
     settings = resolve_depth_kwargs(model, args.depth)
     tokens = {}
-    for key in "NESWABFGCD12345":
+    for key in ACTION_KEYS:
         ids = tokenizer.encode(key, add_special_tokens=False).ids
         if len(ids) != 1 or tokenizer.decode(ids) != key:
             raise ValueError(f"{key} must be one ordinary token")

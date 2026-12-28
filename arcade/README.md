@@ -2,13 +2,13 @@
 
 **[Expedition](expedition/index.html)** combines navigation, exploration and weather on five islands. Use [one-letter text actions, Lua or a shell pipeline](expedition/README.md) to control a player. The original five games below keep their own replay format.
 
-The [reinforcement learning plan](RL_PLAN.md) starts with Expedition, defines the first training experiment and lays out how to add the other games.
+The [RL package](rl/README.md) shares a step API across all 13 games, including the five puzzles, Maze, six games of chance and Expedition. Expedition also has generated islands, matched rollouts and a direct-action CPU trainer. See the [longer routes and first training results](rl/ROUTES.md) and the [development plan](RL_PLAN.md).
 
 [Open the arcade](index.html) in a browser. The five games run offline, with a warm-up and two related puzzles called **Twin A** and **Twin B** in each. The twins change a small part of the scenario to test whether the player adjusts its plan. Each game keeps your moves while you switch rounds in the same tab.
 
 Choose **Shrew16 v9** under **Player** to watch a recorded checkpoint. Use **Step** or the slider to pause before a decision. **Model input** shows the user message at that point. The board, the replay controls, the separate move log, and the answer key are outside the message. Switch back to **You** to play. Press **R** to restart the round.
 
-[Six proposed games of chance](CHANCE.md) explore how to score decisions when good play can still lose.
+**[Play the six chance games](chance/index.html)** offline. Two Orchards, Last Lantern, Storm Ferry, Beacon Bay, Scout’s Fee and Signal Towers each have five difficulty tiers. Try the [15,000-scenario practice catalog and one-letter API](chance/README.md) or read the [worked examples](CHANCE.md).
 
 ## What the five games test
 
