@@ -19,6 +19,11 @@ from models import load_model_from_ckpt
 from models.mantis_turbo.model import GearMode, MantisTurboTransformer
 from shared.data import MultiDomainDataLoader
 from shared.evaluation.lua_exec import check_lua_exec
+from shared.model_api import (
+    TERMITE_TORUS_MODES,
+    asymmetric_gen_kwargs,
+    causal_interventions,
+)
 from shared.optim import evaluate_val_losses
 
 
@@ -31,11 +36,19 @@ def eval_prontoqa_pairs(
     cycles: int,
     gear: GearMode = "compare",
     compare_options: Any = None,
+    torus_mode: str | None = None,
     max_pairs: int = 200,
     device: torch.device,
 ) -> dict[str, Any]:
-    """Score complete-pair accuracy using asymmetric Mantis-Turbo decoding (zero CoT)."""
+    """Score complete-pair accuracy using asymmetric Mantis-family decoding (zero CoT)."""
     eos_id = tokenizer.token_to_id("<|eos|>")
+    gen_kw = asymmetric_gen_kwargs(
+        model,
+        cycles=cycles,
+        gear=gear,
+        compare_options=compare_options,
+        torus_mode=torus_mode,
+    )
     rows = [json.loads(l) for l in pairs_jsonl.open("r", encoding="utf-8") if l.strip()][:max_pairs]
     n_pairs = 0
     both_ok = 0
@@ -54,10 +67,8 @@ def eval_prontoqa_pairs(
             gen = model.generate_asymmetric(
                 inp,
                 max_new_tokens=6,
-                cycles_answer=cycles,
                 eos_id=eos_id,
-                gear=gear,
-                compare_options=compare_options,
+                **gen_kw,
             )
             pred = tokenizer.decode(gen[0].tolist(), skip_special_tokens=True).strip().split()
             got = pred[0] if pred else ""
@@ -88,6 +99,7 @@ def eval_lua_exec(
     cycles: int,
     gear: GearMode = "compare",
     compare_options: Any = None,
+    torus_mode: str | None = None,
     max_items: int = 200,
     device: torch.device,
 ) -> dict[str, Any]:
@@ -95,6 +107,13 @@ def eval_lua_exec(
     eos_id = tokenizer.token_to_id("<|eos|>")
     if eos_id is None:
         raise ValueError("Lua execution scoring requires an EOS token")
+    gen_kw = asymmetric_gen_kwargs(
+        model,
+        cycles=cycles,
+        gear=gear,
+        compare_options=compare_options,
+        torus_mode=torus_mode,
+    )
     all_rows = [json.loads(l) for l in eval_jsonl.open("r", encoding="utf-8") if l.strip()]
     if max_items > 0 and len(all_rows) > max_items:
         grouped: dict[str, list[dict[str, Any]]] = {}
@@ -128,10 +147,8 @@ def eval_lua_exec(
         gen = model.generate_asymmetric(
             inp,
             max_new_tokens=12,
-            cycles_answer=cycles,
             eos_id=eos_id,
-            gear=gear,
-            compare_options=compare_options,
+            **gen_kw,
         )
         tokens = gen[0].tolist()
         eos_hit = bool(tokens and tokens[-1] == eos_id)
@@ -166,7 +183,8 @@ def main() -> None:
     parser.add_argument("--prontoqa-pairs", type=Path, default=None)
     parser.add_argument("--lua-exec-id", type=Path, default=None)
     parser.add_argument("--lua-exec-ood", type=Path, default=None)
-    parser.add_argument("--cycle-sweep", type=str, default="0,6,9,12,15")
+    parser.add_argument("--cycle-sweep", type=str, default=None)
+    parser.add_argument("--torus-mode", choices=TERMITE_TORUS_MODES, default=None)
     parser.add_argument("--max-em", type=int, default=200)
     parser.add_argument("--val-batches", type=int, default=12)
     parser.add_argument("--kernels", choices=["torch", "custom"], default="custom")
@@ -177,12 +195,19 @@ def main() -> None:
     model, ckpt = load_model_from_ckpt(args.ckpt, device, kernel_backend=args.kernels)
     assert isinstance(model, MantisTurboTransformer)
     tokenizer = Tokenizer.from_file(str(args.tokenizer))
-    sweep = [int(x) for x in args.cycle_sweep.split(",") if x.strip()]
+    if args.cycle_sweep is not None:
+        sweep = [int(x) for x in args.cycle_sweep.split(",") if x.strip()]
+    elif getattr(model, "ARCH", None) == "termite35":
+        sweep = [0, *getattr(model.cfg, "depth_triple", (6, 8, 10)), 12]
+    else:
+        sweep = [0, 6, 9, 12, 15]
 
     report: dict[str, Any] = {
         "ckpt": str(args.ckpt),
+        "arch": getattr(model, "ARCH", "unknown"),
         "step": ckpt.get("step"),
         "tokens_seen": ckpt.get("tokens_seen"),
+        "torus_mode": args.torus_mode,
         "cycle_sweep": {},
         "interventions": {},
     }
@@ -202,42 +227,56 @@ def main() -> None:
             for d in present
         }
         for c in sweep:
+            fwd_kw: dict[str, Any] = {"cycles": c, "use_flex_mask": False}
+            if args.torus_mode is not None:
+                fwd_kw["torus_mode"] = args.torus_mode
             v = evaluate_val_losses(
-                model, val_batches, present, device.type == "cuda", device.type, {"cycles": c, "use_flex_mask": False}
+                model, val_batches, present, device.type == "cuda", device.type, fwd_kw
             )
             report["cycle_sweep"].setdefault(str(c), {})["val"] = v
 
-        c_p = model.cfg.default_eval_cycles
-        modes: list[tuple[str, dict[str, Any]]] = [
-            ("skip", {"cycles": c_p, "gear": "skip", "use_flex_mask": False}),
-            ("skip_last", {"cycles": c_p, "gear": "skip_last", "use_flex_mask": False}),
-            ("collapse_lanes", {"cycles": c_p, "collapse_lanes": True, "use_flex_mask": False}),
-            ("freeze_burrow1_routing", {"cycles": c_p, "freeze_burrow1_routing": True, "use_flex_mask": False}),
-        ]
-        if not model.compare.context_only:
-            modes.extend([
-                ("uniform", {"cycles": c_p, "gear": "uniform", "use_flex_mask": False}),
-                ("flip_diff", {"cycles": c_p, "gear": "flip_diff", "use_flex_mask": False}),
-                ("zero_diff", {"cycles": c_p, "gear": "zero_diff", "use_flex_mask": False}),
-            ])
+        c_p, modes = causal_interventions(model, cycles=model.cfg.default_eval_cycles, include_val_only=True)
         for name, kw in modes:
             report["interventions"][name] = evaluate_val_losses(
-                model, val_batches, present, device.type == "cuda", device.type, kw
+                model,
+                val_batches,
+                present,
+                device.type == "cuda",
+                device.type,
+                {"cycles": c_p, "use_flex_mask": False, **kw},
             )
 
     for c in sweep:
         slot = report["cycle_sweep"].setdefault(str(c), {})
         if args.prontoqa_pairs and args.prontoqa_pairs.exists():
             slot["prontoqa_pairs"] = eval_prontoqa_pairs(
-                model, tokenizer, args.prontoqa_pairs, cycles=c, max_pairs=args.max_em, device=device
+                model,
+                tokenizer,
+                args.prontoqa_pairs,
+                cycles=c,
+                torus_mode=args.torus_mode,
+                max_pairs=args.max_em,
+                device=device,
             )
         if args.lua_exec_id and args.lua_exec_id.exists():
             slot["lua_exec_id"] = eval_lua_exec(
-                model, tokenizer, args.lua_exec_id, cycles=c, max_items=args.max_em, device=device
+                model,
+                tokenizer,
+                args.lua_exec_id,
+                cycles=c,
+                torus_mode=args.torus_mode,
+                max_items=args.max_em,
+                device=device,
             )
         if args.lua_exec_ood and args.lua_exec_ood.exists():
             slot["lua_exec_ood"] = eval_lua_exec(
-                model, tokenizer, args.lua_exec_ood, cycles=c, max_items=args.max_em, device=device
+                model,
+                tokenizer,
+                args.lua_exec_ood,
+                cycles=c,
+                torus_mode=args.torus_mode,
+                max_items=args.max_em,
+                device=device,
             )
 
     out_str = json.dumps(report, indent=2)

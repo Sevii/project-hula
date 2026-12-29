@@ -1,0 +1,57 @@
+"""Run the Nautilus-24M 100M pilot, extend it to 1B, or train a fresh 1B/2B model."""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import replace
+
+from models.mantis50.cli import parse_pretrain_args
+from models.mantis50.training import run_training as run_mantis50_training
+from models.nautilus24.config import Nautilus24ModelConfig, Nautilus24TrainConfig
+from models.nautilus24.model import Nautilus24Transformer
+from shared.kernels.registry import KernelConfig
+
+
+def nautilus24_custom_kernels() -> KernelConfig:
+    """Nautilus-24M uses PyTorch F.grouped_mm (`d_expert=240` TC-aligned; no mHC or 256-hardcoded MoE decode)."""
+    return KernelConfig()
+
+
+def parse_args(argv=None) -> Nautilus24TrainConfig:
+    cfg = parse_pretrain_args(
+        argv,
+        __doc__,
+        Nautilus24TrainConfig,
+        Nautilus24ModelConfig,
+        model_options={
+            "stack_depth": {
+                "type": int,
+                "help": "Number of chambers D per stack (default: 12)",
+            },
+            "op_tau_start": {
+                "type": float,
+                "help": "Initial pushdown op temperature at step 0 (default: 1.0)",
+            },
+            "op_tau_end": {
+                "type": float,
+                "help": "Final pushdown op temperature at stable_end_tokens (default: 0.25)",
+            },
+            "ste_ops": {
+                "action": argparse.BooleanOptionalAction,
+                "help": "Use Straight-Through discrete one-hot pushdown ops (default: False)",
+            },
+        },
+        dense_decode=False,
+        continue_from_pilot=Nautilus24TrainConfig.continue_from_pilot,
+    )
+    if cfg.resume_from is None and cfg.kernels.overrides:
+        cfg = replace(cfg, kernels=nautilus24_custom_kernels())
+    return cfg
+
+
+def run_training(cfg: Nautilus24TrainConfig):
+    return run_mantis50_training(cfg, Nautilus24Transformer)
+
+
+if __name__ == "__main__":
+    run_training(parse_args())

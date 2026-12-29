@@ -3,25 +3,29 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Literal
 
 from models.mantis50.continuation import Mantis50ContinuationConfig
 from models.mantis50.model import Mantis50ModelConfig
 from models.trapdoor24.config import Trapdoor24ModelConfig
 
 TERMITE35_ARCH = "termite35"
-TERMITE35_EXACT_PARAMS = 35_243_792
+TERMITE35_EXACT_PARAMS = 34_718_480
+TorusLayout = Literal["half_rows", "deep_interior"]
 
 
 @dataclass
 class Termite35ModelConfig(Mantis50ModelConfig):
-    """Termite-35M (`35,243,792` params) — 4x4 Toroidal Cellular Automaton with Dark Interior Cells.
+    """Termite-35M (`34,718,480` params) — 4x4 Toroidal Cellular Automaton with Dark Interior Cells.
 
     Front End: Prelude (1,024) -> 4 independent Sync blocks (1,024) + SyncAnchor -> Causal Memory Latch (12 MiB KV @ T=2048)
     Torus Burrow (`R_ticks` ticks): 16 autonomous `d_cell=128` cells (`2,048`-dim spatial working state):
-      - 8 Perimeter Sensory Cells (`0..7`): each owns 1 `64`-dim query head, executing in ONE standard
-        8Q/4KV FlashAttention call (with Q_sense_norm + 50% Partial RoPE) over `(K_mem, V_mem)`.
-      - 8 Dark Interior Cells (`8..15`): never attend to the prompt directly; reachable only via multi-hop
-        4-neighbor `(N, S, E, W)` rank-32 spatial wave propagation on the 4x4 torus.
+      - 8 Sensory Cells (`0..7`): seeded from `h_sync` + `e_cell`, each owning 1 `64`-dim query head, executing
+        in ONE standard 8Q/4KV FlashAttention call (with Q_sense_norm + 50% Partial RoPE) over `(K_mem, V_mem)`.
+      - 8 Dark Interior Cells (`8..15`): seeded exclusively from prompt-independent `e_cell[8:]` and never attend
+        to the prompt directly; reachable only via 4-neighbor `(N, S, E, W)` rank-32 spatial wave propagation.
+        Supports `"half_rows"` (baseline: all 8 dark cells at hop 1) and `"deep_interior"` (6 hop-1 relay dark
+        cells + 2 hop-2 deep interior dark cells on the periodic 4x4 torus).
       - Odd/Even Cell-Pinned SwiGLU Specialists (`f_cell=1,152`): 100% coalesced `torch.bmm` with ZERO
         MoE router sorting or gather/scatter overhead (`27.0 MiB` BF16 total, L2-resident on RTX 5070 Ti).
     Exit: Learned cell-weighted gather -> `RMS(pool) + 0.1 * RMS(h_sync)` -> Coda SwiGLU (1,280) -> Final norm.
@@ -39,15 +43,16 @@ class Termite35ModelConfig(Mantis50ModelConfig):
     # 4x4 Toroidal Cellular Automaton hyperparameters
     grid_rows: int = 4
     grid_cols: int = 4
+    torus_layout: TorusLayout = "half_rows"
     d_cell: int = 128
     comm_rank: int = 32
     d_ff_cell: int = 1_152
     init_g_self: float = 1.0
     init_g_seed: float = -2.2
 
-    # Cellular automaton tick depth (R=8 = 4 even/odd pairs = full 4x4 torus diameter mixing)
+    # Cellular automaton tick depth triple: (6, 8, 10) -> R=8 default eval (4 even/odd specialist pairs)
     default_eval_cycles: int = 8
-    max_train_cycles: int = 12
+    max_train_cycles: int = 10
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -67,6 +72,17 @@ class Termite35ModelConfig(Mantis50ModelConfig):
             raise ValueError(
                 f"4 * comm_rank ({4 * self.comm_rank}) must equal d_cell ({self.d_cell}) for neighbor pack projection"
             )
+        if self.torus_layout not in ("half_rows", "deep_interior"):
+            raise ValueError(f"Unknown torus_layout {self.torus_layout!r}; expected 'half_rows' or 'deep_interior'")
+
+    @property
+    def depth_triple(self) -> tuple[int, int, int]:
+        """Native (shallow, mid, deep) tick triple aligned with `default_eval_cycles` and `max_train_cycles`."""
+        mid = int(self.default_eval_cycles)
+        deep = max(mid, int(self.max_train_cycles))
+        step = max(1, deep - mid) if deep > mid else 0
+        shallow = max(1, mid - step) if step else mid
+        return (shallow, mid, deep)
 
     @property
     def arch(self) -> str:
@@ -140,9 +156,9 @@ class Termite35ModelConfig(Mantis50ModelConfig):
         hd = self.head_dim
         fc = self.d_ff_cell
 
-        scatter = (nc * dc) * d + nc * dc
-        sense = ns * hd * dc + ns * dc * hd + hd
-        comm = nc * 4 * rc * dc + nc * dc * (4 * rc) + 2 * nc * dc + 2 * nc * dc
+        scatter = (ns * dc) * d + nc * dc
+        sense = ns * hd * dc + ns * dc * hd + hd + ns * dc
+        comm = nc * 4 * rc * dc + nc * dc * (4 * rc) + 3 * nc * dc
         ffn = 2 * nc * 3 * fc * dc
         gather = d * (nc * dc) + nc
         return scatter + sense + comm + ffn + gather
@@ -191,10 +207,10 @@ class Termite35ModelConfig(Mantis50ModelConfig):
         latch = (d + 2 * d * kv + hd) if c > 0 else 0
         coda = d + 3 * d * self.d_ff_coda + d
 
-        scatter = (nc * dc) * d + nc * dc
+        scatter = (ns * dc) * d + nc * dc
         gather = d * (nc * dc) + nc
-        sense_step = ns * hd * dc + ns * dc * hd + hd
-        comm_step = nc * 4 * rc * dc + nc * dc * (4 * rc) + 4 * nc * dc
+        sense_step = ns * hd * dc + ns * dc * hd + hd + ns * dc
+        comm_step = nc * 4 * rc * dc + nc * dc * (4 * rc) + 3 * nc * dc
         ffn_step = nc * 3 * fc * dc  # One gear (even OR odd) executes per tick
         tick_active = sense_step + comm_step + ffn_step
 

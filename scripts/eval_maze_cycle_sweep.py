@@ -25,30 +25,38 @@ from shared.evaluation.maze import (
     summarize,
 )
 from shared.evaluation.maze.runner import prompt
-from shared.model_api import MANTIS_ARCHES, final_hidden
+from shared.model_api import causal_interventions, final_hidden, hidden_eval_kwargs
 
 
-def make_policy(model, tokenizer, device, *, cycles: int, gear: str = "compare", collapse_lanes: bool = False):
+def make_policy(
+    model,
+    tokenizer,
+    device,
+    *,
+    cycles: int,
+    gear: str = "compare",
+    collapse_lanes: bool = False,
+    torus_mode: str | None = None,
+    **extra_kwargs: Any,
+):
     tokenizer.no_padding()
     tokenizer.no_truncation()
     token_ids = {d: tokenizer.encode(d, add_special_tokens=False).ids[0] for d in DIRECTIONS}
-    is_mantis = getattr(model, "ARCH", "") in MANTIS_ARCHES
+    fwd_kwargs = hidden_eval_kwargs(
+        model,
+        cycles=cycles,
+        gear=gear,
+        collapse_lanes=collapse_lanes,
+        torus_mode=torus_mode,
+        intra_doc_mask=False,
+    )
+    fwd_kwargs.update(extra_kwargs)
 
     def choose(goal, history, choices):
         text = prompt(goal, history)
         ids = tokenizer.encode(text, add_special_tokens=False).ids
         x = torch.tensor([ids], device=device)
-        if is_mantis:
-            h, _ = final_hidden(
-                model,
-                x,
-                cycles=cycles,
-                gear=gear,
-                collapse_lanes=collapse_lanes,
-                intra_doc_mask=False,
-            )
-        else:
-            h, _ = final_hidden(model, x, r_burrow=cycles, intra_doc_mask=False)
+        h, _ = final_hidden(model, x, **fwd_kwargs)
         logits = F.linear(h[0, -1], model.tok_emb.weight)
         scores = logits[[token_ids[d] for d in choices]]
         return choices[int(scores.argmax().item())]
@@ -78,13 +86,17 @@ def main() -> None:
     tiny_boards = suite()
     fresh_boards = fresh(args.pilot, args.fresh_n)
 
+    c_causal, interventions = causal_interventions(model)
+    causal_key = f"episode_causal_c{c_causal}"
     report: dict[str, Any] = {
         "ckpt": str(args.ckpt),
         "arch": getattr(model, "ARCH", "unknown"),
         "step": state.get("step", 0),
         "cycles": args.cycles,
         "sweep": {},
-        "episode_causal_c9": {},
+        "causal_cycles": c_causal,
+        "episode_causal": {},
+        causal_key: {},
     }
 
     with torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
@@ -121,25 +133,21 @@ def main() -> None:
                 flush=True,
             )
 
-        # Quick episode-level causal check at C=9 on Tiny MazeEval (20) + fresh (36)
-        if getattr(model, "ARCH", "") in MANTIS_ARCHES:
-            for label, kw in (
-                ("skip_gear_b", {"gear": "skip", "collapse_lanes": False}),
-                ("flip_diff", {"gear": "flip_diff", "collapse_lanes": False}),
-                ("uniform_peers", {"gear": "uniform", "collapse_lanes": False}),
-                ("collapse_lanes", {"gear": "compare", "collapse_lanes": True}),
-            ):
-                pol = make_policy(model, tok, device, cycles=9, **kw)
-                tf = summarize([play(m, pol, legal_only=False) for m in tiny_boards])["overall"]
-                fr_runs = [play(m, pol, legal_only=False) for m in fresh_boards]
-                fr = metrics(fr_runs)
-                del fr["pairs"], fr["pairs_solved"]
-                report["episode_causal_c9"][label] = {"tiny_four": tf, "fresh": fr}
-                print(
-                    f"[CAUSAL C=9 {label:15s}] tiny_four={tf['solved']}/20 (wall={tf['wall_rate']:.3f}) "
-                    f"| fresh={fr['solved']}/{args.fresh_n} (wall={fr['wall_rate']:.3f})",
-                    flush=True,
-                )
+        # Quick episode-level causal check using architecture-native interventions
+        for label, kw in interventions:
+            pol = make_policy(model, tok, device, cycles=c_causal, **kw)
+            tf = summarize([play(m, pol, legal_only=False) for m in tiny_boards])["overall"]
+            fr_runs = [play(m, pol, legal_only=False) for m in fresh_boards]
+            fr = metrics(fr_runs)
+            del fr["pairs"], fr["pairs_solved"]
+            entry = {"tiny_four": tf, "fresh": fr}
+            report["episode_causal"][label] = entry
+            report[causal_key][label] = entry
+            print(
+                f"[CAUSAL C={c_causal} {label:19s}] tiny_four={tf['solved']}/20 (wall={tf['wall_rate']:.3f}) "
+                f"| fresh={fr['solved']}/{args.fresh_n} (wall={fr['wall_rate']:.3f})",
+                flush=True,
+            )
 
     report["elapsed_s"] = round(time.perf_counter() - t0, 2)
     args.out_json.parent.mkdir(parents=True, exist_ok=True)

@@ -14,6 +14,7 @@ from models import load_model_from_ckpt
 from shared.evaluation.lua_exec import check_lua_exec
 from shared.evaluation.manifest import digest, fingerprint
 from shared.evaluation.runner import check_tokenizer
+from shared.model_api import TERMITE_TORUS_MODES, asymmetric_gen_kwargs
 
 
 def select_pairs(path, per_family):
@@ -49,15 +50,20 @@ def build_compare_options(model, *, tie_writes: bool = False, disable_expert_off
     )
 
 
-def score(model, tok, device, cycles, item, *, compare_options=None):
+def score(model, tok, device, cycles, item, *, compare_options=None, torus_mode=None):
     ids = tok.encode(item["prompt"], add_special_tokens=False).ids
     eos = tok.token_to_id("<|eos|>")
+    gen_kw = asymmetric_gen_kwargs(
+        model,
+        cycles=cycles,
+        compare_options=compare_options,
+        torus_mode=torus_mode,
+    )
     tokens = model.generate_asymmetric(
         torch.tensor([ids], device=device),
         max_new_tokens=12,
-        cycles_answer=cycles,
         eos_id=eos,
-        compare_options=compare_options,
+        **gen_kw,
     )[0].tolist()
     ended = bool(tokens and tokens[-1] == eos)
     value = tok.decode(tokens[:-1] if ended else tokens, skip_special_tokens=False)
@@ -88,6 +94,12 @@ def main():
         action="store_true",
         help="Raptor-Split intervention: zero per-expert write offsets",
     )
+    p.add_argument(
+        "--torus-mode",
+        choices=TERMITE_TORUS_MODES,
+        default=None,
+        help="Termite-35M causal intervention (normal, sever_channels, mean_field_collapse, zero_dark_cells)",
+    )
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     rows = select_pairs(args.pairs, args.per_family)
@@ -109,6 +121,7 @@ def main():
             "tie_writes": bool(args.tie_writes),
             "disable_expert_offsets": bool(args.disable_expert_offsets),
         },
+        "torus_mode": args.torus_mode,
         "models": [],
     }
     for ckpt in args.checkpoints:
@@ -120,6 +133,8 @@ def main():
             tie_writes=args.tie_writes,
             disable_expert_offsets=args.disable_expert_offsets,
         )
+        if args.torus_mode is not None and getattr(model, "ARCH", None) != "termite35":
+            raise ValueError(f"--torus-mode requires termite35, got {getattr(model, 'ARCH', None)!r}")
         hits = defaultdict(list)
         for row in rows:
             hits[row["family"]].append(
@@ -131,6 +146,7 @@ def main():
                         args.cycles,
                         row[s],
                         compare_options=compare_options,
+                        torus_mode=args.torus_mode,
                     )
                     for s in ("a", "b")
                 )

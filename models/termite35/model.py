@@ -1,15 +1,16 @@
-"""Termite-35M (`35.24M`) — 4x4 Toroidal Cellular Automaton with Dark Interior Cells.
+"""Termite-35M (`34.72M`) — 4x4 Toroidal Cellular Automaton with Dark Interior Cells.
 
 Architecture:
   - Front End: Prelude (1,024) -> 4 independent Sync blocks (1,024) + SyncAnchor -> Causal Memory Latch
     (fixed `12.0 MiB` BF16 KV cache @ `B=1, T=2,048` for ANY tick count `R_ticks`)
   - Torus Burrow (`R_ticks` ticks): 16 autonomous `d_cell=128` cells (`2,048`-dim spatial working state):
-      1. Perimeter Sensory Cells (`0..7`): project directly to `8Q` heads, apply `Q_sense_norm` + 50% Partial
-         RoPE, and read `(K_mem, V_mem)` in ONE standard 8Q/4KV FlashAttention call. Dark Cells (`8..15`) stay
-         100% shielded from direct prompt reads.
-      2. Toroidal 4-Neighbor Channel: each cell emits rank-32 messages along `(N, S, E, W)`, gathers incoming
-         opposite-direction waves from its 4 torus neighbors, gates wave absorption via `g_self`, and applies
-         a convex anchor back to `C_seed` via `g_seed`.
+      1. Sensory Cells (`0..7`): seeded from `h_sync` + `e_cell`, project directly to `8Q` heads, apply
+         `Q_sense_norm` + 50% Partial RoPE, and read `(K_mem, V_mem)` in ONE standard 8Q/4KV FlashAttention call.
+         Dark Cells (`8..15`) are seeded strictly from prompt-independent `e_cell[8:]` and stay 100% shielded
+         from direct prompt reads (`half_rows` baseline or `deep_interior` 2-hop torus topology).
+      2. Toroidal 4-Neighbor Channel: each cell emits rank-32 messages along `(N, S, E, W)` in strict FP32
+         (explicit autocast disabled), gathers incoming opposite-direction waves from its 4 torus neighbors,
+         gates wave absorption via `g_self`, and applies a convex anchor back to `C_seed` via `g_seed`.
       3. Odd/Even Cell-Pinned SwiGLU Specialists (`f_cell=1,152`): 100% dense coalesced `torch.bmm` across
          `[16, N, 128]` with ZERO router sorting or dispatch overhead; stored as separate 3D `[16, ...]`
          tensors so `shared/muon.py` orthogonalizes every `(gear, cell)` matrix independently.
@@ -18,6 +19,7 @@ Architecture:
 
 from __future__ import annotations
 
+from collections import deque
 from typing import Any, Literal, get_args
 
 import torch
@@ -28,7 +30,7 @@ from torch.utils.checkpoint import checkpoint
 import models.trapdoor24.kernels  # noqa: F401
 from models.mantis50.model import Mantis50Transformer
 from models.mantis_turbo.model import exit_boundary
-from models.termite35.config import TERMITE35_ARCH, Termite35ModelConfig
+from models.termite35.config import TERMITE35_ARCH, Termite35ModelConfig, TorusLayout
 from models.trapdoor24.model import (
     PerHeadRMSNorm,
     Trapdoor24KVCache,
@@ -59,6 +61,94 @@ def build_torus_neighbors(rows: int, cols: int) -> torch.Tensor:
     return torch.tensor(nbrs, dtype=torch.long)
 
 
+def _torus_hop_distances(nbr_idx: torch.Tensor, sources: list[int]) -> list[int]:
+    nc = int(nbr_idx.shape[0])
+    dist = [-1] * nc
+    q: deque[int] = deque()
+    for s in sources:
+        dist[s] = 0
+        q.append(s)
+    while q:
+        u = q.popleft()
+        for d in range(4):
+            v = int(nbr_idx[u, d].item())
+            if dist[v] < 0:
+                dist[v] = dist[u] + 1
+                q.append(v)
+    return dist
+
+
+def build_torus_layout(
+    rows: int,
+    cols: int,
+    n_sensory: int,
+    layout: TorusLayout = "half_rows",
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return `(nbr_idx, hop_distances)` in canonical cell order (`0..n_sensory-1` sensory, `n_sensory..nc-1` dark).
+
+    - `"half_rows"`: baseline grid order (first `n_sensory` cells sensory; on 4x4 all 8 dark cells are hop 1).
+    - `"deep_interior"`: packs dark cells into a compact interior cluster on the exact same periodic torus so
+      interior dark cells have zero sensory neighbors (on 4x4 with 8 sensory: 6 hop-1 + 2 hop-2 dark cells).
+    """
+    raw_nbr = build_torus_neighbors(rows, cols)
+    nc = rows * cols
+    n_dark = nc - n_sensory
+    if not (1 <= n_sensory < nc):
+        raise ValueError(f"Expected 1 <= n_sensory < {nc}, got {n_sensory}")
+
+    if layout == "half_rows":
+        raw_dist = _torus_hop_distances(raw_nbr, list(range(n_sensory)))
+        return raw_nbr, torch.tensor(raw_dist, dtype=torch.long)
+
+    if layout != "deep_interior":
+        raise ValueError(f"Unknown torus_layout {layout!r}")
+
+    def _closed_nbrs(u: int) -> set[int]:
+        return {u, *(int(raw_nbr[u, d].item()) for d in range(4))}
+
+    center = (rows // 2) * cols + (cols // 2)
+    center_ball = _closed_nbrs(center)
+    if len(center_ball) <= n_dark:
+        cores = [center]
+        dark_set = set(center_ball)
+        while True:
+            core_adj = {int(raw_nbr[u, d].item()) for u in cores for d in range(4)} - set(cores)
+            candidates = [
+                (0 if u in core_adj else 1, len(dark_set | _closed_nbrs(u)), u)
+                for u in range(nc)
+                if u not in cores and len(dark_set | _closed_nbrs(u)) <= n_dark
+            ]
+            if not candidates:
+                break
+            _, _, best = min(candidates)
+            cores.append(best)
+            dark_set |= _closed_nbrs(best)
+    else:
+        dark_set = {center}
+
+    # Deterministically expand any remaining dark cells from the existing cluster frontier
+    while len(dark_set) < n_dark:
+        frontier = sorted(
+            {int(raw_nbr[u, d].item()) for u in dark_set for d in range(4)} - dark_set
+        )
+        if not frontier:
+            frontier = [u for u in range(nc) if u not in dark_set]
+        dark_set.add(frontier[0])
+
+    sensory_grid = [g for g in range(nc) if g not in dark_set]
+    raw_dist = _torus_hop_distances(raw_nbr, sensory_grid)
+    dark_grid = sorted(dark_set, key=lambda g: (raw_dist[g], g))
+    cell_to_grid = sensory_grid + dark_grid
+    grid_to_cell = {g: c for c, g in enumerate(cell_to_grid)}
+
+    remapped = torch.empty((nc, 4), dtype=torch.long)
+    for c, g in enumerate(cell_to_grid):
+        for d in range(4):
+            remapped[c, d] = grid_to_cell[int(raw_nbr[g, d].item())]
+    hops = torch.tensor([raw_dist[g] for g in cell_to_grid], dtype=torch.long)
+    return remapped, hops
+
+
 class TorusCellularAutomaton(nn.Module):
     """4x4 Toroidal Cellular Automaton with 8 sensory cells, 8 dark cells, and Odd/Even bmm specialists."""
 
@@ -67,6 +157,7 @@ class TorusCellularAutomaton(nn.Module):
         self.d_model = int(cfg.d_model)
         self.rows = int(cfg.grid_rows)
         self.cols = int(cfg.grid_cols)
+        self.torus_layout: TorusLayout = cfg.torus_layout
         self.n_cells = int(cfg.n_cells)
         self.n_sensory = int(cfg.n_sensory_cells)
         self.n_dark = int(cfg.n_dark_cells)
@@ -86,11 +177,11 @@ class TorusCellularAutomaton(nn.Module):
             self.d_ff_cell,
         )
 
-        # 1. Torus Scatter Seeder
-        self.w_scatter = nn.Linear(self.d_model, nc * dc, bias=False)
+        # 1. Sensory-Only Torus Scatter Seeder (dark cells receive ONLY prompt-independent `e_cell[ns:]`)
+        self.w_scatter = nn.Linear(self.d_model, ns * dc, bias=False)
         self.e_cell = nn.Parameter(torch.empty(nc, dc))
 
-        # 2. 8-Cell Perimeter Sensory Latch Read (maps 8 perimeter cells -> 8Q heads)
+        # 2. 8-Cell Sensory Latch Read (maps 8 sensory cells -> 8Q heads)
         self.w_q_sense = nn.Parameter(torch.empty(ns, hd, dc))
         self.w_o_sense = nn.Parameter(torch.empty(ns, dc, hd))
         self.q_sense_norm = PerHeadRMSNorm(hd, eps=self.eps)
@@ -100,7 +191,7 @@ class TorusCellularAutomaton(nn.Module):
         self.w_recv = nn.Parameter(torch.empty(nc, dc, 4 * rc))
         self.g_self = nn.Parameter(torch.empty(nc, dc))
         self.g_seed = nn.Parameter(torch.empty(nc, dc))
-        self.cell_norm1 = nn.Parameter(torch.ones(nc, dc))
+        self.cell_norm1 = nn.Parameter(torch.ones(ns, dc))
         self.cell_norm2 = nn.Parameter(torch.ones(nc, dc))
 
         # 4. Odd/Even Cell-Pinned SwiGLU Specialists (stored as 3D `[nc, ...]` for Muon compatibility)
@@ -116,7 +207,9 @@ class TorusCellularAutomaton(nn.Module):
         self.w_cell = nn.Parameter(torch.zeros(nc))
 
         # Fixed periodic neighbor tables: cell c receives from neighbor (N,S,E,W) the opposite-dir (S,N,W,E) msg!
-        self.register_buffer("nbr_idx", build_torus_neighbors(self.rows, self.cols), persistent=False)
+        nbr_idx, cell_hops = build_torus_layout(self.rows, self.cols, self.n_sensory, self.torus_layout)
+        self.register_buffer("nbr_idx", nbr_idx, persistent=False)
+        self.register_buffer("cell_hop_distances", cell_hops, persistent=False)
         self.register_buffer("opp_dir", torch.tensor([1, 0, 3, 2], dtype=torch.long), persistent=False)
 
         self.reset_parameters(cfg.init_std, cfg.residual_init_std, cfg.init_g_self, cfg.init_g_seed)
@@ -144,15 +237,18 @@ class TorusCellularAutomaton(nn.Module):
             self.q_sense_norm.weight.fill_(1.0)
 
     def _per_cell_rmsnorm(self, x: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
-        xf = x.float()
-        inv = torch.rsqrt(xf.pow(2).mean(dim=-1, keepdim=True) + self.eps)
-        return (xf * inv * weight.float()).to(x.dtype)
+        with torch.autocast(device_type=x.device.type, enabled=False):
+            xf = x.float()
+            inv = torch.rsqrt(xf.pow(2).mean(dim=-1, keepdim=True) + self.eps)
+            return (xf * inv * weight.float()).to(x.dtype)
 
     def seed(self, h_sync: torch.Tensor) -> torch.Tensor:
+        """Seed sensory cells from `h_sync` + `e_cell[:ns]` and dark cells strictly from `e_cell[ns:]`."""
         b, t, _ = h_sync.shape
-        return self.w_scatter(h_sync).view(b, t, self.n_cells, self.d_cell) + self.e_cell.to(h_sync.dtype).view(
-            1, 1, self.n_cells, self.d_cell
-        )
+        e = self.e_cell.to(h_sync.dtype).view(1, 1, self.n_cells, self.d_cell)
+        sense_seed = self.w_scatter(h_sync).view(b, t, self.n_sensory, self.d_cell) + e[:, :, : self.n_sensory, :]
+        dark_seed = e[:, :, self.n_sensory :, :].expand(b, t, self.n_dark, self.d_cell)
+        return torch.cat((sense_seed, dark_seed), dim=2)
 
     def step(
         self,
@@ -174,8 +270,8 @@ class TorusCellularAutomaton(nn.Module):
         b, t, nc, dc = c_state.shape
         n_tok = b * t
 
-        # 1. Perimeter Sensory Cells (0..n_sensory-1) read Latch in ONE standard 8Q/4KV FlashAttention call
-        z_sense = self._per_cell_rmsnorm(c_state[:, :, : self.n_sensory, :], self.cell_norm1[: self.n_sensory])
+        # 1. Sensory Cells (0..n_sensory-1) read Latch in ONE standard 8Q/4KV FlashAttention call
+        z_sense = self._per_cell_rmsnorm(c_state[:, :, : self.n_sensory, :], self.cell_norm1)
         q_perim = torch.einsum("btcd,chd->bcth", z_sense, self.w_q_sense)  # [B, n_q_heads, T, head_dim]
         q_perim = apply_partial_rope_single(self.q_sense_norm(q_perim), cos, sin, self.rotary_dim)
         if is_cached:
@@ -188,26 +284,31 @@ class TorusCellularAutomaton(nn.Module):
         # Dark interior cells (n_sensory..nc-1) stay 100% untouched by direct prompt attention
         c_sensed = torch.cat((c_state[:, :, : self.n_sensory, :] + sense_upd, c_state[:, :, self.n_sensory :, :]), dim=2)
 
-        # 2. Local 4-Neighbor Rank-32 Wave Propagation on Torus (FP32 wave & convex gating)
-        c_sensed_f = c_sensed.float()
-        alpha_seed = torch.sigmoid(self.g_seed.float()).view(1, 1, nc, dc)
-        if torus_mode == "sever_channels":
-            c_after_wave = c_sensed_f
-        else:
-            unit_c = parameter_free_rms(c_sensed_f, self.eps)
-            msgs_out = torch.einsum("btcd,ckrd->btckr", unit_c, self.w_send.float())  # [B, T, nc, 4, rc]
-            if torus_mode == "mean_field_collapse":
-                # Global mean across all cells replaces local 4-neighbor spatial wave
-                mean_msg = msgs_out.mean(dim=2, keepdim=True).expand_as(msgs_out)
-                msgs_in = mean_msg.reshape(b, t, nc, 4 * self.comm_rank)
+        # 2. Local 4-Neighbor Rank-32 Wave Propagation on Torus (strict FP32: disable autocast for einsums)
+        with torch.autocast(device_type=c_state.device.type, enabled=False):
+            c_sensed_f = c_sensed.float()
+            alpha_seed = torch.sigmoid(self.g_seed.float()).view(1, 1, nc, dc)
+            if torus_mode == "sever_channels":
+                c_after_wave = c_sensed_f
             else:
-                # Gather (South_of_N, North_of_S, West_of_E, East_of_W) incoming messages per cell
-                msgs_in = msgs_out[:, :, self.nbr_idx, self.opp_dir, :].reshape(b, t, nc, 4 * self.comm_rank)
-            wave = torch.einsum("btcm,cdm->btcd", msgs_in, self.w_recv.float())
-            alpha_self = torch.sigmoid(self.g_self.float()).view(1, 1, nc, dc)
-            c_after_wave = c_sensed_f + (1.0 - alpha_self) * wave
+                unit_c = parameter_free_rms(c_sensed_f, self.eps)
+                msgs_out = torch.einsum("btcd,ckrd->btckr", unit_c, self.w_send.float())  # [B, T, nc, 4, rc]
+                if torus_mode == "mean_field_collapse":
+                    # Global mean across all cells replaces local 4-neighbor locality while preserving opp_dir
+                    mean_msg = (
+                        msgs_out[:, :, :, self.opp_dir, :]
+                        .mean(dim=2, keepdim=True)
+                        .expand(b, t, nc, 4, self.comm_rank)
+                    )
+                    msgs_in = mean_msg.reshape(b, t, nc, 4 * self.comm_rank)
+                else:
+                    # Gather (South_of_N, North_of_S, West_of_E, East_of_W) incoming messages per cell
+                    msgs_in = msgs_out[:, :, self.nbr_idx, self.opp_dir, :].reshape(b, t, nc, 4 * self.comm_rank)
+                wave = torch.einsum("btcm,cdm->btcd", msgs_in, self.w_recv.float())
+                alpha_self = torch.sigmoid(self.g_self.float()).view(1, 1, nc, dc)
+                c_after_wave = c_sensed_f + (1.0 - alpha_self) * wave
 
-        c_mid = ((1.0 - alpha_seed) * c_after_wave + alpha_seed * c_seed.float()).to(c_state.dtype)
+            c_mid = ((1.0 - alpha_seed) * c_after_wave + alpha_seed * c_seed.float()).to(c_state.dtype)
 
         # 3. 100% Dense Coalesced Batched GEMM across all 16 Cell-Pinned SwiGLU Specialists (ZERO routing!)
         z_ffn = self._per_cell_rmsnorm(c_mid, self.cell_norm2).reshape(n_tok, nc, dc).transpose(0, 1).contiguous()
@@ -238,7 +339,7 @@ class TorusCellularAutomaton(nn.Module):
 
 
 class Termite35Transformer(Mantis50Transformer):
-    """Termite-35M (`35,243,792` params) — 4x4 Toroidal Cellular Automaton with Dark Interior Cells."""
+    """Termite-35M (`34,718,480` params) — 4x4 Toroidal Cellular Automaton with Dark Interior Cells."""
 
     ARCH = TERMITE35_ARCH
     prefix_cycles = 0
@@ -380,13 +481,20 @@ class Termite35Transformer(Mantis50Transformer):
         use_flex_mask: bool = True,
     ) -> tuple[torch.Tensor | None, None, dict[str, Any] | None]:
         """Forward pass returning `(final_hidden, None, diagnostics)` (or `(None, None, None)` if `prefix_only`)."""
-        del track_load, active_mask
+        del track_load
         if torus_mode not in get_args(TorusMode):
             raise ValueError(f"Unknown torus_mode {torus_mode!r}")
         if compare_options is not None:
             raise ValueError(f"Termite35Transformer does not support compare_options={compare_options!r}")
 
         b, t = input_ids.shape
+        diag_mask: torch.Tensor | None = None
+        if active_mask is not None:
+            diag_mask = active_mask.to(device=input_ids.device, dtype=torch.bool)
+            if diag_mask.shape != (b, t):
+                raise ValueError(f"Expected active_mask shape {(b, t)}, got {tuple(diag_mask.shape)}")
+            if not diag_mask.any():
+                diag_mask = None
         start_pos = 0 if cache is None else cache.seq_len
         end_pos = start_pos + t
         c_req = self.cfg.default_eval_cycles if cycles is None else int(cycles)
@@ -505,8 +613,13 @@ class Termite35Transformer(Mantis50Transformer):
 
             if return_diagnostics and prev_state is not None:
                 with torch.no_grad():
-                    delta_rms = (c_state.float() - prev_state.float()).pow(2).mean().sqrt()
-                    cur_rms = c_state.float().pow(2).mean().sqrt().clamp_min(1e-6)
+                    cur_f = c_state.detach().float()
+                    prev_f = prev_state.detach().float()
+                    if diag_mask is not None:
+                        cur_f = cur_f[diag_mask]
+                        prev_f = prev_f[diag_mask]
+                    delta_rms = (cur_f - prev_f).pow(2).mean().sqrt()
+                    cur_rms = cur_f.pow(2).mean().sqrt().clamp_min(1e-6)
                     rel_deltas.append(float((delta_rms / cur_rms).item()))
 
         # 5. Torus Gather + Normalized Exit Boundary + Token-Wise Coda SwiGLU
@@ -523,20 +636,34 @@ class Termite35Transformer(Mantis50Transformer):
         diag: dict[str, Any] | None = None
         if return_diagnostics:
             with torch.no_grad():
-                cf = c_state.detach().float()
+                cf_full = c_state.detach().float()
+                hs_full = h_sync.detach().float()
+                pl_full = pooled.detach().float()
+                if diag_mask is not None:
+                    cf = cf_full[diag_mask]  # [N_act, nc, dc]
+                    hs_act = hs_full[diag_mask]
+                    pl_act = pl_full[diag_mask]
+                else:
+                    cf = cf_full.reshape(-1, self.cfg.n_cells, self.cfg.d_cell)
+                    hs_act = hs_full.reshape(-1, self.cfg.d_model)
+                    pl_act = pl_full.reshape(-1, self.cfg.d_model)
                 nc = self.cfg.n_cells
                 ns = self.cfg.n_sensory_cells
                 cnorm = F.normalize(cf, dim=-1)
-                gram = torch.einsum("btid,btjd->btij", cnorm, cnorm).mean(dim=(0, 1))
+                gram = torch.einsum("nid,njd->nij", cnorm, cnorm).mean(dim=0)
                 off_mask = ~torch.eye(nc, dtype=torch.bool, device=gram.device)
-                cell_rms_per = cf.pow(2).mean(dim=-1).sqrt().mean(dim=(0, 1))
-                sense_rms = float(cf[:, :, :ns, :].pow(2).mean().sqrt().item())
-                dark_rms = float(cf[:, :, ns:, :].pow(2).mean().sqrt().item())
+                cell_rms_per = cf.pow(2).mean(dim=-1).sqrt().mean(dim=0)
+                sense_rms = float(cf[:, :ns, :].pow(2).mean().sqrt().item())
+                dark_rms = float(cf[:, ns:, :].pow(2).mean().sqrt().item())
                 exit_probs = F.softmax(self.torus.w_cell.detach().float(), dim=0)
+                hops = self.torus.cell_hop_distances
+                deep_mask = hops >= 2
                 diag = {
                     "r_sync": self.cfg.r_sync,
                     "cycles": c_req,
                     "torus_mode": torus_mode,
+                    "torus_layout": self.cfg.torus_layout,
+                    "max_dark_hop": int(hops.max().item()),
                     "burrow_last_rel_delta": rel_deltas[-1] if rel_deltas else 0.0,
                     "lane_mean_offdiag_cos": float(gram[off_mask].mean().item()),
                     "lane_rms_min": float(cell_rms_per.min().item()),
@@ -545,9 +672,12 @@ class Termite35Transformer(Mantis50Transformer):
                     "dark_rms": dark_rms,
                     "dark_to_sensory_rms_ratio": dark_rms / max(sense_rms, 1e-6),
                     "dark_exit_weight_share": float(exit_probs[ns:].sum().item()),
-                    "h_sync_rms": float(h_sync.detach().float().pow(2).mean().sqrt().item()),
-                    "pooled_rms": float(pooled.detach().float().pow(2).mean().sqrt().item()),
+                    "h_sync_rms": float(hs_act.pow(2).mean().sqrt().item()),
+                    "pooled_rms": float(pl_act.pow(2).mean().sqrt().item()),
                 }
+                if deep_mask.any():
+                    diag["deep_dark_rms"] = float(cf[:, deep_mask, :].pow(2).mean().sqrt().item())
+                    diag["deep_dark_exit_weight_share"] = float(exit_probs[deep_mask].sum().item())
 
         return h_out, None, diag
 
@@ -595,11 +725,11 @@ class Termite35Transformer(Mantis50Transformer):
 
     @torch.no_grad()
     def routing_diagnostics(self, ids: torch.Tensor, active_mask: torch.Tensor) -> dict[str, Any]:
-        del active_mask
         _, _, stats = self.forward_hidden(
             ids,
             cycles=self.cfg.default_eval_cycles,
             return_diagnostics=True,
+            active_mask=active_mask,
             use_flex_mask=False,
         )
         assert stats is not None
@@ -609,8 +739,11 @@ class Termite35Transformer(Mantis50Transformer):
                 "lane_mean_offdiag_cos",
                 "sensory_rms",
                 "dark_rms",
+                "deep_dark_rms",
                 "dark_to_sensory_rms_ratio",
                 "dark_exit_weight_share",
+                "deep_dark_exit_weight_share",
+                "max_dark_hop",
                 "burrow_last_rel_delta",
             )
             if k in stats

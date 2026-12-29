@@ -113,14 +113,16 @@ def exercise(
     # update at each depth, with fresh rows and a nonzero post-warmup learning rate.
     ema = ModelEMA(model, decay=cfg.ema_decay)
     ckpt_c12_only = bool(getattr(cfg, "ckpt_c12_only", False))
+    shallow, mid, deep = getattr(cfg, "depth_triple", (6, 9, 12))
     report = {
         "micro_batch_size": cfg.micro_batch_size,
         "checkpoint": cfg.model.grad_checkpoint_burrow,
         "ckpt_c12_only": ckpt_c12_only,
         "depth_schedule_mode": cfg.depth_schedule_mode,
+        "depth_triple": [shallow, mid, deep],
         "steps": [],
     }
-    for i, cycles in enumerate((6, 6, 9, 12)):
+    for i, cycles in enumerate((shallow, shallow, mid, deep)):
         seen = i * cfg.initial_batch_tokens
         batch = next_batch(cfg, loader, seen, "cuda")
         step_tokens = cfg.current_batch_tokens(seen)
@@ -132,7 +134,7 @@ def exercise(
             warmup=i == 0,
             batch_tokens=step_tokens,
             effective_checkpoint=bool(
-                cfg.model.grad_checkpoint_burrow or (ckpt_c12_only and cycles >= 12)
+                cfg.model.grad_checkpoint_burrow or (ckpt_c12_only and cycles >= deep)
             ),
             positions_s=step_tokens / elapsed,
             allocated_mib=torch.cuda.max_memory_allocated() / 2**20,
@@ -165,7 +167,7 @@ def exercise(
                 batch_tokens=step_tokens,
                 effective_checkpoint=bool(
                     cfg.model.grad_checkpoint_burrow
-                    or (ckpt_c12_only and max_depth_cycles >= 12)
+                    or (ckpt_c12_only and max_depth_cycles >= deep)
                 ),
                 positions_s=step_tokens / elapsed,
                 allocated_mib=torch.cuda.max_memory_allocated() / 2**20,
@@ -208,7 +210,7 @@ def exercise(
         val_weights,
         True,
         "cuda",
-        forward_kwargs={"cycles": 9, "use_flex_mask": False},
+        forward_kwargs={"cycles": mid, "use_flex_mask": False},
     )
     model.eval()
     if check_decode:
@@ -291,7 +293,7 @@ def run_preflight(
     controls=None,
     train_args=(),
     max_depth_updates=0,
-    max_depth_cycles=12,
+    max_depth_cycles=None,
     max_reserved_gib=None,
 ):
     parser = argparse.ArgumentParser(description=__doc__)
@@ -304,6 +306,11 @@ def run_preflight(
         raise RuntimeError("Preflight requires CUDA BF16")
     cfg = parse_args(["--stage", "pilot", "--run-name", "preflight", *train_args])
     check_manifest(cfg)
+    eff_max_depth_cycles = (
+        args.max_depth_cycles
+        if args.max_depth_cycles is not None
+        else getattr(cfg, "depth_triple", (6, 9, 12))[2]
+    )
     result = {
         "arch": model_cls.ARCH,
         "attention": "compiled FlexAttention",
@@ -314,6 +321,7 @@ def run_preflight(
         "recipe": cfg.recipe,
         "train_args": list(train_args),
         "depth_schedule_mode": cfg.depth_schedule_mode,
+        "depth_triple": list(getattr(cfg, "depth_triple", (6, 9, 12))),
         "micro_batch_size": cfg.micro_batch_size,
         "grad_checkpoint_burrow": cfg.model.grad_checkpoint_burrow,
         "ckpt_c12_only": cfg.ckpt_c12_only,
@@ -321,7 +329,7 @@ def run_preflight(
         "mask_all_eos_transitions": cfg.mask_all_eos_transitions,
         "retry_nonfinite": cfg.retry_nonfinite,
         "max_depth_updates": args.max_depth_updates,
-        "max_depth_cycles": args.max_depth_cycles,
+        "max_depth_cycles": eff_max_depth_cycles,
         "max_reserved_gib": args.max_reserved_gib,
     }
     for stage in ("pilot", "full"):
@@ -345,7 +353,7 @@ def run_preflight(
             check_gradients,
             measure,
             max_depth_updates=args.max_depth_updates,
-            max_depth_cycles=args.max_depth_cycles,
+            max_depth_cycles=eff_max_depth_cycles,
             max_reserved_gib=args.max_reserved_gib,
         )
     args.output.parent.mkdir(parents=True, exist_ok=True)

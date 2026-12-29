@@ -121,6 +121,10 @@ def load_model_from_ckpt(
                 from models.weaver29.train import weaver29_custom_kernels
 
                 kernels = weaver29_custom_kernels()
+            elif arch == "nautilus24":
+                from models.nautilus24.train import nautilus24_custom_kernels
+
+                kernels = nautilus24_custom_kernels()
             else:
                 from models.mantis50.cli import custom_kernels
 
@@ -154,6 +158,13 @@ def load_model_from_ckpt(
             )
 
             model = Weaver29Transformer(Weaver29ModelConfig(**mcfg_dict), kernels).to(device)
+        elif arch == "nautilus24":
+            from models.nautilus24 import (
+                Nautilus24ModelConfig,
+                Nautilus24Transformer,
+            )
+
+            model = Nautilus24Transformer(Nautilus24ModelConfig(**mcfg_dict), kernels).to(device)
         elif arch == "mantis_prime":
             from models.mantis_prime import (
                 MantisPrimeModelConfig,

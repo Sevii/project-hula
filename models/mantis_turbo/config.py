@@ -362,7 +362,7 @@ class MantisTurboDepthSchedule:
         return d
 
     def state_dict(self) -> dict[str, Any]:
-        return {
+        state: dict[str, Any] = {
             "mode": self.mode,
             "seed": self.seed,
             "paired_trapdoor": self.paired_trapdoor,
@@ -371,6 +371,9 @@ class MantisTurboDepthSchedule:
             "growth_step": self.growth_step,
             "cooldown_step": self.cooldown_step,
         }
+        if (self.shallow_cycles, self.mid_cycles, self.deep_cycles) != (6, 9, 12):
+            state["depth_triple"] = [self.shallow_cycles, self.mid_cycles, self.deep_cycles]
+        return state
 
     def load_state_dict(self, state: dict[str, Any]) -> None:
         self.cursor = int(state["cursor"])

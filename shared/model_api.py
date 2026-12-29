@@ -1,5 +1,6 @@
 """Shared access to the final exit of native Hula models."""
 
+import inspect
 from typing import Any
 
 import torch
@@ -14,8 +15,131 @@ RAPTOR_ARCHES = (
 
 # Only these variants can skip the entire loop on prompt prefixes. Hive
 # needs three cycles to populate its snapshot before decoding the suffix.
-ZERO_PREFIX_MANTIS_ARCHES = ("mantis_turbo", *RAPTOR_ARCHES, "mantis_prime", "kestrel50", "chameleon38", "termite35", "weaver29")
+ZERO_PREFIX_MANTIS_ARCHES = ("mantis_turbo", *RAPTOR_ARCHES, "mantis_prime", "kestrel50", "chameleon38", "termite35", "weaver29", "nautilus24")
 MANTIS_ARCHES = (*ZERO_PREFIX_MANTIS_ARCHES, "mantis_hive")
+TERMITE_TORUS_MODES = ("normal", "sever_channels", "mean_field_collapse", "zero_dark_cells")
+TERMITE_TORUS_INTERVENTIONS = ("sever_channels", "mean_field_collapse", "zero_dark_cells")
+
+
+def supports_kwarg(fn: Any, name: str) -> bool:
+    """Return True if `fn` explicitly accepts keyword argument `name` (or `**kwargs`)."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    if name in params:
+        return True
+    return any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+def asymmetric_gen_kwargs(
+    model: Any,
+    *,
+    cycles: int,
+    gear: str = "compare",
+    compare_options: Any = None,
+    torus_mode: str | None = None,
+) -> dict[str, Any]:
+    """Build architecture-aware kwargs for `model.generate_asymmetric`."""
+    arch = getattr(model, "ARCH", type(model).__name__)
+    gen_fn = model.generate_asymmetric
+    kw: dict[str, Any] = {"cycles_answer": cycles}
+    if supports_kwarg(gen_fn, "gear"):
+        kw["gear"] = gear
+    elif gear != "compare":
+        raise ValueError(f"{arch} does not support gear={gear!r}")
+    if torus_mode is not None:
+        if not supports_kwarg(gen_fn, "torus_mode"):
+            raise ValueError(f"{arch} does not support torus_mode={torus_mode!r}")
+        kw["torus_mode"] = torus_mode
+    if compare_options is not None or supports_kwarg(gen_fn, "compare_options"):
+        kw["compare_options"] = compare_options
+    return kw
+
+
+def hidden_eval_kwargs(
+    model: Any,
+    *,
+    cycles: int,
+    gear: str = "compare",
+    collapse_lanes: bool = False,
+    torus_mode: str | None = None,
+    compare_options: Any = None,
+    intra_doc_mask: bool = False,
+) -> dict[str, Any]:
+    """Build architecture-aware kwargs for `final_hidden(model, x, ...)`."""
+    arch = getattr(model, "ARCH", "")
+    fwd_fn = model.forward_hidden
+    if arch not in MANTIS_ARCHES:
+        if gear != "compare" or collapse_lanes or torus_mode is not None or compare_options is not None:
+            raise ValueError(f"{arch or type(model).__name__} does not support Mantis/Termite causal overrides")
+        return {"r_burrow": cycles, "intra_doc_mask": intra_doc_mask}
+    kw: dict[str, Any] = {"cycles": cycles, "intra_doc_mask": intra_doc_mask}
+    if supports_kwarg(fwd_fn, "gear"):
+        kw["gear"] = gear
+    elif gear != "compare":
+        raise ValueError(f"{arch} does not support gear={gear!r}")
+    if supports_kwarg(fwd_fn, "collapse_lanes"):
+        kw["collapse_lanes"] = collapse_lanes
+    elif collapse_lanes:
+        raise ValueError(f"{arch} does not support collapse_lanes=True")
+    if torus_mode is not None:
+        if not supports_kwarg(fwd_fn, "torus_mode"):
+            raise ValueError(f"{arch} does not support torus_mode={torus_mode!r}")
+        kw["torus_mode"] = torus_mode
+    if compare_options is not None:
+        if not supports_kwarg(fwd_fn, "compare_options"):
+            raise ValueError(f"{arch} does not support compare_options={compare_options!r}")
+        kw["compare_options"] = compare_options
+    return kw
+
+
+def causal_interventions(
+    model: Any,
+    *,
+    cycles: int | None = None,
+    include_val_only: bool = False,
+) -> tuple[int, list[tuple[str, dict[str, Any]]]]:
+    """Return `(eval_cycles, [(label, kwargs), ...])` for architecture-native causal probes."""
+    arch = getattr(model, "ARCH", "")
+    if arch == "termite35":
+        c = int(model.cfg.default_eval_cycles if cycles is None else cycles)
+        return c, [(mode, {"torus_mode": mode}) for mode in TERMITE_TORUS_INTERVENTIONS]
+    if arch == "weaver29":
+        c = int(model.cfg.default_eval_cycles if cycles is None else cycles)
+        return c, [
+            ("continuous_bypass", {"fsq_mode": "continuous_bypass"}),
+            ("corrupt_tape_step", {"fsq_mode": "corrupt_tape_step"}),
+        ]
+    if arch in MANTIS_ARCHES and supports_kwarg(model.forward_hidden, "gear"):
+        default_c = model.cfg.default_eval_cycles if include_val_only else 9
+        c = int(default_c if cycles is None else cycles)
+        if include_val_only:
+            modes: list[tuple[str, dict[str, Any]]] = [
+                ("skip", {"gear": "skip"}),
+                ("skip_last", {"gear": "skip_last"}),
+                ("collapse_lanes", {"collapse_lanes": True}),
+            ]
+            if supports_kwarg(model.forward_hidden, "freeze_burrow1_routing"):
+                modes.append(("freeze_burrow1_routing", {"freeze_burrow1_routing": True}))
+            compare = getattr(model, "compare", None)
+            if compare is not None and not getattr(compare, "context_only", False):
+                modes.extend(
+                    [
+                        ("uniform", {"gear": "uniform"}),
+                        ("flip_diff", {"gear": "flip_diff"}),
+                        ("zero_diff", {"gear": "zero_diff"}),
+                    ]
+                )
+            return c, modes
+        return c, [
+            ("skip_gear_b", {"gear": "skip", "collapse_lanes": False}),
+            ("flip_diff", {"gear": "flip_diff", "collapse_lanes": False}),
+            ("uniform_peers", {"gear": "uniform", "collapse_lanes": False}),
+            ("collapse_lanes", {"gear": "compare", "collapse_lanes": True}),
+        ]
+    c = int(getattr(model.cfg, "default_eval_cycles", 9) if cycles is None else cycles)
+    return c, []
 
 
 def evaluation_kwargs(model: Any) -> dict[str, Any]:

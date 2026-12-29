@@ -45,17 +45,20 @@ def main():
             raise ValueError(f"Expected a Mantis checkpoint, got {model.ARCH}")
         check_tokenizer(model.cfg, state, result["tokenizer"], tok)
         del state
-        scores = validate(model, validation, "full", device)
-        losses = {k: v for k, v in scores.items() if k.endswith(("_c6", "_c9", "_c12"))}
+        depths = tuple(getattr(model.cfg, "depth_triple", (6, 9, 12)))
+        scores = validate(model, validation, "full", device, depth_triple=depths)
+        suffixes = tuple(f"_c{c}" for c in depths)
+        losses = {k: v for k, v in scores.items() if k.endswith(suffixes)}
         result["models"].append(
             {
                 "arch": model.ARCH,
                 "ckpt": str(ckpt),
                 "checkpoint_hash": digest(ckpt),
+                "depth_triple": list(depths),
                 "losses": losses,
             }
         )
-        print(model.ARCH, [losses[f"val_loss_c{c}"] for c in (6, 9, 12)], flush=True)
+        print(model.ARCH, [losses[f"val_loss_c{c}"] for c in depths], flush=True)
         del model
     args.out.parent.mkdir(parents=True, exist_ok=True)
     tmp = args.out.with_suffix(".tmp")

@@ -140,6 +140,10 @@ class Mantis50TrainConfig(Mantis50DataConfig):
             )
         return self.load_balance_eta * tail_mult
 
+    @property
+    def depth_triple(self) -> tuple[int, int, int]:
+        return tuple(getattr(self.model, "depth_triple", (6, 9, 12)))  # type: ignore[return-value]
+
     def effective_ema_decay(self, schedule) -> float:
         if not self.horizon_scaled_ema:
             return float(self.ema_decay)
@@ -240,9 +244,16 @@ def train_step(
     adam_lr, muon_lr = cfg.learning_rates(seen)
     opt.set_lrs(adam_lr=adam_lr, muon_lr=muon_lr)
     model.train()
+    if hasattr(model, "on_train_step_start"):
+        model.on_train_step_start(
+            seen=seen,
+            total_tokens=cfg.total_tokens,
+            stable_end_tokens=cfg.stable_end_tokens,
+        )
     prev_ckpt_flag = getattr(model.cfg, "grad_checkpoint_burrow", False)
+    ckpt_min_cycles = cfg.depth_triple[2] if hasattr(cfg, "depth_triple") else 12
     if getattr(cfg, "ckpt_c12_only", False):
-        model.cfg.grad_checkpoint_burrow = cycles >= 12
+        model.cfg.grad_checkpoint_burrow = cycles >= ckpt_min_cycles
     rng = capture_rng_state() if retry_nonfinite else None
     failure = None
     try:
@@ -312,11 +323,16 @@ def train_step(
     )
 
 
-def validate(model, validation, kind, device):
+def validate(model, validation, kind, device, *, depth_triple=None):
     weights, _, batches = validation
     if kind != "full":
         batches = {key: val[:2] for key, val in batches.items()}
-    depths = {"quick": (9,), "growth": (6, 12), "full": (6, 9, 12)}[kind]
+    shallow, mid, deep = (
+        tuple(depth_triple)
+        if depth_triple is not None
+        else tuple(getattr(model.cfg, "depth_triple", (6, 9, 12)))
+    )
+    depths = {"quick": (mid,), "growth": (shallow, deep), "full": (shallow, mid, deep)}[kind]
     result = {}
     for c in depths:
         metrics = evaluate_val_losses(
@@ -331,7 +347,7 @@ def validate(model, validation, kind, device):
             raise FloatingPointError(f"Nonfinite validation loss at {c} cycles")
         if kind == "full":
             result.update({f"{key}_c{c}": value for key, value in metrics.items()})
-            if c == 9:
+            if c == mid:
                 result.update(metrics)
         else:
             result[f"quick_loss_c{c}"] = metrics["val_loss"]
@@ -473,7 +489,7 @@ def _train(cfg, model_cls, directory, *, retry_nonfinite=False):
         )
 
     def log_validation(log, kind, averaged=False):
-        values = validate(model, validation, kind, device)
+        values = validate(model, validation, kind, device, depth_triple=cfg.depth_triple)
         log.log_eval(
             dict(
                 step=schedule.cursor,
@@ -486,7 +502,7 @@ def _train(cfg, model_cls, directory, *, retry_nonfinite=False):
         label = "val_loss_c" if kind == "full" else "quick_loss_c"
         losses = " ".join(
             f"C{c}={values[label + str(c)]:.4f}"
-            for c in (6, 9, 12)
+            for c in cfg.depth_triple
             if label + str(c) in values
         )
         print(

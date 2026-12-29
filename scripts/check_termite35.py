@@ -1,15 +1,18 @@
-"""Standalone CPU verification for Termite-35M (`35,243,792` params).
+"""Standalone CPU verification for Termite-35M (`34,718,480` params).
 
 Verifies:
-  1. Exact full-width parameter count (35,243,792), 12.0 MiB BF16 KV cache @ T=2,048,
-     and 27.00 MiB L2-resident Odd/Even cell-pinned FFN weights
-  2. Periodic 4x4 torus neighbor reciprocity (`South(North(c)) == c`, `West(East(c)) == c`)
-  3. Strict dark-cell prompt shielding (`torus_mode="sever_channels"` => zero Latch leakage to dark cells)
+  1. Exact full-width parameter count (34,718,480), 12.0 MiB BF16 KV cache @ T=2,048,
+     27.00 MiB L2-resident Odd/Even cell-pinned FFN weights, and native (6, 8, 10) depth triple
+  2. Periodic 4x4 torus neighbor reciprocity (`half_rows` baseline & `deep_interior` 2-hop topology)
+  3. End-to-end dark-cell prompt shielding (`torus_mode="sever_channels"` => zero prompt leakage)
+     and genuine 2-hop multi-tick propagation under `torus_layout="deep_interior"`
   4. Disjoint MuonAdamW `param_groups()` coverage (3D Odd/Even specialists -> Muon, zero 1D/4D leaks)
-     and step-0 non-zero finite gradients on every `torus.*` param + step-1 full-network wake-up
-  5. Asymmetric C=0 prefill, cached vs. full-sequence parity, and packed-document isolation
-  6. Checkpointed vs. uncheckpointed BPTT gradient parity
-  7. Zero-training kill-switches (`sever_channels`, `mean_field_collapse`, `zero_dark_cells`)
+     and per-cell non-zero finite gradients on every `torus.*` parameter (no dead cell rows)
+  5. Strict FP32 wave einsums under BF16 autocast, `opp_dir`-preserving mean-field collapse,
+     and `active_mask`-respecting diagnostics
+  6. Asymmetric C=0 prefill, cached vs. full-sequence parity, and packed-document isolation
+  7. Checkpointed vs. uncheckpointed BPTT gradient parity
+  8. Zero-training kill-switches (`sever_channels`, `mean_field_collapse`, `zero_dark_cells`)
 
 Run from repo root:
     .venv/bin/python -m scripts.check_termite35
@@ -26,6 +29,7 @@ from models.termite35 import (
     TERMITE35_EXACT_PARAMS,
     Termite35ModelConfig,
     Termite35Transformer,
+    build_torus_layout,
 )
 from models.termite35.model import build_torus_neighbors
 from shared.muon import MuonAdamW
@@ -82,14 +86,20 @@ def main() -> None:
     ffn_mib = ffn_bytes / (1024**2)
     assert abs(ffn_mib - 27.0) < 0.01, f"Expected 27.0 MiB Odd+Even FFN weights, got {ffn_mib:.2f}"
 
-    # 2. Periodic 4x4 torus reciprocity check
-    nbr = build_torus_neighbors(4, 4)
-    assert nbr.shape == (16, 4)
-    for c in range(16):
-        assert int(nbr[nbr[c, 0], 1]) == c  # South of North == self
-        assert int(nbr[nbr[c, 1], 0]) == c  # North of South == self
-        assert int(nbr[nbr[c, 2], 3]) == c  # West of East == self
-        assert int(nbr[nbr[c, 3], 2]) == c  # East of West == self
+    # 2. Periodic 4x4 torus reciprocity & hop-distance check (both layouts)
+    assert full_cfg.depth_triple == (6, 8, 10)
+    nbr_base, hops_base = build_torus_layout(4, 4, 8, "half_rows")
+    nbr_deep, hops_deep = build_torus_layout(4, 4, 8, "deep_interior")
+    for nbr in (build_torus_neighbors(4, 4), nbr_base, nbr_deep):
+        assert nbr.shape == (16, 4)
+        for c in range(16):
+            assert int(nbr[nbr[c, 0], 1]) == c  # South of North == self
+            assert int(nbr[nbr[c, 1], 0]) == c  # North of South == self
+            assert int(nbr[nbr[c, 2], 3]) == c  # West of East == self
+            assert int(nbr[nbr[c, 3], 2]) == c  # East of West == self
+    assert hops_base[8:].tolist() == [1] * 8
+    assert sorted(hops_deep[8:].tolist()) == [1, 1, 1, 1, 1, 1, 2, 2]
+    assert tr_full.cell_norm1.shape == (8, 128)
 
     # 3. Disjoint MuonAdamW parameter groups (strict 2D/3D Muon hygiene)
     groups = full_model.param_groups(0.1, use_muon=True, muon_weight_decay=0.05, core_lr_mult=0.7)
@@ -134,32 +144,67 @@ def main() -> None:
             assert torch.isfinite(p.grad).all(), f"Nonfinite grad on {name} at step {step_idx}"
             if step_idx == 1 or name.startswith("torus."):
                 assert p.grad.abs().sum().item() > 0.0, f"Dead zero grad on {name} at step {step_idx}"
+            if name.startswith("torus.") and not any(
+                name.endswith(s) for s in ("w_scatter.weight", "w_gather.weight", "q_sense_norm.weight")
+            ):
+                row_norms = p.grad.reshape(p.shape[0], -1).abs().sum(dim=-1)
+                assert bool((row_norms > 0).all().item()), f"Dead cell rows in {name} at step {step_idx}"
         opt.step()
     opt.zero_grad(set_to_none=True)
 
-    # 5. Strict dark-cell prompt shielding under sever_channels
+    # 5. End-to-end dark-cell prompt shielding under sever_channels & 2-hop propagation in deep_interior
     model.eval()
     with torch.no_grad():
-        c_seed = torch.randn(1, 8, 8, 32)
-        k1, v1 = torch.randn(1, 2, 8, 16), torch.randn(1, 2, 8, 16)
-        k2, v2 = torch.randn(1, 2, 8, 16), torch.randn(1, 2, 8, 16)
-        cos = model.base.rope_cos[:, :, :8, :]
-        sin = model.base.rope_sin[:, :, :8, :]
-        st1, st2 = c_seed.clone(), c_seed.clone()
-        for tk in range(4):
-            st1 = model.torus.step(
-                st1, c_seed, k1, v1, cos, sin,
-                tick=tk, torus_mode="sever_channels", swiglu_backend="torch",
-                block_mask=None, dense_mask=None, is_cached=False, start_pos=0,
-            )
-            st2 = model.torus.step(
-                st2, c_seed, k2, v2, cos, sin,
-                tick=tk, torus_mode="sever_channels", swiglu_backend="torch",
-                block_mask=None, dense_mask=None, is_cached=False, start_pos=0,
-            )
-        # Sensory cells (0..3) differ due to (K_mem, V_mem), while dark cells (4..7) are bit-identical!
-        assert not torch.equal(st1[:, :, :4, :], st2[:, :, :4, :])
-        torch.testing.assert_close(st1[:, :, 4:, :], st2[:, :, 4:, :], rtol=0.0, atol=0.0)
+        x_p1 = torch.randint(2, 128, (1, 10))
+        x_p2 = (x_p1 + 29) % 120 + 2
+        captured: list[torch.Tensor] = []
+        orig_gather = model.torus.gather
+
+        def _spy_gather(c_state, *, torus_mode):
+            captured.append(c_state.detach().clone())
+            return orig_gather(c_state, torus_mode=torus_mode)
+
+        model.torus.gather = _spy_gather  # type: ignore[method-assign]
+        try:
+            model(x_p1, cycles=4, torus_mode="sever_channels", intra_doc_mask=False)
+            model(x_p2, cycles=4, torus_mode="sever_channels", intra_doc_mask=False)
+        finally:
+            model.torus.gather = orig_gather  # type: ignore[method-assign]
+        assert not torch.equal(captured[0][:, :, :4, :], captured[1][:, :, :4, :])
+        torch.testing.assert_close(captured[0][:, :, 4:, :], captured[1][:, :, 4:, :], rtol=0.0, atol=0.0)
+
+        # Deep interior: hop-2 dark cell stays bit-identical at tick 0 (cycles=1) and updates at tick 1 (cycles=2)
+        deep_m = Termite35Transformer(_tiny_cfg(torus_layout="deep_interior")).eval()
+        hop2 = (deep_m.torus.cell_hop_distances >= 2).nonzero(as_tuple=False).flatten()
+        assert len(hop2) >= 1
+        d_orig = deep_m.torus.gather
+
+        def _grab_deep(inp, cyc):
+            out_buf: list[torch.Tensor] = []
+
+            def _cap(c_state, *, torus_mode):
+                out_buf.append(c_state.detach().clone())
+                return d_orig(c_state, torus_mode=torus_mode)
+
+            deep_m.torus.gather = _cap  # type: ignore[method-assign]
+            try:
+                deep_m(inp, cycles=cyc, torus_mode="normal", intra_doc_mask=False)
+            finally:
+                deep_m.torus.gather = d_orig  # type: ignore[method-assign]
+            return out_buf[0]
+
+        torch.testing.assert_close(_grab_deep(x_p1, 1)[:, :, hop2, :], _grab_deep(x_p2, 1)[:, :, hop2, :], rtol=0.0, atol=0.0)
+        assert not torch.equal(_grab_deep(x_p1, 2)[:, :, hop2, :], _grab_deep(x_p2, 2)[:, :, hop2, :])
+
+        # Active-mask invariance on routing_diagnostics
+        x_m2 = x_p1.clone()
+        x_m2[:, 6:] = (x_m2[:, 6:] + 13) % 120 + 2
+        amask = torch.zeros_like(x_p1, dtype=torch.bool)
+        amask[:, :6] = True
+        r1 = model.routing_diagnostics(x_p1, amask)
+        r2 = model.routing_diagnostics(x_m2, amask)
+        for k in r1:
+            assert math.isclose(float(r1[k]), float(r2[k]), rel_tol=1e-6, abs_tol=1e-6), k
 
     # 6. Asymmetric C=0 prefill, cached decode parity, & packed-document isolation
     ids = torch.randint(2, 128, (1, 16))
@@ -199,7 +244,7 @@ def main() -> None:
             assert not torch.equal(alt, base_out), f"Kill-switch torus_mode={mode} had no effect"
 
     print(
-        f"PASS check_termite35 | params={actual_params:,} (67.22 MiB BF16) | "
+        f"PASS check_termite35 | params={actual_params:,} (66.22 MiB BF16) | "
         f"Odd+Even FFN={ffn_mib:.2f} MiB (L2-resident) | KV=12.0 MiB | R8={r8_mflops:.2f} MFLOP/tok"
     )
 

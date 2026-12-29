@@ -144,7 +144,12 @@ class Mantis50DataConfig:
             return self.total_tokens * 40 // 100
         return self.growth_tokens
 
+    @property
+    def depth_triple(self) -> tuple[int, int, int]:
+        return (6, 9, 12)
+
     def build_depth_schedule(self):
+        shallow, mid, deep = self.depth_triple
         return MantisTurboDepthSchedule(
             total_tokens=self.total_tokens,
             growth_tokens=self.growth_tokens,
@@ -154,6 +159,9 @@ class Mantis50DataConfig:
             batch_ramp_tokens=self.batch_ramp_tokens,
             mode=self.depth_schedule_mode,  # type: ignore[arg-type]
             seed=self.seed,
+            shallow_cycles=shallow,
+            mid_cycles=mid,
+            deep_cycles=deep,
         )
 
 

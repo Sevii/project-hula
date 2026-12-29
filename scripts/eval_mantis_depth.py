@@ -20,7 +20,15 @@ from shared.evaluation import maze
 from shared.evaluation.manifest import digest
 from shared.evaluation.maze.runner import model_policy
 from shared.evaluation.runner import check_tokenizer
-from shared.model_api import MANTIS_ARCHES
+from shared.model_api import MANTIS_ARCHES, TERMITE_TORUS_MODES
+
+
+def validate_torus_mode(model, torus_mode: str | None) -> str | None:
+    if torus_mode is None:
+        return None
+    if getattr(model, "ARCH", None) != "termite35":
+        raise ValueError(f"--torus-mode requires termite35, got {getattr(model, 'ARCH', None)!r}")
+    return torus_mode
 
 
 def build_compare_options(model, *, tie_writes: bool = False, disable_expert_offsets: bool = False):
@@ -38,10 +46,12 @@ def build_compare_options(model, *, tie_writes: bool = False, disable_expert_off
     )
 
 
-def navigation(model, tok, device, depth, boards, extra, *, compare_options=None):
+def navigation(model, tok, device, depth, boards, extra, *, compare_options=None, torus_mode=None):
     settings = resolve_depth_kwargs(model, depth)
     if compare_options is not None:
         settings["compare_options"] = compare_options
+    if torus_mode is not None:
+        settings["torus_mode"] = torus_mode
     policy = model_policy(model, tok, device, settings=settings)
     decisions = []
 
@@ -91,6 +101,12 @@ def main():
         action="store_true",
         help="Raptor-Split intervention: zero per-expert write offsets",
     )
+    p.add_argument(
+        "--torus-mode",
+        choices=TERMITE_TORUS_MODES,
+        default=None,
+        help="Termite-35M causal intervention (normal, sever_channels, mean_field_collapse, zero_dark_cells)",
+    )
     args = p.parse_args()
     args.pilot = args.pilot.expanduser()
     if args.limit < 1 or min(args.cycles) < 0 or len(set(args.cycles)) != len(args.cycles):
@@ -127,6 +143,7 @@ def main():
             "tie_writes": bool(args.tie_writes),
             "disable_expert_offsets": bool(args.disable_expert_offsets),
         },
+        "torus_mode": args.torus_mode,
         "models": [],
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -140,6 +157,7 @@ def main():
             tie_writes=args.tie_writes,
             disable_expert_offsets=args.disable_expert_offsets,
         )
+        torus_mode = validate_torus_mode(model, args.torus_mode)
         row = {
             "arch": model.ARCH,
             "ckpt": str(ckpt),
@@ -157,7 +175,14 @@ def main():
             with torch.autocast(device.type, dtype=torch.bfloat16, enabled=cuda):
                 profile = profile_model(model, device, "quick", depth=c)
                 nav = navigation(
-                    model, tok, device, c, boards, extra, compare_options=compare_options
+                    model,
+                    tok,
+                    device,
+                    c,
+                    boards,
+                    extra,
+                    compare_options=compare_options,
+                    torus_mode=torus_mode,
                 )
             reasoning = {
                 k: eval_prontoqa_pairs(
@@ -166,6 +191,7 @@ def main():
                     path,
                     cycles=c,
                     compare_options=compare_options,
+                    torus_mode=torus_mode,
                     max_pairs=args.limit,
                     device=device,
                 )
@@ -178,6 +204,7 @@ def main():
                     path,
                     cycles=c,
                     compare_options=compare_options,
+                    torus_mode=torus_mode,
                     max_items=args.limit,
                     device=device,
                 )

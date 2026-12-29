@@ -1,0 +1,29 @@
+batch: nautilus24_pilot_100m_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 15
+
+jobs:
+  - name: nautilus24_pilot_100m_v1
+    description: "100M Nautilus-24M pretraining pilot on mantis50_v1 (BF16 Muon, pretrain_v2 progressive depth, mb=2)"
+    est_min: 40
+    run_dir: runs/nautilus24/nautilus24_pilot_100m_v1
+    artifact: runs/nautilus24/nautilus24_pilot_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.nautilus24.train
+      - --stage
+      - pilot
+      - --run-name
+      - nautilus24_pilot_100m_v1
+      - --pretrain-v2
+      - --micro-batch-size
+      - "2"
+      - --no-grad-ckpt
+      - --kernels
+      - torch

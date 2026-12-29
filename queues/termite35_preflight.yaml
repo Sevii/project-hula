@@ -6,7 +6,7 @@ defaults:
 
 jobs:
   - name: termite35_preflight
-    description: "Termite-35M BF16 preflight: torus kill-switches, R=6/9/12 peak VRAM, dark-cell shielding, isolation & cached decode"
+    description: "Termite-35M BF16 preflight: pilot flags, torus kill-switches, R=6/8/10 + 20x sustained R10 <=12 GiB VRAM, isolation & cached decode"
     est_min: 5
     requires_paths:
       - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"

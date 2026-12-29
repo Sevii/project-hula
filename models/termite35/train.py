@@ -35,6 +35,10 @@ def parse_args(argv=None) -> Termite35TrainConfig:
                 "type": int,
                 "help": "SwiGLU hidden width per cell-pinned specialist (default: 1152)",
             },
+            "torus_layout": {
+                "choices": ("half_rows", "deep_interior"),
+                "help": "Sensory/dark torus cell layout: half_rows (baseline, 1-hop) or deep_interior (2-hop)",
+            },
         },
         dense_decode=False,
         continue_from_pilot=Termite35TrainConfig.continue_from_pilot,
