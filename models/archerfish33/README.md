@@ -17,7 +17,7 @@ Archerfish-33M replaces additive 4-lane `mHC` with **Sequential Monte Carlo (SMC
 
 - **Sequential Soft-Masking STE Top-4:** Replaces static `rank_bias_4x8` with sequential without-replacement top-4 selection (exact hard top-4 in forward, smooth sequential softmax gradients in backward).
 - **Chunked `P*T x T` Causal Latch Attention:** `q_chunk_tokens = 256` keeps transient attention masks bounded while preserving strict causal + intra-doc isolation across all `P = 8` particles.
-- **Gated Winner-Take-All Diversity Loss (`0.05 * min_p CE`):** Capped to `N_act <= 2,048` active tokens per microbatch (prioritizing `role == 2` answer tokens) and computed one particle at a time.
+- **Gated Winner-Take-All Diversity Loss (`0.05 * min_p CE`):** Capped to `N_act <= 2,048` active tokens per microbatch (prioritizing `role == 2` answer tokens); selects winning particles under `no_grad()` and backpropagates only through the single winning particle per token.
 
 ## Zero-Training Kill-Switches
 

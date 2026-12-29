@@ -14,10 +14,11 @@ from models.archerfish33.config import ARCHERFISH33_EXACT_PARAMS
 from models.archerfish33.model import Archerfish33Transformer
 from models.archerfish33.train import parse_args
 from models.kestrel25.data import budget_plan, training_loader, validation_data
-from models.mantis50.data import MANIFEST_SHA256, V3_ROOT, check_manifest, next_batch
+from models.mantis50.data import check_manifest, next_batch
 from models.mantis50.nextgen_data import build_role_weights_for_cfg as _build_role_weights
 from models.mantis50.preflight import MAX_DECODE_ERROR, MAX_DECODE_MAE, timestamp
 from models.mantis50.training import build_optimizer, train_step
+import models.trapdoor24.model as td24_model
 from shared.optim import ModelEMA, evaluate_val_losses
 
 # Exact training flags used by queues/archerfish33_pilot_100m.yaml (minus --stage/--run-name).
@@ -62,18 +63,29 @@ def check_gradients(model: Archerfish33Transformer) -> None:
 
 @torch.no_grad()
 def check_isolation(model: Archerfish33Transformer) -> None:
-    """Changing the first document or the future must leave the middle document bit-exact."""
+    """Changing the first document or the future must leave the middle document bit-exact (uncached & cached)."""
     ids = torch.randint(2, model.cfg.vocab_size, (3, 128), device="cuda")
     ids[0, 47] = model.cfg.eos_id
     ids[1, 32:] = ids[0, 32:]
     ids[2, :96] = ids[0, :96]
+    r_eval = model.cfg.default_eval_cycles
     for flex in (False, True):
-        logits = model(ids, cycles=model.cfg.default_eval_cycles, use_flex_mask=flex)[0]
+        logits = model(ids, cycles=r_eval, use_flex_mask=flex)[0]
         torch.testing.assert_close(logits[0, 48:], logits[1, 48:], rtol=0, atol=0)
         torch.testing.assert_close(logits[0, :96], logits[2, :96], rtol=0, atol=0)
-    unmasked = model(ids, cycles=model.cfg.default_eval_cycles, intra_doc_mask=False)[0]
+    unmasked = model(ids, cycles=r_eval, intra_doc_mask=False)[0]
     if torch.equal(unmasked[0, 48:], unmasked[1, 48:]):
         raise RuntimeError("Negative control failed to detect document leakage")
+
+    # Verify cached document isolation across EOS boundary (`prefix_only` + single-token decode)
+    kv = model.make_cache(batch_size=2, max_seq_len=64, dtype=torch.bfloat16, device=ids.device)
+    model(ids[:2, :48], cycles=0, cache=kv, prefix_only=True, intra_doc_mask=True)
+    cached_steps = [
+        model(ids[:2, pos : pos + 1], cycles=r_eval, cache=kv, intra_doc_mask=True)[0]
+        for pos in range(48, 56)
+    ]
+    cached_out = torch.cat(cached_steps, dim=1)
+    torch.testing.assert_close(cached_out[0], cached_out[1], rtol=0, atol=0)
 
 
 @torch.no_grad()
@@ -138,8 +150,48 @@ def check_kernels(cfg) -> dict:
     if backend_err > 5e-2:
         raise RuntimeError(f"Torch vs custom backend BF16 mismatch: max_err={backend_err}")
 
+    # Cached single-token parity: B=1, T=1, P=8 => 8 MoE rows (<= 8), genuinely invoking custom trapdoor_moe_decode!
+    custom_decode_calls = 0
+    orig_get_op = td24_model.get_op
+
+    def _spy_get_op(op_name: str, backend: str = "torch"):
+        nonlocal custom_decode_calls
+        if op_name == "trapdoor_moe_decode" and backend == "custom":
+            custom_decode_calls += 1
+        return orig_get_op(op_name, backend)
+
+    kv_custom = model.make_cache(batch_size=1, max_seq_len=ids.shape[1], dtype=torch.bfloat16, device=ids.device)
+    kv_ref = ref_model.make_cache(batch_size=1, max_seq_len=ids.shape[1], dtype=torch.bfloat16, device=ids.device)
+    td24_model.get_op = _spy_get_op
+    try:
+        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+            model(ids[:, :-1], cycles=0, cache=kv_custom, prefix_only=True, intra_doc_mask=False)
+            dec_custom = model(ids[:, -1:], cycles=r_eval, cache=kv_custom, intra_doc_mask=False)[0]
+    finally:
+        td24_model.get_op = orig_get_op
+
+    if (
+        cfg.kernels.backend_for("trapdoor_moe_decode") == "custom"
+        and cfg.model.n_particles <= 8
+        and custom_decode_calls != r_eval
+    ):
+        raise RuntimeError(
+            f"Expected {r_eval} custom trapdoor_moe_decode calls during single-token decode, got {custom_decode_calls}"
+        )
+
+    with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+        ref_model(ids[:, :-1], cycles=0, cache=kv_ref, prefix_only=True, intra_doc_mask=False)
+        dec_ref = ref_model(ids[:, -1:], cycles=r_eval, cache=kv_ref, intra_doc_mask=False)[0]
+    if dec_custom is None or not torch.isfinite(dec_custom).all():
+        raise RuntimeError("Nonfinite BF16 output in custom single-token decode")
+    decode_backend_err = (dec_custom.float() - dec_ref.float()).abs().max().item()
+    if decode_backend_err > 5e-2:
+        raise RuntimeError(f"Torch vs custom single-token decode BF16 mismatch: max_err={decode_backend_err}")
+
     return {
         "custom_vs_torch_bf16_max_err": backend_err,
+        "custom_decode_vs_torch_bf16_max_err": decode_backend_err,
+        "custom_decode_calls": custom_decode_calls,
         "no_prune_uniform_max_diff": (base.float() - no_prune.float()).abs().max().item(),
         "single_particle_max_diff": (base.float() - single_p.float()).abs().max().item(),
         "kill_switches_active": True,
@@ -233,40 +285,46 @@ def exercise(cfg, *, check_decode_flag: bool) -> dict:
     if check_decode_flag:
         with torch.autocast("cuda", dtype=torch.bfloat16):
             check_isolation(model)
-            ids, _, valid = next(iter(batches.values()))[0]
-            report["routing"] = model.routing_diagnostics(ids[:, :256], valid[:, :256])
+            ids, targets, valid = next(iter(batches.values()))[0]
+            report["routing"] = model.routing_diagnostics(ids[:, :256], valid[:, :256], targets=targets[:, :256])
             check_decode(model, 64)
             report["decode"] = [check_decode(model, n) for n in (512, 1920)]
     return report
 
 
-def main() -> None:
+def parse_preflight_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-dir", default=V3_ROOT)
-    parser.add_argument("--data-recipe", default="v3_1b")
+    parser.add_argument("--data-dir", default=None)
+    parser.add_argument("--data-recipe", choices=("mantis50_v1", "nextgen_1b_v1"), default="mantis50_v1")
     parser.add_argument("--output", "--out", dest="output", default=None)
-    args = parser.parse_args()
+    return parser.parse_args(argv)
 
-    cfg = parse_args(
-        [
-            "--stage",
-            "pilot",
-            "--run-name",
-            "archerfish33_preflight",
-            "--data-dir",
-            args.data_dir,
-            "--data-recipe",
-            args.data_recipe,
-            *PILOT_TRAIN_ARGS,
-        ]
-    )
-    check_manifest(cfg)
+
+def build_preflight_config(args: argparse.Namespace):
+    cli = [
+        "--stage",
+        "pilot",
+        "--run-name",
+        "archerfish33_preflight",
+        "--data-recipe",
+        args.data_recipe,
+        *PILOT_TRAIN_ARGS,
+    ]
+    if args.data_dir is not None:
+        cli.extend(["--data-dir", args.data_dir])
+    return parse_args(cli)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_preflight_args(argv)
+    cfg = build_preflight_config(args)
+    manifest_sha = check_manifest(cfg)
     t0 = time.perf_counter()
     report = {
         "arch": cfg.model.arch,
         "param_count": ARCHERFISH33_EXACT_PARAMS,
         "data_recipe": cfg.data_recipe,
-        "manifest_sha256": MANIFEST_SHA256 if cfg.data_recipe == "v3_1b" else "custom",
+        "manifest_sha256": manifest_sha,
         "budget": budget_plan(cfg),
         "kernels": check_kernels(cfg),
         "preflight": exercise(cfg, check_decode_flag=True),

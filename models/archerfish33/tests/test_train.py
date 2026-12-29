@@ -75,6 +75,81 @@ def test_preflight_and_pilot_queue_manifests():
     assert counts[4] == 1408 and counts[6] == 415 and counts[8] == 161
 
 
+def test_preflight_cli_parser_manifest_digest_and_custom_decode_dispatch(tmp_path, monkeypatch):
+    queues_dir = Path(__file__).parents[3] / "queues"
+    preflight = load_manifest(queues_dir / "archerfish33_preflight.yaml")
+    (pjob,) = preflight.jobs
+
+    # 1. Exact queue CLI args parse cleanly and construct a valid mantis50_v1 pilot config
+    args = af_preflight.parse_preflight_args(pjob.cmd[3:])
+    assert args.data_recipe == "mantis50_v1" and args.data_dir is None
+    assert args.output == "runs/archerfish33/preflight_v1.json"
+    cfg = af_preflight.build_preflight_config(args)
+    assert cfg.data_recipe == "mantis50_v1" and cfg.recipe == "mantis50_v1"
+    assert cfg.micro_batch_size == 2 and cfg.model.grad_checkpoint_burrow
+    assert cfg.kernels.backend_for("trapdoor_moe_decode") == "custom"
+
+    # nextgen_1b_v1 is accepted; legacy physical id v3_1b is rejected
+    ng_args = af_preflight.parse_preflight_args(["--data-recipe", "nextgen_1b_v1"])
+    ng_cfg = af_preflight.build_preflight_config(ng_args)
+    assert ng_cfg.data_recipe == "nextgen_1b_v1"
+    with pytest.raises(SystemExit):
+        af_preflight.parse_preflight_args(["--data-recipe", "v3_1b"])
+
+    # 2. main() records the exact manifest digest returned by check_manifest(cfg)
+    out_file = tmp_path / "pf.json"
+    monkeypatch.setattr(af_preflight, "check_manifest", lambda c: "deadbeef_digest_123")
+    monkeypatch.setattr(af_preflight, "budget_plan", lambda c: {"dummy": {"rows": 1}})
+    monkeypatch.setattr(af_preflight, "check_kernels", lambda c: {"custom_decode_calls": 6})
+    monkeypatch.setattr(
+        af_preflight,
+        "exercise",
+        lambda c, *, check_decode_flag: {"max_depth_gate": {"cycles": 8, "updates": 20}},
+    )
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
+    af_preflight.main(["--output", str(out_file)])
+    saved = json.loads(out_file.read_text())
+    assert saved["data_recipe"] == "mantis50_v1"
+    assert saved["manifest_sha256"] == "deadbeef_digest_123"
+    assert saved["kernels"]["custom_decode_calls"] == 6
+
+    # 3. Custom MoE decode dispatch only triggers when B * T * P <= 8 (single-token decode, not T=16!)
+    import models.trapdoor24.model as td24_model
+    from shared.kernels.registry import KernelConfig
+
+    torch.manual_seed(3)
+    m_custom = Archerfish33Transformer(tiny(n_particles=4), KernelConfig(overrides={"trapdoor_moe_decode": "custom"})).eval()
+    m_ref = Archerfish33Transformer(tiny(n_particles=4), KernelConfig()).eval()
+    m_ref.load_state_dict(m_custom.state_dict())
+
+    orig_get_op = td24_model.get_op
+    custom_calls = 0
+
+    def fake_get_op(op_name: str, backend: str = "torch"):
+        nonlocal custom_calls
+        if op_name == "trapdoor_moe_decode" and backend == "custom":
+            custom_calls += 1
+            return orig_get_op(op_name, "ref")
+        return orig_get_op(op_name, backend)
+
+    monkeypatch.setattr(td24_model, "get_op", fake_get_op)
+    seq = torch.randint(2, 64, (1, 16))
+    with torch.no_grad():
+        # T=16, P=4 => 64 rows (> 8): zero custom calls
+        m_custom(seq, cycles=6, intra_doc_mask=False)
+        assert custom_calls == 0
+
+        # Cached single-token T=1, P=4 => 4 rows (<= 8): exactly 6 custom calls matching ref output
+        kv_c = m_custom.make_cache(batch_size=1, max_seq_len=16)
+        kv_r = m_ref.make_cache(batch_size=1, max_seq_len=16)
+        m_custom(seq[:, :-1], cycles=0, cache=kv_c, prefix_only=True, intra_doc_mask=False)
+        m_ref(seq[:, :-1], cycles=0, cache=kv_r, prefix_only=True, intra_doc_mask=False)
+        out_c = m_custom(seq[:, -1:], cycles=6, cache=kv_c, intra_doc_mask=False)[0]
+        out_r = m_ref(seq[:, -1:], cycles=6, cache=kv_r, intra_doc_mask=False)[0]
+        assert custom_calls == 6
+        torch.testing.assert_close(out_c, out_r, atol=1e-5, rtol=1e-5)
+
+
 def test_native_depth_validation_and_check_gradients(recipe):
     model = Archerfish33Transformer(tiny())
     assert model.cfg.depth_triple == (4, 6, 8)

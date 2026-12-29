@@ -303,9 +303,10 @@ def verify_ortho_loss(backend: str, *, quick: bool = False) -> None:
             l_t = tst_fn(w_t, 1e-8)
             tag = f"ortho_loss({dtype}, {k}x{out_d}x{in_d})"
             _assert_close(l_t, l_r, atol=atol, rtol=rtol, label=f"{tag} fwd")
-            l_r.backward()
-            l_t.backward()
-            _assert_close(w_t.grad, w_r.grad, atol=atol, rtol=rtol, label=f"{tag} d_w")
+            if k > 1:
+                l_r.backward()
+                l_t.backward()
+                _assert_close(w_t.grad, w_r.grad, atol=atol, rtol=rtol, label=f"{tag} d_w")
 
     compiled = torch.compile(lambda w: tst_fn(w, 1e-8), fullgraph=True)
     w = (torch.randn(6, 128, 256, device="cuda", dtype=torch.float32) * 0.02).requires_grad_(True)

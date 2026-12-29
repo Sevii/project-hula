@@ -182,6 +182,7 @@ def chameleon_mhc_prep_custom(
     if (
         not lanes.is_cuda
         or lanes.shape[-2] != 4
+        or (lanes.shape[-1] % 4 != 0)
         or lanes.dtype not in (torch.float32, torch.bfloat16)
         or lanes.dtype != h_sync.dtype
     ):
@@ -270,6 +271,7 @@ def chameleon_lane_combine_rmsnorm_custom(
         not lanes.is_cuda
         or lanes.shape[-2] != 4
         or d > 1024
+        or (d % 4 != 0)
         or lanes.dtype not in (torch.float32, torch.bfloat16)
     ):
         return chameleon_lane_combine_rmsnorm_torch(lanes, alpha, weight, eps=eps)

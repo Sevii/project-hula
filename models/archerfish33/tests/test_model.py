@@ -15,6 +15,7 @@ from models.archerfish33 import (
     Archerfish33Transformer,
 )
 from shared.data import ROLE_ANSWER, ROLE_PROMPT
+from shared.kernels.registry import KernelConfig
 from shared.model_api import (
     MANTIS_ARCHES,
     ZERO_PREFIX_MANTIS_ARCHES,
@@ -252,3 +253,258 @@ def test_checkpoint_roundtrip_and_model_api(tmp_path):
         ("no_prune_uniform", {"smc_mode": "no_prune_uniform"}),
         ("single_particle", {"smc_mode": "single_particle"}),
     ]
+
+
+@pytest.mark.parametrize("chunk_size", [1, 10])
+@torch.no_grad()
+def test_cached_document_isolation_across_eos_boundary(chunk_size):
+    torch.manual_seed(7)
+    model = Archerfish33Transformer(tiny()).eval()
+    ids = torch.randint(2, 64, (2, 20))
+    ids[0, 9] = model.cfg.eos_id
+    ids[1, 9:] = ids[0, 9:]
+
+    full = model(ids, cycles=6, intra_doc_mask=True)[0][:, 10:]
+    torch.testing.assert_close(full[0], full[1], rtol=1e-4, atol=1e-4)
+
+    def decode(mask: bool) -> torch.Tensor:
+        kv = model.make_cache(batch_size=2, max_seq_len=20, dtype=torch.float32, device=ids.device)
+        model(ids[:, :10], cycles=0, cache=kv, prefix_only=True, intra_doc_mask=mask)
+        return torch.cat(
+            [
+                model(chunk, cache=kv, cycles=6, intra_doc_mask=mask)[0]
+                for chunk in ids[:, 10:].split(chunk_size, dim=1)
+            ],
+            dim=1,
+        )
+
+    unmasked = decode(False)
+    assert (unmasked[0] - unmasked[1]).abs().max().item() > 1e-3
+    masked = decode(True)
+    torch.testing.assert_close(masked[0], masked[1], rtol=1e-4, atol=1e-4)
+    torch.testing.assert_close(masked, full, rtol=1e-4, atol=1e-4)
+
+
+def test_wta_retains_single_vocab_buffer_and_matches_naive_min():
+    torch.manual_seed(17)
+    cfg = tiny(wta_max_tokens=12, n_particles=4)
+    model = Archerfish33Transformer(cfg).train()
+    b, t, p, d = 1, 12, cfg.n_particles, cfg.d_model
+    v = cfg.vocab_size
+
+    h_particles = torch.randn(b, t, p, d, requires_grad=True)
+    h_sync = torch.randn(b, t, d, requires_grad=True)
+    targets = torch.randint(0, v, (b, t))
+    valid_mask = torch.ones((b, t), dtype=torch.bool)
+
+    saved_vocab_ptrs: set[int] = set()
+
+    def pack_hook(tensor: torch.Tensor):
+        if tensor.ndim == 2 and tensor.shape == (b * t, v):
+            saved_vocab_ptrs.add(tensor.untyped_storage().data_ptr())
+        return tensor
+
+    with torch.autograd.graph.saved_tensors_hooks(pack_hook, lambda x: x):
+        loss_opt = model._compute_wta_diversity_loss(
+            h_particles,
+            h_sync,
+            targets,
+            valid_mask=valid_mask,
+            aux_roles=None,
+            normalize=None,
+            alpha=None,
+            rmsnorm_b="torch",
+            swiglu_b="torch",
+        )
+    assert loss_opt is not None
+    # Winner-only backward retains 1 unique vocab-sized log-softmax buffer, not P=4!
+    assert len(saved_vocab_ptrs) == 1
+    grads_opt = torch.autograd.grad(
+        loss_opt, (h_particles, h_sync, model.tok_emb.weight, model.coda_w_down.weight)
+    )
+
+    # Naive P-pass reference (retains P distinct vocab-sized buffers)
+    naive_vocab_ptrs: set[int] = set()
+
+    def naive_pack_hook(tensor: torch.Tensor):
+        if tensor.ndim == 2 and tensor.shape == (b * t, v):
+            naive_vocab_ptrs.add(tensor.untyped_storage().data_ptr())
+        return tensor
+
+    ce_list = []
+    h_sub = h_particles.reshape(b * t, p, d)
+    hs_sub = h_sync.reshape(b * t, d)
+    y_sub = targets.reshape(-1)
+    with torch.autograd.graph.saved_tensors_hooks(naive_pack_hook, lambda x: x):
+        for pi in range(p):
+            hp_norm = model.tournament.exit_norm(h_sub[:, pi, :], "torch")
+            h_out_p = model._coda_exit(hp_norm, hs_sub, normalize=None, alpha=None, rmsnorm_b="torch", swiglu_b="torch")
+            logits_p = torch.nn.functional.linear(h_out_p, model.tok_emb.weight)
+            ce_list.append(torch.nn.functional.cross_entropy(logits_p.float(), y_sub, reduction="none"))
+        loss_ref = float(cfg.wta_loss_coeff) * torch.stack(ce_list, dim=-1).min(dim=-1).values.mean()
+    assert len(naive_vocab_ptrs) == p
+    grads_ref = torch.autograd.grad(
+        loss_ref, (h_particles, h_sync, model.tok_emb.weight, model.coda_w_down.weight)
+    )
+
+    torch.testing.assert_close(loss_opt, loss_ref, atol=1e-6, rtol=1e-6)
+    for g_o, g_r in zip(grads_opt, grads_ref, strict=True):
+        torch.testing.assert_close(g_o, g_r, atol=1e-5, rtol=1e-5)
+
+
+def test_moe_weight_cache_skips_when_custom_decode_eligible(monkeypatch):
+    cfg = tiny(n_particles=4)
+    m_custom = Archerfish33Transformer(cfg, KernelConfig(overrides={"trapdoor_moe_decode": "custom"}))
+    m_torch = Archerfish33Transformer(cfg, KernelConfig())
+
+    calls: list[str] = []
+
+    def make_spy(tag: str):
+        def _spy(*args, **kwargs):
+            from contextlib import nullcontext
+
+            calls.append(tag)
+            return nullcontext()
+
+        return _spy
+
+    monkeypatch.setattr(m_custom.particle_moe, "grouped_weight_cache", make_spy("custom"))
+    monkeypatch.setattr(m_torch.particle_moe, "grouped_weight_cache", make_spy("torch"))
+    if not hasattr(torch.nn.functional, "grouped_mm"):
+        monkeypatch.setattr(torch.nn.functional, "grouped_mm", object(), raising=False)
+
+    # Custom decode eligible (n_tokens <= 8): must NOT prepare grouped expert weights
+    with m_custom._moe_weight_cache(torch.device("cuda"), n_tokens=8, cycles=6):
+        pass
+    assert calls == []
+
+    # Larger batch/prefill (n_tokens > 8): custom decode not used, grouped cache SHOULD activate
+    with m_custom._moe_weight_cache(torch.device("cuda"), n_tokens=16, cycles=6):
+        pass
+    assert calls == ["custom"]
+
+    # Torch backend (no custom decoder): n_tokens=8 may use grouped cache; cycles=0 or n_tokens=1 never does
+    calls.clear()
+    with m_torch._moe_weight_cache(torch.device("cuda"), n_tokens=8, cycles=6):
+        pass
+    with m_torch._moe_weight_cache(torch.device("cuda"), n_tokens=1, cycles=6):
+        pass
+    with m_torch._moe_weight_cache(torch.device("cuda"), n_tokens=16, cycles=0):
+        pass
+    assert calls == ["torch"]
+
+
+def test_training_flops_includes_wta_and_scales_with_coverage():
+    cfg_wta = Archerfish33ModelConfig(wta_loss_coeff=0.05, wta_max_tokens=2048)
+    cfg_no_wta = Archerfish33ModelConfig(wta_loss_coeff=0.0, wta_max_tokens=2048)
+    cfg_half_wta = Archerfish33ModelConfig(wta_loss_coeff=0.05, wta_max_tokens=1024)
+
+    d = cfg_wta.d_model
+    coda = d + 3 * d * cfg_wta.d_ff_coda + d
+    lm_head = cfg_wta.vocab_size * d
+    expected_wta = float(2 * cfg_wta.n_particles + 6) * float(d + coda + lm_head)
+
+    f_wta = cfg_wta.training_flops_per_token(2048, 6)
+    f_no_wta = cfg_no_wta.training_flops_per_token(2048, 6)
+    f_half = cfg_half_wta.training_flops_per_token(2048, 6)
+
+    assert f_wta - f_no_wta == pytest.approx(expected_wta, rel=1e-9)
+    assert f_half - f_no_wta == pytest.approx(0.5 * expected_wta, rel=1e-9)
+    assert cfg_wta.training_flops_per_token(2048, 0) == pytest.approx(cfg_no_wta.training_flops_per_token(2048, 0))
+
+
+@torch.no_grad()
+def test_batched_generation_eos_termination_and_default_eos():
+    torch.manual_seed(7)
+    model = Archerfish33Transformer(tiny()).eval()
+    ids = torch.randint(2, 64, (1, 12))
+    first = int(model.generate_asymmetric(ids, 1).item())
+
+    # Identical prompts terminate immediately when batched, matching single-row generation
+    single = model.generate_asymmetric(ids, 5, eos_id=first)
+    both = model.generate_asymmetric(ids.repeat(2, 1), 5, eos_id=first)
+    assert single.shape == (1, 1)
+    assert both.shape == (2, 1)
+    torch.testing.assert_close(both, single.repeat(2, 1))
+
+    # Default eos_id=None uses cfg.eos_id
+    prev_eos = model.cfg.eos_id
+    model.cfg.eos_id = first
+    try:
+        default_eos_both = model.generate_asymmetric(ids.repeat(2, 1), 5)
+    finally:
+        model.cfg.eos_id = prev_eos
+    assert default_eos_both.shape == (2, 1)
+    torch.testing.assert_close(default_eos_both, single.repeat(2, 1))
+
+    # Staggered EOS: finished row stays pinned at stop_id while other row continues
+    other = ids.clone()
+    for seed in range(25):
+        cand = torch.randint(2, 64, (1, 12), generator=torch.Generator().manual_seed(seed))
+        if int(model.generate_asymmetric(cand, 1).item()) != first:
+            other = cand
+            break
+    mixed = torch.cat((ids, other), dim=0)
+    gen_mixed = model.generate_asymmetric(mixed, 5, eos_id=first)
+    assert gen_mixed.shape[0] == 2 and gen_mixed.shape[1] >= 2
+    assert (gen_mixed[0] == first).all()
+
+
+@torch.no_grad()
+def test_particle_collapse_diagnostics_ancestry_and_empty_mask():
+    torch.manual_seed(19)
+    cfg = tiny(n_particles=4)
+    model = Archerfish33Transformer(cfg).eval()
+    x = torch.randint(2, 64, (2, 12))
+    y = torch.randint(2, 64, (2, 12))
+    mask = torch.ones((2, 12), dtype=torch.bool)
+    mask[:, :4] = False
+
+    # Normal R=6 (2 tournaments) exposes ancestry survival, disagreement, oracle/pooled acc & WTA win stats
+    _, _, diag = model(x, targets=y, cycles=6, active_mask=mask, return_diagnostics=True, intra_doc_mask=False)
+    assert diag is not None
+    assert 1.0 <= diag["particle_surviving_ancestors"] <= cfg.n_particles / 2
+    assert 0.0 < diag["particle_ancestor_survival_frac"] <= 0.5
+    assert len(diag["particle_surviving_ancestors_per_tournament"]) == 2
+    assert 0.0 <= diag["particle_pred_disagreement"] <= 1.0
+    assert 1.0 <= diag["particle_unique_preds"] <= cfg.n_particles
+    assert 0.0 <= diag["particle_oracle_acc"] <= 1.0
+    assert 0.0 <= diag["particle_pooled_acc"] <= 1.0
+    assert diag["particle_oracle_gain"] == pytest.approx(diag["particle_oracle_acc"] - diag["particle_pooled_acc"])
+    assert 0.0 <= diag["particle_wta_win_entropy_norm"] <= 1.0 + 1e-6
+    assert 1.0 / cfg.n_particles - 1e-6 <= diag["particle_wta_max_win_frac"] <= 1.0
+    assert sum(diag["particle_wta_win_fracs"]) == pytest.approx(1.0, abs=1e-5)
+
+    rstats = model.routing_diagnostics(x, active_mask=mask, targets=y)
+    for k in (
+        "particle_surviving_ancestors",
+        "particle_ancestor_survival_frac",
+        "particle_pred_disagreement",
+        "particle_unique_preds",
+        "particle_oracle_acc",
+        "particle_pooled_acc",
+        "particle_oracle_gain",
+        "particle_wta_win_entropy_norm",
+        "particle_wta_max_win_frac",
+    ):
+        assert k in rstats and isinstance(rstats[k], float)
+
+    # single_particle mode: zero disagreement, unique_preds=1.0, all P ancestors preserved
+    _, _, diag_sp = model(
+        x, cycles=6, smc_mode="single_particle", active_mask=mask, return_diagnostics=True, intra_doc_mask=False
+    )
+    assert diag_sp is not None
+    assert diag_sp["particle_pred_disagreement"] == 0.0
+    assert diag_sp["particle_unique_preds"] == 1.0
+    assert diag_sp["particle_surviving_ancestors"] == float(cfg.n_particles)
+
+    # Fully masked active_mask returns all-zero diagnostics independent of inactive tokens
+    empty_mask = torch.zeros((2, 12), dtype=torch.bool)
+    a = torch.randint(2, 64, (2, 12))
+    b = torch.randint(2, 64, (2, 12))
+    _, _, da = model(a, targets=y, cycles=6, active_mask=empty_mask, return_diagnostics=True, intra_doc_mask=False)
+    _, _, db = model(b, targets=y, cycles=6, active_mask=empty_mask, return_diagnostics=True, intra_doc_mask=False)
+    assert da is not None and da == db
+    for k, v in da.items():
+        if isinstance(v, float):
+            assert v == 0.0, f"Expected 0.0 for empty-mask {k}, got {v}"

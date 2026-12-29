@@ -242,7 +242,14 @@ class Archerfish33ModelConfig:
             + p * (r * per_particle_step + (n_tourn + 1) * fitness_ops + n_tourn * fork_repel_ops)
         )
         attn_ops = (1 + self.r_sync + p * (r + n_tourn + 1)) * (0.5 * float(seq_len) * float(d))
-        return float(6.0 * (active_params + attn_ops))
+        # Gated WTA diversity loss: P no-grad forward passes (2*P) + 1 winner forward+backward pass (6)
+        # across exit_norm + Coda + LM head, scaled by coverage min(1, wta_max_tokens / seq_len).
+        wta_flops = 0.0
+        if r > 0 and self.wta_loss_coeff > 0.0:
+            wta_coverage = min(1.0, float(self.wta_max_tokens) / max(1.0, float(seq_len)))
+            wta_unit_params = d + coda + lm_head
+            wta_flops = wta_coverage * float(2 * p + 6) * float(wta_unit_params)
+        return float(6.0 * (active_params + attn_ops) + wta_flops)
 
 
 @dataclass(frozen=True)

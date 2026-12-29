@@ -17,7 +17,8 @@ SMC Tournament & Wave-4 Bindings:
     top-4 distinct winners via sequential soft-masking STE top-4 (training) / exact hard top-4 (eval), kills
     the bottom 4, clones the top 4 into `(+delta_fork, -delta_fork)` siblings, and applies peer repulsion.
   - Winner-Take-All Diversity Loss (`0.05 * min_p CE`) gated to `N_act <= 2,048` active tokens (prioritizing
-    `role == 2` answer tokens) and evaluated particle-by-particle for bounded VRAM.
+    `role == 2` answer tokens), selecting winning particles under `no_grad()` and backpropagating only
+    through the single winning particle per token.
   - Zero-training kill-switches: `smc_mode in {"normal", "no_prune_uniform", "single_particle"}`.
 """
 
@@ -59,9 +60,9 @@ SMCMode = Literal["normal", "no_prune_uniform", "single_particle"]
 
 def _switch_rate(prev_idx: torch.Tensor, cur_idx: torch.Tensor, mask: torch.Tensor | None = None) -> float:
     same = (prev_idx.unsqueeze(-1) == cur_idx.unsqueeze(-2)).any(dim=-1)
-    if mask is not None and bool(mask.any().item()):
+    if mask is not None:
         same = same[mask]
-    return float((~same).float().mean().item())
+    return float((~same).float().mean().item()) if same.numel() else 0.0
 
 
 def _qr_orthogonal_offsets(n_particles: int, d_model: int, target_rms: float) -> torch.Tensor:
@@ -97,10 +98,15 @@ def _particle_latch_sdpa(
     k_exp = k_mem_full.repeat_interleave(n_rep, dim=1) if n_rep > 1 else k_mem_full
     v_exp = v_mem_full.repeat_interleave(n_rep, dim=1) if n_rep > 1 else v_mem_full
 
-    # Fast cached single-token decode path (`t == 1`): all `k_len` cached keys are strictly `<= current_pos`!
-    if t == 1 and doc_ids is None:
+    # Fast single-token decode path (`t == 1`): all `k_len` cached keys are strictly `<= start_pos`.
+    if t == 1:
         q_flat = q.reshape(b, h_q, p, hd)
-        out = F.scaled_dot_product_attention(q_flat, k_exp, v_exp, is_causal=False)
+        if doc_ids is None:
+            out = F.scaled_dot_product_attention(q_flat, k_exp, v_exp, is_causal=False)
+        else:
+            same_doc = doc_ids == doc_ids[:, start_pos : start_pos + 1]  # [B, k_len]
+            mask_1 = same_doc[:, None, None, :].expand(b, 1, p, k_len)
+            out = F.scaled_dot_product_attention(q_flat, k_exp, v_exp, attn_mask=mask_1, is_causal=False)
         return out.transpose(1, 2).contiguous().view(b, 1, p, h_q * hd)
 
     chunk = max(1, int(q_chunk_tokens))
@@ -115,7 +121,7 @@ def _particle_latch_sdpa(
         q_abs = start_pos + torch.arange(c0, c1, device=q.device, dtype=torch.long)  # [nc]
         allow = kv_pos.view(1, 1, k_len) <= q_abs.view(1, nc, 1)  # [1, nc, k_len]
         if doc_ids is not None:
-            q_doc = doc_ids[:, c0:c1]  # [B, nc]
+            q_doc = doc_ids[:, start_pos + c0 : start_pos + c1]  # [B, nc]
             allow = allow.expand(b, nc, k_len) & (doc_ids.unsqueeze(1) == q_doc.unsqueeze(-1))
         # Repeat mask across P particles for each token position: [B_or_1, 1, nc * P, k_len]
         mask_c = allow.unsqueeze(2).expand(-1, nc, p, k_len).reshape(-1, 1, nc * p, k_len)
@@ -258,16 +264,24 @@ class ParticleForkAndRepel(nn.Module):
         *,
         smc_mode: SMCMode,
         rmsnorm_backend: str,
-    ) -> torch.Tensor:
+        return_parent_indices: bool = False,
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         """Sequential soft-masking STE top-(P/2) fork-and-prune tournament + repulsive diversity."""
+        b, t, p, d = h_particles.shape
         if smc_mode == "single_particle":
             # FLOP-matched P=1 control: zero fork split, zero cross-particle repulsion
+            if return_parent_indices:
+                ident = torch.arange(p, device=h_particles.device).view(1, 1, p).expand(b, t, p)
+                return h_particles, ident
             return h_particles
         if smc_mode == "no_prune_uniform":
             # Disables top-4 pruning & forking; particles evolve as flat unpruned ensemble
-            return self.repel(h_particles, rmsnorm_backend=rmsnorm_backend)
+            out = self.repel(h_particles, rmsnorm_backend=rmsnorm_backend)
+            if return_parent_indices:
+                ident = torch.arange(p, device=h_particles.device).view(1, 1, p).expand(b, t, p)
+                return out, ident
+            return out
 
-        b, t, p, d = h_particles.shape
         k_keep = p // 2
         delta_fork = self.fork_scale * self.w_fork2(F.silu(self.w_fork1(self.fork_norm(h_particles, rmsnorm_backend))))
 
@@ -278,13 +292,16 @@ class ParticleForkAndRepel(nn.Module):
                 # Sequential soft-masking STE top-(P/2) without replacement (fixes static rank_bias_4x8!)
                 rem = f_logits.float()
                 t_rows: list[torch.Tensor] = []
+                idx_rows: list[torch.Tensor] = []
                 tau = self.tau_resample
                 for _ in range(k_keep):
                     p_soft = F.softmax(rem / tau, dim=-1)
                     idx_k = rem.argmax(dim=-1)
+                    idx_rows.append(idx_k)
                     p_hard = F.one_hot(idx_k, num_classes=p).to(p_soft.dtype)
                     t_rows.append(p_hard + (p_soft - p_soft.detach()))
                     rem = rem.masked_fill(p_hard.bool(), float("-inf"))
+                topk_idx = torch.stack(idx_rows, dim=-1)  # [B, T, P/2]
                 t_parent = torch.stack(t_rows, dim=-2)  # [B, T, P/2, P]
                 parents = torch.einsum("btkp,btpd->btkd", t_parent, h_f)
                 splits = torch.einsum("btkp,btpd->btkd", t_parent, df_f)
@@ -297,7 +314,11 @@ class ParticleForkAndRepel(nn.Module):
 
             h_next = torch.cat((parents + splits, parents - splits), dim=2).to(h_particles.dtype)
 
-        return self.repel(h_next, rmsnorm_backend=rmsnorm_backend)
+        out = self.repel(h_next, rmsnorm_backend=rmsnorm_backend)
+        if return_parent_indices:
+            parent_slots = torch.cat((topk_idx, topk_idx), dim=-1)  # [B, T, P]
+            return out, parent_slots
+        return out
 
 
 class Archerfish33Transformer(nn.Module):
@@ -424,7 +445,19 @@ class Archerfish33Transformer(nn.Module):
         return self._block_mask_fn(doc_ids)
 
     def _moe_weight_cache(self, device: torch.device, *, n_tokens: int, cycles: int):
-        if cycles <= 0 or n_tokens <= 1 or not (device.type == "cuda" and hasattr(F, "grouped_mm")):
+        moe_dec_b = self.kernels.backend_for("trapdoor_moe_decode")
+        custom_decode_eligible = (
+            n_tokens <= 8
+            and moe_dec_b != "torch"
+            and self.particle_moe.n_shared_experts == 1
+            and self.particle_moe.top_k == 2
+        )
+        if (
+            cycles <= 0
+            or n_tokens <= 1
+            or custom_decode_eligible
+            or not (device.type == "cuda" and hasattr(F, "grouped_mm"))
+        ):
             return nullcontext()
         mm_dtype = (
             torch.get_autocast_dtype("cuda")
@@ -556,7 +589,19 @@ class Archerfish33Transformer(nn.Module):
         doc_ids: torch.Tensor | None = None
         block_mask = None
         dense_mask = None
-        if cache is None and use_intra:
+        if cache is not None:
+            all_doc_ids = cache.update_doc_ids(input_ids, self.cfg.eos_id, start_pos)
+            if use_intra:
+                doc_ids = all_doc_ids
+                q_doc = all_doc_ids[:, start_pos:end_pos]
+                same_doc = q_doc[:, :, None] == all_doc_ids[:, None, :]
+                if t == 1:
+                    dense_mask = same_doc[:, None, :, :]
+                else:
+                    q_pos = torch.arange(start_pos, end_pos, device=input_ids.device).view(t, 1)
+                    k_pos = torch.arange(end_pos, device=input_ids.device).view(1, end_pos)
+                    dense_mask = (same_doc & (k_pos <= q_pos))[:, None, :, :]
+        elif use_intra:
             doc_ids = compute_doc_ids(input_ids, eos_id=self.cfg.eos_id)
             if input_ids.is_cuda and t >= 128 and use_flex_mask:
                 block_mask = self._document_mask(doc_ids)
@@ -719,22 +764,138 @@ class Archerfish33Transformer(nn.Module):
         hs_sub = h_sync.reshape(b * t, d).index_select(0, act_idx)  # [N_sub, D]
         y_sub = targets.reshape(-1).index_select(0, act_idx).long()  # [N_sub]
 
-        # Compute per-particle CE one particle at a time to keep peak logit VRAM minimal!
-        ce_per_p: list[torch.Tensor] = []
+        # Select winning particle per token under no_grad(), then recompute ONLY the winners with grad enabled!
+        # This preserves the exact hard-min WTA objective while retaining 1 (not P=8) vocab-sized buffer for backward.
         emb_w = self.tok_emb.weight
-        for pi in range(p):
-            hp_norm = self.tournament.exit_norm(h_sub[:, pi, :], rmsnorm_b)
-            h_out_p = self._coda_exit(
-                hp_norm, hs_sub, normalize=normalize, alpha=alpha, rmsnorm_b=rmsnorm_b, swiglu_b=swiglu_b
-            )
-            logits_p = F.linear(h_out_p, emb_w)
-            with torch.autocast(device_type=device.type, enabled=False):
-                ce_per_p.append(F.cross_entropy(logits_p.float(), y_sub, reduction="none"))
+        with torch.no_grad():
+            best_ce: torch.Tensor | None = None
+            win_idx = torch.zeros(h_sub.shape[0], dtype=torch.long, device=device)
+            for pi in range(p):
+                hp_norm = self.tournament.exit_norm(h_sub[:, pi, :], rmsnorm_b)
+                h_out_p = self._coda_exit(
+                    hp_norm, hs_sub, normalize=normalize, alpha=alpha, rmsnorm_b=rmsnorm_b, swiglu_b=swiglu_b
+                )
+                logits_p = F.linear(h_out_p, emb_w)
+                with torch.autocast(device_type=device.type, enabled=False):
+                    ce_p = F.cross_entropy(logits_p.float(), y_sub, reduction="none")
+                if best_ce is None:
+                    best_ce = ce_p
+                else:
+                    better = ce_p < best_ce
+                    best_ce = torch.where(better, ce_p, best_ce)
+                    win_idx = torch.where(better, pi, win_idx)
 
+        gather_idx = win_idx.view(-1, 1, 1).expand(-1, 1, d)
+        h_win = h_sub.gather(1, gather_idx).squeeze(1)  # [N_sub, D]
+        hp_win_norm = self.tournament.exit_norm(h_win, rmsnorm_b)
+        h_out_win = self._coda_exit(
+            hp_win_norm, hs_sub, normalize=normalize, alpha=alpha, rmsnorm_b=rmsnorm_b, swiglu_b=swiglu_b
+        )
+        logits_win = F.linear(h_out_win, emb_w)
         with torch.autocast(device_type=device.type, enabled=False):
-            ce_stack = torch.stack(ce_per_p, dim=-1)  # [N_sub, P]
-            wta_loss = ce_stack.min(dim=-1).values.mean()
+            wta_loss = F.cross_entropy(logits_win.float(), y_sub, reduction="mean")
         return float(self.cfg.wta_loss_coeff) * wta_loss
+
+    @torch.no_grad()
+    def _particle_exit_diagnostics(
+        self,
+        hp_act: torch.Tensor,
+        hs_act: torch.Tensor,
+        ho_act: torch.Tensor,
+        *,
+        diag_targets_act: torch.Tensor | None,
+        normalize: bool | None,
+        alpha: float | None,
+        rmsnorm_b: str,
+        swiglu_b: str,
+    ) -> dict[str, Any]:
+        """Compute particle prediction disagreement, oracle vs pooled accuracy, and WTA win distribution."""
+        n_act, p, _ = hp_act.shape
+        device = hp_act.device
+        emb_w = self.tok_emb.weight
+        chunk = 512
+
+        disagree_sum = 0.0
+        unique_sum = 0.0
+        oracle_hits = 0.0
+        pooled_hits = 0.0
+        valid_target_count = 0
+        win_counts = torch.zeros(p, dtype=torch.float64, device=device)
+
+        for c0 in range(0, n_act, chunk):
+            c1 = min(n_act, c0 + chunk)
+            hp_c = hp_act[c0:c1]
+            hs_c = hs_act[c0:c1]
+            y_c = diag_targets_act[c0:c1].long() if diag_targets_act is not None else None
+            valid_y = y_c.ne(-100) if y_c is not None else None
+            y_safe = torch.where(valid_y, y_c, 0) if (y_c is not None and valid_y is not None) else None
+
+            preds_list: list[torch.Tensor] = []
+            best_ce: torch.Tensor | None = None
+            win_idx = torch.zeros(c1 - c0, dtype=torch.long, device=device)
+            for pi in range(p):
+                hp_norm = self.tournament.exit_norm(hp_c[:, pi, :], rmsnorm_b)
+                h_out_p = self._coda_exit(
+                    hp_norm, hs_c, normalize=normalize, alpha=alpha, rmsnorm_b=rmsnorm_b, swiglu_b=swiglu_b
+                )
+                logits_p = F.linear(h_out_p, emb_w)
+                preds_list.append(logits_p.argmax(dim=-1))
+                if y_safe is not None:
+                    with torch.autocast(device_type=device.type, enabled=False):
+                        ce_p = F.cross_entropy(logits_p.float(), y_safe, reduction="none")
+                    if best_ce is None:
+                        best_ce = ce_p
+                    else:
+                        better = ce_p < best_ce
+                        best_ce = torch.where(better, ce_p, best_ce)
+                        win_idx = torch.where(better, pi, win_idx)
+
+            preds = torch.stack(preds_list, dim=-1)  # [nc, P]
+            disagree_sum += float((preds != preds[:, :1]).any(dim=-1).float().sum().item())
+            sorted_p = preds.sort(dim=-1).values
+            unique_sum += float((1 + (sorted_p[:, 1:] != sorted_p[:, :-1]).sum(dim=-1)).float().sum().item())
+
+            if y_c is not None and valid_y is not None and bool(valid_y.any().item()):
+                y_v = y_c[valid_y]
+                preds_v = preds[valid_y]
+                pooled_preds_v = F.linear(ho_act[c0:c1][valid_y], emb_w).argmax(dim=-1)
+                oracle_hits += float((preds_v == y_v.unsqueeze(-1)).any(dim=-1).float().sum().item())
+                pooled_hits += float((pooled_preds_v == y_v).float().sum().item())
+                valid_target_count += int(y_v.numel())
+                win_counts += torch.bincount(win_idx[valid_y], minlength=p).to(torch.float64)
+
+        out: dict[str, Any] = {
+            "particle_pred_disagreement": disagree_sum / max(1, n_act),
+            "particle_unique_preds": unique_sum / max(1, n_act),
+        }
+        if diag_targets_act is not None:
+            if valid_target_count > 0:
+                oracle_acc = oracle_hits / valid_target_count
+                pooled_acc = pooled_hits / valid_target_count
+                win_probs = (win_counts / win_counts.sum().clamp_min(1.0)).float()
+                win_ent = float(-(win_probs * win_probs.clamp_min(1e-12).log()).sum().item())
+                out.update(
+                    {
+                        "particle_oracle_acc": oracle_acc,
+                        "particle_pooled_acc": pooled_acc,
+                        "particle_oracle_gain": oracle_acc - pooled_acc,
+                        "particle_wta_win_entropy_norm": win_ent / math.log(float(p)),
+                        "particle_wta_max_win_frac": float(win_probs.max().item()),
+                        "particle_wta_win_fracs": [float(v) for v in win_probs.tolist()],
+                    }
+                )
+            else:
+                out.update(
+                    {
+                        "particle_oracle_acc": 0.0,
+                        "particle_pooled_acc": 0.0,
+                        "particle_oracle_gain": 0.0,
+                        "particle_wta_win_entropy_norm": 0.0,
+                        "particle_wta_max_win_frac": 0.0,
+                        "particle_wta_win_fracs": [0.0] * p,
+                    }
+                )
+        return out
 
     def forward_hidden(
         self,
@@ -755,6 +916,7 @@ class Archerfish33Transformer(nn.Module):
         aux_targets: torch.Tensor | None = None,
         aux_roles: torch.Tensor | None = None,
         aux_domains: list[str] | None = None,
+        diag_targets: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor | None, None, dict[str, Any] | None]:
         """Run Archerfish-33M returning `(final_hidden, None, diagnostics)` (or `(None, None, None)` if `prefix_only`)."""
         del aux_domains
@@ -771,7 +933,10 @@ class Archerfish33Transformer(nn.Module):
             valid_bool = active_mask.to(device=device, dtype=torch.bool)
             if valid_bool.shape != (b, t):
                 raise ValueError(f"Expected active_mask shape {(b, t)}, got {tuple(valid_bool.shape)}")
-            diag_mask = valid_bool if bool(valid_bool.any().item()) else None
+            diag_mask = valid_bool
+        has_active = True
+        if return_diagnostics and diag_mask is not None:
+            has_active = bool(diag_mask.any().item())
 
         start_pos = 0 if cache is None else cache.seq_len
         end_pos = start_pos + t
@@ -806,7 +971,21 @@ class Archerfish33Transformer(nn.Module):
             diag: dict[str, Any] | None = None
             if return_diagnostics:
                 with torch.no_grad():
-                    hs_act = h_sync.detach().float()[diag_mask] if diag_mask is not None else h_sync.detach().float().reshape(-1, d)
+                    if has_active:
+                        hs_act = h_sync.detach().float()[diag_mask] if diag_mask is not None else h_sync.detach().float().reshape(-1, d)
+                        h_sync_rms = float(hs_act.pow(2).mean().sqrt().item())
+                        ess0 = float(p)
+                        cos0 = 1.0
+                        surv0 = float(p)
+                        surv_frac0 = 1.0
+                        uniq0 = 1.0
+                    else:
+                        h_sync_rms = 0.0
+                        ess0 = 0.0
+                        cos0 = 0.0
+                        surv0 = 0.0
+                        surv_frac0 = 0.0
+                        uniq0 = 0.0
                     diag = {
                         "r_sync": self.cfg.r_sync,
                         "cycles": 0,
@@ -814,9 +993,14 @@ class Archerfish33Transformer(nn.Module):
                         "n_particles": p,
                         "burrow_last_rel_delta": 0.0,
                         "burrow_mean_switch_rate": 0.0,
-                        "particle_ess": float(p),
-                        "particle_mean_offdiag_cos": 1.0,
-                        "h_sync_rms": float(hs_act.pow(2).mean().sqrt().item()),
+                        "particle_ess": ess0,
+                        "particle_mean_offdiag_cos": cos0,
+                        "particle_surviving_ancestors": surv0,
+                        "particle_ancestor_survival_frac": surv_frac0,
+                        "particle_surviving_ancestors_per_tournament": [],
+                        "particle_pred_disagreement": 0.0,
+                        "particle_unique_preds": uniq0,
+                        "h_sync_rms": h_sync_rms,
                     }
             return h_out, None, diag
 
@@ -831,6 +1015,11 @@ class Archerfish33Transformer(nn.Module):
         use_ckpt = self.cfg.grad_checkpoint_burrow and self.training and torch.is_grad_enabled() and not return_diagnostics
         first_idx: torch.Tensor | None = None
         prev_idx: torch.Tensor | None = None
+        prev_parent_slots: torch.Tensor | None = None
+        ancestry: torch.Tensor | None = (
+            torch.arange(p, device=device).view(1, 1, p).expand(b, t, p) if return_diagnostics else None
+        )
+        survival_per_tournament: list[float] = []
         switch_rates: list[float] = []
         rel_deltas: list[float] = []
         part_mask = valid_bool.unsqueeze(-1).expand(b, t, p) if valid_bool is not None else None
@@ -864,10 +1053,37 @@ class Archerfish33Transformer(nn.Module):
                         )
                     return hp_next, ix
 
+                cur_parent_slots: torch.Tensor | None = None
                 if use_ckpt:
                     h_particles, idx = checkpoint(
                         _run_step, h_particles, h_sync, k_mem_full, v_mem_full, cos, sin, frozen, use_reentrant=False
                     )
+                elif return_diagnostics:
+                    h_particles, idx = self._particle_burrow_step(
+                        h_particles,
+                        h_sync,
+                        k_mem_full,
+                        v_mem_full,
+                        cos,
+                        sin,
+                        start_pos=start_pos,
+                        doc_ids=doc_ids,
+                        rmsnorm_b=rmsnorm_b,
+                        swiglu_b=swiglu_b,
+                        moe_dec_b=moe_dec_b,
+                        frozen_idx=frozen,
+                    )
+                    if do_tournament:
+                        f_t = self.fitness(
+                            h_particles, k_mem_full, v_mem_full, cos, sin, start_pos=start_pos, doc_ids=doc_ids
+                        )
+                        h_particles, cur_parent_slots = self.tournament.tournament_fork_and_prune(
+                            h_particles,
+                            f_t,
+                            smc_mode=smc_mode,
+                            rmsnorm_backend=rmsnorm_b,
+                            return_parent_indices=True,
+                        )
                 else:
                     h_particles, idx = _run_step(h_particles, h_sync, k_mem_full, v_mem_full, cos, sin, frozen)
 
@@ -878,17 +1094,39 @@ class Archerfish33Transformer(nn.Module):
                 if return_diagnostics:
                     with torch.no_grad():
                         if prev_idx is not None:
-                            switch_rates.append(_switch_rate(prev_idx, idx, diag_part_mask))
+                            if has_active:
+                                prev_cmp = (
+                                    prev_idx.gather(
+                                        2, prev_parent_slots.unsqueeze(-1).expand(-1, -1, -1, self.cfg.top_k)
+                                    )
+                                    if prev_parent_slots is not None
+                                    else prev_idx
+                                )
+                                switch_rates.append(_switch_rate(prev_cmp, idx, diag_part_mask))
+                            else:
+                                switch_rates.append(0.0)
                         prev_idx = idx.detach()
+                        prev_parent_slots = cur_parent_slots.detach() if cur_parent_slots is not None else None
+                        if cur_parent_slots is not None and ancestry is not None:
+                            ancestry = ancestry.gather(2, cur_parent_slots.detach())
+                            if has_active:
+                                anc_act = ancestry[diag_mask] if diag_mask is not None else ancestry.reshape(-1, p)
+                                n_surv = F.one_hot(anc_act, num_classes=p).any(dim=-2).float().sum(dim=-1).mean().item()
+                                survival_per_tournament.append(float(n_surv))
+                            else:
+                                survival_per_tournament.append(0.0)
                         if prev_h is not None:
-                            cur_f = h_particles.detach().float()
-                            prev_f = prev_h.detach().float()
-                            if diag_mask is not None:
-                                cur_f = cur_f[diag_mask]
-                                prev_f = prev_f[diag_mask]
-                            d_rms = (cur_f - prev_f).pow(2).mean().sqrt()
-                            c_rms = cur_f.pow(2).mean().sqrt().clamp_min(1e-6)
-                            rel_deltas.append(float((d_rms / c_rms).item()))
+                            if has_active:
+                                cur_f = h_particles.detach().float()
+                                prev_f = prev_h.detach().float()
+                                if diag_mask is not None:
+                                    cur_f = cur_f[diag_mask]
+                                    prev_f = prev_f[diag_mask]
+                                d_rms = (cur_f - prev_f).pow(2).mean().sqrt()
+                                c_rms = cur_f.pow(2).mean().sqrt().clamp_min(1e-6)
+                                rel_deltas.append(float((d_rms / c_rms).item()))
+                            else:
+                                rel_deltas.append(0.0)
 
         # 3. Final Fitness-Weighted Readout Collapse -> Exit Norm -> Coda
         f_final = self.fitness(
@@ -928,22 +1166,74 @@ class Archerfish33Transformer(nn.Module):
         diag = None
         if return_diagnostics:
             with torch.no_grad():
-                hp_f = h_particles.detach().float()
-                wf_f = w_final.detach().float()
-                hs_f = h_sync.detach().float()
-                if diag_mask is not None:
-                    hp_act = hp_f[diag_mask]
-                    wf_act = wf_f[diag_mask]
-                    hs_act = hs_f[diag_mask]
-                else:
-                    hp_act = hp_f.reshape(-1, p, d)
-                    wf_act = wf_f.reshape(-1, p)
-                    hs_act = hs_f.reshape(-1, d)
+                if has_active:
+                    hp_f = h_particles.detach().float()
+                    wf_f = w_final.detach().float()
+                    hs_f = h_sync.detach().float()
+                    assert ancestry is not None
+                    if diag_mask is not None:
+                        hp_act = hp_f[diag_mask]
+                        wf_act = wf_f[diag_mask]
+                        hs_act = hs_f[diag_mask]
+                        hp_raw_act = h_particles.detach()[diag_mask]
+                        hs_raw_act = h_sync.detach()[diag_mask]
+                        ho_raw_act = h_out.detach()[diag_mask]
+                        anc_act = ancestry[diag_mask]
+                        dt_act = (
+                            diag_targets.to(device=device).reshape(b, t)[diag_mask]
+                            if diag_targets is not None
+                            else None
+                        )
+                    else:
+                        hp_act = hp_f.reshape(-1, p, d)
+                        wf_act = wf_f.reshape(-1, p)
+                        hs_act = hs_f.reshape(-1, d)
+                        hp_raw_act = h_particles.detach().reshape(-1, p, d)
+                        hs_raw_act = h_sync.detach().reshape(-1, d)
+                        ho_raw_act = h_out.detach().reshape(-1, d)
+                        anc_act = ancestry.reshape(-1, p)
+                        dt_act = diag_targets.to(device=device).reshape(-1) if diag_targets is not None else None
 
-                ess = (1.0 / wf_act.pow(2).sum(dim=-1).clamp_min(1e-8)).mean().item()
-                pnorm = F.normalize(hp_act, dim=-1)
-                gram = torch.einsum("nid,njd->nij", pnorm, pnorm).mean(dim=0)
-                off_mask = ~torch.eye(p, dtype=torch.bool, device=gram.device)
+                    ess = float((1.0 / wf_act.pow(2).sum(dim=-1).clamp_min(1e-8)).mean().item())
+                    pnorm = F.normalize(hp_act, dim=-1)
+                    gram = torch.einsum("nid,njd->nij", pnorm, pnorm).mean(dim=0)
+                    off_mask = ~torch.eye(p, dtype=torch.bool, device=gram.device)
+                    offdiag_cos = float(gram[off_mask].mean().item()) if off_mask.any() else 0.0
+                    surv_anc = float(F.one_hot(anc_act, num_classes=p).any(dim=-2).float().sum(dim=-1).mean().item())
+                    surv_frac = surv_anc / float(p)
+                    h_sync_rms = float(hs_act.pow(2).mean().sqrt().item())
+                    exit_diag = self._particle_exit_diagnostics(
+                        hp_raw_act,
+                        hs_raw_act,
+                        ho_raw_act,
+                        diag_targets_act=dt_act,
+                        normalize=normalize,
+                        alpha=alpha,
+                        rmsnorm_b=rmsnorm_b,
+                        swiglu_b=swiglu_b,
+                    )
+                else:
+                    ess = 0.0
+                    offdiag_cos = 0.0
+                    surv_anc = 0.0
+                    surv_frac = 0.0
+                    h_sync_rms = 0.0
+                    exit_diag = {
+                        "particle_pred_disagreement": 0.0,
+                        "particle_unique_preds": 0.0,
+                    }
+                    if diag_targets is not None:
+                        exit_diag.update(
+                            {
+                                "particle_oracle_acc": 0.0,
+                                "particle_pooled_acc": 0.0,
+                                "particle_oracle_gain": 0.0,
+                                "particle_wta_win_entropy_norm": 0.0,
+                                "particle_wta_max_win_frac": 0.0,
+                                "particle_wta_win_fracs": [0.0] * p,
+                            }
+                        )
+
                 diag = {
                     "r_sync": self.cfg.r_sync,
                     "cycles": r_req,
@@ -951,9 +1241,13 @@ class Archerfish33Transformer(nn.Module):
                     "n_particles": p,
                     "burrow_last_rel_delta": rel_deltas[-1] if rel_deltas else 0.0,
                     "burrow_mean_switch_rate": sum(switch_rates) / max(1, len(switch_rates)) if switch_rates else 0.0,
-                    "particle_ess": float(ess),
-                    "particle_mean_offdiag_cos": float(gram[off_mask].mean().item()) if off_mask.any() else 0.0,
-                    "h_sync_rms": float(hs_act.pow(2).mean().sqrt().item()),
+                    "particle_ess": ess,
+                    "particle_mean_offdiag_cos": offdiag_cos,
+                    "particle_surviving_ancestors": surv_anc,
+                    "particle_ancestor_survival_frac": surv_frac,
+                    "particle_surviving_ancestors_per_tournament": survival_per_tournament,
+                    **exit_diag,
+                    "h_sync_rms": h_sync_rms,
                 }
 
         return h_out, None, diag
@@ -982,6 +1276,7 @@ class Archerfish33Transformer(nn.Module):
         """Forward pass returning `(logits, loss_or_None, diagnostics)`."""
         standalone_aux = self.training and torch.is_grad_enabled() and targets is not None and aux_targets is None
         eff_aux_targets = targets if standalone_aux else aux_targets
+        eff_diag_targets = targets if targets is not None else aux_targets
         h_out, _, diag = self.forward_hidden(
             input_ids,
             cycles=cycles,
@@ -999,6 +1294,7 @@ class Archerfish33Transformer(nn.Module):
             aux_targets=eff_aux_targets,
             aux_roles=aux_roles,
             aux_domains=aux_domains,
+            diag_targets=eff_diag_targets if return_diagnostics else None,
         )
         if prefix_only or h_out is None:
             return None, None, diag
@@ -1036,32 +1332,27 @@ class Archerfish33Transformer(nn.Module):
         b, p_len = prompt_ids.shape
         device = prompt_ids.device
         r_ans = self.cfg.default_eval_cycles if cycles_answer is None else int(cycles_answer)
+        stop_id = self.cfg.eos_id if eos_id is None else int(eos_id)
         max_len = min(self.cfg.max_seq_len, p_len + max_new_tokens)
         cache = self.make_cache(batch_size=b, max_seq_len=max_len, device=device)
 
         if p_len > 1:
-            self.forward(prompt_ids[:, :-1], cycles=0, cache=cache, prefix_only=True, intra_doc_mask=False)
-        logits, _, _ = self.forward(
-            prompt_ids[:, -1:], cycles=r_ans, cache=cache, smc_mode=smc_mode, intra_doc_mask=False
-        )
+            self.forward(prompt_ids[:, :-1], cycles=0, cache=cache, prefix_only=True)
+        logits, _, _ = self.forward(prompt_ids[:, -1:], cycles=r_ans, cache=cache, smc_mode=smc_mode)
         assert logits is not None
         next_tok = logits[:, -1].argmax(dim=-1, keepdim=True)
         out_tokens = [next_tok]
-        finished = torch.zeros(b, dtype=torch.bool, device=device)
-        if eos_id is not None:
-            finished |= next_tok.squeeze(-1) == eos_id
+        finished = next_tok.squeeze(-1) == stop_id
 
         for _ in range(max_new_tokens - 1):
             if bool(finished.all().item()) or cache.seq_len >= max_len:
                 break
-            step_logits, _, _ = self.forward(
-                next_tok, cycles=r_ans, cache=cache, smc_mode=smc_mode, intra_doc_mask=False
-            )
+            step_logits, _, _ = self.forward(next_tok, cycles=r_ans, cache=cache, smc_mode=smc_mode)
             assert step_logits is not None
             next_tok = step_logits[:, -1].argmax(dim=-1, keepdim=True)
+            next_tok = torch.where(finished.unsqueeze(-1), next_tok.new_full((), stop_id), next_tok)
             out_tokens.append(next_tok)
-            if eos_id is not None:
-                finished |= next_tok.squeeze(-1) == eos_id
+            finished |= next_tok.squeeze(-1) == stop_id
 
         return torch.cat(out_tokens, dim=1)
 
@@ -1072,8 +1363,9 @@ class Archerfish33Transformer(nn.Module):
         active_mask: torch.Tensor | None = None,
         *,
         cycles: int | None = None,
+        targets: torch.Tensor | None = None,
     ) -> dict[str, float]:
-        """Measure particle ESS, sibling diversity (`offdiag_cos`), switch rate, and 48-expert load health."""
+        """Measure particle ESS, diversity, ancestry survival, disagreement, optional oracle/WTA stats & MoE health."""
         r = self.cfg.default_eval_cycles if cycles is None else int(cycles)
         was_training = self.training
         self.eval()
@@ -1086,17 +1378,32 @@ class Archerfish33Transformer(nn.Module):
                 track_load=True,
                 active_mask=active_mask,
                 use_flex_mask=False,
+                diag_targets=targets,
             )
             load = self.update_load_balance_biases(0.0)
         finally:
             self.train(was_training)
         assert diag is not None
-        return {
+        stats: dict[str, float] = {
             "cycles": float(r),
             "particle_ess": float(diag["particle_ess"]),
             "particle_mean_offdiag_cos": float(diag["particle_mean_offdiag_cos"]),
+            "particle_surviving_ancestors": float(diag["particle_surviving_ancestors"]),
+            "particle_ancestor_survival_frac": float(diag["particle_ancestor_survival_frac"]),
+            "particle_pred_disagreement": float(diag["particle_pred_disagreement"]),
+            "particle_unique_preds": float(diag["particle_unique_preds"]),
             "burrow_last_rel_delta": float(diag["burrow_last_rel_delta"]),
             "burrow_mean_switch_rate": float(diag["burrow_mean_switch_rate"]),
             "h_sync_rms": float(diag["h_sync_rms"]),
             **{k: float(v) for k, v in load.items()},
         }
+        for key in (
+            "particle_oracle_acc",
+            "particle_pooled_acc",
+            "particle_oracle_gain",
+            "particle_wta_win_entropy_norm",
+            "particle_wta_max_win_frac",
+        ):
+            if key in diag:
+                stats[key] = float(diag[key])
+        return stats

@@ -208,7 +208,7 @@ def main() -> None:
         h_eval, _ = final_hidden(model, seq, **evaluation_kwargs(model))
         assert h_eval.shape == (1, 18, 64)
 
-        # 7. Packed-document `<|eos|>` isolation + causality + active_mask diagnostic invariance
+        # 7. Packed-document `<|eos|>` isolation (uncached & cached) + causality + active_mask diagnostic invariance
         packed = torch.randint(2, 128, (2, 24))
         packed[:, 11] = 1
         packed[1, 12:] = packed[0, 12:]
@@ -218,6 +218,15 @@ def main() -> None:
         lb, _, _ = model(packed_alt, cycles=6, intra_doc_mask=True)
         assert la is not None and lb is not None
         torch.testing.assert_close(la[1, 12:], lb[1, 12:], atol=1e-5, rtol=1e-5)
+
+        kv_p = model.make_cache(batch_size=2, max_seq_len=24)
+        model(packed[:, :12], cycles=0, cache=kv_p, prefix_only=True, intra_doc_mask=True)
+        cached_p = torch.cat(
+            [model(packed[:, pos : pos + 1], cycles=6, cache=kv_p, intra_doc_mask=True)[0] for pos in range(12, 24)],
+            dim=1,
+        )
+        torch.testing.assert_close(cached_p[0], cached_p[1], atol=1e-4, rtol=1e-4)
+        torch.testing.assert_close(cached_p, la[:, 12:], atol=1e-4, rtol=1e-4)
 
         fut_alt = seq.clone()
         fut_alt[:, 10:] = torch.randint(2, 128, (1, 8))
@@ -230,8 +239,11 @@ def main() -> None:
         mask[:, 12:] = False
         x_m2 = seq.clone()
         x_m2[:, 12:] = torch.randint(2, 128, (1, 6))
-        d1 = model.routing_diagnostics(seq, active_mask=mask)
-        d2 = model.routing_diagnostics(x_m2, active_mask=mask)
+        y_m = torch.randint(2, 128, (1, 18))
+        d1 = model.routing_diagnostics(seq, active_mask=mask, targets=y_m)
+        d2 = model.routing_diagnostics(x_m2, active_mask=mask, targets=y_m)
+        assert 1.0 <= d1["particle_surviving_ancestors"] <= model.cfg.n_particles / 2
+        assert "particle_oracle_acc" in d1 and "particle_wta_win_entropy_norm" in d1
         for k in d1:
             assert math.isclose(d1[k], d2[k], rel_tol=1e-6, abs_tol=1e-6), f"Mask leak on {k}: {d1[k]} vs {d2[k]}"
 
