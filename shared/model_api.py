@@ -14,7 +14,7 @@ RAPTOR_ARCHES = (
 
 # Only these variants can skip the entire loop on prompt prefixes. Hive
 # needs three cycles to populate its snapshot before decoding the suffix.
-ZERO_PREFIX_MANTIS_ARCHES = ("mantis_turbo", *RAPTOR_ARCHES, "mantis_prime", "kestrel50", "chameleon38")
+ZERO_PREFIX_MANTIS_ARCHES = ("mantis_turbo", *RAPTOR_ARCHES, "mantis_prime", "kestrel50", "chameleon38", "termite35")
 MANTIS_ARCHES = (*ZERO_PREFIX_MANTIS_ARCHES, "mantis_hive")
 
 

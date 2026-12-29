@@ -223,7 +223,11 @@ def measure_expert_usage_unpadded(
     """Measure MoE routing entropy/load on fixed unpadded prompts (batch_size=1, no padding)."""
     arch = getattr(model, "ARCH", None)
     if arch == "trapdoor24" or arch in ZERO_PREFIX_MANTIS_ARCHES:
-        burrow_core = getattr(model, "burrow_core", None) or getattr(getattr(model, "base", None), "burrow_core", None)
+        burrow_core = (
+            getattr(model, "burrow_core", None)
+            or getattr(getattr(model, "base", None), "burrow_core", None)
+            or getattr(model, "torus", None)
+        )
         if burrow_core is None:
             return {}
         was_training = model.training

@@ -13,6 +13,7 @@ from models.chameleon38 import (
     Chameleon38ModelConfig,
     Chameleon38Transformer,
 )
+from shared.kernels.registry import KernelConfig
 from shared.muon import MuonAdamW
 
 
@@ -231,3 +232,185 @@ def test_checkpointing_gradient_parity_and_kill_switches():
         assert mid_diag is not None
         assert mid_diag["coeff_step_tv"] == pytest.approx(0.0, abs=1e-6)
         assert mid_diag["coeff_start_end_cos"] == pytest.approx(1.0, abs=1e-5)
+
+
+def test_inference_mode_cache_and_parameter_replacement_invalidation():
+    torch.manual_seed(23)
+    src = Chameleon38Transformer(tiny()).eval()
+    alt = Chameleon38Transformer(tiny()).eval()
+    ids = torch.randint(2, 64, (1, 12))
+
+    with torch.no_grad():
+        ref_logits = src(ids, cycles=4, intra_doc_mask=False, use_materialized=False)[0]
+        alt_logits = alt(ids, cycles=4, intra_doc_mask=False, use_materialized=False)[0]
+
+    # Loading & running cached materialized decode inside torch.inference_mode() must succeed
+    with torch.inference_mode():
+        inf_model = Chameleon38Transformer(tiny()).eval()
+        inf_model.load_state_dict(src.state_dict())
+        assert inf_model.cheb_burrow.w_q_basis.is_inference()
+
+        inf_mat = inf_model(ids, cycles=4, intra_doc_mask=False, use_materialized=True)[0]
+        torch.testing.assert_close(inf_mat, ref_logits, atol=1e-5, rtol=1e-5)
+
+        kv = inf_model.make_cache(batch_size=1, max_seq_len=32, dtype=torch.float32, device="cpu")
+        inf_model(ids[:, :-1], cycles=0, cache=kv, prefix_only=True)
+        inf_cached = inf_model(ids[:, -1:], cycles=4, cache=kv)[0]
+        torch.testing.assert_close(inf_cached, ref_logits[:, -1:], atol=1e-5, rtol=1e-5)
+
+        # load_state_dict(assign=True) inside inference_mode must clear cached materialized weights
+        inf_model.load_state_dict(alt.state_dict(), assign=True)
+        inf_after_assign = inf_model(ids, cycles=4, intra_doc_mask=False, use_materialized=True)[0]
+        torch.testing.assert_close(inf_after_assign, alt_logits, atol=1e-5, rtol=1e-5)
+
+    # load_state_dict(assign=True) and direct parameter replacement outside inference_mode
+    with torch.no_grad():
+        _ = src(ids, cycles=4, intra_doc_mask=False, use_materialized=True)[0]
+        src.load_state_dict(alt.state_dict(), assign=True)
+        after_assign = src(ids, cycles=4, intra_doc_mask=False, use_materialized=True)[0]
+        torch.testing.assert_close(after_assign, alt_logits, atol=1e-5, rtol=1e-5)
+
+        src.cheb_burrow.a_cheb = torch.nn.Parameter(src.cheb_burrow.a_cheb.detach() * 2.0 + 0.1)
+        dyn_replaced = src(ids, cycles=4, intra_doc_mask=False, use_materialized=False)[0]
+        mat_replaced = src(ids, cycles=4, intra_doc_mask=False, use_materialized=True)[0]
+        torch.testing.assert_close(mat_replaced, dyn_replaced, atol=1e-5, rtol=1e-5)
+
+
+@pytest.mark.parametrize(
+    ("cycles", "grad_ckpt"),
+    [(6, False), (9, False), (12, False), (12, True)],
+)
+def test_single_bf16_basis_bank_retained_across_virtual_layers(cycles: int, grad_ckpt: bool):
+    torch.manual_seed(31)
+    model = Chameleon38Transformer(tiny(grad_checkpoint_burrow=grad_ckpt)).train()
+    x = torch.randint(2, 64, (2, 8))
+
+    basis_params = (
+        model.cheb_burrow.w_q_basis,
+        model.cheb_burrow.w_o_basis,
+        model.cheb_burrow.w_gate_basis,
+        model.cheb_burrow.w_up_basis,
+        model.cheb_burrow.w_down_basis,
+    )
+    expected_bytes = sum(p.numel() * 2 for p in basis_params)
+    retained_bf16_storages: dict[int, int] = {}
+
+    def _pack(t: torch.Tensor):
+        if t.dtype == torch.bfloat16 and t.ndim == 3 and t.shape[0] == model.cfg.n_cheb_bases:
+            retained_bf16_storages[t.untyped_storage().data_ptr()] = t.numel() * t.element_size()
+        return t
+
+    with torch.autograd.graph.saved_tensors_hooks(_pack, lambda t: t):
+        with torch.autocast("cpu", dtype=torch.bfloat16):
+            logits, _, _ = model(x, cycles=cycles)
+            logits.float().sum().backward()
+
+    assert len(retained_bf16_storages) == 5
+    assert sum(retained_bf16_storages.values()) == expected_bytes
+    for p in (*basis_params, model.cheb_burrow.a_cheb, model.cheb_burrow.g_cheb):
+        assert p.grad is not None and torch.isfinite(p.grad).all() and p.grad.abs().sum().item() > 0.0
+
+
+def test_autocast_safe_coefficients_and_explicit_fp32_materialization():
+    torch.manual_seed(37)
+    model = Chameleon38Transformer(tiny()).eval()
+    ids = torch.randint(2, 64, (1, 10))
+
+    with torch.no_grad():
+        ref_coeffs = model.cheb_burrow.coefficients(6)
+        ref_logits = model(ids, cycles=6, intra_doc_mask=False, use_materialized=False)[0]
+
+        with torch.autocast("cpu", dtype=torch.bfloat16):
+            ac_coeffs = model.cheb_burrow.coefficients(6)
+            assert ac_coeffs.dtype == torch.float32
+            torch.testing.assert_close(ac_coeffs, ref_coeffs, atol=0.0, rtol=0.0)
+
+            fp32_layers = model.materialize_for_depth(6, dtype=torch.float32)
+            assert len(fp32_layers) == 6
+            assert all(w.dtype == torch.float32 for layer in fp32_layers for w in layer)
+
+        # Subsequent FP32 forward hitting the cached FP32 materialization must succeed and match ref
+        cached_fp32 = model(ids, cycles=6, intra_doc_mask=False, use_materialized=True)[0]
+        assert cached_fp32.dtype == torch.float32
+        torch.testing.assert_close(cached_fp32, ref_logits, atol=1e-5, rtol=1e-5)
+
+
+def test_complete_ode_scaling_and_zero_step_identity(monkeypatch):
+    torch.manual_seed(41)
+    model = Chameleon38Transformer(tiny()).eval()
+    b, t = 2, 10
+    d = model.cfg.d_model
+    lanes = torch.randn(b, t, model.cfg.k_lanes, d)
+    h_sync = torch.randn(b, t, d)
+    k_mem = torch.randn(b, model.cfg.n_kv_heads, t, model.cfg.head_dim)
+    v_mem = torch.randn(b, model.cfg.n_kv_heads, t, model.cfg.head_dim)
+    cos = model.base.rope_cos[:, :, :t, :]
+    sin = model.base.rope_sin[:, :, :t, :]
+
+    common = dict(
+        rmsnorm_backend="torch",
+        swiglu_backend="torch",
+        sinkhorn_backend="torch",
+        mhc_scatter_backend="torch",
+        mhc_mix_backend="torch",
+        block_mask=None,
+        dense_mask=None,
+        is_cached=False,
+        start_pos=0,
+        collapse_lanes=False,
+    )
+
+    with torch.no_grad():
+        c0 = model.cheb_burrow.coefficients(4)[0]
+        wq, wo, wg, wu, wd = model.cheb_burrow.synthesize_layer(c0, torch.float32)
+
+        # Check both full weights and zeroed synthesized projections (isolating mHC mixing + Sync anchor)
+        for weights in (
+            (wq, wo, wg, wu, wd),
+            tuple(torch.zeros_like(w) for w in (wq, wo, wg, wu, wd)),
+        ):
+            w_kw = dict(w_q=weights[0], w_o=weights[1], w_gate=weights[2], w_up=weights[3], w_down=weights[4])
+            out_0 = model._virtual_gear_a_step(lanes, h_sync, k_mem, v_mem, cos, sin, dt_scale=0.0, **w_kw, **common)
+            out_half = model._virtual_gear_a_step(lanes, h_sync, k_mem, v_mem, cos, sin, dt_scale=0.5, **w_kw, **common)
+            out_1 = model._virtual_gear_a_step(lanes, h_sync, k_mem, v_mem, cos, sin, dt_scale=1.0, **w_kw, **common)
+
+            assert torch.equal(out_0, lanes)
+            delta_1 = (out_1 - lanes).norm().item()
+            delta_half = (out_half - lanes).norm().item()
+            assert delta_1 > 0.0
+            assert delta_half == pytest.approx(0.5 * delta_1, rel=1e-5, abs=1e-6)
+            torch.testing.assert_close(out_half - lanes, 0.5 * (out_1 - lanes), atol=1e-6, rtol=1e-5)
+
+        # Full forward with dt_scale=0.0 must equal cycles=0 (exact identity across Gear A + Gear B)
+        ids = torch.randint(2, 64, (1, 10))
+        out_c0 = model(ids, cycles=0, intra_doc_mask=False)[0]
+        monkeypatch.setattr(model.cfg, "ode_dt_scale", lambda depth, ode_scale=None: 0.0)
+        out_dt0 = model(ids, cycles=6, intra_doc_mask=False)[0]
+        torch.testing.assert_close(out_dt0, out_c0, atol=0.0, rtol=0.0)
+
+
+def test_ortho_loss_pairwise_sum_and_reference_ce_backend():
+    torch.manual_seed(43)
+    cfg = tiny(n_cheb_bases=6, ortho_reg_coeff=1e-3)
+    model = Chameleon38Transformer(cfg).eval()
+    cb = model.cheb_burrow
+
+    # Identical bases => all K*(K-1)/2 = 15 pairwise squared cosines equal 1.0 => sum == 15.0
+    with torch.no_grad():
+        cb.w_down_basis.copy_(cb.w_down_basis[0:1].expand_as(cb.w_down_basis))
+    assert cb.ortho_loss().item() == pytest.approx(15.0, rel=1e-5)
+    aux = model.auxiliary_loss()
+    assert aux is not None and aux.item() == pytest.approx(15.0 * cfg.ortho_reg_coeff, rel=1e-5)
+
+    # Reference cross_entropy backend must accept targets without TypeError and match torch backend
+    torch_model = Chameleon38Transformer(cfg, KernelConfig(default="torch")).eval()
+    ref_model = Chameleon38Transformer(cfg, KernelConfig(default="reference")).eval()
+    ref_model.load_state_dict(torch_model.state_dict())
+    x = torch.randint(2, 64, (2, 10))
+    y = torch.randint(2, 64, (2, 10))
+    with torch.no_grad():
+        t_logits, t_loss, _ = torch_model(x, targets=y, cycles=4)
+        r_logits, r_loss, _ = ref_model(x, targets=y, cycles=4)
+    assert t_loss is not None and r_loss is not None
+    torch.testing.assert_close(r_logits, t_logits, atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(r_loss, t_loss, atol=1e-5, rtol=1e-5)

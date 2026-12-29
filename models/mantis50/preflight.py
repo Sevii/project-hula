@@ -91,7 +91,18 @@ def decode(model, length):
     }
 
 
-def exercise(cfg, check_decode, model_cls, parameters, check_gradients, measure):
+def exercise(
+    cfg,
+    check_decode,
+    model_cls,
+    parameters,
+    check_gradients,
+    measure,
+    *,
+    max_depth_updates=0,
+    max_depth_cycles=12,
+    max_reserved_gib=None,
+):
     torch.manual_seed(cfg.seed)
     loader = training_loader(cfg, _build_role_weights(cfg))
     model = model_cls(cfg.model, cfg.kernels).cuda()
@@ -101,26 +112,95 @@ def exercise(cfg, check_decode, model_cls, parameters, check_gradients, measure)
     # Include EMA and optimizer buffers in the peak. Use a complete 32k-position
     # update at each depth, with fresh rows and a nonzero post-warmup learning rate.
     ema = ModelEMA(model, decay=cfg.ema_decay)
+    ckpt_c12_only = bool(getattr(cfg, "ckpt_c12_only", False))
     report = {
         "micro_batch_size": cfg.micro_batch_size,
         "checkpoint": cfg.model.grad_checkpoint_burrow,
+        "ckpt_c12_only": ckpt_c12_only,
+        "depth_schedule_mode": cfg.depth_schedule_mode,
         "steps": [],
     }
     for i, cycles in enumerate((6, 6, 9, 12)):
-        batch = next_batch(cfg, loader, i * cfg.initial_batch_tokens, "cuda")
+        seen = i * cfg.initial_batch_tokens
+        batch = next_batch(cfg, loader, seen, "cuda")
+        step_tokens = cfg.current_batch_tokens(seen)
         torch.cuda.reset_peak_memory_stats()
         start = timestamp()
         metrics = train_step(cfg, model, opt, batch, cfg.warmup_tokens, cycles, ema)
         elapsed = timestamp() - start
         metrics.update(
             warmup=i == 0,
-            positions_s=cfg.initial_batch_tokens / elapsed,
+            batch_tokens=step_tokens,
+            effective_checkpoint=bool(
+                cfg.model.grad_checkpoint_burrow or (ckpt_c12_only and cycles >= 12)
+            ),
+            positions_s=step_tokens / elapsed,
             allocated_mib=torch.cuda.max_memory_allocated() / 2**20,
             reserved_mib=torch.cuda.max_memory_reserved() / 2**20,
         )
         check_gradients(model)
         report["steps"].append(metrics)
         print(f"B{cfg.micro_batch_size} C{cycles} {metrics}", flush=True)
+    if max_depth_updates > 0:
+        sustained_steps = []
+        base_seen = cfg.batch_ramp_tokens
+        for j in range(max_depth_updates):
+            seen = base_seen + j * cfg.batch_tokens
+            batch = next_batch(cfg, loader, seen, "cuda")
+            step_tokens = cfg.current_batch_tokens(seen)
+            torch.cuda.reset_peak_memory_stats()
+            start = timestamp()
+            metrics = train_step(
+                cfg,
+                model,
+                opt,
+                batch,
+                max(cfg.warmup_tokens, seen),
+                max_depth_cycles,
+                ema,
+            )
+            elapsed = timestamp() - start
+            metrics.update(
+                step=j,
+                batch_tokens=step_tokens,
+                effective_checkpoint=bool(
+                    cfg.model.grad_checkpoint_burrow
+                    or (ckpt_c12_only and max_depth_cycles >= 12)
+                ),
+                positions_s=step_tokens / elapsed,
+                allocated_mib=torch.cuda.max_memory_allocated() / 2**20,
+                reserved_mib=torch.cuda.max_memory_reserved() / 2**20,
+            )
+            check_gradients(model)
+            sustained_steps.append(metrics)
+        report["max_depth_gate"] = {
+            "updates": max_depth_updates,
+            "cycles": max_depth_cycles,
+            "batch_tokens": cfg.batch_tokens,
+            "peak_allocated_mib": max(s["allocated_mib"] for s in sustained_steps),
+            "peak_reserved_mib": max(s["reserved_mib"] for s in sustained_steps),
+            "mean_positions_s": sum(s["positions_s"] for s in sustained_steps)
+            / len(sustained_steps),
+            "max_grad_norm": max(s["grad_norm"] for s in sustained_steps),
+        }
+        print(
+            f"B{cfg.micro_batch_size} sustained {max_depth_updates}x C{max_depth_cycles} "
+            f"@ {cfg.batch_tokens} tok/update: {report['max_depth_gate']}",
+            flush=True,
+        )
+    if max_reserved_gib is not None:
+        limit_mib = float(max_reserved_gib) * 1024.0
+        peaks = [s["reserved_mib"] for s in report["steps"]]
+        if "max_depth_gate" in report:
+            peaks.append(report["max_depth_gate"]["peak_reserved_mib"])
+        observed_mib = max(peaks, default=0.0)
+        report["reserved_ceiling_mib"] = limit_mib
+        report["peak_reserved_mib"] = observed_mib
+        if observed_mib > limit_mib:
+            raise RuntimeError(
+                f"Peak reserved VRAM {observed_mib:.1f} MiB exceeds "
+                f"{max_reserved_gib:.2f} GiB ceiling ({limit_mib:.1f} MiB)"
+            )
     val_weights, _, batches = validation_data(cfg, "cuda")
     report["validation"] = evaluate_val_losses(
         model,
@@ -142,7 +222,17 @@ def exercise(cfg, check_decode, model_cls, parameters, check_gradients, measure)
     return report
 
 
-def profile_trials(cfg, model_cls, parameters, check_gradients, measure):
+def profile_trials(
+    cfg,
+    model_cls,
+    parameters,
+    check_gradients,
+    measure,
+    *,
+    max_depth_updates=0,
+    max_depth_cycles=12,
+    max_reserved_gib=None,
+):
     trials = []
     target = (cfg.micro_batch_size, cfg.model.grad_checkpoint_burrow)
     target_passed = False
@@ -154,10 +244,17 @@ def profile_trials(cfg, model_cls, parameters, check_gradients, measure):
             settings = replace(
                 cfg,
                 micro_batch_size=b,
+                ckpt_c12_only=False if checkpoint else cfg.ckpt_c12_only,
                 model=replace(cfg.model, grad_checkpoint_burrow=checkpoint),
             )
+            extra = {}
+            if selected and max_depth_updates > 0:
+                extra["max_depth_updates"] = max_depth_updates
+                extra["max_depth_cycles"] = max_depth_cycles
+            if selected and max_reserved_gib is not None:
+                extra["max_reserved_gib"] = max_reserved_gib
             trial = exercise(
-                settings, selected, model_cls, parameters, check_gradients, measure
+                settings, selected, model_cls, parameters, check_gradients, measure, **extra
             )
             if selected:
                 target_passed = True
@@ -165,12 +262,15 @@ def profile_trials(cfg, model_cls, parameters, check_gradients, measure):
             trial = {
                 "micro_batch_size": b,
                 "checkpoint": checkpoint,
+                "ckpt_c12_only": False if checkpoint else cfg.ckpt_c12_only,
                 "error": "out of memory",
             }
         trial["selected"] = selected
         trials.append(trial)
         print(
-            f"B{b} checkpoint={checkpoint}: {trial.get('error', 'passed')}", flush=True
+            f"B{b} checkpoint={checkpoint} ckpt_c12_only={False if checkpoint else cfg.ckpt_c12_only}: "
+            f"{trial.get('error', 'passed')}",
+            flush=True,
         )
     if not target_passed:
         raise RuntimeError(
@@ -189,13 +289,20 @@ def run_preflight(
     check_kernels=None,
     measure=None,
     controls=None,
+    train_args=(),
+    max_depth_updates=0,
+    max_depth_cycles=12,
+    max_reserved_gib=None,
 ):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--max-depth-updates", type=int, default=max_depth_updates)
+    parser.add_argument("--max-depth-cycles", type=int, default=max_depth_cycles)
+    parser.add_argument("--max-reserved-gib", type=float, default=max_reserved_gib)
     args = parser.parse_args()
     if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
         raise RuntimeError("Preflight requires CUDA BF16")
-    cfg = parse_args(["--stage", "pilot", "--run-name", "preflight"])
+    cfg = parse_args(["--stage", "pilot", "--run-name", "preflight", *train_args])
     check_manifest(cfg)
     result = {
         "arch": model_cls.ARCH,
@@ -205,6 +312,17 @@ def run_preflight(
         "manifest_sha256": MANIFEST_SHA256,
         "parameters": parameters,
         "recipe": cfg.recipe,
+        "train_args": list(train_args),
+        "depth_schedule_mode": cfg.depth_schedule_mode,
+        "micro_batch_size": cfg.micro_batch_size,
+        "grad_checkpoint_burrow": cfg.model.grad_checkpoint_burrow,
+        "ckpt_c12_only": cfg.ckpt_c12_only,
+        "horizon_scaled_ema": cfg.horizon_scaled_ema,
+        "mask_all_eos_transitions": cfg.mask_all_eos_transitions,
+        "retry_nonfinite": cfg.retry_nonfinite,
+        "max_depth_updates": args.max_depth_updates,
+        "max_depth_cycles": args.max_depth_cycles,
+        "max_reserved_gib": args.max_reserved_gib,
     }
     for stage in ("pilot", "full"):
         recipe = replace(cfg, stage=stage)
@@ -221,7 +339,14 @@ def run_preflight(
         print(f"Testing {key}", flush=True)
         variant = replace(cfg, model=replace(cfg.model, **options))
         result[key] = profile_trials(
-            variant, model_cls, parameters, check_gradients, measure
+            variant,
+            model_cls,
+            parameters,
+            check_gradients,
+            measure,
+            max_depth_updates=args.max_depth_updates,
+            max_depth_cycles=args.max_depth_cycles,
+            max_reserved_gib=args.max_reserved_gib,
         )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x") as file:

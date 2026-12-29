@@ -113,6 +113,10 @@ def load_model_from_ckpt(
                 from models.chameleon38.train import chameleon38_custom_kernels
 
                 kernels = chameleon38_custom_kernels()
+            elif arch == "termite35":
+                from models.termite35.train import termite35_custom_kernels
+
+                kernels = termite35_custom_kernels()
             else:
                 from models.mantis50.cli import custom_kernels
 
@@ -132,6 +136,13 @@ def load_model_from_ckpt(
             )
 
             model = Chameleon38Transformer(Chameleon38ModelConfig(**mcfg_dict), kernels).to(device)
+        elif arch == "termite35":
+            from models.termite35 import (
+                Termite35ModelConfig,
+                Termite35Transformer,
+            )
+
+            model = Termite35Transformer(Termite35ModelConfig(**mcfg_dict), kernels).to(device)
         elif arch == "mantis_prime":
             from models.mantis_prime import (
                 MantisPrimeModelConfig,

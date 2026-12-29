@@ -18,7 +18,7 @@ class Chameleon38ModelConfig(Mantis50ModelConfig):
     """Chameleon-38M (`38,272,154` params) — Continuous-Depth Chebyshev Weight-Manifold Network.
 
     Front End: Prelude (1,024) -> 4 independent Sync blocks (1,024) + SyncAnchor -> Causal Memory Latch (12 MiB KV @ T=2048)
-    Virtual Burrow (Gear A): K=6 orthogonal Chebyshev basis blocks (`36.38 MiB` BF16, L2-resident on RTX 5070 Ti)
+    Virtual Burrow (Gear A): K=6 orthogonal Chebyshev basis blocks (`36.38 MiB` BF16, fits within RTX 5070 Ti `48 MiB` L2 capacity)
         synthesizing depth-specialized dense weights `W(tau_l) = sum_k c_k(tau_l) W^(k)` with `||c(tau_l)||_2 == 1`
         and shared Burrow RMSNorms (avoiding signed Chebyshev norm flips) + 4-lane mHC
     Gear B (Compare): Exact Mantis-Turbo `CompareLanes` (rank-32 peer attention + signed gated lane writeback)

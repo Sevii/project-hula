@@ -6,8 +6,8 @@ defaults:
 
 jobs:
   - name: chameleon38_preflight
-    description: "Chameleon-38M BF16 preflight: dynamic vs pre-materialized parity, L=6/9/12 peak VRAM, isolation & cached decode"
-    est_min: 5
+    description: "Chameleon-38M BF16 preflight (--pretrain-v2 pilot config): dynamic vs materialized/inference_mode parity, 20x 65K L12 <=12 GiB VRAM gate, isolation & cached decode"
+    est_min: 6
     requires_paths:
       - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
       - "~/Projects/hula/data/lua_sft/tokenizer.json"

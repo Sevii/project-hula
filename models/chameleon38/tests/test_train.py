@@ -12,6 +12,12 @@ import torch
 
 from models import load_model_from_ckpt
 from models.chameleon38 import Chameleon38TrainConfig
+from models.chameleon38.preflight import (
+    PILOT_TRAIN_ARGS,
+    PREFLIGHT_MAX_DEPTH_CYCLES,
+    PREFLIGHT_MAX_DEPTH_UPDATES,
+    PREFLIGHT_MAX_RESERVED_GIB,
+)
 from models.chameleon38.train import parse_args, run_training
 from models.mantis50.tests.fixtures import tiny_recipe
 from models.trapdoor24.icot import _depth_kw
@@ -51,6 +57,13 @@ def test_preflight_and_pilot_queue_manifests():
     assert cfg.resume_from is None and len(cfg.build_depth_schedule()) == 1984
     assert job.run_dir == f"{cfg.runs_dir}/{cfg.run_name}"
     assert job.artifact == f"{job.run_dir}/summary.json"
+
+    # Preflight training flags must match the queued pilot exactly (aside from run_name)
+    preflight_cfg = parse_args(["--stage", "pilot", "--run-name", job.name, *PILOT_TRAIN_ARGS])
+    assert preflight_cfg == cfg
+    assert PREFLIGHT_MAX_DEPTH_UPDATES == 20
+    assert PREFLIGHT_MAX_DEPTH_CYCLES == 12
+    assert PREFLIGHT_MAX_RESERVED_GIB == pytest.approx(12.0)
 
 
 def test_continue_pilot_and_exact_resume(recipe, monkeypatch):
@@ -133,3 +146,15 @@ def test_registry_model_api_and_posttrain_probe(recipe, monkeypatch):
     assert "probe_lane_mean_offdiag_cos" in stats
     assert "probe_burrow_last_rel_delta" in stats
     assert "probe_expert_entropy_norm" not in stats
+
+    # Verify loading and evaluating via load_model_from_ckpt inside torch.inference_mode()
+    # (exact pattern used by shared/evaluation/runner.py)
+    ids = torch.randint(2, model.cfg.vocab_size, (1, 10))
+    with torch.no_grad():
+        ref_logits = model(ids, cycles=model.cfg.default_eval_cycles, intra_doc_mask=False)[0]
+    with torch.inference_mode():
+        inf_model, _ = load_model_from_ckpt(run / "ckpt_final_ema.pt", device="cpu")
+        kv = inf_model.make_cache(batch_size=1, max_seq_len=32, dtype=torch.float32, device="cpu")
+        inf_model(ids[:, :-1], cycles=0, cache=kv, prefix_only=True)
+        last = inf_model(ids[:, -1:], cycles=inf_model.cfg.default_eval_cycles, cache=kv)[0]
+        torch.testing.assert_close(last, ref_logits[:, -1:], atol=1e-5, rtol=1e-5)

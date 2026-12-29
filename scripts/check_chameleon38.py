@@ -2,14 +2,18 @@
 
 Verifies:
   1. Exact full-width parameter count (38,272,154), 12.0 MiB BF16 KV cache @ T=2,048,
-     and 36.38 MiB L2-resident Chebyshev basis bank
-  2. QR mutual orthogonality & equal-variance synthesis across every normalized depth tau in (0, 1)
+     and 36.38 MiB Chebyshev basis bank (within 48 MiB L2 capacity)
+  2. QR mutual orthogonality, pairwise-sum ortho regularizer, and equal-variance synthesis across tau
   3. Disjoint MuonAdamW `param_groups()` coverage (3D bases -> Muon, mixer/norms -> AdamW zero-decay)
      and clean step-0 non-zero finite gradients on every parameter + 1-step MuonAdamW update
-  4. Dynamic vs. pre-materialized inference parity and automatic invalidation on in-place weight edits
-  5. Asymmetric C=0 prefill, cached vs. full-sequence parity, and packed-document isolation
-  6. Checkpointed vs. uncheckpointed BPTT gradient parity (including ODE scaling at L > 9)
-  7. Zero-training kill-switches (`freeze_tau_mid`, `reverse_tau`, `basis0_only`, `ode_scale=False`)
+  4. Dynamic vs. pre-materialized inference parity (including `torch.inference_mode()`),
+     automatic invalidation on in-place edits and `load_state_dict(assign=True)`,
+     and autocast-safe FP32 coefficients & materialization
+  5. Single BF16 basis-bank conversion retained by autograd across virtual layers
+  6. Complete ODE scaling (zero-step identity + linear `dt_scale` scaling of lane transitions)
+  7. Asymmetric C=0 prefill, cached vs. full-sequence parity, reference CE backend, and doc isolation
+  8. Checkpointed vs. uncheckpointed BPTT gradient parity (including ODE scaling at L > 9)
+  9. Zero-training kill-switches (`freeze_tau_mid`, `reverse_tau`, `basis0_only`, `ode_scale=False`)
 
 Run from repo root:
     .venv/bin/python -m scripts.check_chameleon38
@@ -27,6 +31,7 @@ from models.chameleon38 import (
     Chameleon38ModelConfig,
     Chameleon38Transformer,
 )
+from shared.kernels.registry import KernelConfig
 from shared.muon import MuonAdamW
 
 
@@ -136,7 +141,7 @@ def main() -> None:
         opt.step()
     opt.zero_grad(set_to_none=True)
 
-    # 5. Dynamic vs. pre-materialized parity & automatic invalidation on in-place weight mutation
+    # 5. Dynamic vs. pre-materialized parity, inference_mode safety, assign=True invalidation, & autocast safety
     model.eval()
     ids = torch.randint(2, 128, (1, 16))
     with torch.no_grad():
@@ -149,6 +154,114 @@ def main() -> None:
         dyn2 = model(ids, cycles=6, intra_doc_mask=False, use_materialized=False)[0]
         mat2 = model(ids, cycles=6, intra_doc_mask=False, use_materialized=True)[0]
         torch.testing.assert_close(dyn2, mat2, atol=1e-5, rtol=1e-5)
+
+        # load_state_dict(assign=True) must invalidate cached materialized weights
+        alt_model = Chameleon38Transformer(_tiny_cfg()).eval()
+        model.load_state_dict(alt_model.state_dict(), assign=True)
+        dyn_assign = model(ids, cycles=6, intra_doc_mask=False, use_materialized=False)[0]
+        mat_assign = model(ids, cycles=6, intra_doc_mask=False, use_materialized=True)[0]
+        torch.testing.assert_close(mat_assign, dyn_assign, atol=1e-5, rtol=1e-5)
+
+    # Inference-mode checkpoint loading & materialized decode must not read InferenceTensor._version
+    with torch.inference_mode():
+        inf_model = Chameleon38Transformer(_tiny_cfg()).eval()
+        inf_model.load_state_dict(model.state_dict())
+        inf_mat = inf_model(ids, cycles=6, intra_doc_mask=False, use_materialized=True)[0]
+        torch.testing.assert_close(inf_mat, dyn_assign, atol=1e-5, rtol=1e-5)
+
+    # Autocast must preserve FP32 coefficients and explicit FP32 materialization dtype
+    with torch.no_grad():
+        ref_coeffs = model.cheb_burrow.coefficients(6)
+        with torch.autocast("cpu", dtype=torch.bfloat16):
+            ac_coeffs = model.cheb_burrow.coefficients(6)
+            fp32_mat = model.materialize_for_depth(6, dtype=torch.float32)
+        assert ac_coeffs.dtype == torch.float32
+        torch.testing.assert_close(ac_coeffs, ref_coeffs, atol=0.0, rtol=0.0)
+        assert all(t.dtype == torch.float32 for layer in fp32_mat for t in layer)
+        post_ac_fp32 = model(ids, cycles=6, intra_doc_mask=False, use_materialized=True)[0]
+        torch.testing.assert_close(post_ac_fp32, dyn_assign, atol=1e-5, rtol=1e-5)
+
+    # Single BF16 basis-bank conversion retained across all virtual layers during uncheckpointed forward
+    bf16_model = Chameleon38Transformer(_tiny_cfg(grad_checkpoint_burrow=False)).train()
+    basis_sizes = {
+        p.numel() * 2
+        for p in (
+            bf16_model.cheb_burrow.w_q_basis,
+            bf16_model.cheb_burrow.w_o_basis,
+            bf16_model.cheb_burrow.w_gate_basis,
+            bf16_model.cheb_burrow.w_up_basis,
+            bf16_model.cheb_burrow.w_down_basis,
+        )
+    }
+    saved_bf16_ptrs: dict[int, int] = {}
+
+    def _pack(t: torch.Tensor):
+        if t.dtype == torch.bfloat16 and t.ndim == 3 and t.shape[0] == bf16_model.cfg.n_cheb_bases:
+            saved_bf16_ptrs[t.untyped_storage().data_ptr()] = t.numel() * t.element_size()
+        return t
+
+    with torch.autograd.graph.saved_tensors_hooks(_pack, lambda t: t):
+        with torch.autocast("cpu", dtype=torch.bfloat16):
+            bf16_model(x, cycles=6)[0].sum().backward()
+    expected_single_bank_bytes = sum(
+        p.numel() * 2
+        for p in (
+            bf16_model.cheb_burrow.w_q_basis,
+            bf16_model.cheb_burrow.w_o_basis,
+            bf16_model.cheb_burrow.w_gate_basis,
+            bf16_model.cheb_burrow.w_up_basis,
+            bf16_model.cheb_burrow.w_down_basis,
+        )
+    )
+    assert len(saved_bf16_ptrs) <= 5 and sum(saved_bf16_ptrs.values()) == expected_single_bank_bytes, (
+        f"Expected single retained BF16 basis bank ({expected_single_bank_bytes} B), "
+        f"got {sum(saved_bf16_ptrs.values())} B across {len(saved_bf16_ptrs)} storages"
+    )
+
+    # Reference cross_entropy backend parity
+    ref_ce_model = Chameleon38Transformer(_tiny_cfg(), KernelConfig(default="reference")).eval()
+    ref_ce_model.load_state_dict(model.state_dict())
+    with torch.no_grad():
+        ref_logits, ref_loss, _ = ref_ce_model(x, targets=y, cycles=4)
+        _, torch_loss, _ = model(x, targets=y, cycles=4)
+        assert ref_loss is not None and torch_loss is not None
+        torch.testing.assert_close(ref_loss, torch_loss, atol=1e-5, rtol=1e-5)
+
+    # Complete ODE scaling: dt_scale=0.0 is exact identity, dt_scale=0.5 halves lane delta
+    with torch.no_grad():
+        m_ode = Chameleon38Transformer(_tiny_cfg()).eval()
+        b, t = 1, 8
+        d = m_ode.cfg.d_model
+        lanes0 = torch.randn(b, t, m_ode.cfg.k_lanes, d)
+        h_sync0 = torch.randn(b, t, d)
+        k_mem0 = torch.randn(b, m_ode.cfg.n_kv_heads, t, m_ode.cfg.head_dim)
+        v_mem0 = torch.randn(b, m_ode.cfg.n_kv_heads, t, m_ode.cfg.head_dim)
+        cos0 = m_ode.base.rope_cos[:, :, :t, :]
+        sin0 = m_ode.base.rope_sin[:, :, :t, :]
+        c0 = m_ode.cheb_burrow.coefficients(4)[0]
+        wq0, wo0, wg0, wu0, wd0 = m_ode.cheb_burrow.synthesize_layer(c0, torch.float32)
+        step_kw = dict(
+            w_q=wq0,
+            w_o=wo0,
+            w_gate=wg0,
+            w_up=wu0,
+            w_down=wd0,
+            rmsnorm_backend="torch",
+            swiglu_backend="torch",
+            sinkhorn_backend="torch",
+            mhc_scatter_backend="torch",
+            mhc_mix_backend="torch",
+            block_mask=None,
+            dense_mask=None,
+            is_cached=False,
+            start_pos=0,
+            collapse_lanes=False,
+        )
+        out_dt0 = m_ode._virtual_gear_a_step(lanes0, h_sync0, k_mem0, v_mem0, cos0, sin0, dt_scale=0.0, **step_kw)
+        out_dt05 = m_ode._virtual_gear_a_step(lanes0, h_sync0, k_mem0, v_mem0, cos0, sin0, dt_scale=0.5, **step_kw)
+        out_dt1 = m_ode._virtual_gear_a_step(lanes0, h_sync0, k_mem0, v_mem0, cos0, sin0, dt_scale=1.0, **step_kw)
+        torch.testing.assert_close(out_dt0, lanes0, atol=0.0, rtol=0.0)
+        torch.testing.assert_close(out_dt05 - lanes0, 0.5 * (out_dt1 - lanes0), atol=1e-6, rtol=1e-6)
 
     # 6. Asymmetric C=0 prefill, cached decode parity (including OOD depth L=8 > ode_ref_depth=4), & doc isolation
     for cyc in (0, 2, 4, 8):
@@ -195,7 +308,7 @@ def main() -> None:
 
     print(
         f"PASS check_chameleon38 | params={actual_params:,} (73.00 MiB BF16) | "
-        f"K=6 bases={basis_mib:.2f} MiB (L2-resident) | KV=12.0 MiB | L9={c9_mflops:.2f} MFLOP/tok"
+        f"K=6 bases={basis_mib:.2f} MiB (<48 MiB L2 cap) | KV=12.0 MiB | L9={c9_mflops:.2f} MFLOP/tok"
     )
 
 

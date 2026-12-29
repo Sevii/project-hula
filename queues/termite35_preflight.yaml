@@ -1,0 +1,20 @@
+batch: termite35_preflight
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 3
+
+jobs:
+  - name: termite35_preflight
+    description: "Termite-35M BF16 preflight: torus kill-switches, R=6/9/12 peak VRAM, dark-cell shielding, isolation & cached decode"
+    est_min: 5
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    artifact: runs/termite35/preflight_v1.json
+    cmd:
+      - python
+      - -m
+      - models.termite35.preflight
+      - --output
+      - runs/termite35/preflight_v1.json

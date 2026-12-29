@@ -9,6 +9,19 @@ from models.chameleon38.model import Chameleon38Transformer
 from models.chameleon38.train import parse_args
 from models.mantis50.preflight import run_preflight
 
+# Exact training flags used by queues/chameleon38_pilot_100m.yaml (minus --stage/--run-name).
+PILOT_TRAIN_ARGS = (
+    "--pretrain-v2",
+    "--micro-batch-size",
+    "4",
+    "--no-grad-ckpt",
+    "--kernels",
+    "custom",
+)
+PREFLIGHT_MAX_DEPTH_UPDATES = 20
+PREFLIGHT_MAX_DEPTH_CYCLES = 12
+PREFLIGHT_MAX_RESERVED_GIB = 12.0
+
 
 def check_gradients(model: Chameleon38Transformer) -> None:
     """Confirm every Chebyshev basis tensor, spectral mixer, and Gear B weight receives non-zero gradient."""
@@ -42,9 +55,19 @@ def check_kernels(cfg) -> dict:
         mid_logits = model(ids, cycles=9, intra_doc_mask=False, cheb_mode="freeze_tau_mid")[0]
         rev_logits = model(ids, cycles=9, intra_doc_mask=False, cheb_mode="reverse_tau")[0]
 
+    # Verify inference_mode checkpoint loading & materialization parity (matches shared evaluation runner)
+    with torch.inference_mode():
+        inf_model = Chameleon38Transformer(cfg.model, cfg.kernels).cuda().eval()
+        inf_model.load_state_dict(model.state_dict())
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            inf_mat_logits = inf_model(ids, cycles=9, intra_doc_mask=False, use_materialized=True)[0]
+
     mat_err = (dyn_logits.float() - mat_logits.float()).abs().max().item()
-    if mat_err > 1e-2:
-        raise RuntimeError(f"Dynamic vs pre-materialized BF16 mismatch: max_err={mat_err}")
+    inf_mat_err = (dyn_logits.float() - inf_mat_logits.float()).abs().max().item()
+    if mat_err > 1e-2 or inf_mat_err > 1e-2:
+        raise RuntimeError(
+            f"Dynamic vs pre-materialized BF16 mismatch: max_err={mat_err}, inf_err={inf_mat_err}"
+        )
     if torch.equal(dyn_logits, mid_logits) or torch.equal(dyn_logits, rev_logits):
         raise RuntimeError("Chebyshev depth kill-switches did not change logits")
 
@@ -59,6 +82,7 @@ def check_kernels(cfg) -> dict:
 
     return {
         "mat_vs_dyn_bf16_max_err": mat_err,
+        "inference_mode_mat_bf16_max_err": inf_mat_err,
         "custom_vs_torch_bf16_max_err": backend_err,
         "kill_switches_active": True,
     }
@@ -103,6 +127,10 @@ def main() -> None:
         check_gradients,
         check_kernels=check_kernels,
         measure=measure,
+        train_args=PILOT_TRAIN_ARGS,
+        max_depth_updates=PREFLIGHT_MAX_DEPTH_UPDATES,
+        max_depth_cycles=PREFLIGHT_MAX_DEPTH_CYCLES,
+        max_reserved_gib=PREFLIGHT_MAX_RESERVED_GIB,
     )
 
 

@@ -4,8 +4,9 @@ Architecture:
   - Front End: Prelude (1,024) -> 4 independent Sync blocks (1,024) + SyncAnchor -> Causal Memory Latch
     (fixed `12.0 MiB` BF16 KV cache @ `B=1, T=2,048` for ANY virtual depth `L`)
   - Virtual Burrow (Gear A): `K=6` mutually orthogonal Chebyshev basis blocks (`36.38 MiB` BF16,
-    L2-resident on RTX 5070 Ti) synthesizing depth-specialized dense weights `W(tau_l) = sum_k c_k(tau_l) W^(k)`
-    with `||c(tau_l)||_2 == 1` and ODE step-size scaling `dt = min(1.0, L_ref / L)`.
+    within RTX 5070 Ti `48 MiB` L2 capacity) synthesizing depth-specialized dense weights
+    `W(tau_l) = sum_k c_k(tau_l) W^(k)` with `||c(tau_l)||_2 == 1` and ODE step-size scaling
+    `dt = min(1.0, L_ref / L)`.
     Uses ONE shared set of Burrow RMSNorms (`attn_norm`, `mlp_norm`, `q_norm`) to avoid signed Chebyshev
     norm flips, plus exact `4`-lane Sinkhorn `mHC` and automatic fixed-`L` pre-materialization for fast
     `B=1` cached decode (`6.06 MiB`/layer dense GEMVs with zero per-token basis-synthesis overhead).
@@ -135,15 +136,62 @@ class ChebyshevBurrowBasis(nn.Module):
             self.clear_materialized()
         return super().train(mode)
 
-    def _param_versions(self) -> tuple[int, ...]:
+    def register_parameter(self, name: str, param: nn.Parameter | None) -> None:
+        super().register_parameter(name, param)
+        self.clear_materialized()
+
+    def _apply(self, fn, recurse: bool = True):
+        out = super()._apply(fn, recurse=recurse)
+        self.clear_materialized()
+        return out
+
+    def _load_from_state_dict(
+        self,
+        state_dict,
+        prefix,
+        local_metadata,
+        strict,
+        missing_keys,
+        unexpected_keys,
+        error_msgs,
+    ) -> None:
+        super()._load_from_state_dict(
+            state_dict,
+            prefix,
+            local_metadata,
+            strict,
+            missing_keys,
+            unexpected_keys,
+            error_msgs,
+        )
+        self.clear_materialized()
+
+    def _param_cache_tokens(self) -> tuple[tuple[int, int, torch.dtype, torch.device, int | None], ...]:
+        tokens: list[tuple[int, int, torch.dtype, torch.device, int | None]] = []
+        for p in (
+            self.w_q_basis,
+            self.w_o_basis,
+            self.w_gate_basis,
+            self.w_up_basis,
+            self.w_down_basis,
+            self.a_cheb,
+            self.g_cheb,
+        ):
+            version = None if p.is_inference() else int(p._version)
+            tokens.append((id(p), p.data_ptr(), p.dtype, p.device, version))
+        return tuple(tokens)
+
+    def cast_basis_bank(
+        self,
+        dtype: torch.dtype,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Cast all 5 basis tensors to `dtype` once so virtual layers share one bank."""
         return (
-            self.w_q_basis._version,
-            self.w_o_basis._version,
-            self.w_gate_basis._version,
-            self.w_up_basis._version,
-            self.w_down_basis._version,
-            self.a_cheb._version,
-            self.g_cheb._version,
+            self.w_q_basis.to(dtype=dtype),
+            self.w_o_basis.to(dtype=dtype),
+            self.w_gate_basis.to(dtype=dtype),
+            self.w_up_basis.to(dtype=dtype),
+            self.w_down_basis.to(dtype=dtype),
         )
 
     def coefficients(
@@ -160,35 +208,42 @@ class ChebyshevBurrowBasis(nn.Module):
         if depth <= 0:
             return torch.empty((0, self.n_bases), dtype=torch.float32, device=dev)
 
-        if cheb_mode == "basis0_only":
-            c = torch.zeros((depth, self.n_bases), dtype=torch.float32, device=dev)
-            c[:, 0] = 1.0
-            return c
+        with torch.amp.autocast(device_type=dev.type, enabled=False):
+            if cheb_mode == "basis0_only":
+                c = torch.zeros((depth, self.n_bases), dtype=torch.float32, device=dev)
+                c[:, 0] = 1.0
+                return c
 
-        if cheb_mode == "freeze_tau_mid":
-            tau = torch.full((depth,), 0.5, dtype=torch.float32, device=dev)
-        elif cheb_mode == "reverse_tau":
-            tau = 1.0 - (torch.arange(depth, dtype=torch.float32, device=dev) + 0.5) / float(depth)
-        else:
-            tau = (torch.arange(depth, dtype=torch.float32, device=dev) + 0.5) / float(depth)
+            if cheb_mode == "freeze_tau_mid":
+                tau = torch.full((depth,), 0.5, dtype=torch.float32, device=dev)
+            elif cheb_mode == "reverse_tau":
+                tau = 1.0 - (torch.arange(depth, dtype=torch.float32, device=dev) + 0.5) / float(depth)
+            else:
+                tau = (torch.arange(depth, dtype=torch.float32, device=dev) + 0.5) / float(depth)
 
-        x = 2.0 * tau - 1.0  # in (-1, 1)
-        t_poly = chebyshev_T_matrix(x, self.n_bases)  # [L, K] FP32
-        raw_c = (t_poly @ self.a_cheb.float().T) * self.g_cheb.float().unsqueeze(0)  # [L, K]
-        return raw_c / torch.sqrt(raw_c.square().sum(dim=-1, keepdim=True) + self.eps)
+            x = 2.0 * tau - 1.0  # in (-1, 1)
+            t_poly = chebyshev_T_matrix(x, self.n_bases)  # [L, K] FP32
+            raw_c = (t_poly @ self.a_cheb.float().T) * self.g_cheb.float().unsqueeze(0)  # [L, K]
+            return raw_c / torch.sqrt(raw_c.square().sum(dim=-1, keepdim=True) + self.eps)
 
     def synthesize_layer(
         self,
         coeff: torch.Tensor,
         dtype: torch.dtype,
+        *,
+        basis_bank: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor] | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Materialize `(W_q, W_o, W_gate, W_up, W_down)` for one virtual depth `l` from `coeff [K]`."""
-        c = coeff.to(dtype=dtype)
-        w_q = torch.einsum("k,kij->ij", c, self.w_q_basis.to(dtype=dtype))
-        w_o = torch.einsum("k,kij->ij", c, self.w_o_basis.to(dtype=dtype))
-        w_gate = torch.einsum("k,kij->ij", c, self.w_gate_basis.to(dtype=dtype))
-        w_up = torch.einsum("k,kij->ij", c, self.w_up_basis.to(dtype=dtype))
-        w_down = torch.einsum("k,kij->ij", c, self.w_down_basis.to(dtype=dtype))
+        w_q_b, w_o_b, w_gate_b, w_up_b, w_down_b = (
+            self.cast_basis_bank(dtype) if basis_bank is None else basis_bank
+        )
+        with torch.amp.autocast(device_type=w_q_b.device.type, enabled=False):
+            c = coeff.to(dtype=dtype)
+            w_q = torch.einsum("k,kij->ij", c, w_q_b)
+            w_o = torch.einsum("k,kij->ij", c, w_o_b)
+            w_gate = torch.einsum("k,kij->ij", c, w_gate_b)
+            w_up = torch.einsum("k,kij->ij", c, w_up_b)
+            w_down = torch.einsum("k,kij->ij", c, w_down_b)
         return w_q, w_o, w_gate, w_up, w_down
 
     @torch.no_grad()
@@ -200,42 +255,45 @@ class ChebyshevBurrowBasis(nn.Module):
         dtype: torch.dtype,
     ) -> list[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]]:
         """Pre-materialize all `L` virtual layers once for zero-overhead `B=1` inference decode."""
-        key = (depth, cheb_mode, dtype, self.w_q_basis.device, self._param_versions())
+        key = (depth, cheb_mode, dtype, self.w_q_basis.device, self._param_cache_tokens())
         if self._mat_cache_key == key and self._mat_cache_layers is not None:
             return self._mat_cache_layers
         coeffs = self.coefficients(depth, cheb_mode=cheb_mode)
-        layers = [self.synthesize_layer(coeffs[l], dtype) for l in range(depth)]
+        basis_bank = self.cast_basis_bank(dtype)
+        layers = [self.synthesize_layer(coeffs[l], dtype, basis_bank=basis_bank) for l in range(depth)]
         self._mat_cache_key = key
         self._mat_cache_layers = layers
         return layers
 
     def ortho_loss(self) -> torch.Tensor:
-        """Mean pairwise squared cosine similarity across `W_down_basis` rows (0 when orthogonal)."""
+        """Sum of pairwise squared cosine similarities across `W_down_basis` bases (0 when orthogonal)."""
         k = self.n_bases
         if k <= 1:
             return self.w_down_basis.new_zeros((), dtype=torch.float32)
-        flat = F.normalize(self.w_down_basis.float().reshape(k, -1), dim=-1, eps=1e-8)
-        gram = flat @ flat.T
-        mask = torch.triu(torch.ones((k, k), dtype=torch.bool, device=gram.device), diagonal=1)
-        return gram[mask].square().mean()
+        with torch.amp.autocast(device_type=self.w_down_basis.device.type, enabled=False):
+            flat = F.normalize(self.w_down_basis.float().reshape(k, -1), dim=-1, eps=1e-8)
+            gram = flat @ flat.T
+            mask = torch.triu(torch.ones((k, k), dtype=torch.bool, device=gram.device), diagonal=1)
+            return gram[mask].square().sum()
 
     @torch.no_grad()
     def basis_diagnostics(self, depth: int, cheb_mode: ChebMode = "normal") -> dict[str, float]:
         k = self.n_bases
         out: dict[str, float] = {}
-        if k > 1:
-            mask = torch.triu(torch.ones((k, k), dtype=torch.bool, device=self.w_down_basis.device), diagonal=1)
-            for name, param in (("down", self.w_down_basis), ("q", self.w_q_basis), ("gate", self.w_gate_basis)):
-                flat = F.normalize(param.detach().float().reshape(k, -1), dim=-1, eps=1e-8)
-                gram = flat @ flat.T
-                out[f"basis_{name}_mean_abs_cos"] = float(gram[mask].abs().mean().item())
-        if depth > 0:
-            c = self.coefficients(depth, cheb_mode=cheb_mode)
-            out["coeff_start_end_cos"] = float((c[0] * c[-1]).sum().item())
-            if depth > 1:
-                out["coeff_step_tv"] = float((c[1:] - c[:-1]).norm(dim=-1).mean().item())
-            else:
-                out["coeff_step_tv"] = 0.0
+        with torch.amp.autocast(device_type=self.w_down_basis.device.type, enabled=False):
+            if k > 1:
+                mask = torch.triu(torch.ones((k, k), dtype=torch.bool, device=self.w_down_basis.device), diagonal=1)
+                for name, param in (("down", self.w_down_basis), ("q", self.w_q_basis), ("gate", self.w_gate_basis)):
+                    flat = F.normalize(param.detach().float().reshape(k, -1), dim=-1, eps=1e-8)
+                    gram = flat @ flat.T
+                    out[f"basis_{name}_mean_abs_cos"] = float(gram[mask].abs().mean().item())
+            if depth > 0:
+                c = self.coefficients(depth, cheb_mode=cheb_mode)
+                out["coeff_start_end_cos"] = float((c[0] * c[-1]).sum().item())
+                if depth > 1:
+                    out["coeff_step_tv"] = float((c[1:] - c[:-1]).norm(dim=-1).mean().item())
+                else:
+                    out["coeff_step_tv"] = 0.0
         return out
 
 
@@ -439,8 +497,6 @@ class Chameleon38Transformer(Mantis50Transformer):
         else:
             attn_out = intra_doc_sdpa(q, k_mem, v_mem, block_mask=block_mask, dense_mask=dense_mask, is_causal=True)
         d_attn = F.linear(attn_out.transpose(1, 2).contiguous().view(b, t, bc.n_q_heads * bc.head_dim), w_o)
-        if dt_scale != 1.0:
-            d_attn = d_attn * dt_scale
 
         sc_fn = get_op("trapdoor_mhc_scatter_combine", mhc_scatter_backend)  # type: ignore[arg-type]
         lanes_mid, u_m = sc_fn(lanes, d_attn, beta_a, alpha_m)
@@ -448,11 +504,12 @@ class Chameleon38Transformer(Mantis50Transformer):
         z_m = bc.mlp_norm(u_m, rmsnorm_backend)
         swiglu_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
         d_ffn = F.linear(swiglu_fn(F.linear(z_m, w_gate), F.linear(z_m, w_up)), w_down)
-        if dt_scale != 1.0:
-            d_ffn = d_ffn * dt_scale
 
         mw_fn = get_op("trapdoor_mhc_mix_writeback", mhc_mix_backend)  # type: ignore[arg-type]
-        return mw_fn(lanes_mid, m_mat, h_sync, d_ffn, gamma, beta_m)
+        lanes_next = mw_fn(lanes_mid, m_mat, h_sync, d_ffn, gamma, beta_m)
+        if dt_scale != 1.0:
+            lanes_next = (lanes.float() + dt_scale * (lanes_next.float() - lanes.float())).to(lanes.dtype)
+        return lanes_next
 
     def _pool_lanes(self, lanes: torch.Tensor) -> torch.Tensor:
         coda = self.base.coda
@@ -595,6 +652,11 @@ class Chameleon38Transformer(Mantis50Transformer):
             if use_mat_now
             else self.cheb_burrow.coefficients(c_req, cheb_mode=cheb_mode, device=input_ids.device)
         )
+        basis_bank = (
+            self.cheb_burrow.cast_basis_bank(work_dtype)
+            if (not use_mat_now and c_req > 0)
+            else None
+        )
 
         use_ckpt_a = self.cfg.grad_checkpoint_burrow and self.training and torch.is_grad_enabled()
         use_ckpt_b = (
@@ -636,12 +698,16 @@ class Chameleon38Transformer(Mantis50Transformer):
                     collapse_lanes=collapse_lanes,
                 )
             else:
-                assert coeffs is not None
+                assert coeffs is not None and basis_bank is not None
                 c_l = coeffs[l]
                 if use_ckpt_a and not return_diagnostics:
 
-                    def _ckpt_a(st, hs, km, vm, cf):
-                        wq, wo, wg, wu, wd = self.cheb_burrow.synthesize_layer(cf, work_dtype)
+                    def _ckpt_a(st, hs, km, vm, cf, wqb, wob, wgb, wub, wdb):
+                        wq, wo, wg, wu, wd = self.cheb_burrow.synthesize_layer(
+                            cf,
+                            work_dtype,
+                            basis_bank=(wqb, wob, wgb, wub, wdb),
+                        )
                         return self._virtual_gear_a_step(
                             st,
                             hs,
@@ -667,9 +733,22 @@ class Chameleon38Transformer(Mantis50Transformer):
                             collapse_lanes=collapse_lanes,
                         )
 
-                    lanes = checkpoint(_ckpt_a, lanes, h_sync, k_mem_full, v_mem_full, c_l, use_reentrant=False)
+                    lanes = checkpoint(
+                        _ckpt_a,
+                        lanes,
+                        h_sync,
+                        k_mem_full,
+                        v_mem_full,
+                        c_l,
+                        *basis_bank,
+                        use_reentrant=False,
+                    )
                 else:
-                    w_q_l, w_o_l, w_gate_l, w_up_l, w_down_l = self.cheb_burrow.synthesize_layer(c_l, work_dtype)
+                    w_q_l, w_o_l, w_gate_l, w_up_l, w_down_l = self.cheb_burrow.synthesize_layer(
+                        c_l,
+                        work_dtype,
+                        basis_bank=basis_bank,
+                    )
                     lanes = self._virtual_gear_a_step(
                         lanes,
                         h_sync,
@@ -826,8 +905,12 @@ class Chameleon38Transformer(Mantis50Transformer):
         logits = F.linear(h_out, self.tok_emb.weight)
         loss: torch.Tensor | None = None
         if targets is not None:
-            ce_fn = get_op("cross_entropy", self.kernels.backend_for("cross_entropy"))  # type: ignore[arg-type]
-            loss = ce_fn(h_out, self.tok_emb.weight, targets)
+            ce_backend = self.kernels.backend_for("cross_entropy")
+            ce_fn = get_op("cross_entropy", ce_backend)  # type: ignore[arg-type]
+            if ce_backend == "reference":
+                loss = ce_fn(logits, targets)
+            else:
+                loss = ce_fn(h_out, self.tok_emb.weight, targets)
         return logits, loss, diag
 
     @torch.no_grad()
