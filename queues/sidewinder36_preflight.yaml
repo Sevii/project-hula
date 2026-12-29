@@ -1,0 +1,20 @@
+batch: sidewinder36_preflight
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 3
+
+jobs:
+  - name: sidewinder36_preflight
+    description: "Sidewinder-36M BF16 preflight (--pretrain-v2 pilot config): dual-loss gradients, custom MoE parity, 20x 65K S4 <=12 GiB VRAM gate, isolation & M=4 wavefront parity"
+    est_min: 6
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    artifact: runs/sidewinder36/preflight_v1.json
+    cmd:
+      - python
+      - -m
+      - models.sidewinder36.preflight
+      - --output
+      - runs/sidewinder36/preflight_v1.json

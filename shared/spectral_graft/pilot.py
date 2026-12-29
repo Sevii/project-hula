@@ -16,6 +16,18 @@ ROWS = tuple(
     for name in ("wo", "w_down")
 )
 ARMS = {"A": (), "B": (EMB,), "C": (EMB, *ROWS), "D": (EMB, *ROWS)}
+# Keep the original four-arm runner's iteration and artifact format unchanged.
+STARTER_FORMAT = "kestrel-spectral-starter-v1"
+STARTER_RANKS = {"S": 64, "Q": 128, "Qs": 128, "RE": 64, "RF": 64, "ME": 64}
+LAYOUTS = {
+    **ARMS,
+    "S": (),
+    "Q": (EMB,),
+    "Qs": (EMB,),
+    "RE": (EMB,),
+    "RF": (EMB, *ROWS),
+    "ME": (EMB,),
+}
 
 
 def tensor_hash(tensor):
@@ -31,7 +43,7 @@ def inventory(model):
 def selected(model, arm, rank):
     params = dict(model.named_parameters())
     return {
-        k: (params[k][:, :rank] if k == EMB else params[k][:rank]) for k in ARMS[arm]
+        k: (params[k][:, :rank] if k == EMB else params[k][:rank]) for k in LAYOUTS[arm]
     }
 
 
@@ -66,9 +78,9 @@ def make_patch(model, baseline, arm, rank):
 def install(model, artifact):
     rank, arm = artifact["rank"], artifact["arm"]
     if (
-        arm not in ARMS
+        arm not in LAYOUTS
         or not 0 < rank < model.cfg.d_model
-        or set(artifact["patch"]) != set(ARMS[arm])
+        or set(artifact["patch"]) != set(LAYOUTS[arm])
     ):
         raise ValueError("Unexpected graft layout")
     if fingerprint(inventory(model)) != artifact["base_hash"]:
@@ -91,8 +103,17 @@ class Pilot:
         if cfg.spectral_sha256 and cfg.spectral_sha256 != current:
             raise ValueError("Pilot artifact changed")
         artifact = torch.load(path, map_location="cpu", weights_only=True)
+        arm = artifact["arm"]
+        starter = artifact["format"] == STARTER_FORMAT
         if (
-            artifact["format"] != "kestrel-spectral-v1"
+            (
+                starter
+                and (STARTER_RANKS.get(arm) != artifact["rank"] or cfg.run_name != arm)
+            )
+            or (
+                not starter
+                and (artifact["format"] != "kestrel-spectral-v1" or arm not in ARMS)
+            )
             or artifact["seed"] != cfg.seed
             or not manifest_sha
             or artifact["manifest_sha256"] != manifest_sha

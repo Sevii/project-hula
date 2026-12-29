@@ -180,13 +180,19 @@ def _gradients(cfg, model, opt, batch, cycles, *, fp32=False, diagnose=False):
     weighted_loss = loss = 0.0
     n_mbs = max(1, len(batch.microbatches))
     uses_mb_aux = bool(getattr(model, "uses_microbatch_aux", False))
+    uses_aux_weights = bool(getattr(model, "uses_aux_token_weights", False))
+    primary_ce_w = float(getattr(model, "primary_ce_weight", 1.0))
     for index, mb in enumerate(batch.microbatches):
         device = mb.input_ids.device.type
-        extra_fwd = (
-            {"aux_targets": mb.targets, "aux_roles": mb.roles, "aux_domains": mb.domains}
-            if uses_mb_aux
-            else {}
-        )
+        extra_fwd: dict[str, object] = {}
+        if uses_mb_aux:
+            extra_fwd = {
+                "aux_targets": mb.targets,
+                "aux_roles": mb.roles,
+                "aux_domains": mb.domains,
+            }
+            if uses_aux_weights:
+                extra_fwd["aux_token_weights"] = mb.token_weights
         with torch.autocast(
             device, dtype=torch.bfloat16, enabled=device == "cuda" and not fp32
         ):
@@ -205,7 +211,7 @@ def _gradients(cfg, model, opt, batch, cycles, *, fp32=False, diagnose=False):
             valid_mask=mb.valid_mask,
             z_loss_coeff=cfg.z_loss_coeff,
         )
-        objective = ce / weights + z / valid
+        objective = primary_ce_w * (ce / weights) + z / valid
         if uses_mb_aux:
             mb_aux = model.consume_microbatch_aux_loss()
             if mb_aux is not None:
@@ -345,7 +351,11 @@ def validate(model, validation, kind, device, *, depth_triple=None):
         if depth_triple is not None
         else tuple(getattr(model.cfg, "depth_triple", (6, 9, 12)))
     )
-    depths = {"quick": (mid,), "growth": (shallow, deep), "full": (shallow, mid, deep)}[kind]
+    depths = tuple(
+        dict.fromkeys(
+            {"quick": (mid,), "growth": (shallow, deep), "full": (shallow, mid, deep)}[kind]
+        )
+    )
     result = {}
     for c in depths:
         metrics = evaluate_val_losses(

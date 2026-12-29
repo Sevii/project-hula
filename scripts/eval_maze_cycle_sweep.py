@@ -42,6 +42,7 @@ def make_policy(
     op_mode: str | None = None,
     skeptic_mode: str | None = None,
     canvas_mode: str | None = None,
+    decode_mode: str | None = None,
     **extra_kwargs: Any,
 ):
     tokenizer.no_padding()
@@ -58,6 +59,7 @@ def make_policy(
         op_mode=op_mode,
         skeptic_mode=skeptic_mode,
         canvas_mode=canvas_mode,
+        decode_mode=decode_mode,
         intra_doc_mask=False,
     )
     fwd_kwargs.update(extra_kwargs)

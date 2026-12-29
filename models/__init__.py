@@ -141,6 +141,10 @@ def load_model_from_ckpt(
                 from models.portia28.train import portia28_custom_kernels
 
                 kernels = portia28_custom_kernels()
+            elif arch == "sidewinder36":
+                from models.sidewinder36.train import sidewinder36_custom_kernels
+
+                kernels = sidewinder36_custom_kernels()
             else:
                 from models.mantis50.cli import custom_kernels
 
@@ -209,6 +213,13 @@ def load_model_from_ckpt(
             )
 
             model = Portia28Transformer(Portia28ModelConfig(**mcfg_dict), kernels).to(device)
+        elif arch == "sidewinder36":
+            from models.sidewinder36 import (
+                Sidewinder36ModelConfig,
+                Sidewinder36Transformer,
+            )
+
+            model = Sidewinder36Transformer(Sidewinder36ModelConfig(**mcfg_dict), kernels).to(device)
         elif arch == "mantis_prime":
             from models.mantis_prime import (
                 MantisPrimeModelConfig,

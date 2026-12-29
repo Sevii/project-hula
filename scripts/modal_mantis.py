@@ -33,14 +33,15 @@ def training_image(model, arch):
         "data/lua_sft/tokenizer.json",
     ):
         image = image.add_local_file(source, f"/root/{source}")
-    for package in (
+    packages = (
         "shared/kernels",
         "models/kestrel25",
         "models/trapdoor24",
         "models/mantis_turbo",
         "models/mantis50",
         f"models/{model}",
-    ):
+    )
+    for package in dict.fromkeys(packages):
         image = image.add_local_dir(
             package,
             f"/root/{package}",

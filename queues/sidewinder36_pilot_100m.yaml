@@ -1,0 +1,29 @@
+batch: sidewinder36_pilot_100m_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 15
+
+jobs:
+  - name: sidewinder36_pilot_100m_v1
+    description: "100M Sidewinder-36M pretraining pilot on mantis50_v1 (BF16 Muon, pretrain_v2 fixed S=4 stages / R=8 MoE blocks, joint Stage-4 + Stage-1 + KL loss, mb=4, custom sm_120 MoE decode)"
+    est_min: 45
+    run_dir: runs/sidewinder36/sidewinder36_pilot_100m_v1
+    artifact: runs/sidewinder36/sidewinder36_pilot_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.sidewinder36.train
+      - --stage
+      - pilot
+      - --run-name
+      - sidewinder36_pilot_100m_v1
+      - --pretrain-v2
+      - --micro-batch-size
+      - "4"
+      - --no-grad-ckpt
+      - --kernels
+      - custom

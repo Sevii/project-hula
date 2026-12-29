@@ -22,9 +22,11 @@ from shared.evaluation.lua_exec import check_lua_exec
 from shared.model_api import (
     CUTTLEFISH_OP_MODES,
     FIREFLY_PHASE_MODES,
+    MANTIS_ARCHES,
     NAUTILUS_STACK_MODES,
     PORTIA_CANVAS_MODES,
     SCORPION_SKEPTIC_MODES,
+    SIDEWINDER_DECODE_MODES,
     TERMITE_TORUS_MODES,
     asymmetric_gen_kwargs,
     causal_interventions,
@@ -48,6 +50,7 @@ def eval_prontoqa_pairs(
     op_mode: str | None = None,
     skeptic_mode: str | None = None,
     canvas_mode: str | None = None,
+    decode_mode: str | None = None,
     max_pairs: int = 200,
     device: torch.device,
 ) -> dict[str, Any]:
@@ -65,6 +68,7 @@ def eval_prontoqa_pairs(
         op_mode=op_mode,
         skeptic_mode=skeptic_mode,
         canvas_mode=canvas_mode,
+        decode_mode=decode_mode,
     )
     rows = [json.loads(l) for l in pairs_jsonl.open("r", encoding="utf-8") if l.strip()][:max_pairs]
     n_pairs = 0
@@ -123,6 +127,7 @@ def eval_lua_exec(
     op_mode: str | None = None,
     skeptic_mode: str | None = None,
     canvas_mode: str | None = None,
+    decode_mode: str | None = None,
     max_items: int = 200,
     device: torch.device,
 ) -> dict[str, Any]:
@@ -142,6 +147,7 @@ def eval_lua_exec(
         op_mode=op_mode,
         skeptic_mode=skeptic_mode,
         canvas_mode=canvas_mode,
+        decode_mode=decode_mode,
     )
     all_rows = [json.loads(l) for l in eval_jsonl.open("r", encoding="utf-8") if l.strip()]
     if max_items > 0 and len(all_rows) > max_items:
@@ -219,6 +225,7 @@ def main() -> None:
     parser.add_argument("--op-mode", choices=CUTTLEFISH_OP_MODES, default=None)
     parser.add_argument("--skeptic-mode", choices=SCORPION_SKEPTIC_MODES, default=None)
     parser.add_argument("--canvas-mode", choices=PORTIA_CANVAS_MODES, default=None)
+    parser.add_argument("--decode-mode", choices=SIDEWINDER_DECODE_MODES, default=None)
     parser.add_argument("--max-em", type=int, default=200)
     parser.add_argument("--val-batches", type=int, default=12)
     parser.add_argument("--kernels", choices=["torch", "custom"], default="custom")
@@ -227,7 +234,7 @@ def main() -> None:
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model, ckpt = load_model_from_ckpt(args.ckpt, device, kernel_backend=args.kernels)
-    assert isinstance(model, MantisTurboTransformer)
+    assert isinstance(model, MantisTurboTransformer) or getattr(model, "ARCH", None) in MANTIS_ARCHES
     tokenizer = Tokenizer.from_file(str(args.tokenizer))
     if args.cycle_sweep is not None:
         sweep = [int(x) for x in args.cycle_sweep.split(",") if x.strip()]
@@ -239,6 +246,8 @@ def main() -> None:
         sweep = [0, *getattr(model.cfg, "depth_triple", (6, 9, 12)), 18, 24]
     elif getattr(model, "ARCH", None) == "portia28":
         sweep = [0, *getattr(model.cfg, "depth_triple", (4, 6, 8)), 10]
+    elif getattr(model, "ARCH", None) == "sidewinder36":
+        sweep = [0, 1, 2, 3, 4]
     else:
         sweep = [0, 6, 9, 12, 15]
 
@@ -253,6 +262,7 @@ def main() -> None:
         "op_mode": args.op_mode,
         "skeptic_mode": args.skeptic_mode,
         "canvas_mode": args.canvas_mode,
+        "decode_mode": args.decode_mode,
         "cycle_sweep": {},
         "interventions": {},
     }
@@ -285,6 +295,8 @@ def main() -> None:
                 fwd_kw["skeptic_mode"] = args.skeptic_mode
             if args.canvas_mode is not None:
                 fwd_kw["canvas_mode"] = args.canvas_mode
+            if args.decode_mode is not None:
+                fwd_kw["decode_mode"] = args.decode_mode
             v = evaluate_val_losses(
                 model, val_batches, present, device.type == "cuda", device.type, fwd_kw
             )
@@ -315,6 +327,7 @@ def main() -> None:
                 op_mode=args.op_mode,
                 skeptic_mode=args.skeptic_mode,
                 canvas_mode=args.canvas_mode,
+                decode_mode=args.decode_mode,
                 max_pairs=args.max_em,
                 device=device,
             )
@@ -330,6 +343,7 @@ def main() -> None:
                 op_mode=args.op_mode,
                 skeptic_mode=args.skeptic_mode,
                 canvas_mode=args.canvas_mode,
+                decode_mode=args.decode_mode,
                 max_items=args.max_em,
                 device=device,
             )
@@ -345,6 +359,7 @@ def main() -> None:
                 op_mode=args.op_mode,
                 skeptic_mode=args.skeptic_mode,
                 canvas_mode=args.canvas_mode,
+                decode_mode=args.decode_mode,
                 max_items=args.max_em,
                 device=device,
             )

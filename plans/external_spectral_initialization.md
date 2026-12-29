@@ -1,6 +1,8 @@
 # Experiment A — Can spectral initialization replace part of pretraining?
 
-**Proposed first run** · Nine matched Kestrel-25M pilots on `popos`, seed 1729, 100M training positions each. Budget about three hours including evaluation. Shorter runs and other recipients are separate follow-ups.
+**Start with the [single-H100 screen](../docs/kestrel_graft_starter.md).** Allow 115 minutes for up to six Kestrel-25M pilots. Run scratch, Qwen and its shuffle first. Use the remaining time to separate Raptor's embeddings, front end and post-training effects.
+
+**Full donor panel** · Nine matched Kestrel-25M pilots, seed 1729, 100M training positions each. Budget about three hours on `popos` including evaluation. The starter adds a post-trained Raptor arm and defers Nemotron, Inkling and their controls. Shorter runs and other recipients are separate follow-ups.
 
 The decisive comparison is a **finished shorter run** against a finished scratch run. A useful result would be “90M positions with a graft matched 100M from scratch, and scratch at 90M fell short.” If scratch at 90M also matches, the shorter schedule deserves the credit.
 
@@ -91,6 +93,19 @@ These are [prior measurements](../docs/external_graft_screen.md) averaged across
 - **Can the transfer be made?** We need accessible weights, unambiguous byte-piece mapping and enough independent directions for the chosen rank. Donor width, layer count and model size can differ. Never equate numeric token IDs. Preserve unmatched rows and the recipient's tied head.
 - **Does the correspondence help?** Log donor-specific coverage and coverage after masking by domain. The shared mask holds transferred positions constant. Compare prior retrieval and cosine scores with early and final BPB gains over scratch and shuffle. Check whether Nemotron and Inkling's retrieval lead or Qwen's smaller frozen-edit penalty predicts training benefit. Three donors give a descriptive comparison with limited power to generalize.
 - **Can deeper computation transfer?** External arms test embeddings only. A future front-end fit needs matched causal positions on training documents, aligned feature spaces and a mapping between donor stages and recipient passes. Compare that fit to the same donor's embeddings alone. This experiment cannot establish transfer of Inkling's repeated computation.
+
+### Follow-up note — Gemma 4 E2B base versus instruction-tuned
+
+**Preferred external pair for the donor-stage comparison.** Use [`google/gemma-4-E2B`](https://huggingface.co/google/gemma-4-E2B) as the pretrained donor and [`google/gemma-4-E2B-it`](https://huggingface.co/google/gemma-4-E2B-it) as the instruction-tuned donor. [Google's continued-pretraining guide](https://gemma.ai/tuning/continued-pretraining/) identifies the base checkpoint. This follow-up is outside the [single-H100 starter](../docs/kestrel_graft_starter.md).
+
+| Release | Repository files | Published weight file |
+|---|---|---|
+| Base | [Base tree](https://huggingface.co/google/gemma-4-E2B/tree/main) | [model.safetensors](https://huggingface.co/google/gemma-4-E2B/resolve/main/model.safetensors) · about 10.2 GB |
+| IT | [IT tree](https://huggingface.co/google/gemma-4-E2B-it/tree/main) | [model.safetensors](https://huggingface.co/google/gemma-4-E2B-it/resolve/main/model.safetensors) · about 10.2 GB |
+
+Pin the revisions, configurations, tokenizers and tensor hashes before fitting. The repositories record different tokenizer repairs. Verify ordinary pieces by decoded bytes and compare only the shared Hula rows. Inspect the text embedding layout and keep any per-layer embeddings separate from the primary input-table test. For full activation capture, stage the corresponding processor and model files for each release.
+
+Compare scratch, base, IT and a separate shuffle for each donor on fresh Kestrel-25M students. Hold mask, rank, scaling, random complement, examples, schedule and evaluation fixed. The primary contrast is IT minus base in raw BPB after 100M positions. Report time to equal quality and downstream performance after the identical student tuning budget separately. Repeat across seeds before attributing a difference to donor stage.
 
 ## 4. Test which recipients benefit
 

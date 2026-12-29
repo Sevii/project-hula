@@ -27,6 +27,7 @@ from shared.model_api import (
     NAUTILUS_STACK_MODES,
     PORTIA_CANVAS_MODES,
     SCORPION_SKEPTIC_MODES,
+    SIDEWINDER_DECODE_MODES,
     TERMITE_TORUS_MODES,
 )
 
@@ -79,6 +80,14 @@ def validate_canvas_mode(model, canvas_mode: str | None) -> str | None:
     return canvas_mode
 
 
+def validate_decode_mode(model, decode_mode: str | None) -> str | None:
+    if decode_mode is None:
+        return None
+    if getattr(model, "ARCH", None) != "sidewinder36":
+        raise ValueError(f"--decode-mode requires sidewinder36, got {getattr(model, 'ARCH', None)!r}")
+    return decode_mode
+
+
 def build_compare_options(model, *, tie_writes: bool = False, disable_expert_offsets: bool = False):
     if not (tie_writes or disable_expert_offsets):
         return None
@@ -109,6 +118,7 @@ def navigation(
     op_mode=None,
     skeptic_mode=None,
     canvas_mode=None,
+    decode_mode=None,
 ):
     settings = resolve_depth_kwargs(model, depth)
     if compare_options is not None:
@@ -125,6 +135,8 @@ def navigation(
         settings["skeptic_mode"] = skeptic_mode
     if canvas_mode is not None:
         settings["canvas_mode"] = canvas_mode
+    if decode_mode is not None:
+        settings["decode_mode"] = decode_mode
     policy = model_policy(model, tok, device, settings=settings)
     decisions = []
 
@@ -210,6 +222,12 @@ def main():
         default=None,
         help="Portia-28M causal intervention (normal, causal, diagonal_isolated)",
     )
+    p.add_argument(
+        "--decode-mode",
+        choices=SIDEWINDER_DECODE_MODES,
+        default=None,
+        help="Sidewinder-36M decode mode (wavefront_lossless, serial_stage4, stage1_only)",
+    )
     args = p.parse_args()
     args.pilot = args.pilot.expanduser()
     if args.limit < 1 or min(args.cycles) < 0 or len(set(args.cycles)) != len(args.cycles):
@@ -252,6 +270,7 @@ def main():
         "op_mode": args.op_mode,
         "skeptic_mode": args.skeptic_mode,
         "canvas_mode": args.canvas_mode,
+        "decode_mode": args.decode_mode,
         "models": [],
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -271,6 +290,7 @@ def main():
         op_mode = validate_op_mode(model, args.op_mode)
         skeptic_mode = validate_skeptic_mode(model, args.skeptic_mode)
         canvas_mode = validate_canvas_mode(model, args.canvas_mode)
+        decode_mode = validate_decode_mode(model, args.decode_mode)
         row = {
             "arch": model.ARCH,
             "ckpt": str(ckpt),
@@ -301,6 +321,7 @@ def main():
                     op_mode=op_mode,
                     skeptic_mode=skeptic_mode,
                     canvas_mode=canvas_mode,
+                    decode_mode=decode_mode,
                 )
             reasoning = {
                 k: eval_prontoqa_pairs(
@@ -315,6 +336,7 @@ def main():
                     op_mode=op_mode,
                     skeptic_mode=skeptic_mode,
                     canvas_mode=canvas_mode,
+                    decode_mode=decode_mode,
                     max_pairs=args.limit,
                     device=device,
                 )
@@ -333,6 +355,7 @@ def main():
                     op_mode=op_mode,
                     skeptic_mode=skeptic_mode,
                     canvas_mode=canvas_mode,
+                    decode_mode=decode_mode,
                     max_items=args.limit,
                     device=device,
                 )
