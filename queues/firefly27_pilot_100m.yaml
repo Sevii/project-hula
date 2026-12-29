@@ -6,12 +6,12 @@ defaults:
 
 jobs:
   - name: firefly27_pilot_100m_v1
-    description: "100M Firefly-27M pretraining pilot on mantis50_v1 (BF16 Muon, pretrain_v2 progressive C6->6/9->6/9/12, mb=2, custom sm_120 kernels)"
+    description: "100M Firefly-27M pretraining pilot on nextgen_1b_v1 (BF16 Muon, pretrain_v2 progressive C6->6/9->6/9/12, mb=2, custom sm_120 kernels)"
     est_min: 45
     run_dir: runs/firefly27/firefly27_pilot_100m_v1
     artifact: runs/firefly27/firefly27_pilot_100m_v1/summary.json
     requires_paths:
-      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
       - "~/Projects/hula/data/lua_sft/tokenizer.json"
     cmd:
       - python
@@ -19,6 +19,8 @@ jobs:
       - models.firefly27.train
       - --stage
       - pilot
+      - --data-recipe
+      - nextgen_1b_v1
       - --run-name
       - firefly27_pilot_100m_v1
       - --pretrain-v2

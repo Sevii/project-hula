@@ -134,17 +134,31 @@ def main() -> None:
         l_rot = kr.unitary_rotate_lanes(lanes, d_theta)
         torch.testing.assert_close(l_rot.norm(dim=-1), lanes.float().norm(dim=-1), atol=1e-5, rtol=1e-5)
 
-        # NoPE phase rotation: preserves RoPE slice bit-exact, preserves NoPE norm, matched phi_q == phi_k leaves dot unchanged
+        # NoPE phase rotation: preserves RoPE slice bit-exact, preserves NoPE norm, and satisfies
+        # sum_p r_q r_k cos(alpha_q - alpha_k + phi_q - phi_k)
         q_raw = torch.randn(1, 4, 5, 16)
         k_raw = torch.randn(1, 4, 5, 16)
-        phi = torch.randn(1, 4, 5, 4)
-        q_rot = apply_nope_phase_rotation(q_raw, phi, rotary_dim=8)
-        k_rot = apply_nope_phase_rotation(k_raw, phi, rotary_dim=8)
+        phi_q = torch.randn(1, 4, 5, 4)
+        phi_k = torch.randn(1, 4, 5, 4)
+        q_rot = apply_nope_phase_rotation(q_raw, phi_q, rotary_dim=8)
+        k_rot = apply_nope_phase_rotation(k_raw, phi_k, rotary_dim=8)
         torch.testing.assert_close(q_rot[..., :8], q_raw[..., :8], rtol=0.0, atol=0.0)
         torch.testing.assert_close(q_rot[..., 8:].norm(dim=-1), q_raw[..., 8:].norm(dim=-1), atol=1e-5, rtol=1e-5)
+        q_p = q_raw[..., 8:].view(1, 4, 5, 4, 2)
+        k_p = k_raw[..., 8:].view(1, 4, 5, 4, 2)
+        expected_nope_dot = (
+            q_p.norm(dim=-1)
+            * k_p.norm(dim=-1)
+            * torch.cos(
+                torch.atan2(q_p[..., 1], q_p[..., 0])
+                - torch.atan2(k_p[..., 1], k_p[..., 0])
+                + phi_q
+                - phi_k
+            )
+        ).sum(dim=-1)
         torch.testing.assert_close(
             (q_rot[..., 8:] * k_rot[..., 8:]).sum(dim=-1),
-            (q_raw[..., 8:] * k_raw[..., 8:]).sum(dim=-1),
+            expected_nope_dot,
             atol=1e-5,
             rtol=1e-5,
         )
@@ -214,8 +228,24 @@ def main() -> None:
     doc_ids[1, 11:] = doc_ids[0, 11:]
     doc_ids[1, :11] = torch.randint(2, 128, (11,))
     with torch.no_grad():
-        doc_logits = model(doc_ids, cycles=4, intra_doc_mask=True)[0]
+        latch_hits: list[int] = []
+        handle = model.base.latch.register_forward_hook(lambda _m, _a, _o: latch_hits.append(1))
+        try:
+            doc_logits = model(doc_ids, cycles=4, intra_doc_mask=True)[0]
+        finally:
+            handle.remove()
+        assert len(latch_hits) == 1, "Expected forward hook on model.base.latch to fire"
         torch.testing.assert_close(doc_logits[0, 12:], doc_logits[1, 12:], atol=1e-5, rtol=1e-5)
+
+        # Cached packed-document isolation across EOS prefill boundary
+        kv_doc = model.make_cache(batch_size=2, max_seq_len=24, dtype=torch.float32, device="cpu")
+        model(doc_ids[:, :12], cycles=0, cache=kv_doc, prefix_only=True, intra_doc_mask=True)
+        cached_doc = torch.cat(
+            [model(tok, cycles=4, cache=kv_doc, intra_doc_mask=True)[0] for tok in doc_ids[:, 12:].split(1, dim=1)],
+            dim=1,
+        )
+        torch.testing.assert_close(cached_doc[0], cached_doc[1], atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(cached_doc, doc_logits[:, 12:], atol=1e-5, rtol=1e-5)
 
         mask = torch.zeros(1, 16, dtype=torch.bool)
         mask[:, :8] = True

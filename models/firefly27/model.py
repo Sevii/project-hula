@@ -5,9 +5,10 @@ Architecture:
     fixed `12.0 MiB` BF16 KV cache @ `B=1, T=2,048`) with static entity phase rotation `phi_k` applied to the
     50% Content-NoPE slice `K_mem[..., 32:64]` before caching (`0` extra KV cache bytes).
   - Explicit Per-Cycle Ordering (`Gear A -> Gear B`):
-      * Gear A (Phase-Bound Fetch & Route): compute dynamic query phase `phi_q` from `sin(Theta).mean(lane)`,
+      * Gear A (Phase-Modulated Fetch & Route): compute dynamic query phase `phi_q` from `sin(Theta).mean(lane)`,
         apply strictly unitary 2x2 planar rotation to `Q_burrow[..., 32:64]`, execute native SDPA over
-        phase-rotated `(K_mem, V_mem)` + Trapdoor-24M 4-lane Sinkhorn `mHC` + `32+1` top-2 Micro-MoE.
+        phase-rotated `(K_mem, V_mem)` (computing `sum_p r_{q,p} r_{k,p} cos(alpha_{q,p} - alpha_{k,p} + phi_{q,p} - phi_{k,p})`)
+        + Trapdoor-24M 4-lane Sinkhorn `mHC` + `32+1` top-2 Micro-MoE.
       * Gear B (Rank-32 Kuramoto Synchronization & Unitary Rotation): evolve `4 x 256` FP32 oscillator phases
         via exact O(n_osc * R) trigonometric Kuramoto coupling, apply strictly unitary 2x2 planar rotation
         to all 4 lanes (`||L_rot||_2 == ||L||_2`), and refine with Phase-Gated SwiGLU (`d_ff_phase = 1,024`).
@@ -17,6 +18,7 @@ Architecture:
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from contextlib import nullcontext
 from typing import Any, Literal, get_args
 
@@ -31,6 +33,7 @@ from models.mantis50.model import Mantis50Transformer
 from models.mantis_turbo.model import _switch_rate, exit_boundary
 from models.trapdoor24.model import (
     Trapdoor24KVCache,
+    TrapdoorMemoryLatch,
     _cached_causal_sdpa,
     apply_partial_rope_single,
     intra_doc_sdpa,
@@ -44,6 +47,10 @@ PhaseMode = Literal["normal", "zero_nope_phase", "uncoupled", "scramble_theta"]
 
 def apply_nope_phase_rotation(x: torch.Tensor, phi: torch.Tensor, rotary_dim: int) -> torch.Tensor:
     """Apply strictly unitary 2x2 planar phase rotations to the Content-NoPE slice `x[..., rotary_dim:]` in FP32.
+
+    For 2D content pairs with polar representations `(r_q, alpha_q)` and `(r_k, alpha_k)`, rotating query and
+    key slices by `phi_q` and `phi_k` yields phase-modulated content attention scores
+    `sum_p r_{q,p} r_{k,p} cos(alpha_{q,p} - alpha_{k,p} + phi_{q,p} - phi_{k,p})`.
 
     Args:
         x: `[B, H, T, head_dim]` query or key tensor after positional partial RoPE on `0:rotary_dim`.
@@ -133,10 +140,12 @@ class KuramotoOscillatorGear(nn.Module):
     def _scramble_perm(self, cycle_idx: int, device: torch.device) -> torch.Tensor:
         key = (int(cycle_idx), device)
         perm = self._scramble_cache.get(key)
-        if perm is None:
-            gen = torch.Generator(device="cpu")
-            gen.manual_seed(1729 + 97 * int(cycle_idx))
-            perm = torch.randperm(self.n_osc, generator=gen).to(device)
+        if perm is None or perm.is_inference():
+            # Build outside inference_mode so cached indices remain usable when returning to autograd.
+            with torch.inference_mode(False), torch.no_grad():
+                gen = torch.Generator(device="cpu")
+                gen.manual_seed(1729 + 97 * int(cycle_idx))
+                perm = torch.randperm(self.n_osc, generator=gen).to(device)
             self._scramble_cache[key] = perm
         return perm
 
@@ -253,6 +262,42 @@ class KuramotoOscillatorGear(nn.Module):
         return lanes_next, theta_next, d_theta
 
 
+class PhaseRotatedMemoryLatch(TrapdoorMemoryLatch):
+    """Hookable TrapdoorMemoryLatch that applies static Content-NoPE key phase rotation inside `forward()`."""
+
+    @classmethod
+    def from_latch(cls, latch: TrapdoorMemoryLatch) -> PhaseRotatedMemoryLatch:
+        obj = cls.__new__(cls)
+        nn.Module.__init__(obj)
+        obj.n_kv_heads = latch.n_kv_heads
+        obj.head_dim = latch.head_dim
+        obj.rotary_dim = latch.rotary_dim
+        obj.norm = latch.norm
+        obj.wk = latch.wk
+        obj.wv = latch.wv
+        obj.k_norm = latch.k_norm
+        return obj
+
+    def forward(
+        self,
+        h_sync: torch.Tensor,
+        cos: torch.Tensor,
+        sin: torch.Tensor,
+        *,
+        rmsnorm_backend: str,
+        key_phase_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        b, t, _ = h_sync.shape
+        z = self.norm(h_sync, rmsnorm_backend)
+        k = self.wk(z).view(b, t, self.n_kv_heads, self.head_dim).transpose(1, 2)
+        v = self.wv(z).view(b, t, self.n_kv_heads, self.head_dim).transpose(1, 2)
+        k = apply_partial_rope_single(self.k_norm(k), cos, sin, self.rotary_dim)
+        if key_phase_fn is not None:
+            phi_k = key_phase_fn(z)
+            k = apply_nope_phase_rotation(k, phi_k, self.rotary_dim)
+        return k, v
+
+
 class Firefly27Transformer(Mantis50Transformer):
     """Firefly-27M (`27,144,888` params) — Kuramoto Phase-Synchronized Unitary Oscillator Loop."""
 
@@ -262,6 +307,9 @@ class Firefly27Transformer(Mantis50Transformer):
     def __init__(self, cfg: Firefly27ModelConfig, kernels: KernelConfig | None = None) -> None:
         super().__init__(cfg, kernels)
         assert self.base.burrow_core is not None and self.base.burrow_core.uses_mhc
+        assert self.base.latch is not None
+        # Wrap Trapdoor24's latch in-place (preserving exact state_dict keys) so hooks observe phase-rotated K_mem.
+        self.base.latch = PhaseRotatedMemoryLatch.from_latch(self.base.latch)
         # Replace Mantis-Turbo's CompareLanes with Firefly-27M's Kuramoto Oscillator Gear.
         self.compare = None  # type: ignore[assignment]
         self.kuramoto = KuramotoOscillatorGear(cfg)
@@ -330,17 +378,16 @@ class Firefly27Transformer(Mantis50Transformer):
         *,
         rmsnorm_backend: str,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Run Trapdoor24 MemoryLatch and rotate the 50% Content-NoPE slice of `K_mem` by static `phi_k`."""
+        """Run PhaseRotatedMemoryLatch so module hooks observe the phase-rotated `(K_mem, V_mem)`."""
         latch = self.base.latch
-        assert latch is not None
-        b, t, _ = h_sync.shape
-        z = latch.norm(h_sync, rmsnorm_backend)
-        k = latch.wk(z).view(b, t, latch.n_kv_heads, latch.head_dim).transpose(1, 2)
-        v = latch.wv(z).view(b, t, latch.n_kv_heads, latch.head_dim).transpose(1, 2)
-        k = apply_partial_rope_single(latch.k_norm(k), cos, sin, latch.rotary_dim)
-        phi_k = self.kuramoto.key_phase(z)
-        k = apply_nope_phase_rotation(k, phi_k, latch.rotary_dim)
-        return k, v
+        assert isinstance(latch, PhaseRotatedMemoryLatch)
+        return latch(
+            h_sync,
+            cos,
+            sin,
+            rmsnorm_backend=rmsnorm_backend,
+            key_phase_fn=self.kuramoto.key_phase,
+        )
 
     def _burrow_phase_cross_attn(
         self,
@@ -481,8 +528,6 @@ class Firefly27Transformer(Mantis50Transformer):
             diag_mask = active_mask.to(device=input_ids.device, dtype=torch.bool)
             if diag_mask.shape != (b, t):
                 raise ValueError(f"Expected active_mask shape {(b, t)}, got {tuple(diag_mask.shape)}")
-            if not diag_mask.any():
-                diag_mask = None
 
         start_pos = 0 if cache is None else cache.seq_len
         end_pos = start_pos + t
@@ -513,7 +558,18 @@ class Firefly27Transformer(Mantis50Transformer):
         use_intra = self.cfg.intra_doc_mask if intra_doc_mask is None else bool(intra_doc_mask)
         block_mask = None
         dense_mask = None
-        if cache is None and use_intra:
+        if cache is not None:
+            all_doc_ids = cache.update_doc_ids(input_ids, self.cfg.eos_id, start_pos)
+            if use_intra:
+                q_doc = all_doc_ids[:, start_pos:end_pos]
+                same_doc = q_doc[:, :, None] == all_doc_ids[:, None, :]
+                if t == 1:
+                    dense_mask = same_doc[:, None, :, :]
+                else:
+                    q_pos = torch.arange(start_pos, end_pos, device=input_ids.device).view(t, 1)
+                    k_pos = torch.arange(end_pos, device=input_ids.device).view(1, end_pos)
+                    dense_mask = (same_doc & (k_pos <= q_pos))[:, None, :, :]
+        elif use_intra:
             doc_ids = compute_doc_ids(input_ids, eos_id=self.cfg.eos_id)
             if input_ids.is_cuda and t >= 128 and use_flex_mask:
                 block_mask = self._document_mask(doc_ids)
@@ -573,6 +629,9 @@ class Firefly27Transformer(Mantis50Transformer):
         r_sync_hist: list[float] = []
         r_lane_hist: list[float] = []
         dtheta_abs_hist: list[float] = []
+        has_active = True
+        if return_diagnostics and diag_mask is not None:
+            has_active = bool(diag_mask.any().item())
 
         with self._moe_weight_cache(input_ids.device, n_tokens=b * t, cycles=c_req):
             for cyc in range(c_req):
@@ -636,25 +695,32 @@ class Firefly27Transformer(Mantis50Transformer):
                         if prev_idx is not None:
                             switch_rates.append(_switch_rate(prev_idx, idx, active_mask))
                         prev_idx = idx.detach()
-                        r_g, r_l = self.kuramoto.order_parameters(theta.detach())
-                        dth_abs = d_theta.detach().float().abs().mean(dim=(-2, -1))
-                        if diag_mask is not None:
-                            r_sync_hist.append(float(r_g[diag_mask].mean().item()))
-                            r_lane_hist.append(float(r_l[diag_mask].mean().item()))
-                            dtheta_abs_hist.append(float(dth_abs[diag_mask].mean().item()))
-                        else:
-                            r_sync_hist.append(float(r_g.mean().item()))
-                            r_lane_hist.append(float(r_l.mean().item()))
-                            dtheta_abs_hist.append(float(dth_abs.mean().item()))
-                        if prev_lanes is not None:
-                            cur_f = lanes.detach().float()
-                            prev_f = prev_lanes.detach().float()
+                        if has_active:
+                            r_g, r_l = self.kuramoto.order_parameters(theta.detach())
+                            dth_abs = d_theta.detach().float().abs().mean(dim=(-2, -1))
                             if diag_mask is not None:
-                                cur_f = cur_f[diag_mask]
-                                prev_f = prev_f[diag_mask]
-                            delta_rms = (cur_f - prev_f).pow(2).mean().sqrt()
-                            cur_rms = cur_f.pow(2).mean().sqrt().clamp_min(1e-6)
-                            rel_deltas.append(float((delta_rms / cur_rms).item()))
+                                r_sync_hist.append(float(r_g[diag_mask].mean().item()))
+                                r_lane_hist.append(float(r_l[diag_mask].mean().item()))
+                                dtheta_abs_hist.append(float(dth_abs[diag_mask].mean().item()))
+                            else:
+                                r_sync_hist.append(float(r_g.mean().item()))
+                                r_lane_hist.append(float(r_l.mean().item()))
+                                dtheta_abs_hist.append(float(dth_abs.mean().item()))
+                            if prev_lanes is not None:
+                                cur_f = lanes.detach().float()
+                                prev_f = prev_lanes.detach().float()
+                                if diag_mask is not None:
+                                    cur_f = cur_f[diag_mask]
+                                    prev_f = prev_f[diag_mask]
+                                delta_rms = (cur_f - prev_f).pow(2).mean().sqrt()
+                                cur_rms = cur_f.pow(2).mean().sqrt().clamp_min(1e-6)
+                                rel_deltas.append(float((delta_rms / cur_rms).item()))
+                        else:
+                            r_sync_hist.append(0.0)
+                            r_lane_hist.append(0.0)
+                            dtheta_abs_hist.append(0.0)
+                            if prev_lanes is not None:
+                                rel_deltas.append(0.0)
 
         # 5. Weighted 4-Lane Readout + Normalized Exit Boundary + Token-Wise Coda SwiGLU
         coda = m.coda
@@ -675,43 +741,57 @@ class Firefly27Transformer(Mantis50Transformer):
         diag: dict[str, Any] | None = None
         if return_diagnostics:
             with torch.no_grad():
-                lf_full = lanes.detach().float()
-                hs_full = h_sync.detach().float()
-                pl_full = pooled.detach().float()
-                r_g_final, r_l_final = self.kuramoto.order_parameters(theta.detach())
-                if diag_mask is not None:
-                    lf = lf_full[diag_mask]
-                    hs_act = hs_full[diag_mask]
-                    pl_act = pl_full[diag_mask]
-                    r_g_act = r_g_final[diag_mask]
-                    r_l_act = r_l_final[diag_mask]
+                if has_active:
+                    lf_full = lanes.detach().float()
+                    hs_full = h_sync.detach().float()
+                    pl_full = pooled.detach().float()
+                    r_g_final, r_l_final = self.kuramoto.order_parameters(theta.detach())
+                    if diag_mask is not None:
+                        lf = lf_full[diag_mask]
+                        hs_act = hs_full[diag_mask]
+                        pl_act = pl_full[diag_mask]
+                        r_g_act = r_g_final[diag_mask]
+                        r_l_act = r_l_final[diag_mask]
+                    else:
+                        lf = lf_full.reshape(-1, self.cfg.k_lanes, self.cfg.d_model)
+                        hs_act = hs_full.reshape(-1, self.cfg.d_model)
+                        pl_act = pl_full.reshape(-1, self.cfg.d_model)
+                        r_g_act = r_g_final.reshape(-1)
+                        r_l_act = r_l_final.reshape(-1)
+                    lnorm = F.normalize(lf, dim=-1)
+                    gram = torch.einsum("nid,njd->nij", lnorm, lnorm).mean(dim=0)
+                    off_mask = ~torch.eye(self.cfg.k_lanes, dtype=torch.bool, device=gram.device)
+                    lane_rms = lf.pow(2).mean(dim=-1).sqrt().mean(dim=0)
+                    lane_cos = float(gram[off_mask].mean().item()) if off_mask.any() else 0.0
+                    lane_rms_min = float(lane_rms.min().item())
+                    lane_rms_max = float(lane_rms.max().item())
+                    r_sync_coh = float(r_g_act.mean().item())
+                    r_cross_lane = float(r_l_act.mean().item())
+                    h_sync_rms = float(hs_act.pow(2).mean().sqrt().item())
+                    pooled_rms = float(pl_act.pow(2).mean().sqrt().item())
                 else:
-                    lf = lf_full.reshape(-1, self.cfg.k_lanes, self.cfg.d_model)
-                    hs_act = hs_full.reshape(-1, self.cfg.d_model)
-                    pl_act = pl_full.reshape(-1, self.cfg.d_model)
-                    r_g_act = r_g_final.reshape(-1)
-                    r_l_act = r_l_final.reshape(-1)
-                lnorm = F.normalize(lf, dim=-1)
-                gram = torch.einsum("nid,njd->nij", lnorm, lnorm).mean(dim=0)
-                off_mask = ~torch.eye(self.cfg.k_lanes, dtype=torch.bool, device=gram.device)
-                lane_rms = lf.pow(2).mean(dim=-1).sqrt().mean(dim=0)
-                r_sync_coh = float(r_g_act.mean().item())
-                r_cross_lane = float(r_l_act.mean().item())
+                    lane_cos = 0.0
+                    lane_rms_min = 0.0
+                    lane_rms_max = 0.0
+                    r_sync_coh = 0.0
+                    r_cross_lane = 0.0
+                    h_sync_rms = 0.0
+                    pooled_rms = 0.0
                 diag = {
                     "r_sync": self.cfg.r_sync,
                     "cycles": c_req,
                     "phase_mode": phase_mode,
                     "burrow_last_rel_delta": rel_deltas[-1] if rel_deltas else 0.0,
                     "burrow_mean_switch_rate": sum(switch_rates) / max(1, len(switch_rates)) if switch_rates else 0.0,
-                    "lane_mean_offdiag_cos": float(gram[off_mask].mean().item()) if off_mask.any() else 0.0,
-                    "lane_rms_min": float(lane_rms.min().item()),
-                    "lane_rms_max": float(lane_rms.max().item()),
+                    "lane_mean_offdiag_cos": lane_cos,
+                    "lane_rms_min": lane_rms_min,
+                    "lane_rms_max": lane_rms_max,
                     "r_sync_coh": r_sync_coh,
                     "kuramoto_mean_r_sync_coh": sum(r_sync_hist) / max(1, len(r_sync_hist)) if r_sync_hist else r_sync_coh,
                     "kuramoto_cross_lane_coh": r_cross_lane,
                     "kuramoto_mean_abs_dtheta": sum(dtheta_abs_hist) / max(1, len(dtheta_abs_hist)) if dtheta_abs_hist else 0.0,
-                    "h_sync_rms": float(hs_act.pow(2).mean().sqrt().item()),
-                    "pooled_rms": float(pl_act.pow(2).mean().sqrt().item()),
+                    "h_sync_rms": h_sync_rms,
+                    "pooled_rms": pooled_rms,
                 }
 
         return h_out, None, diag
@@ -824,12 +904,14 @@ class Firefly27Transformer(Mantis50Transformer):
             assert logits is not None
             next_tok = logits[:, -1].argmax(dim=-1, keepdim=True)
             out_tokens.append(next_tok)
-            if not (b == 1 and int(next_tok.item()) == stop_id):
-                for _ in range(max_new_tokens - 1):
-                    logits, _, _ = self.forward(next_tok, cycles=c_ans, cache=cache, **step_kw)
-                    assert logits is not None
-                    next_tok = logits[:, -1].argmax(dim=-1, keepdim=True)
-                    out_tokens.append(next_tok)
-                    if b == 1 and int(next_tok.item()) == stop_id:
-                        break
+            finished = next_tok.squeeze(-1) == stop_id
+            for _ in range(max_new_tokens - 1):
+                if bool(finished.all().item()):
+                    break
+                logits, _, _ = self.forward(next_tok, cycles=c_ans, cache=cache, **step_kw)
+                assert logits is not None
+                next_tok = logits[:, -1].argmax(dim=-1, keepdim=True)
+                next_tok = torch.where(finished.unsqueeze(-1), next_tok.new_full((), stop_id), next_tok)
+                out_tokens.append(next_tok)
+                finished |= next_tok.squeeze(-1) == stop_id
         return torch.cat(out_tokens, dim=1)

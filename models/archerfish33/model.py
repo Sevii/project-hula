@@ -306,6 +306,7 @@ class Archerfish33Transformer(nn.Module):
     ARCH = ARCHERFISH33_ARCH
     prefix_cycles = 0
     uses_microbatch_aux = True
+    max_forward_batch_size = 1  # Splits B=2 paired microbatches into B=1 forwards for <=12 GiB VRAM!
 
     def __init__(self, cfg: Archerfish33ModelConfig, kernels: KernelConfig | None = None) -> None:
         super().__init__()
@@ -410,13 +411,11 @@ class Archerfish33Transformer(nn.Module):
             dt = torch.get_autocast_dtype("cuda")
         t_max = self.cfg.max_seq_len if max_seq_len is None else int(max_seq_len)
         return Trapdoor24KVCache(
+            self.cfg.to_trapdoor_moe_config(),
             batch_size=batch_size,
             max_seq_len=t_max,
-            n_kv_heads=self.cfg.n_kv_heads,
-            head_dim=self.cfg.head_dim,
-            r_sync=self.cfg.r_sync,
-            device=dev,
             dtype=dt,
+            device=dev,
         )
 
     def _document_mask(self, doc_ids: torch.Tensor):
@@ -781,7 +780,7 @@ class Archerfish33Transformer(nn.Module):
             raise ValueError(f"Invalid cycles={r_req} or end_pos={end_pos} (max_seq_len={self.cfg.max_seq_len})")
         if prefix_only and (cache is None or r_req != 0):
             raise ValueError("prefix_only=True requires a KV cache and cycles=0")
-        if cache is not None and (cache.batch_size != b or cache.r_sync != self.cfg.r_sync):
+        if cache is not None and (cache.batch_size != b or cache.latch_bank_idx != 1 + self.cfg.r_sync):
             raise ValueError("Incompatible Trapdoor24KVCache shape")
 
         h_sync, k_mem_full, v_mem_full, doc_ids, start_pos = self._run_front_end(

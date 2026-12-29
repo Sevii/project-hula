@@ -93,20 +93,34 @@ def test_kuramoto_trig_identity_unitarity_nope_binding_and_order_param():
         l_rot = kr.unitary_rotate_lanes(lanes, d_theta)
         torch.testing.assert_close(l_rot.norm(dim=-1), lanes.float().norm(dim=-1), atol=1e-5, rtol=1e-5)
 
-        # NoPE phase rotation leaves RoPE slice untouched, preserves NoPE norm, and implements cos(phi_q - phi_k)
+        # NoPE phase rotation leaves RoPE slice untouched, preserves NoPE norm, and computes
+        # phase-modulated content attention: sum_p r_q r_k cos(alpha_q - alpha_k + phi_q - phi_k)
         q_raw = torch.randn(1, 4, 5, 16)
         k_raw = torch.randn(1, 4, 5, 16)
-        phi = torch.randn(1, 4, 5, 4)
-        q_rot = apply_nope_phase_rotation(q_raw, phi, rotary_dim=8)
-        k_rot = apply_nope_phase_rotation(k_raw, phi, rotary_dim=8)
+        phi_q = torch.randn(1, 4, 5, 4)
+        phi_k = torch.randn(1, 4, 5, 4)
+        q_rot = apply_nope_phase_rotation(q_raw, phi_q, rotary_dim=8)
+        k_rot = apply_nope_phase_rotation(k_raw, phi_k, rotary_dim=8)
         torch.testing.assert_close(q_rot[..., :8], q_raw[..., :8], rtol=0.0, atol=0.0)
         torch.testing.assert_close(q_rot[..., 8:].norm(dim=-1), q_raw[..., 8:].norm(dim=-1), atol=1e-5, rtol=1e-5)
-        torch.testing.assert_close(
-            (q_rot[..., 8:] * k_rot[..., 8:]).sum(dim=-1),
-            (q_raw[..., 8:] * k_raw[..., 8:]).sum(dim=-1),
-            atol=1e-5,
-            rtol=1e-5,
-        )
+
+        q_pairs = q_raw[..., 8:].view(1, 4, 5, 4, 2)
+        k_pairs = k_raw[..., 8:].view(1, 4, 5, 4, 2)
+        r_q = q_pairs.norm(dim=-1)
+        r_k = k_pairs.norm(dim=-1)
+        alpha_q = torch.atan2(q_pairs[..., 1], q_pairs[..., 0])
+        alpha_k = torch.atan2(k_pairs[..., 1], k_pairs[..., 0])
+        expected_dot = (r_q * r_k * torch.cos(alpha_q - alpha_k + phi_q - phi_k)).sum(dim=-1)
+        torch.testing.assert_close((q_rot[..., 8:] * k_rot[..., 8:]).sum(dim=-1), expected_dot, atol=1e-5, rtol=1e-5)
+
+        # Orthogonal content pairs with matched phases yield 0, confirming original content angles alpha enter the score
+        q_orth = torch.tensor([[[[1.0, 0.0]]]])
+        k_orth = torch.tensor([[[[0.0, 1.0]]]])
+        phi_match = torch.tensor([[[[0.4]]]])
+        orth_dot = (
+            apply_nope_phase_rotation(q_orth, phi_match, 0) * apply_nope_phase_rotation(k_orth, phi_match, 0)
+        ).sum().item()
+        assert orth_dot == pytest.approx(0.0, abs=1e-6)
 
         # Order parameter R_sync_coh boundaries
         r_sync_1, r_lane_1 = kr.order_parameters(torch.full((1, 2, 4, 32), 1.1))
@@ -323,3 +337,87 @@ def test_checkpointing_gradient_load_parity_and_kill_switches():
         s1, _, _ = ref(x, cycles=6, phase_mode="scramble_theta")
         s2, _, _ = ref(x, cycles=6, phase_mode="scramble_theta")
         torch.testing.assert_close(s1, s2, rtol=0.0, atol=0.0)
+
+
+@pytest.mark.parametrize("chunk_size", [1, 14])
+@torch.no_grad()
+def test_cached_document_isolation_across_eos_boundary(chunk_size):
+    torch.manual_seed(7)
+    model = Firefly27Transformer(tiny()).eval()
+    ids = torch.randint(2, 64, (2, 24))
+    ids[0, 9] = model.cfg.eos_id
+    ids[1, 9:] = ids[0, 9:]
+
+    full = model(ids, cycles=4, intra_doc_mask=True)[0][:, 10:]
+    torch.testing.assert_close(full[0], full[1], rtol=1e-5, atol=1e-5)
+
+    def decode(mask: bool) -> torch.Tensor:
+        kv = model.make_cache(batch_size=2, max_seq_len=24, dtype=torch.float32, device="cpu")
+        model(ids[:, :10], cycles=0, cache=kv, prefix_only=True, intra_doc_mask=mask)
+        return torch.cat(
+            [
+                model(chunk, cache=kv, cycles=4, intra_doc_mask=mask)[0]
+                for chunk in ids[:, 10:].split(chunk_size, dim=1)
+            ],
+            dim=1,
+        )
+
+    unmasked = decode(False)
+    assert (unmasked[0] - unmasked[1]).abs().max().item() > 1e-3
+    masked = decode(True)
+    torch.testing.assert_close(masked[0], masked[1], rtol=1e-5, atol=1e-5)
+    torch.testing.assert_close(masked, full, rtol=1e-5, atol=1e-5)
+
+
+def test_scramble_theta_inference_mode_then_grad():
+    torch.manual_seed(7)
+    model = Firefly27Transformer(tiny()).eval()
+    ids = torch.randint(2, 64, (1, 10))
+    with torch.inference_mode():
+        out_inf = model(ids, cycles=2, phase_mode="scramble_theta")[0]
+        assert out_inf is not None and torch.isfinite(out_inf).all()
+
+    model.train()
+    logits = model(ids, cycles=2, phase_mode="scramble_theta")[0]
+    assert logits is not None
+    logits.float().square().mean().backward()
+    grad = model.kuramoto.w_theta0.weight.grad
+    assert grad is not None and torch.isfinite(grad).all()
+
+
+@torch.no_grad()
+def test_batched_generation_eos_termination():
+    torch.manual_seed(7)
+    model = Firefly27Transformer(tiny()).eval()
+    ids = torch.randint(2, 64, (1, 14))
+    first = int(model.generate_asymmetric(ids, 1).item())
+    single = model.generate_asymmetric(ids, 4, eos_id=first)
+    both = model.generate_asymmetric(ids.repeat(2, 1), 4, eos_id=first)
+    assert single.shape == (1, 1)
+    assert both.shape == (2, 1)
+    torch.testing.assert_close(both, single.repeat(2, 1))
+
+    # Staggered EOS: one row finishes immediately, another continues; finished row stays pinned at stop_id
+    other = ids.clone()
+    for seed in range(20):
+        cand = torch.randint(2, 64, (1, 14), generator=torch.Generator().manual_seed(seed))
+        if int(model.generate_asymmetric(cand, 1).item()) != first:
+            other = cand
+            break
+    mixed = torch.cat((ids, other), dim=0)
+    gen_mixed = model.generate_asymmetric(mixed, 4, eos_id=first)
+    assert gen_mixed.shape[0] == 2 and gen_mixed.shape[1] >= 2
+    assert (gen_mixed[0] == first).all()
+
+
+@torch.no_grad()
+def test_fully_masked_diagnostics_independent_of_inactive_tokens():
+    torch.manual_seed(7)
+    model = Firefly27Transformer(tiny()).eval()
+    mask = torch.zeros((2, 14), dtype=torch.bool)
+    a = torch.randint(2, 64, mask.shape)
+    b = torch.randint(2, 64, mask.shape)
+    stats_a = model.routing_diagnostics(a, mask)
+    stats_b = model.routing_diagnostics(b, mask)
+    assert stats_a == stats_b
+    assert all(v == 0.0 for v in stats_a.values())

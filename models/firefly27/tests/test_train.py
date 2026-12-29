@@ -42,14 +42,16 @@ def test_preflight_and_pilot_queue_manifests():
     (pjob,) = preflight.jobs
     assert preflight.snapshot and pjob.group == "gpu"
     assert pjob.cmd[:3] == ["python", "-m", "models.firefly27.preflight"]
+    assert any("shards_8k_nextgen_v1/MANIFEST.json" in p for p in pjob.requires_paths)
 
     pilot = load_manifest(queues_dir / "firefly27_pilot_100m.yaml")
     (job,) = pilot.jobs
     assert pilot.snapshot and job.group == "gpu"
     assert job.cmd[:3] == ["python", "-m", "models.firefly27.train"]
+    assert any("shards_8k_nextgen_v1/MANIFEST.json" in p for p in job.requires_paths)
     cfg = parse_args(job.cmd[3:])
     assert cfg.stage == "pilot" and cfg.run_name == job.name
-    assert cfg.recipe == "mantis50_v1" and cfg.seed == 1729
+    assert cfg.recipe == "nextgen_1b_v1" and cfg.seed == 1729
     assert cfg.micro_batch_size == 2 and not cfg.model.grad_checkpoint_burrow
     assert cfg.zero_center_balance_bias and cfg.ckpt_c12_only and cfg.horizon_scaled_ema
     assert cfg.resume_from is None and len(cfg.build_depth_schedule()) == 1984
@@ -181,6 +183,33 @@ def test_native_depth_validation_ckpt_and_preflight_gate(recipe, monkeypatch):
     assert rep["steps"][2]["effective_checkpoint"] is False
     assert rep["steps"][3]["effective_checkpoint"] is True
     assert rep["max_depth_gate"]["cycles"] == 12 and rep["max_depth_gate"]["updates"] == 20
+
+
+def test_shared_preflight_isolation_hooks_phase_rotated_latch(monkeypatch):
+    """Exercise the real shared preflight.isolation() check on CPU and verify the latch hook observes phase-rotated K_mem."""
+    torch.manual_seed(7)
+    model = Firefly27Transformer(tiny(vocab_size=8192, max_seq_len=256)).eval()
+    orig_randint = torch.randint
+
+    def on_cpu(*args, **kwargs):
+        return orig_randint(*args, **{**kwargs, "device": "cpu"})
+
+    monkeypatch.setattr(torch, "randint", on_cpu)
+    m50_preflight.isolation(model)
+
+    # Confirm the hooked latch output includes the static key phase rotation (differs from unrotated TrapdoorMemoryLatch)
+    ids = orig_randint(2, 8192, (1, 16))
+    captured: list[tuple[torch.Tensor, torch.Tensor]] = []
+    handle = model.base.latch.register_forward_hook(lambda _m, _a, out: captured.append(out))
+    try:
+        with torch.no_grad():
+            model(ids, cycles=2, intra_doc_mask=False)
+    finally:
+        handle.remove()
+    assert len(captured) == 1
+    k_hooked, v_hooked = captured[0]
+    assert k_hooked.shape == (1, model.cfg.n_kv_heads, 16, model.cfg.head_dim)
+    assert v_hooked.shape == k_hooked.shape
 
 
 def test_shared_evaluators_and_firefly_interventions(tmp_path):

@@ -55,7 +55,7 @@ def parse_pretrain_args(
         default=None,
         help="Target horizon when using --continue-from-pre-growth",
     )
-    p.add_argument("--micro-batch-size", type=int, choices=(1, 2, 4))
+    p.add_argument("--micro-batch-size", type=int, choices=(2, 4))
     for key, options in (model_options or {}).items():
         p.add_argument("--" + key.replace("_", "-"), default=None, **options)
     p.add_argument("--kernels", choices=("torch", "custom"))

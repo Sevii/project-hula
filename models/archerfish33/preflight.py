@@ -24,7 +24,7 @@ from shared.optim import ModelEMA, evaluate_val_losses
 PILOT_TRAIN_ARGS = (
     "--pretrain-v2",
     "--micro-batch-size",
-    "1",
+    "2",
     "--grad-ckpt",
     "--no-ckpt-c12-only",
     "--kernels",

@@ -11,6 +11,8 @@ from models.mantis50.preflight import run_preflight
 
 # Exact training flags used by queues/firefly27_pilot_100m.yaml (minus --stage/--run-name).
 PILOT_TRAIN_ARGS = (
+    "--data-recipe",
+    "nextgen_1b_v1",
     "--pretrain-v2",
     "--micro-batch-size",
     "2",

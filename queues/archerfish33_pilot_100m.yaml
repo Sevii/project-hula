@@ -23,7 +23,7 @@ jobs:
       - archerfish33_pilot_100m_v1
       - --pretrain-v2
       - --micro-batch-size
-      - "1"
+      - "2"
       - --grad-ckpt
       - --no-ckpt-c12-only
       - --kernels

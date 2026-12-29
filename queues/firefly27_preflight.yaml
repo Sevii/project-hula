@@ -6,10 +6,10 @@ defaults:
 
 jobs:
   - name: firefly27_preflight
-    description: "Firefly-27M BF16 preflight (--pretrain-v2 pilot config): Kuramoto & custom kernel parity, 20x 65K C12 <=12 GiB VRAM gate, isolation & cached decode"
+    description: "Firefly-27M BF16 preflight (nextgen_1b_v1 --pretrain-v2 pilot config): Kuramoto & custom kernel parity, 20x 65K C12 <=12 GiB VRAM gate, isolation & cached decode"
     est_min: 6
     requires_paths:
-      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
       - "~/Projects/hula/data/lua_sft/tokenizer.json"
     artifact: runs/firefly27/preflight_v1.json
     cmd:

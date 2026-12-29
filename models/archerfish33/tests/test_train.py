@@ -48,7 +48,8 @@ def test_preflight_and_pilot_queue_manifests():
     cfg = parse_args(job.cmd[3:])
     assert cfg.stage == "pilot" and cfg.run_name == job.name
     assert cfg.recipe == "mantis50_v1" and cfg.seed == 1729
-    assert cfg.micro_batch_size == 1 and cfg.model.grad_checkpoint_burrow
+    assert cfg.micro_batch_size == 2 and cfg.model.grad_checkpoint_burrow
+    assert Archerfish33Transformer.max_forward_batch_size == 1
     assert cfg.zero_center_balance_bias and not cfg.ckpt_c12_only and cfg.horizon_scaled_ema
     assert cfg.resume_from is None and len(cfg.build_depth_schedule()) == 1984
     assert cfg.depth_triple == (4, 6, 8)

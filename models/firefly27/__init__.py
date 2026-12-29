@@ -10,6 +10,7 @@ from models.firefly27.model import (
     Firefly27Transformer,
     KuramotoOscillatorGear,
     PhaseMode,
+    PhaseRotatedMemoryLatch,
     apply_nope_phase_rotation,
 )
 
@@ -21,5 +22,6 @@ __all__ = [
     "Firefly27Transformer",
     "KuramotoOscillatorGear",
     "PhaseMode",
+    "PhaseRotatedMemoryLatch",
     "apply_nope_phase_rotation",
 ]

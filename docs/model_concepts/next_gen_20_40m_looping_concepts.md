@@ -62,7 +62,7 @@ Unless a model explicitly modifies a component (noted in its parameter ledger), 
 |---:|---|---:|---:|---:|---:|:---:|---|
 | 1 | **`Cuttlefish-31M`** (`cuttlefish31`) | `31,230,772` | `59.57 MiB` | `12.00 MiB` (6 banks) | `32.0 KiB` (`4×64×64` fast matrices) | Yes | Swaps, pointer chasing, Lua variable/table mutation |
 | 2 | **`Nautilus-24M`** (`nautilus24`) | `24,681,352` | `47.08 MiB` | `12.00 MiB` (6 banks) | `12.1 KiB` (`2×12×256` LIFO stacks) | Yes | Nested `boolean_expressions`, Lua scopes, Maze DFS |
-| 3 | **`Firefly-27M`** (`firefly27`) | `27,144,888` | `51.77 MiB` | `12.00 MiB` (6 banks) | `6.0 KiB` (`4×512` lanes + `4×256` phases) | Yes | Multi-entity role binding & `C = 20–30` norm stability |
+| 3 | **`Firefly-27M`** (`firefly27`) | `27,144,888` | `51.77 MiB` | `12.00 MiB` (6 banks) | `8.0 KiB` (`4×512` BF16 lanes + `4×256` FP32 phases; `12.0 KiB` w/ FP32 lanes) | Yes | Multi-entity role binding & `C = 20–30` norm stability |
 | 4 | **`Portia-28M`** (`portia28`) | `28,247,401` | `53.88 MiB` | `12.00 MiB` (6 banks) | `32.0 KiB` (`W=8` × 4 lanes per block) | Yes | Multi-token lookahead (`mbpp-lua`, `gsm8k`) + block decode |
 | 5 | **`PistolShrimp-26M`** (`pistolshrimp26`) | `26,355,776` | `50.27 MiB` | **`0.53 MiB`** (`32` pistons + `128` win) | `32.0 KiB` (`32×512` world pistons) | Inverted (`R=0` decode) | Long-context world synthesis + `600+ tok/s` Lua streaming |
 | 6 | **`Sidewinder-36M`** (`sidewinder36`) | `36,281,216` | `69.20 MiB` | `18.00 MiB` (Prelude + `4×2` stages) | `4.0 KiB` (`M=4` diagonal packet) | Pipelined `M=4` | Lossless `R=8` greedy quality at `R=2` single-stream latency |
@@ -203,7 +203,7 @@ alpha = p_push.unsqueeze(-1) * alpha_up + p_pop.unsqueeze(-1) * alpha_dn + (p_re
 ## 5. Model 3: `Firefly-27M` (`firefly27`) — Kuramoto Phase-Synchronized Unitary Oscillator Loop
 
 ### 5.1 Hypothesis & Failure Mode Addressed
-Real-valued lanes struggle with **dynamic role-filler binding** ("Alice has the red key; Bob has the blue key; Alice swaps with Carol") and suffer norm/direction divergence beyond trained depth (`[2611.29704v1]` in `docs/`). `Firefly-27M` pairs the `512` channels of each of the 4 lanes into **`256` 2D oscillators with evolving phase angles `Θ ∈ ℝ^{4 × 256}`**, coupled via a rank-32 **trigonometric-identity Kuramoto network (`O(256 × 32)` cost)**, applies **strictly unitary `2×2` rotations** (`||x||₂` preserved identically at any loop count!), and injects dynamic phase rotations directly into the **50% Content-NoPE query/key dimensions** so native FlashAttention computes phase-coherent entity binding `cos(φ_q^{(r)} - φ_k^{latch})` at zero custom-SDPA cost.
+Real-valued lanes struggle with **dynamic role-filler binding** ("Alice has the red key; Bob has the blue key; Alice swaps with Carol") and suffer norm/direction divergence beyond trained depth (`[2611.29704v1]` in `docs/`). `Firefly-27M` pairs the `512` channels of each of the 4 lanes into **`256` 2D oscillators with evolving phase angles `Θ ∈ ℝ^{4 × 256}`**, coupled via a rank-32 **trigonometric-identity Kuramoto network (`O(256 × 32)` cost)**, applies **strictly unitary `2×2` rotations** (`||x||₂` preserved identically at any loop count!), and injects dynamic phase rotations directly into the **50% Content-NoPE query/key dimensions** so native FlashAttention computes phase-modulated content attention `r_q r_k cos(α_q - α_k + φ_q^{(r)} - φ_k^{latch})` at zero custom-SDPA cost.
 
 ### 5.2 Exact Configuration & Parameter Ledger (`27,144,888` params)
 
@@ -220,7 +220,7 @@ Real-valued lanes struggle with **dynamic role-filler binding** ("Alice has the 
 ### 5.3 Exact O(N·R) Trigonometric Kuramoto & NoPE-SDPA Binding Equations
 1. **Once in `Latch(h_sync)` (`0` extra KV cache bytes!):** Standard Trapdoor applies positional RoPE to head dims `0..31` and leaves dims `32..63` untouched (NoPE). `Firefly-27M` computes static key entity phases `φ_k = π · tanh(F.linear(mem_norm(h_sync), W_k_phase))` (`[B, T, 4, 16]`) and planar-rotates `K_mem[..., 32:64]` **before** storing `K_mem` in the `12.0 MiB` cache!
 2. **Inside each cycle `c = 1..C`:**
-   - **Dynamic Query Phase Binding:** Compute `φ_q = F.linear(sin(Θ).mean(dim=1), W_q_phase).view(B, T, 8, 16)` and planar-rotate `Q_burrow[..., 32:64]` by `φ_q`. Now `Q_NoPE · K_NoPE` inside standard FlashAttention evaluates `Σ_{p=0}^{15} r_{q,p} r_{k,p} cos(φ_{q,p}^{(c)} - φ_{k,p}^{latch})`—**binding queries specifically to prompt tokens pulsing at the matching phase angle**!
+   - **Dynamic Query Phase Modulation:** Compute `φ_q = F.linear(sin(Θ).mean(dim=1), W_q_phase).view(B, T, 8, 16)` and planar-rotate `Q_burrow[..., 32:64]` by `φ_q`. Now `Q_NoPE · K_NoPE` inside standard FlashAttention evaluates `Σ_{p=0}^{15} r_{q,p} r_{k,p} cos(α_{q,p} - α_{k,p} + φ_{q,p}^{(c)} - φ_{k,p}^{latch})` (where `α_q, α_k` are the original 2D content-vector polar angles)—**modulating content-vector similarity by relative oscillator phase**!
    - **Rank-32 Kuramoto Step (`sin(θ_j - θ_i) = sin θ_j cos θ_i - cos θ_j sin θ_i`):**
      ```python
      # L: [N, 4, 512], Theta: [N, 4, 256] FP32

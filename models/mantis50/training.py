@@ -178,37 +178,50 @@ def _gradients(cfg, model, opt, batch, cycles, *, fp32=False, diagnose=False):
     if weights <= 0 or valid <= 0:
         raise ValueError("Empty pretraining batch")
     weighted_loss = loss = 0.0
-    n_mbs = max(1, len(batch.microbatches))
     uses_mb_aux = bool(getattr(model, "uses_microbatch_aux", False))
     uses_aux_weights = bool(getattr(model, "uses_aux_token_weights", False))
     primary_ce_w = float(getattr(model, "primary_ce_weight", 1.0))
+    max_fb = getattr(model, "max_forward_batch_size", None)
+    sub_slices: list[tuple[int, object, slice]] = []
     for index, mb in enumerate(batch.microbatches):
-        device = mb.input_ids.device.type
+        bsz = int(mb.input_ids.shape[0])
+        step = bsz if (max_fb is None or bsz <= int(max_fb)) else max(1, int(max_fb))
+        for s0 in range(0, bsz, step):
+            sub_slices.append((index, mb, slice(s0, min(bsz, s0 + step))))
+    n_mbs = max(1, len(sub_slices))
+    for index, mb, sl in sub_slices:
+        inp = mb.input_ids[sl]
+        tgt = mb.targets[sl]
+        tw = mb.token_weights[sl]
+        vm = mb.valid_mask[sl]
+        roles_sl = mb.roles[sl] if mb.roles is not None else None
+        doms_sl = mb.domains[sl]
+        device = inp.device.type
         extra_fwd: dict[str, object] = {}
         if uses_mb_aux:
             extra_fwd = {
-                "aux_targets": mb.targets,
-                "aux_roles": mb.roles,
-                "aux_domains": mb.domains,
+                "aux_targets": tgt,
+                "aux_roles": roles_sl,
+                "aux_domains": doms_sl,
             }
             if uses_aux_weights:
-                extra_fwd["aux_token_weights"] = mb.token_weights
+                extra_fwd["aux_token_weights"] = tw
         with torch.autocast(
             device, dtype=torch.bfloat16, enabled=device == "cuda" and not fp32
         ):
             logits, _, _ = model(
-                mb.input_ids,
+                inp,
                 cycles=cycles,
                 use_flex_mask=not fp32,
                 track_load=True,
-                active_mask=mb.valid_mask & (mb.token_weights > 0),
+                active_mask=vm & (tw > 0),
                 **extra_fwd,
             )
         ce, raw, _, z = weighted_cross_entropy_sum_and_z_loss(
             logits,
-            mb.targets,
-            mb.token_weights,
-            valid_mask=mb.valid_mask,
+            tgt,
+            tw,
+            valid_mask=vm,
             z_loss_coeff=cfg.z_loss_coeff,
         )
         objective = primary_ce_w * (ce / weights) + z / valid
@@ -217,7 +230,7 @@ def _gradients(cfg, model, opt, batch, cycles, *, fp32=False, diagnose=False):
             if mb_aux is not None:
                 objective = objective + mb_aux / n_mbs
         if diagnose:
-            print(f"Diagnostic microbatch {index} | {mb.domains}", flush=True)
+            print(f"Diagnostic microbatch {index} | {doms_sl}", flush=True)
             with torch.autograd.set_detect_anomaly(True):
                 objective.backward()
         else:

@@ -19,8 +19,9 @@ class Firefly27ModelConfig(Mantis50ModelConfig):
     Front End: Trapdoor-24M donor (`Prelude(1,024)` + shared `Sync(1,024) x 4` + `SyncAnchor` + `MemoryLatch`,
         fixed `12.0 MiB` BF16 KV cache @ `B=1, T=2,048`) with static key phase rotation on the 50% Content-NoPE
         slice `K_mem[..., 32:64]` (zero extra KV cache bytes!).
-    Gear A (Phase-Bound Fetch & Route): Dynamic query phase rotation `phi_q(sin(Theta))` on `Q_burrow[..., 32:64]`
-        so native FlashAttention/SDPA computes phase-coherent entity binding `cos(phi_q - phi_k)`, combined with
+    Gear A (Phase-Modulated Fetch & Route): Dynamic query phase rotation `phi_q(sin(Theta))` on `Q_burrow[..., 32:64]`
+        so native FlashAttention/SDPA computes phase-modulated content attention
+        `sum_p r_{q,p} r_{k,p} cos(alpha_{q,p} - alpha_{k,p} + phi_{q,p} - phi_{k,p})`, combined with
         Trapdoor-24M 4-lane Sinkhorn `mHC` + `32+1` top-2 Micro-MoE.
     Gear B (Rank-32 Kuramoto Oscillator & Unitary Rotation):
       - `4` lanes x `256` 2D oscillator pairs with evolving FP32 phase angles `Theta in (-pi, pi]`.
