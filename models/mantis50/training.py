@@ -203,6 +203,16 @@ def _gradients(cfg, model, opt, batch, cycles, *, fp32=False, diagnose=False):
         loss += raw.item() / valid
         del logits, ce, z
 
+    aux_loss_fn = getattr(model, "auxiliary_loss", None)
+    if aux_loss_fn is not None:
+        aux = aux_loss_fn()
+        if aux is not None:
+            if diagnose:
+                with torch.autograd.set_detect_anomaly(True):
+                    aux.backward()
+            else:
+                aux.backward()
+
     if not math.isfinite(weighted_loss) or not math.isfinite(loss):
         raise FloatingPointError("Nonfinite training loss")
     try:
@@ -542,9 +552,13 @@ def _train(cfg, model_cls, directory, *, retry_nonfinite=False):
                 )
                 if step < len(schedule):
                     log.log_step(last_metrics)
+                expert_str = (
+                    f" | max expert {metrics['load_max']:.1%}"
+                    if "load_max" in metrics
+                    else ""
+                )
                 print(
-                    f"[{step}/{len(schedule)}] {seen:,} positions | C{cycles} | loss {metrics['loss_weighted']:.4f} | {rate:,.0f} pos/s"
-                    f" | max expert {metrics['load_max']:.1%}",
+                    f"[{step}/{len(schedule)}] {seen:,} positions | C{cycles} | loss {metrics['loss_weighted']:.4f} | {rate:,.0f} pos/s{expert_str}",
                     flush=True,
                 )
             if step < len(schedule):

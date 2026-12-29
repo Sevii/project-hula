@@ -1,0 +1,20 @@
+batch: chameleon38_preflight
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 3
+
+jobs:
+  - name: chameleon38_preflight
+    description: "Chameleon-38M BF16 preflight: dynamic vs pre-materialized parity, L=6/9/12 peak VRAM, isolation & cached decode"
+    est_min: 5
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    artifact: runs/chameleon38/preflight_v1.json
+    cmd:
+      - python
+      - -m
+      - models.chameleon38.preflight
+      - --output
+      - runs/chameleon38/preflight_v1.json

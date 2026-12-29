@@ -109,6 +109,10 @@ def load_model_from_ckpt(
                 from models.kestrel50.train import kestrel50_custom_kernels
 
                 kernels = kestrel50_custom_kernels()
+            elif arch == "chameleon38":
+                from models.chameleon38.train import chameleon38_custom_kernels
+
+                kernels = chameleon38_custom_kernels()
             else:
                 from models.mantis50.cli import custom_kernels
 
@@ -121,6 +125,13 @@ def load_model_from_ckpt(
             )
 
             model = Kestrel50Transformer(Kestrel50ModelConfig(**mcfg_dict), kernels).to(device)
+        elif arch == "chameleon38":
+            from models.chameleon38 import (
+                Chameleon38ModelConfig,
+                Chameleon38Transformer,
+            )
+
+            model = Chameleon38Transformer(Chameleon38ModelConfig(**mcfg_dict), kernels).to(device)
         elif arch == "mantis_prime":
             from models.mantis_prime import (
                 MantisPrimeModelConfig,
