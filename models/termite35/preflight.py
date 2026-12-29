@@ -7,7 +7,8 @@ import torch
 from models.mantis50.preflight import run_preflight
 from models.termite35.config import TERMITE35_EXACT_PARAMS
 from models.termite35.model import Termite35Transformer
-from models.termite35.train import parse_args
+from models.termite35.train import parse_args, termite35_custom_kernels
+from shared.kernels.registry import KernelConfig
 
 # Exact training flags used by queues/termite35_pilot_100m.yaml (minus --stage/--run-name).
 PILOT_TRAIN_ARGS = (
@@ -16,7 +17,7 @@ PILOT_TRAIN_ARGS = (
     "2",
     "--no-grad-ckpt",
     "--kernels",
-    "torch",
+    "custom",
 )
 PREFLIGHT_MAX_DEPTH_UPDATES = 20
 PREFLIGHT_MAX_DEPTH_CYCLES = 10
@@ -75,14 +76,17 @@ def check_gradients(model: Termite35Transformer) -> None:
 
 
 def check_kernels(cfg) -> dict:
-    """Verify BF16 stability and all three causal torus kill-switches on CUDA."""
+    """Verify BF16 custom-vs-torch parity and all three causal torus kill-switches on CUDA."""
     torch.manual_seed(cfg.seed)
     model = Termite35Transformer(cfg.model, cfg.kernels).cuda().eval()
+    ref_model = Termite35Transformer(cfg.model, KernelConfig(default="torch")).cuda().eval()
+    ref_model.load_state_dict(model.state_dict(), strict=True)
     ids = torch.randint(2, cfg.model.vocab_size, (1, 32), device="cuda")
     cycles = cfg.model.default_eval_cycles
 
     with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
         base = model(ids, cycles=cycles, intra_doc_mask=False)[0]
+        ref_out = ref_model(ids, cycles=cycles, intra_doc_mask=False)[0]
         sever = model(ids, cycles=cycles, intra_doc_mask=False, torus_mode="sever_channels")[0]
         mean_f = model(ids, cycles=cycles, intra_doc_mask=False, torus_mode="mean_field_collapse")[0]
         no_dark = model(ids, cycles=cycles, intra_doc_mask=False, torus_mode="zero_dark_cells")[0]
@@ -93,7 +97,9 @@ def check_kernels(cfg) -> dict:
     if torch.equal(base, sever) or torch.equal(base, mean_f) or torch.equal(base, no_dark):
         raise RuntimeError("Termite-35M torus kill-switches had no effect")
 
+    custom_max_diff = (base.float() - ref_out.float()).abs().max().item()
     return {
+        "custom_vs_torch_max_diff": custom_max_diff,
         "sever_max_diff": (base.float() - sever.float()).abs().max().item(),
         "mean_field_max_diff": (base.float() - mean_f.float()).abs().max().item(),
         "zero_dark_max_diff": (base.float() - no_dark.float()).abs().max().item(),

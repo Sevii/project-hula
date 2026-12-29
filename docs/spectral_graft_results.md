@@ -72,3 +72,45 @@ For a repeat on `popos`, run from the project root in the recorded snapshot and 
 ```sh
 .venv/bin/python -m scripts.run_raptor_compression --out runs/spectral_graft/v1/e1_repeat
 ```
+
+## Experiment 2 — Kestrel-25M spectral initialization
+
+**Decision for seed 1729 — stop the three-donor screen.** At 71,958,528 positions, the three-donor model scored **1.18099 bits per byte** against the embeddings-only target of **1.15979** at 80,019,456 positions. Lower is better. The three-donor model also trailed scratch and Raptor alone at the 72M check. It missed all three [screening criteria](../plans/spectral_graft_experiments.md#experiment-2--initialize-kestrel-25m-from-three-50m-donors). No confirmation seeds were launched.
+
+[Aggregate results, learning curves and checksums](audits/kestrel25_spectral_v1.json) · [Initialization audit](audits/kestrel25_spectral_v1_init.json) · [Queue](../queues/kestrel25_spectral_v1.yaml)
+
+### Training efficiency
+
+All four models trained for 1,984 updates, or 100,007,936 positions. The primary metric uses raw weights at a fixed evaluation depth of 12. EMA denotes the exponential moving average of the weights. Weighted loss covers the full validation mix.
+
+| Initialization | 72M BPB | 80M BPB | 100M BPB | 100M EMA BPB | 100M weighted loss, raw / EMA |
+|---|---:|---:|---:|---:|---:|
+| A · Scratch | 1.16912 | 1.16300 | 1.11993 | 1.11942 | 2.33536 / 2.33587 |
+| B · Consensus embeddings | 1.17813 | **1.15979** | 1.11980 | 1.11912 | 2.31367 / 2.31407 |
+| C · Raptor alone | **1.15766** | 1.15421 | **1.11001** | **1.11004** | 2.31237 / 2.31313 |
+| D · Prime, Hive and Raptor | 1.18099 | 1.16746 | 1.11427 | 1.11363 | **2.31009 / 2.31055** |
+
+**Raptor alone is the promising follow-up.** C had the lowest BPB at all nine deep-phase checks from 66M through 80M. It finished 0.87% below B on raw BPB. D finished 0.49% below B and had the lowest weighted validation loss. D was still above the target at 80M. C uses Raptor embeddings and front-end weights together, so this comparison cannot isolate the contribution of each component.
+
+The first observed BPB at or below B's 80M score came at 66.06M for C, 76.02M for B and 78.05M for A. D never reached that score during the deep phase. C rose above the threshold again at 68.03M and 70.06M. The nine checks are repeated measurements of one run per arm. They do not establish a reproducible percentage saving. A follow-up should test C on independent seeds with a Raptor-embeddings-only control.
+
+### Lua retention
+
+Each checkpoint answered both variants of 600 changed-input pairs at depth 12. A pair counts only when both answers match exactly and terminate within 12 tokens. Gains, losses and 95% intervals compare each arm to B on the same pairs. Changes and intervals are in percentage points (pp). Intervals use 10,000 paired bootstrap resamples stratified by family. They describe evaluation variation for this seed.
+
+| Arm | Raw / 600 | Raw gained / lost | Raw change, pp [95% interval] | EMA / 600 | EMA gained / lost | EMA change, pp [95% interval] |
+|---|---:|---:|---:|---:|---:|---:|
+| A | 3 | 2 / 6 | −0.7 [−1.7, 0.2] | 3 | 2 / 8 | −1.0 [−2.0, 0.0] |
+| B | 7 | — | Reference | 9 | — | Reference |
+| C | 7 | 5 / 5 | 0.0 [−1.0, 1.0] | 5 | 4 / 8 | −0.7 [−1.8, 0.5] |
+| D | 6 | 3 / 4 | −0.2 [−1.0, 0.7] | 4 | 3 / 8 | −0.8 [−2.0, 0.2] |
+
+Both intervals for D versus B include zero. With so few correct pairs, the test has limited ability to detect differences in Lua performance.
+
+### Reproduction and cost
+
+Jobs 252–257 used one RTX 5070 Ti on `popos` in snapshot `20261229_122439_kestrel25_spectral_v1`. All 15 raw measurements per arm matched on data-loader and schedule state. The fixed BPB cohort covered 74,643 scored UTF-8 bytes of prose, StarCoder Lua and PrOntoQA. It is smaller and has different domain weights than the full validation mix.
+
+- The [runner](../scripts/run_kestrel_graft.py) spent 94.9 seconds preparing and checking the models. Donor loading, capture and PCA took 2.8 seconds. Alignment took 1.1 seconds. The C and D fits each took 2.9 seconds to fit and save. Preparation included CUDA compilation and disposable optimizer steps.
+- The four pilots took 72.02 minutes including validation and checkpointing, with 6.63 GiB peak allocation per pilot. The training steps alone took 829–830 seconds per arm. Elapsed time to the first observed match, including estimated per-arm setup, was 742 s for A, 723 s for B and 612 s for C. These times include intermediate evaluations and exclude the shared smoke checks.
+- The [comparison](../shared/spectral_graft/comparison.py) spent 4.81 minutes scoring eight checkpoints on Lua. The per-pair predictions and checkpoint files remain in `~/Projects/hula/runs/spectral_graft/v1/e2/1729/` on the workstation. The local aggregate summary has SHA-256 `6b0c84f3c6cb0bf11cd7195f35b18da31d20ed2fba4c845e76fc7feab3eca6a5`.

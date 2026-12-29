@@ -27,10 +27,12 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
+import models.termite35.kernels  # noqa: F401
 import models.trapdoor24.kernels  # noqa: F401
 from models.mantis50.model import Mantis50Transformer
 from models.mantis_turbo.model import exit_boundary
 from models.termite35.config import TERMITE35_ARCH, Termite35ModelConfig, TorusLayout
+from models.termite35.kernels.reference import TORUS_MODE_TO_ID
 from models.trapdoor24.model import (
     PerHeadRMSNorm,
     Trapdoor24KVCache,
@@ -261,7 +263,9 @@ class TorusCellularAutomaton(nn.Module):
         *,
         tick: int,
         torus_mode: TorusMode,
-        swiglu_backend: str,
+        swiglu_backend: str = "torch",
+        wave_backend: str = "torch",
+        ffn_backend: str = "torch",
         block_mask: Any,
         dense_mask: torch.Tensor | None,
         is_cached: bool,
@@ -281,49 +285,42 @@ class TorusCellularAutomaton(nn.Module):
                 q_perim, k_mem, v_mem, block_mask=block_mask, dense_mask=dense_mask, is_causal=True
             )
         sense_upd = torch.einsum("bcth,cdh->btcd", attn_perim, self.w_o_sense)
-        # Dark interior cells (n_sensory..nc-1) stay 100% untouched by direct prompt attention
-        c_sensed = torch.cat((c_state[:, :, : self.n_sensory, :] + sense_upd, c_state[:, :, self.n_sensory :, :]), dim=2)
 
-        # 2. Local 4-Neighbor Rank-32 Wave Propagation on Torus (strict FP32: disable autocast for einsums)
-        with torch.autocast(device_type=c_state.device.type, enabled=False):
-            c_sensed_f = c_sensed.float()
-            alpha_seed = torch.sigmoid(self.g_seed.float()).view(1, 1, nc, dc)
-            if torus_mode == "sever_channels":
-                c_after_wave = c_sensed_f
-            else:
-                unit_c = parameter_free_rms(c_sensed_f, self.eps)
-                msgs_out = torch.einsum("btcd,ckrd->btckr", unit_c, self.w_send.float())  # [B, T, nc, 4, rc]
-                if torus_mode == "mean_field_collapse":
-                    # Global mean across all cells replaces local 4-neighbor locality while preserving opp_dir
-                    mean_msg = (
-                        msgs_out[:, :, :, self.opp_dir, :]
-                        .mean(dim=2, keepdim=True)
-                        .expand(b, t, nc, 4, self.comm_rank)
-                    )
-                    msgs_in = mean_msg.reshape(b, t, nc, 4 * self.comm_rank)
-                else:
-                    # Gather (South_of_N, North_of_S, West_of_E, East_of_W) incoming messages per cell
-                    msgs_in = msgs_out[:, :, self.nbr_idx, self.opp_dir, :].reshape(b, t, nc, 4 * self.comm_rank)
-                wave = torch.einsum("btcm,cdm->btcd", msgs_in, self.w_recv.float())
-                alpha_self = torch.sigmoid(self.g_self.float()).view(1, 1, nc, dc)
-                c_after_wave = c_sensed_f + (1.0 - alpha_self) * wave
+        # 2. Sensory residual merge + FP32 4-neighbor torus wave + anchor + cell_norm2 + transpose
+        wave_fn = get_op("termite_torus_wave", wave_backend)  # type: ignore[arg-type]
+        c_mid_flat, z_ffn = wave_fn(
+            c_state.reshape(n_tok, nc, dc),
+            sense_upd.reshape(n_tok, self.n_sensory, dc),
+            c_seed.reshape(n_tok, nc, dc),
+            self.w_send,
+            self.w_recv,
+            self.g_self,
+            self.g_seed,
+            self.cell_norm2,
+            self.nbr_idx,
+            self.opp_dir,
+            eps=self.eps,
+            mode_id=TORUS_MODE_TO_ID[torus_mode],
+        )
 
-            c_mid = ((1.0 - alpha_seed) * c_after_wave + alpha_seed * c_seed.float()).to(c_state.dtype)
-
-        # 3. 100% Dense Coalesced Batched GEMM across all 16 Cell-Pinned SwiGLU Specialists (ZERO routing!)
-        z_ffn = self._per_cell_rmsnorm(c_mid, self.cell_norm2).reshape(n_tok, nc, dc).transpose(0, 1).contiguous()
+        # 3. 100% Dense Coalesced Batched GEMM across all 16 Cell-Pinned SwiGLU Specialists + residual add
         if tick % 2 == 0:
             w_gate, w_up, w_down = self.even_w_gate, self.even_w_up, self.even_w_down
         else:
             w_gate, w_up, w_down = self.odd_w_gate, self.odd_w_up, self.odd_w_down
 
-        in_dtype = z_ffn.dtype
-        gate = torch.bmm(z_ffn, w_gate.to(in_dtype).transpose(1, 2))  # [nc, N, fc]
-        up = torch.bmm(z_ffn, w_up.to(in_dtype).transpose(1, 2))  # [nc, N, fc]
-        swiglu_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
-        act = swiglu_fn(gate, up)
-        upd = torch.bmm(act, w_down.to(in_dtype).transpose(1, 2)).transpose(0, 1).reshape(b, t, nc, dc)
-        return c_mid + upd
+        if ffn_backend == "torch" and swiglu_backend != "torch":
+            in_dtype = z_ffn.dtype
+            gate = torch.bmm(z_ffn, w_gate.to(in_dtype).transpose(1, 2))
+            up = torch.bmm(z_ffn, w_up.to(in_dtype).transpose(1, 2))
+            swiglu_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
+            act = swiglu_fn(gate, up)
+            upd = torch.bmm(act, w_down.to(in_dtype).transpose(1, 2)).transpose(0, 1)
+            return (c_mid_flat + upd).reshape(b, t, nc, dc)
+
+        ffn_fn = get_op("termite_cell_ffn", ffn_backend)  # type: ignore[arg-type]
+        c_out_flat = ffn_fn(z_ffn, c_mid_flat, w_gate, w_up, w_down)
+        return c_out_flat.reshape(b, t, nc, dc)
 
     def gather(self, c_state: torch.Tensor, *, torus_mode: TorusMode) -> torch.Tensor:
         b, t, nc, dc = c_state.shape
@@ -514,6 +511,8 @@ class Termite35Transformer(Mantis50Transformer):
         sin = m.rope_sin[:, :, start_pos:end_pos, :]
         rmsnorm_b = self.kernels.backend_for("rmsnorm")
         swiglu_b = self.kernels.backend_for("swiglu")
+        wave_b = self.kernels.backend_for("termite_torus_wave")
+        ffn_b = self.kernels.backend_for("termite_cell_ffn")
 
         use_intra = self.cfg.intra_doc_mask if intra_doc_mask is None else bool(intra_doc_mask)
         block_mask = None
@@ -587,6 +586,8 @@ class Termite35Transformer(Mantis50Transformer):
                         tick=_tk,
                         torus_mode=torus_mode,
                         swiglu_backend=swiglu_b,
+                        wave_backend=wave_b,
+                        ffn_backend=ffn_b,
                         block_mask=block_mask,
                         dense_mask=dense_mask,
                         is_cached=cache is not None,
@@ -605,6 +606,8 @@ class Termite35Transformer(Mantis50Transformer):
                     tick=tick,
                     torus_mode=torus_mode,
                     swiglu_backend=swiglu_b,
+                    wave_backend=wave_b,
+                    ffn_backend=ffn_b,
                     block_mask=block_mask,
                     dense_mask=dense_mask,
                     is_cached=cache is not None,

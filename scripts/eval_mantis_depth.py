@@ -20,7 +20,7 @@ from shared.evaluation import maze
 from shared.evaluation.manifest import digest
 from shared.evaluation.maze.runner import model_policy
 from shared.evaluation.runner import check_tokenizer
-from shared.model_api import MANTIS_ARCHES, NAUTILUS_STACK_MODES, TERMITE_TORUS_MODES
+from shared.model_api import FIREFLY_PHASE_MODES, MANTIS_ARCHES, NAUTILUS_STACK_MODES, TERMITE_TORUS_MODES
 
 
 def validate_torus_mode(model, torus_mode: str | None) -> str | None:
@@ -39,6 +39,14 @@ def validate_stack_mode(model, stack_mode: str | None) -> str | None:
     return stack_mode
 
 
+def validate_phase_mode(model, phase_mode: str | None) -> str | None:
+    if phase_mode is None:
+        return None
+    if getattr(model, "ARCH", None) != "firefly27":
+        raise ValueError(f"--phase-mode requires firefly27, got {getattr(model, 'ARCH', None)!r}")
+    return phase_mode
+
+
 def build_compare_options(model, *, tie_writes: bool = False, disable_expert_offsets: bool = False):
     if not (tie_writes or disable_expert_offsets):
         return None
@@ -54,7 +62,7 @@ def build_compare_options(model, *, tie_writes: bool = False, disable_expert_off
     )
 
 
-def navigation(model, tok, device, depth, boards, extra, *, compare_options=None, torus_mode=None, stack_mode=None):
+def navigation(model, tok, device, depth, boards, extra, *, compare_options=None, torus_mode=None, stack_mode=None, phase_mode=None):
     settings = resolve_depth_kwargs(model, depth)
     if compare_options is not None:
         settings["compare_options"] = compare_options
@@ -62,6 +70,8 @@ def navigation(model, tok, device, depth, boards, extra, *, compare_options=None
         settings["torus_mode"] = torus_mode
     if stack_mode is not None:
         settings["stack_mode"] = stack_mode
+    if phase_mode is not None:
+        settings["phase_mode"] = phase_mode
     policy = model_policy(model, tok, device, settings=settings)
     decisions = []
 
@@ -123,6 +133,12 @@ def main():
         default=None,
         help="Nautilus-24M causal intervention (normal, flat_register, fifo_corrupt, max_depth_2)",
     )
+    p.add_argument(
+        "--phase-mode",
+        choices=FIREFLY_PHASE_MODES,
+        default=None,
+        help="Firefly-27M causal intervention (normal, zero_nope_phase, uncoupled, scramble_theta)",
+    )
     args = p.parse_args()
     args.pilot = args.pilot.expanduser()
     if args.limit < 1 or min(args.cycles) < 0 or len(set(args.cycles)) != len(args.cycles):
@@ -161,6 +177,7 @@ def main():
         },
         "torus_mode": args.torus_mode,
         "stack_mode": args.stack_mode,
+        "phase_mode": args.phase_mode,
         "models": [],
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -176,6 +193,7 @@ def main():
         )
         torus_mode = validate_torus_mode(model, args.torus_mode)
         stack_mode = validate_stack_mode(model, args.stack_mode)
+        phase_mode = validate_phase_mode(model, args.phase_mode)
         row = {
             "arch": model.ARCH,
             "ckpt": str(ckpt),
@@ -202,6 +220,7 @@ def main():
                     compare_options=compare_options,
                     torus_mode=torus_mode,
                     stack_mode=stack_mode,
+                    phase_mode=phase_mode,
                 )
             reasoning = {
                 k: eval_prontoqa_pairs(
@@ -212,6 +231,7 @@ def main():
                     compare_options=compare_options,
                     torus_mode=torus_mode,
                     stack_mode=stack_mode,
+                    phase_mode=phase_mode,
                     max_pairs=args.limit,
                     device=device,
                 )
@@ -226,6 +246,7 @@ def main():
                     compare_options=compare_options,
                     torus_mode=torus_mode,
                     stack_mode=stack_mode,
+                    phase_mode=phase_mode,
                     max_items=args.limit,
                     device=device,
                 )

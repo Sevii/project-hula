@@ -125,6 +125,10 @@ def load_model_from_ckpt(
                 from models.nautilus24.train import nautilus24_custom_kernels
 
                 kernels = nautilus24_custom_kernels()
+            elif arch == "firefly27":
+                from models.firefly27.train import firefly27_custom_kernels
+
+                kernels = firefly27_custom_kernels()
             else:
                 from models.mantis50.cli import custom_kernels
 
@@ -165,6 +169,13 @@ def load_model_from_ckpt(
             )
 
             model = Nautilus24Transformer(Nautilus24ModelConfig(**mcfg_dict), kernels).to(device)
+        elif arch == "firefly27":
+            from models.firefly27 import (
+                Firefly27ModelConfig,
+                Firefly27Transformer,
+            )
+
+            model = Firefly27Transformer(Firefly27ModelConfig(**mcfg_dict), kernels).to(device)
         elif arch == "mantis_prime":
             from models.mantis_prime import (
                 MantisPrimeModelConfig,

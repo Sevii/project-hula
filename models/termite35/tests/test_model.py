@@ -223,7 +223,7 @@ def test_mean_field_preserves_opp_dir_and_fp32_wave_autocast_and_active_mask(mon
 
     def spy_einsum(eq, *ops):
         out = orig_einsum(eq, *ops)
-        if eq in ("btcd,ckrd->btckr", "btcm,cdm->btcd"):
+        if eq in ("ncd,ckrd->nckr", "ncm,cdm->ncd"):
             wave_dtypes[eq] = out.dtype
         return out
 
@@ -232,8 +232,8 @@ def test_mean_field_preserves_opp_dir_and_fp32_wave_autocast_and_active_mask(mon
     with torch.no_grad(), torch.autocast("cpu", dtype=torch.bfloat16):
         model_ac(x, cycles=2, intra_doc_mask=False)
     assert wave_dtypes == {
-        "btcd,ckrd->btckr": torch.float32,
-        "btcm,cdm->btcd": torch.float32,
+        "ncd,ckrd->nckr": torch.float32,
+        "ncm,cdm->ncd": torch.float32,
     }
     monkeypatch.setattr(torch, "einsum", orig_einsum)
 

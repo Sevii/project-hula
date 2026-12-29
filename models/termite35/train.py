@@ -12,8 +12,13 @@ from shared.kernels.registry import KernelConfig
 
 
 def termite35_custom_kernels() -> KernelConfig:
-    """Termite-35M is 100% coalesced torch.bmm + FlashAttention (zero custom mHC/MoE dispatch needed)."""
-    return KernelConfig()
+    """Blackwell (sm_120) fused CUDA kernels for Termite-35M torus wave and 16-cell SwiGLU specialists."""
+    return KernelConfig(
+        overrides={
+            "termite_torus_wave": "custom",
+            "termite_cell_ffn": "custom",
+        }
+    )
 
 
 def parse_args(argv=None) -> Termite35TrainConfig:
