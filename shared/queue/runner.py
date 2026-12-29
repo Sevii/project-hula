@@ -24,6 +24,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from shared.provenance import append_registry_entry, git_info, sha256_file
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
@@ -134,6 +136,8 @@ def run_job(meta_path: Path, *, force: bool = False, use_inhibit: bool = True) -
         **({"CUDA_HOME": str(cuda_home)} if cuda_home.is_dir() else {}),
         "PYTHONPATH": str(cwd),
         "PYTHONUNBUFFERED": "1",
+        **({"HULA_QUEUE_BATCH_ID": str(meta["batch_id"])} if meta.get("batch_id") else {}),
+        **({"HULA_QUEUE_JOB_UID": str(meta["job_uid"])} if meta.get("job_uid") else {}),
         **{str(k): str(v) for k, v in (meta.get("env") or {}).items()},
     }
 
@@ -187,6 +191,29 @@ def run_job(meta_path: Path, *, force: bool = False, use_inhibit: bool = True) -
                 )
             else:
                 meta["status"] = "done"
+                if artifact_path is not None:
+                    try:
+                        art_sha = sha256_file(artifact_path)
+                        meta["artifact_sha256"] = art_sha
+                        git = git_info(str(cwd))
+                        append_registry_entry(
+                            cwd / "runs" / "registry.jsonl",
+                            {
+                                "finished_at": meta["finished_at"],
+                                "job_uid": meta.get("job_uid"),
+                                "batch_id": meta.get("batch_id"),
+                                "name": job_name,
+                                "group": group,
+                                "cwd": str(cwd),
+                                "run_dir": meta.get("run_dir"),
+                                "artifact": str(artifact_str),
+                                "artifact_sha256": art_sha,
+                                "elapsed_s": elapsed_s,
+                                "git_sha": git["git_sha"],
+                            },
+                        )
+                    except (OSError, ValueError, TypeError) as exc:
+                        print(f"[hula-q] WARN registry update skipped for {job_name}: {exc}", file=sys.stderr, flush=True)
                 print(f"[hula-q] DONE {job_name} in {elapsed_s / 60.0:.2f} min", flush=True)
         else:
             meta["status"] = "failed"

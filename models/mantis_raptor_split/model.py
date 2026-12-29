@@ -560,7 +560,10 @@ def fork_raptor_checkpoint(
             "b_routed_rms": diag["b_routed_rms"],
         }
 
+    from shared.provenance import CKPT_SCHEMA_VERSION, build_provenance
+
     payload: dict[str, Any] = {
+        "ckpt_schema_version": CKPT_SCHEMA_VERSION,
         "arch": RAPTOR_SPLIT_ARCH,
         "model_config": split_model.cfg.to_dict(),
         "model_state_dict": split_model.state_dict(),
@@ -571,6 +574,14 @@ def fork_raptor_checkpoint(
         "split_form": split_form,
         "split_lr_mult": float(split_lr_mult),
         "is_ema": bool(donor_ckpt.get("is_ema", False)),
+        "provenance": build_provenance(
+            arch=RAPTOR_SPLIT_ARCH,
+            stage="fork/raptor_split",
+            recipe=f"split_{split_form}",
+            run_id=out_path.parent.name,
+            parent_path=donor_path,
+            parent_state=donor_ckpt,
+        ),
     }
     for key in ("tokenizer_sha256", "manifest_sha256"):
         if key in donor_ckpt:

@@ -92,6 +92,7 @@ from shared.optim import (
     save_checkpoint,
     weighted_cross_entropy_sum_and_z_loss,
 )
+from shared.provenance import build_provenance, sha256_file, verify_parent_tokenizer
 from shared.telemetry import GpuMonitor, TelemetryLogger
 
 
@@ -1263,7 +1264,30 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
     raw_model, _init_ckpt = load_model_from_ckpt(Path(cfg.init_from), device, kernel_backend=cfg.kernels)
     if not isinstance(raw_model, ICoTModel):
         raise TypeError(f"Unsupported iCoT model: {type(raw_model).__name__}")
+    tok_sha = verify_parent_tokenizer(
+        _init_ckpt, cfg.tokenizer_path, vocab_size=tok.get_vocab_size()
+    )
     arch_name = getattr(raw_model, "ARCH", "trapdoor24")
+    icot_manifests: dict[str, Any] = {}
+    if cfg.loop_fuel_jsonl:
+        lf_path = Path(cfg.loop_fuel_jsonl)
+        lf_manifest = lf_path.parent / "manifest.json"
+        icot_manifests["loop_fuel"] = {
+            "id": lf_path.parent.name,
+            **({"manifest_sha256": sha256_file(lf_manifest)} if lf_manifest.is_file() else {}),
+        }
+    icot_provenance = build_provenance(
+        arch=arch_name,
+        stage="sft_v1/reasoning",
+        recipe="loop_fuel_path_a" if cfg.loop_fuel_jsonl else "icot_stage2",
+        run_id=cfg.run_name,
+        tokenizer_path=cfg.tokenizer_path,
+        tokenizer_sha256=tok_sha,
+        data_manifests=icot_manifests,
+        parent_path=cfg.init_from,
+        parent_state=_init_ckpt,
+    )
+    del _init_ckpt
     is_mantis = _is_mantis(raw_model)
     if cfg.kernels == "custom":
         raw_model.kernels.overrides.update({
@@ -1545,6 +1569,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                     tokens_seen,
                     cumulative_flops,
                     arch=arch_name,
+                    provenance=icot_provenance,
                 )
                 _run_eval(step, tag="phase2a_end")
                 if cfg.kl_coeff > 0.0:
@@ -1564,6 +1589,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                     tokens_seen,
                     cumulative_flops,
                     arch=arch_name,
+                    provenance=icot_provenance,
                 )
 
             if step == p2b_end:
@@ -1576,6 +1602,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                     tokens_seen,
                     cumulative_flops,
                     arch=arch_name,
+                    provenance=icot_provenance,
                 )
                 if cfg.use_ema and ema is None:
                     ema = ModelEMA(raw_model, decay=cfg.ema_decay)
@@ -1821,7 +1848,15 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
     # Final checkpoint & eval
     final_path = run_dir / ("ckpt_teacher_cot.pt" if cfg.phase2a_only else "ckpt_final.pt")
     save_checkpoint(
-        final_path, raw_model, optimizer, ckpt_cfg, run_steps, tokens_seen, cumulative_flops, arch=arch_name
+        final_path,
+        raw_model,
+        optimizer,
+        ckpt_cfg,
+        run_steps,
+        tokens_seen,
+        cumulative_flops,
+        arch=arch_name,
+        provenance=icot_provenance,
     )
     _run_eval(run_steps, tag="final")
     if ema is not None:
@@ -1837,6 +1872,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                 cumulative_flops,
                 arch=arch_name,
                 extra_payload={"is_ema": True},
+                provenance=icot_provenance,
             )
 
     logger.close()

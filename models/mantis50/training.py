@@ -40,6 +40,7 @@ from shared.optim import (
     weighted_cross_entropy_sum_and_z_loss,
     wsd_lr_at_tokens,
 )
+from shared.provenance import build_provenance
 from shared.telemetry import GpuMonitor, TelemetryLogger
 
 
@@ -394,6 +395,16 @@ def _train(cfg, model_cls, directory, *, retry_nonfinite=False):
     ema = None
     last_metrics = None
     flags = {"full": False, "ramped": False, "cooldown": False}
+    provenance = build_provenance(
+        arch=model.ARCH,
+        stage=cfg.stage,
+        recipe=cfg.recipe,
+        run_id=cfg.run_name,
+        tokenizer_sha256=identity["tokenizer_sha256"],
+        data_manifests={"pretrain": {"id": cfg.data_mix, "sha256": identity["manifest_sha256"]}},
+        parent_path=cfg.resume_from if state is not None else None,
+        parent_state=state,
+    )
     if state is not None:
         flags, ema = cfg.restore_checkpoint(state, model, opt, loader, schedule, device)
         start, seen, flops = (
@@ -420,6 +431,7 @@ def _train(cfg, model_cls, directory, *, retry_nonfinite=False):
         "resumed_at": start,
         "retry_nonfinite": retry_nonfinite,
         "updates": len(schedule),
+        "provenance": provenance,
     }
     print(
         f"{model.ARCH} {cfg.stage} | {model.count_parameters():,} parameters | {len(schedule)} updates | starting at {start}",
@@ -447,6 +459,7 @@ def _train(cfg, model_cls, directory, *, retry_nonfinite=False):
             curriculum_state=flags.copy(),
             ema_state=ema.state_dict() if ema is not None and not averaged else None,
             extra_payload=extra,
+            provenance=provenance,
         )
 
     def log_validation(log, kind, averaged=False):

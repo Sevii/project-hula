@@ -31,7 +31,8 @@ def check_tokenizer(cfg, state, expected_hash, tokenizer):
     if cfg.vocab_size != tokenizer.get_vocab_size():
         raise ValueError("Checkpoint vocabulary incompatible with manifest")
     training = state.get("train_config", {})
-    for source in (state, training):
+    prov = state.get("provenance") if isinstance(state.get("provenance"), dict) else {}
+    for source in (state, training, prov):
         checksum = source.get("tokenizer_sha256")
         if checksum is not None and checksum != expected_hash:
             raise ValueError("Checkpoint tokenizer checksum mismatch")
@@ -42,8 +43,12 @@ def check_tokenizer(cfg, state, expected_hash, tokenizer):
         and digest(Path(trained_tokenizer)) != expected_hash
     ):
         raise ValueError("Checkpoint training tokenizer differs from evaluation tokenizer")
-    return bool(state.get("tokenizer_sha256") or training.get("tokenizer_sha256")
-                or (trained_tokenizer and Path(trained_tokenizer).is_file()))
+    return bool(
+        state.get("tokenizer_sha256")
+        or training.get("tokenizer_sha256")
+        or prov.get("tokenizer_sha256")
+        or (trained_tokenizer and Path(trained_tokenizer).is_file())
+    )
 
 
 @torch.inference_mode()

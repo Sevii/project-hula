@@ -903,7 +903,10 @@ def fork_raptor_checkpoint(
                 raise RuntimeError(f"Donor parity failed: max abs diff {diff}")
         parity = {"fp32_max_abs_diff": diff}
 
+    from shared.provenance import CKPT_SCHEMA_VERSION, build_provenance
+
     payload: dict[str, Any] = {
+        "ckpt_schema_version": CKPT_SCHEMA_VERSION,
         "arch": RAPTOR_MEMORY_ARCH,
         "model_config": model.cfg.to_dict(),
         "model_state_dict": model.state_dict(),
@@ -913,6 +916,14 @@ def fork_raptor_checkpoint(
         "donor_arch": "mantis_raptor",
         "is_ema": bool(donor_ckpt.get("is_ema", False)),
         "donor_parity": parity,
+        "provenance": build_provenance(
+            arch=RAPTOR_MEMORY_ARCH,
+            stage="fork/raptor_memory",
+            recipe=f"memory_{max_events}slots",
+            run_id=out_path.parent.name,
+            parent_path=donor_path,
+            parent_state=donor_ckpt,
+        ),
     }
     for key in ("tokenizer_sha256", "manifest_sha256"):
         if key in donor_ckpt:

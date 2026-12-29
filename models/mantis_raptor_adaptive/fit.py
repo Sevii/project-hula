@@ -297,8 +297,11 @@ def main(argv: list[str] | None = None) -> None:
         controller_hidden=args.controller_hidden,
         device=args.device,
     )
+    from shared.provenance import CKPT_SCHEMA_VERSION, build_provenance
+
     digest = backbone_digest(model)
     payload: dict[str, Any] = {
+        "ckpt_schema_version": CKPT_SCHEMA_VERSION,
         "arch": model.ARCH,
         "model_config": model.cfg.to_dict(),
         "model_state_dict": model.state_dict(),
@@ -307,6 +310,14 @@ def main(argv: list[str] | None = None) -> None:
         "backbone_digest": digest,
         "step": int(donor_ckpt.get("step", 0)),
         "is_ema": bool(donor_ckpt.get("is_ema", False)),
+        "provenance": build_provenance(
+            arch=model.ARCH,
+            stage="fork/raptor_adaptive",
+            recipe=f"adaptive_{args.controller_type}",
+            run_id=args.output.parent.name,
+            parent_path=args.donor,
+            parent_state=donor_ckpt,
+        ),
     }
     for key in ("tokenizer_sha256", "manifest_sha256"):
         if key in donor_ckpt:

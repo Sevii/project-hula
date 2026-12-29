@@ -35,6 +35,7 @@ from shared.posttrain.sft import (
     _assert_load_balance_unchanged,
     _snapshot_load_balance_buffers,
 )
+from shared.provenance import build_provenance, verify_parent_tokenizer
 
 
 def _encode_pair(tok: Tokenizer, prompt: str, completion: str, eos_id: int, max_len: int):
@@ -129,7 +130,10 @@ def run_m5_sft(
     if choice_manifest_sha256:
         check(len(encoded) == len(rows) == 6600, "choice schedule dropped rows")
 
-    model, _ = load_model_from_ckpt(init_from, device, kernel_backend=kernels)
+    model, donor_ckpt = load_model_from_ckpt(init_from, device, kernel_backend=kernels)
+    tok_sha = verify_parent_tokenizer(
+        donor_ckpt, tokenizer_path, vocab_size=tok.get_vocab_size()
+    )
     arch_name = getattr(model, "ARCH", "trapdoor24")
     # M5 uses full-sequence forwards. Hive also takes cycles despite its nonzero prefix.
     is_mantis = arch_name in MANTIS_ARCHES
@@ -153,18 +157,45 @@ def run_m5_sft(
     if not order:
         raise ValueError("No SFT training examples to process")
     total_steps = math.ceil(len(order) / batch_size)
+    sft_manifest = sft_jsonl.parent / "manifest.json"
+    data_manifests: dict[str, dict[str, str]] = {
+        "sft": {
+            "id": sft_jsonl.parent.name,
+            "file_sha256": digest(sft_jsonl),
+            **(
+                {"manifest_sha256": digest(sft_manifest)}
+                if sft_manifest.is_file()
+                else {}
+            ),
+        }
+    }
+    stage_name = "sft_v1/choices" if choice_manifest_sha256 else "m5_alignment_sft"
+    provenance = build_provenance(
+        arch=arch_name,
+        stage=stage_name,
+        recipe=sft_jsonl.parent.name,
+        run_id=run_dir.name,
+        tokenizer_path=tokenizer_path,
+        tokenizer_sha256=tok_sha,
+        data_manifests=data_manifests,
+        parent_path=init_from,
+        parent_state=donor_ckpt,
+        parent_sha256=parent_sha256,
+    )
+    del donor_ckpt
     ckpt_cfg = {
         "model": model.cfg.to_dict(),
         "train": {
-            "stage": "m5_alignment_sft",
+            "stage": stage_name,
             "init_from": str(init_from),
             "sft_jsonl": str(sft_jsonl),
             "tokenizer_path": str(tokenizer_path),
-            "tokenizer_sha256": digest(tokenizer_path),
+            "tokenizer_sha256": tok_sha or digest(tokenizer_path),
             "steps": total_steps,
             "peak_lr": peak_lr,
             "epochs": epochs,
         },
+        "provenance": provenance,
     }
     if choice_manifest_sha256:
         ckpt_cfg["train"].update(
@@ -220,6 +251,7 @@ def run_m5_sft(
                 save_checkpoint(
                     run_dir / f"step{step + 1}_ema.pt", model, optimizer, ckpt_cfg,
                     step + 1, tokens_seen, 0.0, arch=arch_name, extra_payload={"is_ema": True},
+                    provenance=provenance,
                 )
 
         if (step + 1) % 50 == 0 or (step + 1) == total_steps:
@@ -232,11 +264,15 @@ def run_m5_sft(
 
     _assert_load_balance_unchanged(model, lb_snap)
     final_path = run_dir / "ckpt_final.pt"
-    save_checkpoint(final_path, model, optimizer, ckpt_cfg, total_steps, tokens_seen, 0.0, arch=arch_name)
+    save_checkpoint(
+        final_path, model, optimizer, ckpt_cfg, total_steps, tokens_seen, 0.0,
+        arch=arch_name, provenance=provenance,
+    )
     ema_path = run_dir / "ckpt_final_ema.pt"
     with ema.apply_to(model):
         save_checkpoint(
-            ema_path, model, optimizer, ckpt_cfg, total_steps, tokens_seen, 0.0, arch=arch_name, extra_payload={"is_ema": True}
+            ema_path, model, optimizer, ckpt_cfg, total_steps, tokens_seen, 0.0,
+            arch=arch_name, extra_payload={"is_ema": True}, provenance=provenance,
         )
     print(f"Saved M5-SFT checkpoints -> {final_path} and {ema_path} ({time.perf_counter() - t0:.1f}s)", flush=True)
     return ema_path

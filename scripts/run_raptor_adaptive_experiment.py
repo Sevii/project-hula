@@ -486,8 +486,11 @@ def save_adaptive_checkpoint(
     donor_path: Path,
     output_path: Path,
 ) -> str:
+    from shared.provenance import CKPT_SCHEMA_VERSION, build_provenance
+
     digest = backbone_digest(model)
     payload: dict[str, Any] = {
+        "ckpt_schema_version": CKPT_SCHEMA_VERSION,
         "arch": model.ARCH,
         "model_config": model.cfg.to_dict(),
         "model_state_dict": model.state_dict(),
@@ -496,6 +499,14 @@ def save_adaptive_checkpoint(
         "backbone_digest": digest,
         "step": int(donor_ckpt.get("step", 0)),
         "is_ema": bool(donor_ckpt.get("is_ema", False)),
+        "provenance": build_provenance(
+            arch=model.ARCH,
+            stage="sft_v1/raptor_adaptive",
+            recipe=f"adaptive_{model.cfg.controller_type}",
+            run_id=output_path.parent.name,
+            parent_path=donor_path,
+            parent_state=donor_ckpt,
+        ),
     }
     for key in ("tokenizer_sha256", "manifest_sha256"):
         if key in donor_ckpt:

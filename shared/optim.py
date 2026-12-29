@@ -271,8 +271,11 @@ def save_checkpoint(
     rng_state: dict[str, Any] | None = None,
     ema_state: dict[str, Any] | None = None,
     curriculum_state: dict[str, Any] | None = None,
+    provenance: dict[str, Any] | None = None,
 ) -> None:
-    """Atomically save a checkpoint tagged with architecture name and optional resume/post-training state."""
+    """Atomically save a checkpoint tagged with architecture, schema version, and provenance."""
+    from shared.provenance import CKPT_SCHEMA_VERSION, build_provenance
+
     raw = model._orig_mod if hasattr(model, "_orig_mod") else model
     if isinstance(cfg, dict):
         model_cfg = dict(cfg["model"])
@@ -284,6 +287,7 @@ def save_checkpoint(
         cfg_arch = getattr(cfg.model, "arch", "loop30")
     resolved_arch = arch or getattr(raw, "ARCH", cfg_arch)
     payload: dict[str, Any] = {
+        "ckpt_schema_version": CKPT_SCHEMA_VERSION,
         "arch": resolved_arch,
         "model_state_dict": raw.state_dict(),
         "optimizer_state_dict": optimizer.state_dict(),
@@ -305,6 +309,21 @@ def save_checkpoint(
         payload["curriculum_state"] = curriculum_state
     if extra_payload:
         payload.update(extra_payload)
+    if provenance is not None:
+        payload["provenance"] = dict(provenance)
+    elif "provenance" not in payload:
+        tok_sha = payload.get("tokenizer_sha256") or train_cfg.get("tokenizer_sha256")
+        tok_path = train_cfg.get("tokenizer_path")
+        payload["provenance"] = build_provenance(
+            arch=resolved_arch,
+            stage=train_cfg.get("stage"),
+            recipe=train_cfg.get("recipe"),
+            run_id=train_cfg.get("run_name") or path.parent.name,
+            tokenizer_path=tok_path,
+            tokenizer_sha256=tok_sha,
+        )
+    if payload["provenance"].get("tokenizer_sha256") and "tokenizer_sha256" not in payload:
+        payload["tokenizer_sha256"] = payload["provenance"]["tokenizer_sha256"]
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".pt.tmp")
     torch.save(payload, tmp)
