@@ -196,30 +196,32 @@ def main() -> None:
     saved_bf16_ptrs: dict[int, int] = {}
 
     def _pack(t: torch.Tensor):
-        if t.dtype == torch.bfloat16 and t.ndim == 3 and t.shape[0] == bf16_model.cfg.n_cheb_bases:
-            saved_bf16_ptrs[t.untyped_storage().data_ptr()] = t.numel() * t.element_size()
+        nbytes = t.untyped_storage().nbytes()
+        if t.dtype == torch.bfloat16 and nbytes in basis_sizes:
+            saved_bf16_ptrs[t.untyped_storage().data_ptr()] = nbytes
         return t
 
     with torch.autograd.graph.saved_tensors_hooks(_pack, lambda t: t):
         with torch.autocast("cpu", dtype=torch.bfloat16):
-            bf16_model(x, cycles=6)[0].sum().backward()
-    expected_single_bank_bytes = sum(
-        p.numel() * 2
-        for p in (
-            bf16_model.cheb_burrow.w_q_basis,
-            bf16_model.cheb_burrow.w_o_basis,
-            bf16_model.cheb_burrow.w_gate_basis,
-            bf16_model.cheb_burrow.w_up_basis,
-            bf16_model.cheb_burrow.w_down_basis,
+            bf16_out = bf16_model(x, cycles=6)[0]
+        expected_single_bank_bytes = sum(
+            p.numel() * 2
+            for p in (
+                bf16_model.cheb_burrow.w_q_basis,
+                bf16_model.cheb_burrow.w_o_basis,
+                bf16_model.cheb_burrow.w_gate_basis,
+                bf16_model.cheb_burrow.w_up_basis,
+                bf16_model.cheb_burrow.w_down_basis,
+            )
         )
-    )
-    assert len(saved_bf16_ptrs) <= 5 and sum(saved_bf16_ptrs.values()) == expected_single_bank_bytes, (
-        f"Expected single retained BF16 basis bank ({expected_single_bank_bytes} B), "
-        f"got {sum(saved_bf16_ptrs.values())} B across {len(saved_bf16_ptrs)} storages"
-    )
+        assert len(saved_bf16_ptrs) == 5 and sum(saved_bf16_ptrs.values()) == expected_single_bank_bytes, (
+            f"Expected single retained BF16 basis bank ({expected_single_bank_bytes} B), "
+            f"got {sum(saved_bf16_ptrs.values())} B across {len(saved_bf16_ptrs)} storages"
+        )
+        bf16_out.float().sum().backward()
 
     # Reference cross_entropy backend parity
-    ref_ce_model = Chameleon38Transformer(_tiny_cfg(), KernelConfig(default="reference")).eval()
+    ref_ce_model = Chameleon38Transformer(_tiny_cfg(), KernelConfig(default="ref")).eval()
     ref_ce_model.load_state_dict(model.state_dict())
     with torch.no_grad():
         ref_logits, ref_loss, _ = ref_ce_model(x, targets=y, cycles=4)

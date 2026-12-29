@@ -117,6 +117,10 @@ def load_model_from_ckpt(
                 from models.termite35.train import termite35_custom_kernels
 
                 kernels = termite35_custom_kernels()
+            elif arch == "weaver29":
+                from models.weaver29.train import weaver29_custom_kernels
+
+                kernels = weaver29_custom_kernels()
             else:
                 from models.mantis50.cli import custom_kernels
 
@@ -143,6 +147,13 @@ def load_model_from_ckpt(
             )
 
             model = Termite35Transformer(Termite35ModelConfig(**mcfg_dict), kernels).to(device)
+        elif arch == "weaver29":
+            from models.weaver29 import (
+                Weaver29ModelConfig,
+                Weaver29Transformer,
+            )
+
+            model = Weaver29Transformer(Weaver29ModelConfig(**mcfg_dict), kernels).to(device)
         elif arch == "mantis_prime":
             from models.mantis_prime import (
                 MantisPrimeModelConfig,

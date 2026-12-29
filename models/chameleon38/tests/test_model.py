@@ -292,21 +292,23 @@ def test_single_bf16_basis_bank_retained_across_virtual_layers(cycles: int, grad
         model.cheb_burrow.w_up_basis,
         model.cheb_burrow.w_down_basis,
     )
+    basis_sizes = {p.numel() * 2 for p in basis_params}
     expected_bytes = sum(p.numel() * 2 for p in basis_params)
     retained_bf16_storages: dict[int, int] = {}
 
     def _pack(t: torch.Tensor):
-        if t.dtype == torch.bfloat16 and t.ndim == 3 and t.shape[0] == model.cfg.n_cheb_bases:
-            retained_bf16_storages[t.untyped_storage().data_ptr()] = t.numel() * t.element_size()
+        nbytes = t.untyped_storage().nbytes()
+        if t.dtype == torch.bfloat16 and nbytes in basis_sizes:
+            retained_bf16_storages[t.untyped_storage().data_ptr()] = nbytes
         return t
 
     with torch.autograd.graph.saved_tensors_hooks(_pack, lambda t: t):
         with torch.autocast("cpu", dtype=torch.bfloat16):
             logits, _, _ = model(x, cycles=cycles)
-            logits.float().sum().backward()
+        assert len(retained_bf16_storages) == 5
+        assert sum(retained_bf16_storages.values()) == expected_bytes
+        logits.float().sum().backward()
 
-    assert len(retained_bf16_storages) == 5
-    assert sum(retained_bf16_storages.values()) == expected_bytes
     for p in (*basis_params, model.cheb_burrow.a_cheb, model.cheb_burrow.g_cheb):
         assert p.grad is not None and torch.isfinite(p.grad).all() and p.grad.abs().sum().item() > 0.0
 
@@ -404,7 +406,7 @@ def test_ortho_loss_pairwise_sum_and_reference_ce_backend():
 
     # Reference cross_entropy backend must accept targets without TypeError and match torch backend
     torch_model = Chameleon38Transformer(cfg, KernelConfig(default="torch")).eval()
-    ref_model = Chameleon38Transformer(cfg, KernelConfig(default="reference")).eval()
+    ref_model = Chameleon38Transformer(cfg, KernelConfig(default="ref")).eval()
     ref_model.load_state_dict(torch_model.state_dict())
     x = torch.randint(2, 64, (2, 10))
     y = torch.randint(2, 64, (2, 10))

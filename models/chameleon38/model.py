@@ -907,7 +907,7 @@ class Chameleon38Transformer(Mantis50Transformer):
         if targets is not None:
             ce_backend = self.kernels.backend_for("cross_entropy")
             ce_fn = get_op("cross_entropy", ce_backend)  # type: ignore[arg-type]
-            if ce_backend == "reference":
+            if ce_backend == "ref":
                 loss = ce_fn(logits, targets)
             else:
                 loss = ce_fn(h_out, self.tok_emb.weight, targets)
