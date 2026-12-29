@@ -103,6 +103,33 @@ def _eval_exits(
     return out
 
 
+def build_optimizer(cfg: Kestrel25TrainConfig, raw_model: Kestrel25Transformer, device: torch.device):
+    if cfg.optimizer == "muon":
+        opt: torch.optim.Optimizer = MuonAdamW(
+            raw_model.param_groups(
+                cfg.weight_decay,
+                use_muon=True,
+                muon_weight_decay=cfg.muon_weight_decay,
+                core_lr_mult=cfg.core_lr_mult,
+            ),
+            muon_lr=cfg.muon_lr,
+            adam_lr=cfg.peak_lr,
+            adam_betas=(cfg.beta1, cfg.beta2),
+            adam_eps=cfg.adam_eps,
+            adam_weight_decay=cfg.weight_decay,
+            muon_weight_decay=cfg.muon_weight_decay,
+        )
+    else:
+        opt = torch.optim.AdamW(
+            raw_model.param_groups(cfg.weight_decay, use_muon=False, core_lr_mult=cfg.core_lr_mult),
+            lr=cfg.peak_lr,
+            betas=(cfg.beta1, cfg.beta2),
+            eps=cfg.adam_eps,
+            fused=(device.type == "cuda"),
+        )
+    return opt
+
+
 def run_training(cfg: Kestrel25TrainConfig) -> Path:
     if cfg.init_from:
         raise ValueError("Weights-only initialization is unsupported. Use resume_from for a training checkpoint.")
@@ -128,35 +155,20 @@ def _train(cfg: Kestrel25TrainConfig, run_dir: Path) -> Path:
     assert n_params == cfg.model.expected_param_count(), (
         f"Param mismatch: {n_params} != {cfg.model.expected_param_count()}"
     )
+    pilot = None
+    if cfg.spectral_init:
+        from shared.spectral_graft.cohorts import measure_at
+        from shared.spectral_graft.pilot import Pilot
+
+        pilot = Pilot(cfg, raw_model, manifest_sha)
+        if state is not None:
+            pilot.training_s = state["pilot_training_s"]
 
     model: torch.nn.Module = (
         torch.compile(raw_model) if (cfg.compile_model and device.type == "cuda") else raw_model
     )
 
-    if cfg.optimizer == "muon":
-        opt: torch.optim.Optimizer = MuonAdamW(
-            raw_model.param_groups(
-                cfg.weight_decay,
-                use_muon=True,
-                muon_weight_decay=cfg.muon_weight_decay,
-                core_lr_mult=cfg.core_lr_mult,
-            ),
-            muon_lr=cfg.muon_lr,
-            adam_lr=cfg.peak_lr,
-            adam_betas=(cfg.beta1, cfg.beta2),
-            adam_eps=cfg.adam_eps,
-            adam_weight_decay=cfg.weight_decay,
-            muon_weight_decay=cfg.muon_weight_decay,
-        )
-    else:
-        opt = torch.optim.AdamW(
-            raw_model.param_groups(cfg.weight_decay, use_muon=False, core_lr_mult=cfg.core_lr_mult),
-            lr=cfg.peak_lr,
-            betas=(cfg.beta1, cfg.beta2),
-            eps=cfg.adam_eps,
-            fused=(device.type == "cuda"),
-        )
-
+    opt = build_optimizer(cfg, raw_model, device)
     train_loader = training_loader(cfg, _build_role_weights(cfg))
     val_weights, _, val_batches = validation_data(cfg, device)
     depth_sched = cfg.build_depth_schedule()
@@ -234,11 +246,14 @@ def _train(cfg: Kestrel25TrainConfig, run_dir: Path) -> Path:
                 "elapsed_s": time.perf_counter() - t_start,
                 "manifest_sha256": manifest_sha,
                 "last_metrics": metrics,
+                **({"pilot_training_s": pilot.training_s} if pilot else {}),
             },
         )
 
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
+    if pilot and not start_step:
+        pilot.measure(raw_model, logger, train_loader, depth_sched, 0, 0, t_start)
 
     for step in range(start_step, total_updates):
         if not flags["cooldown"] and tokens_seen >= cfg.stable_end_tokens:
@@ -313,6 +328,8 @@ def _train(cfg: Kestrel25TrainConfig, run_dir: Path) -> Path:
         tokens_seen += cur_batch_tokens
         cum_flops += cur_batch_tokens * cfg.model.training_flops_per_token(cfg.seq_len, r_burrow=r_burrow)
         step_dt = max(time.perf_counter() - t0_step, 1e-6)
+        if pilot:
+            pilot.training_s += step_dt
         tok_s = cur_batch_tokens / step_dt
         if should_log:
             elapsed = time.perf_counter() - t_start
@@ -348,6 +365,8 @@ def _train(cfg: Kestrel25TrainConfig, run_dir: Path) -> Path:
             # Allow retrying final evaluation without repeating training.
             last_metrics = rec
             break
+        if pilot and measure_at(count, tokens_seen - cur_batch_tokens, tokens_seen, val_kind):
+            pilot.measure(raw_model, logger, train_loader, depth_sched, count, tokens_seen, t_start)
         if val_kind == "full":
             val_res = _eval_exits(
                 raw_model, val_batches, val_weights, use_bf16, device.type, include_interventions=False
@@ -381,6 +400,8 @@ def _train(cfg: Kestrel25TrainConfig, run_dir: Path) -> Path:
         raise ValueError("Final training rows differ from the preflight plan")
     if not (run_dir / "ckpt_final.pt").exists():
         checkpoint("ckpt_final.pt", total_updates, last_metrics)
+    if pilot:
+        pilot.measure(raw_model, logger, train_loader, depth_sched, total_updates, tokens_seen, t_start)
     final_val = _eval_exits(raw_model, val_batches, val_weights, use_bf16, device.type)
     logger.log_eval({"step": total_updates, "tokens_seen": tokens_seen, "validation": "full", **final_val})
     logger.log_step({**last_metrics, **final_val})
@@ -389,6 +410,8 @@ def _train(cfg: Kestrel25TrainConfig, run_dir: Path) -> Path:
     if ema is not None:
         with ema.apply_to(raw_model):
             raw_model.eval()
+            if pilot:
+                pilot.measure(raw_model, logger, train_loader, depth_sched, total_updates, tokens_seen, t_start, ema=True)
             ema_val = _eval_exits(
                 raw_model, val_batches, val_weights, use_bf16, device.type, include_interventions=True
             )
@@ -439,6 +462,7 @@ def _train(cfg: Kestrel25TrainConfig, run_dir: Path) -> Path:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--run-name")
+    p.add_argument("--spectral-init", help="Pinned Kestrel pilot patch and BPB cohort for a fresh run")
     p.add_argument("--resume-from", type=Path, help="Trusted raw checkpoint. Use a fresh --run-name to branch.")
     p.add_argument("--runs-dir")
     p.add_argument("--data-dir")
@@ -479,6 +503,7 @@ def main() -> None:
     cfg = Kestrel25TrainConfig(
         run_name=args.run_name or f"{name}_{mix.split('_')[0]}",
         runs_dir=args.runs_dir or "runs/kestrel25",
+        spectral_init=args.spectral_init,
         optimizer=args.optimizer or "muon",
         micro_batch_size=args.micro_batch_size if args.micro_batch_size is not None else 4,
         compile_model=not args.no_compile,

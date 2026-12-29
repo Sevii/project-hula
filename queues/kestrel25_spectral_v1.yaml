@@ -1,0 +1,54 @@
+batch: kestrel25_spectral_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 20
+jobs:
+  - name: spectral_1729_fit
+    description: Fit and verify four initializations using the pinned Kestrel v3 recipe
+    est_min: 12
+    run_dir: runs/spectral_graft/v1/e2/1729/init
+    artifact: runs/spectral_graft/v1/e2/1729/init/manifest.json
+    requires_paths:
+      - ~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json
+      - data/lua_sft/tokenizer.json
+      - data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl
+      - runs/mantis_prime/mantis_prime_continue_1b_v1/ckpt_final.pt
+      - runs/mantis_hive/mantis_hive_continue_1b_h100_v1/ckpt_final.pt
+      - runs/mantis_raptor/mantis_raptor_continue_1b_l40s_v1/ckpt_final.pt
+    cmd: [python, -u, -m, scripts.run_kestrel_graft, prepare, --seed, "1729"]
+  - name: spectral_1729_A
+    description: Kestrel 100M v3 scratch
+    depends_on: [spectral_1729_fit]
+    est_min: 22
+    run_dir: runs/spectral_graft/v1/e2/1729/A
+    artifact: runs/spectral_graft/v1/e2/1729/A/summary.json
+    cmd: [python, -u, -m, scripts.run_kestrel_graft, train, --seed, "1729", --arm, A]
+  - name: spectral_1729_B
+    description: Kestrel 100M v3 consensus embeddings only
+    depends_on: [spectral_1729_A]
+    est_min: 22
+    run_dir: runs/spectral_graft/v1/e2/1729/B
+    artifact: runs/spectral_graft/v1/e2/1729/B/summary.json
+    cmd: [python, -u, -m, scripts.run_kestrel_graft, train, --seed, "1729", --arm, B]
+  - name: spectral_1729_C
+    description: Kestrel 100M v3 Raptor front end
+    depends_on: [spectral_1729_B]
+    est_min: 22
+    run_dir: runs/spectral_graft/v1/e2/1729/C
+    artifact: runs/spectral_graft/v1/e2/1729/C/summary.json
+    cmd: [python, -u, -m, scripts.run_kestrel_graft, train, --seed, "1729", --arm, C]
+  - name: spectral_1729_D
+    description: Kestrel 100M v3 three-donor front end
+    depends_on: [spectral_1729_C]
+    est_min: 22
+    run_dir: runs/spectral_graft/v1/e2/1729/D
+    artifact: runs/spectral_graft/v1/e2/1729/D/summary.json
+    cmd: [python, -u, -m, scripts.run_kestrel_graft, train, --seed, "1729", --arm, D]
+  - name: spectral_1729_compare
+    description: Check paired training curves and evaluate final raw and EMA Lua retention
+    depends_on: [spectral_1729_D]
+    est_min: 12
+    run_dir: runs/spectral_graft/v1/e2/1729
+    artifact: runs/spectral_graft/v1/e2/1729/summary.json
+    cmd: [python, -u, -m, scripts.run_kestrel_graft, compare, --seed, "1729"]

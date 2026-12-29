@@ -213,6 +213,8 @@ class Kestrel25TrainConfig:
     data_dir: str = V3_ROOT
     init_from: str | None = None
     resume_from: str | None = None
+    spectral_init: str | None = None
+    spectral_sha256: str | None = None
 
     seq_len: int = 2_048
     total_tokens: int = 1_000_000_000

@@ -416,12 +416,11 @@ def _pack_clean_lua_from_parquets(
 
     # Collect SHA-256 of existing curated lua_corpus docs so StarCoder expansion never duplicates them
     seen_sha: set[bytes] = set()
-    oss_stage = stage / "lua_oss_clean_train.jsonl.zst"
-    oss_val_stage = stage / "lua_oss_clean_val.jsonl.zst"
-    sc_tr_stage = stage / "lua_sc_clean_train.jsonl.zst"
-    sc_va_stage = stage / "lua_sc_clean_val.jsonl.zst"
+    oss_stage = stage / "lua_oss_clean_train.jsonl"
+    oss_val_stage = stage / "lua_oss_clean_val.jsonl"
+    sc_tr_stage = stage / "lua_sc_clean_train.jsonl"
+    sc_va_stage = stage / "lua_sc_clean_val.jsonl"
 
-    cctx = zstd.ZstdCompressor(level=3)
     oss_chars = sc_tr_chars = sc_va_chars = 0
     oss_budget = int(lua_oss_train_tokens * 4.2)
     sc_tr_budget = int(lua_sc_train_tokens * 4.2)
@@ -441,14 +440,10 @@ def _pack_clean_lua_from_parquets(
     dialect_counts: dict[str, int] = {}
 
     with (
-        oss_stage.open("wb") as f_oss,
-        oss_val_stage.open("wb") as f_oss_va,
-        sc_tr_stage.open("wb") as f_str,
-        sc_va_stage.open("wb") as f_sva,
-        cctx.stream_writer(f_oss) as zw_oss,
-        cctx.stream_writer(f_oss_va) as zw_oss_va,
-        cctx.stream_writer(f_str) as zw_str,
-        cctx.stream_writer(f_sva) as zw_sva,
+        oss_stage.open("w", encoding="utf-8") as zw_oss,
+        oss_val_stage.open("w", encoding="utf-8") as zw_oss_va,
+        sc_tr_stage.open("w", encoding="utf-8") as zw_str,
+        sc_va_stage.open("w", encoding="utf-8") as zw_sva,
     ):
         # 1. Seed lua_oss train & val from curated permissive lua_corpus with strict 95/5 doc-hash split
         if lua_corpus_dir is not None and lua_corpus_dir.is_dir():
@@ -474,7 +469,7 @@ def _pack_clean_lua_from_parquets(
                             if h in seen_sha:
                                 continue
                             seen_sha.add(h)
-                            out_line = (json.dumps({"text": txt}, ensure_ascii=False) + "\n").encode("utf-8")
+                            out_line = json.dumps({"text": txt}, ensure_ascii=False) + "\n"
                             if _bucket(h.hex(), 20) == 0:
                                 zw_oss_va.write(out_line)
                                 stats["lua_corpus_val_docs"] += 1
@@ -507,7 +502,7 @@ def _pack_clean_lua_from_parquets(
                     info = classify_lua_source(content)
                     if not info["clean_lua54"]:
                         stats["rejected_dialect"] += 1
-                        for flag in info["dialect_flags"]:
+                        for flag in info["dialects"]:
                             dialect_counts[flag] = dialect_counts.get(flag, 0) + 1
                         continue
                     h = hashlib.sha256(content.encode("utf-8")).digest()
@@ -518,7 +513,7 @@ def _pack_clean_lua_from_parquets(
 
                     star_cnt = int(stars or 0)
                     split_key = str(repo or doc_id or stats["starcoder_total"])
-                    line = (json.dumps({"text": content}, ensure_ascii=False) + "\n").encode("utf-8")
+                    line = json.dumps({"text": content}, ensure_ascii=False) + "\n"
 
                     if star_cnt >= oss_min_stars and info["has_function"]:
                         # High-star clean Lua 5.4 library repos -> lua_oss expansion (zero overlap with starcoder_clean!)
@@ -615,37 +610,51 @@ def _pack_disjoint_loop_fuel_dirs(
     seen_tr: set[bytes] = set()
     seen_va: set[bytes] = set()
 
-    with merged_train.open("w", encoding="utf-8") as out_tr, merged_val.open("w", encoding="utf-8") as out_va:
+    # Pass 1: write merged_val first so every val prompt is strictly excluded from merged_train across seeds
+    with merged_val.open("w", encoding="utf-8") as out_va:
         for d in loop_fuel_dirs:
-            for sp, out_fh, seen_set, is_val in (
-                ("train.jsonl", out_tr, seen_tr, False),
-                ("val.jsonl", out_va, seen_va, True),
-            ):
-                p = d / sp
-                if not p.is_file():
-                    continue
-                with p.open(encoding="utf-8") as fh:
-                    for line in fh:
-                        if not line.strip():
-                            continue
-                        obj = json.loads(line)
-                        sides_list = (obj["a"], obj["b"]) if "a" in obj else (obj,)
-                        hashes = [hashlib.sha256(str(s["prompt"]).encode("utf-8")).digest() for s in sides_list]
-                        if any(h in stage2_prompts for h in hashes):
-                            if is_val:
-                                va_overlap += 1
-                            else:
-                                tr_overlap += 1
-                            continue
-                        if any(h in seen_set for h in hashes):
-                            continue
-                        for h in hashes:
-                            seen_set.add(h)
-                        out_fh.write(line)
-                        if is_val:
-                            va_kept += 1
-                        else:
-                            tr_kept += 1
+            p = d / "val.jsonl"
+            if not p.is_file():
+                continue
+            with p.open(encoding="utf-8") as fh:
+                for line in fh:
+                    if not line.strip():
+                        continue
+                    obj = json.loads(line)
+                    sides_list = (obj["a"], obj["b"]) if "a" in obj else (obj,)
+                    hashes = [hashlib.sha256(str(s["prompt"]).encode("utf-8")).digest() for s in sides_list]
+                    if any(h in stage2_prompts for h in hashes):
+                        va_overlap += 1
+                        continue
+                    if any(h in seen_va for h in hashes):
+                        continue
+                    for h in hashes:
+                        seen_va.add(h)
+                    out_va.write(line)
+                    va_kept += 1
+
+    # Pass 2: write merged_train excluding both Stage-2 release_v1 AND all merged_val prompts
+    with merged_train.open("w", encoding="utf-8") as out_tr:
+        for d in loop_fuel_dirs:
+            p = d / "train.jsonl"
+            if not p.is_file():
+                continue
+            with p.open(encoding="utf-8") as fh:
+                for line in fh:
+                    if not line.strip():
+                        continue
+                    obj = json.loads(line)
+                    sides_list = (obj["a"], obj["b"]) if "a" in obj else (obj,)
+                    hashes = [hashlib.sha256(str(s["prompt"]).encode("utf-8")).digest() for s in sides_list]
+                    if any(h in stage2_prompts or h in seen_va for h in hashes):
+                        tr_overlap += 1
+                        continue
+                    if any(h in seen_tr for h in hashes):
+                        continue
+                    for h in hashes:
+                        seen_tr.add(h)
+                    out_tr.write(line)
+                    tr_kept += 1
 
     tok = Tokenizer.from_file(str(tokenizer_path))
     tr_m = pack_split(merged_train, out_dir / "train", "loop_fuel_pretrain_train", tok, seed=seed)

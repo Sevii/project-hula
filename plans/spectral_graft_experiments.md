@@ -1,6 +1,6 @@
 # Spectral graft experiments for Hula
 
-**Status — [experiment 1 complete](../docs/spectral_graft_results.md).** Corrected Raptor solved 42/200 long pairs against a target of 59, so we kept the original six- and nine-cycle options. Experiments 2 and 3 remain proposed. Freeze their targets and evaluation rosters before fitting.
+**Status — [experiment 1 complete](../docs/spectral_graft_results.md).** Corrected Raptor solved 42/200 long pairs against a target of 59, so we kept the original six- and nine-cycle options. The [four-arm Kestrel screen](../queues/kestrel25_spectral_v1.yaml) is implemented. Experiment 3 remains proposed.
 
 Start with Raptor's six-cycle exit. It tests a measurable speed and accuracy tradeoff without pretraining. Then test initialization on Kestrel-25M and skill transfer between Prime and Raptor. Each experiment has its own decision. A negative result in one leaves the others worth running.
 
@@ -97,8 +97,8 @@ Use the following keys in the [audited checkpoint registry](../docs/audits/manti
 
 ### Run the matched pilots
 
-- [ ] Add an explicit fresh-run graft option to [Kestrel training](../models/kestrel25/train.py). The current trainer rejects `init_from`. Apply the validated tensor changes after seeded construction and before compilation or optimizer creation. Start at step zero with fresh optimizer, loader, schedule and EMA state. On [resume](../models/kestrel25/recovery.py), restore normally without reapplying the graft. Test uninterrupted versus resumed training.
-- [ ] Copy the [100M v3 recipe](../queues/kestrel25_pilot_100m_v3.yaml) into a separate experiment queue. Use `v3_1b`, pilot scale 0.1, Muon, BF16, custom kernels, microbatch 4 and the original ordered depth schedule. Pair the seed, random complement, loader order, depth sequence and optimizer settings across A–D. Isolate fitting RNG from training RNG. Verify equal loader cursors at every comparison.
+- [x] Add an explicit `--spectral-init` option to [Kestrel training](../models/kestrel25/train.py). Apply the validated tensor changes after seeded construction and before compilation or optimizer creation. Start at step zero with fresh optimizer, loader, schedule and EMA state. On [resume](../models/kestrel25/recovery.py), restore normally without reapplying the graft. [Test uninterrupted versus resumed training](../tests/test_kestrel_graft.py).
+- [x] Use the [100M v3 recipe](../queues/kestrel25_pilot_100m_v3.yaml) in a [separate experiment queue](../queues/kestrel25_spectral_v1.yaml). Use `v3_1b`, pilot scale 0.1, Muon, BF16, custom kernels, microbatch 4 and the original ordered depth schedule. Pair the seed, random complement, loader order, depth sequence and optimizer settings across A–D. Isolate fitting RNG from training RNG. Verify equal loader cursors at every comparison.
 - [ ] Screen all four arms with seed 1729. Repeat all four with seeds 1730 and 1731 for confirmation if D clears the screen. Report the screening seed separately. Keep one immutable run directory per seed and arm.
 
 ### Measure the saving
@@ -117,7 +117,15 @@ Add BPB measurements at step zero, the existing full validations, and every 2M p
 
 **Retention check.** Compare final raw and EMA BPB, weighted loss and paired Lua against B. Use Kestrel's `r_burrow_answer=12` with the frozen Lua selector and scorer. Report all regressions. Defer a longer run if D loses its mean final raw BPB advantage over B or the paired 95% interval for D minus B on Lua lies entirely below zero. Report the Lua interval for each seed.
 
-**Deliverables** — four initialization manifests per seed, BPB curves, raw and EMA scorecards, cost breakdown and `e2/summary.json`.
+### Running and auditing seed 1729
+
+On 2026-12-29 the [runner](../scripts/run_kestrel_graft.py) started on `popos` in snapshot `20261229_122439_kestrel25_spectral_v1` after the next-generation dataset build finished. Job 252 prepared the initializations, jobs 253–256 train A–D in order, and job 257 compares their results. Each training job starts in its own process. A failed job blocks its dependents.
+
+The [initialization audit](../docs/audits/kestrel25_spectral_v1_init.json) records a successful disposable optimizer update for every arm. Preparation took 94.9 seconds and peaked at 4.0 GiB allocated. A matched the seeded model exactly. B and D share the same 524,288 transferred embedding entries. C and D each changed 720,896 entries across five tensors. These checks establish which weights changed. The training curves determine whether the initialization saves positions.
+
+The [sampler](../shared/spectral_graft/cohorts.py) excludes calibration blocks used by any of the three planned student seeds. It uses prose, StarCoder Lua and the first member of PrOntoQA pairs. Validation uses complete documents from the pinned blocks, totaling 25,345 scored tokens and 74,643 scored bytes. The full-domain validation loss remains a separate series. The [fit](../shared/spectral_graft/initialization.py) uses a fixed ridge multiplier of 0.01 times the mean Gram diagonal. The [comparison](../shared/spectral_graft/comparison.py) checks matching loader and depth schedule hashes before calculating the decision.
+
+Outputs on `popos` live under `~/Projects/hula/runs/spectral_graft/v1/e2/1729/`. The `init/` directory contains a roster and manifest with per-arm checksums, the tensor changes, reconstruction errors, smoke checks and timing. Each arm writes `evals.jsonl`, checkpoints and Lua results in its own directory. The final `summary.json` in the seed directory includes 15 raw BPB measurements per arm, final EMA scores, timings and the decision. Use `screen_passed` to decide whether to repeat with seeds 1730 and 1731. The queue runs only the screening seed.
 
 ## Experiment 3 — transfer Prime's Lua behavior into Raptor
 
