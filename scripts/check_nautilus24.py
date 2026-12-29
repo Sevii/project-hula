@@ -1,14 +1,15 @@
 """Standalone CPU verification for Nautilus-24M (`24,681,352` params).
 
 Verifies:
-  1. Exact full-width parameter count (24,681,352) & 12.0 MiB BF16 KV cache @ T=2,048
+  1. Exact full-width parameter count (24,681,352), `(8, 12, 16)` depth triple & 12.0 MiB BF16 KV cache @ T=2,048
   2. Exact deep-chamber shielding (when pointer sits at d=4, chambers 0..3 stay bit-exact untouched!)
-  3. Exact occupancy-corrected empty-chamber write (no soft-PUSH magnitude shrinkage on fresh chambers!)
-  4. Persistent `op_tau` annealing (`1.0 -> 0.25`) and `state_dict()` save/restore
-  5. Disjoint MuonAdamW `param_groups()` hygiene + step-0/step-1 finite non-zero gradients
-  6. Asymmetric C=0 prefill, cached vs. full-sequence parity, and packed-document isolation
-  7. Checkpointed vs. uncheckpointed BPTT gradient & exact MoE `_load_total` parity (`top_k=3`)
-  8. Zero-training kill-switches (`flat_register`, `fifo_corrupt`, `max_depth_2`) + `ste_ops=True`
+  3. Live-occupancy LIFO algebra: popped chambers vacate cleanly (zero stale contamination) & tiny-prob pushes avoid attenuation
+  4. CPU BF16 autocast forward/backward (multi-token & single-token), 12 KiB/token BF16 chambers & strict FP32 `read_top()`
+  5. Persistent `op_tau` annealing (`1.0 -> 0.25`) + cooldown STE activation and `state_dict()` save/restore
+  6. Disjoint MuonAdamW `param_groups()` hygiene + step-0/step-1 finite non-zero gradients
+  7. Asymmetric C=0 prefill, cached decode parity, packed-document isolation & `active_mask`-invariant diagnostics
+  8. Checkpointed vs. uncheckpointed BPTT gradient & exact MoE `_load_total` parity (`top_k=3`)
+  9. Zero-training kill-switches (`flat_register`, `fifo_corrupt`, `max_depth_2`) + `ste_ops=True`
 
 Run from repo root:
     .venv/bin/python -m scripts.check_nautilus24
@@ -26,6 +27,7 @@ from models.nautilus24 import (
     Nautilus24ModelConfig,
     Nautilus24Transformer,
 )
+from shared.model_api import causal_interventions
 from shared.muon import MuonAdamW
 
 
@@ -58,14 +60,24 @@ def _tiny_cfg(**overrides) -> Nautilus24ModelConfig:
 def main() -> None:
     torch.manual_seed(1729)
 
-    # 1. Exact full-width parameter count & 12.0 MiB KV cache
+    # 1. Exact full-width parameter count, depth_triple, causal interventions & 12.0 MiB KV cache
     full_cfg = Nautilus24ModelConfig()
     assert full_cfg.expected_param_count() == NAUTILUS24_EXACT_PARAMS
+    assert full_cfg.depth_triple == (8, 12, 16)
     full_model = Nautilus24Transformer(full_cfg)
     actual_params = full_model.count_parameters()
     assert actual_params == NAUTILUS24_EXACT_PARAMS, f"Expected {NAUTILUS24_EXACT_PARAMS:,}, got {actual_params:,}"
     cache = full_model.make_cache(batch_size=1, max_seq_len=2048, dtype=torch.bfloat16, device="cpu")
     assert cache.persistent_bytes() == 12 * 1024 * 1024
+    c_eval, interventions = causal_interventions(full_model)
+    assert c_eval == 12 and [name for name, _ in interventions] == ["flat_register", "fifo_corrupt", "max_depth_2"]
+
+    # Check BF16 chamber footprint (12.0 KiB/token) and FP32 read_top() contract on full width
+    with torch.no_grad(), torch.autocast("cpu", dtype=torch.bfloat16):
+        ch_bf16, al_bf16 = full_model.stacks.init_state(torch.randn(1, 4, full_cfg.d_model))
+        assert ch_bf16.dtype == torch.bfloat16
+        assert ch_bf16.numel() * ch_bf16.element_size() // 4 == 12 * 1024
+        assert full_model.stacks.read_top(ch_bf16, al_bf16).dtype == torch.float32
 
     # 2. Optimizer param_groups hygiene
     groups = full_model.param_groups(0.1, use_muon=True, muon_weight_decay=0.05, core_lr_mult=0.7)
@@ -88,41 +100,79 @@ def main() -> None:
     r12_mflops = full_cfg.training_flops_per_token(2048, 12) / 1e6
     del full_model, cache, st_full
 
-    # 3. Exact deep-chamber shielding + occupancy-corrected empty-chamber write invariants
+    # 3. Exact deep-chamber shielding + pointer-derived live occupancy (pop vacates; tiny-prob push unattenuated)
     model = Nautilus24Transformer(_tiny_cfg()).eval()
     st = model.stacks
     with torch.no_grad():
         chambers = torch.randn(1, 4, 2, 8, 32)
-        chambers[:, :, :, 5:, :] = 0.0  # Chambers 5..7 empty
+        chambers[:, :, :, 5:, :] = 0.0
         alpha = torch.zeros(1, 4, 2, 8)
-        alpha[..., 4] = 1.0  # Pointer strictly at depth 4
-        occ = torch.zeros(1, 4, 2, 8)
-        occ[..., :5] = 1.0  # Chambers 0..4 occupied, 5..7 empty
+        alpha[..., 4] = 1.0
 
         top_f = st.read_top(chambers, alpha)
         u_moe = torch.randn(1, 4, 64)
-        ch_next, al_next, occ_next, _ = st.update_stacks(
-            chambers, alpha, occ, top_f, u_moe, stack_mode="normal", ste_ops=False
+        ch_next, al_next, _ = st.update_stacks(
+            chambers, alpha, top_f, u_moe, stack_mode="normal", ste_ops=False
         )
         # Deep chambers 0..3 have w_addr == 0 => bit-exact zero perturbation!
         torch.testing.assert_close(ch_next[:, :, :, :4, :], chambers[:, :, :, :4, :], rtol=0.0, atol=0.0)
         # Fresh empty chamber 5 receives full-magnitude v_new (no p_push attenuation!)
         v_expected = st.w_push_val(u_moe).view(1, 4, 2, 32)
         torch.testing.assert_close(ch_next[:, :, :, 5, :], v_expected, atol=1e-4, rtol=1e-4)
-        # Pointer remains normalized simplex
         torch.testing.assert_close(al_next.sum(dim=-1), torch.ones(1, 4, 2), atol=1e-6, rtol=1e-6)
-        assert occ_next.min().item() >= 0.0 and occ_next.max().item() <= 1.0
 
-    # 4. op_tau annealing schedule
+        # Controlled LIFO non-contamination sequence: Push +1 -> Pop -> 50% Push -1 / 50% NOOP => top == -0.5
+        ctrl = Nautilus24Transformer(_tiny_cfg()).eval().stacks
+        ctrl.w_op_up.weight.zero_()
+        ctrl.w_push_val.weight.copy_(torch.eye(64))
+        ch_s = torch.zeros(1, 1, 2, 8, 32)
+        al_s = torch.zeros(1, 1, 2, 8)
+        al_s[..., 0] = 1.0
+        ctrl.w_op_up.bias.copy_(torch.tensor([30.0, -30.0, -30.0, -30.0]).repeat(2))
+        ch_s, al_s, _ = ctrl.update_stacks(ch_s, al_s, ctrl.read_top(ch_s, al_s), torch.ones(1, 1, 64), stack_mode="normal")
+        torch.testing.assert_close(ctrl.read_top(ch_s, al_s), torch.ones(1, 1, 64), atol=1e-5, rtol=1e-5)
+        ctrl.w_op_up.bias.copy_(torch.tensor([-30.0, 30.0, -30.0, -30.0]).repeat(2))
+        ch_s, al_s, _ = ctrl.update_stacks(ch_s, al_s, ctrl.read_top(ch_s, al_s), torch.zeros(1, 1, 64), stack_mode="normal")
+        torch.testing.assert_close(ctrl.read_top(ch_s, al_s), torch.zeros(1, 1, 64), atol=1e-5, rtol=1e-5)
+        ctrl.w_op_up.bias.copy_(torch.tensor([0.0, -30.0, -30.0, 0.0]).repeat(2))
+        ch_s, al_s, _ = ctrl.update_stacks(ch_s, al_s, ctrl.read_top(ch_s, al_s), -torch.ones(1, 1, 64), stack_mode="normal")
+        torch.testing.assert_close(ctrl.read_top(ch_s, al_s), torch.full((1, 1, 64), -0.5), atol=1e-5, rtol=1e-5)
+
+        # Tiny-probability empty-chamber push (~1.13e-7) receives 100% of payload (no 1e-6 additive shrinkage)
+        ch_t = torch.zeros(1, 1, 2, 8, 32)
+        al_t = torch.zeros(1, 1, 2, 8)
+        al_t[..., 0] = 1.0
+        ctrl.w_op_up.bias.copy_(torch.tensor([-16.0, -40.0, -40.0, 0.0]).repeat(2))
+        ch_t, _, probs_t = ctrl.update_stacks(ch_t, al_t, ctrl.read_top(ch_t, al_t), torch.ones(1, 1, 64), stack_mode="normal")
+        assert 5e-8 < probs_t[..., 0].mean().item() < 2e-7
+        torch.testing.assert_close(ch_t[:, :, :, 1, :], torch.ones(1, 1, 2, 32), atol=1e-5, rtol=1e-5)
+
+    # 4. CPU BF16 autocast forward & backward (multi-token and single-token)
+    bf16_m = Nautilus24Transformer(_tiny_cfg()).train()
+    for seq_t in (16, 1):
+        bf16_m.zero_grad(set_to_none=True)
+        xb = torch.randint(2, 128, (1, seq_t))
+        yb = torch.randint(2, 128, (1, seq_t))
+        with torch.autocast("cpu", dtype=torch.bfloat16):
+            lb, loss_b, _ = bf16_m(xb, targets=yb, cycles=4, intra_doc_mask=False)
+        assert lb is not None and loss_b is not None and torch.isfinite(loss_b)
+        loss_b.backward()
+        assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in bf16_m.parameters())
+
+    # 5. op_tau annealing + cooldown STE schedule & state_dict persistence
     model.on_train_step_start(seen=0, total_tokens=1000, stable_end_tokens=800)
-    assert math.isclose(float(model.stacks.op_tau.item()), 1.0, rel_tol=1e-6)
+    assert math.isclose(float(model.stacks.op_tau.item()), 1.0, rel_tol=1e-6) and not model.stacks.ste_ops
     model.on_train_step_start(seen=400, total_tokens=1000, stable_end_tokens=800)
-    assert math.isclose(float(model.stacks.op_tau.item()), 0.625, rel_tol=1e-6)
+    assert math.isclose(float(model.stacks.op_tau.item()), 0.625, rel_tol=1e-6) and not model.stacks.ste_ops
     model.on_train_step_start(seen=900, total_tokens=1000, stable_end_tokens=800)
-    assert math.isclose(float(model.stacks.op_tau.item()), 0.25, rel_tol=1e-6)
+    assert math.isclose(float(model.stacks.op_tau.item()), 0.25, rel_tol=1e-6) and model.stacks.ste_ops
+    clone_ste = Nautilus24Transformer(_tiny_cfg())
+    clone_ste.load_state_dict(model.state_dict())
+    assert math.isclose(float(clone_ste.stacks.op_tau.item()), 0.25, rel_tol=1e-6) and clone_ste.stacks.ste_ops
     model.set_op_tau(1.0)
+    model.set_ste_ops(False)
 
-    # 5. Step-0 non-zero grads on stack controller + step-1 full-network wake-up via MuonAdamW
+    # 6. Step-0 non-zero grads on stack controller + step-1 full-network wake-up via MuonAdamW
     model.train()
     opt = MuonAdamW(
         model.param_groups(0.1, use_muon=True, muon_weight_decay=0.05, core_lr_mult=0.7),
@@ -146,7 +196,7 @@ def main() -> None:
     assert model.base.burrow_core.moe.load_balance_bias.mean().abs().item() < 1e-6
     opt.zero_grad(set_to_none=True)
 
-    # 6. Asymmetric C=0 prefill, cached decode parity, & packed-document isolation
+    # 7. Asymmetric C=0 prefill, cached decode parity, packed-doc isolation & active_mask-invariant diagnostics
     model.eval()
     ids = torch.randint(2, 128, (1, 16))
     for cyc in (0, 2, 4, 8):
@@ -165,7 +215,20 @@ def main() -> None:
         doc_logits = model(doc_ids, cycles=4, intra_doc_mask=True)[0]
         torch.testing.assert_close(doc_logits[0, 12:], doc_logits[1, 12:], atol=1e-5, rtol=1e-5)
 
-    # 7. Checkpointed vs. uncheckpointed BPTT gradient & exact MoE load-count parity (top_k=3)
+        mask = torch.zeros(1, 16, dtype=torch.bool)
+        mask[:, :8] = True
+        ids_alt = ids.clone()
+        ids_alt[:, 8:] = torch.randint(2, 128, (1, 8))
+        l1, _, d1 = model(ids, cycles=4, active_mask=mask, return_diagnostics=True, intra_doc_mask=False)
+        l2, _, d2 = model(ids_alt, cycles=4, active_mask=mask, return_diagnostics=True, intra_doc_mask=False)
+        torch.testing.assert_close(l1[:, :8], l2[:, :8], atol=1e-5, rtol=1e-5)
+        for k, v1 in d1.items():
+            if isinstance(v1, float):
+                assert math.isclose(v1, d2[k], rel_tol=1e-5, abs_tol=1e-6), f"Masked diagnostic {k} drifted: {v1} vs {d2[k]}"
+            else:
+                assert v1 == d2[k]
+
+    # 8. Checkpointed vs. uncheckpointed BPTT gradient & exact MoE load-count parity (top_k=3)
     ref_m = Nautilus24Transformer(_tiny_cfg(grad_checkpoint_burrow=False)).train()
     ckpt_m = Nautilus24Transformer(_tiny_cfg(grad_checkpoint_burrow=True)).train()
     ckpt_m.load_state_dict(ref_m.state_dict())
@@ -180,7 +243,7 @@ def main() -> None:
     assert ref_m.base.burrow_core.moe._load_total.item() == expected_loads
     assert ckpt_m.base.burrow_core.moe._load_total.item() == expected_loads
 
-    # 8. Kill-switches: flat_register, fifo_corrupt, max_depth_2, ste_ops=True
+    # 9. Kill-switches: flat_register, fifo_corrupt, max_depth_2, ste_ops=True
     with torch.no_grad():
         base_out = model(ids, cycles=6, intra_doc_mask=False)[0]
         for kw in (
@@ -195,7 +258,8 @@ def main() -> None:
 
     print(
         f"PASS check_nautilus24 | params={actual_params:,} (47.08 MiB BF16) | "
-        f"2x12x256 stacks (12.0 KiB/tok) | KV=12.0 MiB | R12={r12_mflops:.2f} MFLOP/tok"
+        f"depth_triple={full_cfg.depth_triple} | 2x12x256 stacks (12.0 KiB BF16/tok) | "
+        f"KV=12.0 MiB | R12={r12_mflops:.2f} MFLOP/tok"
     )
 
 

@@ -54,7 +54,15 @@ The [depth sweep](../../scripts/eval_mantis_depth.py) grades each Lua program in
 | M5 SFT | 9 | 165 | 24 | 114 | 29 | 157 |
 | M5 SFT | 12 | 165 | 24 | 114 | 28 | 131 |
 
-M5 gained one pair on each rule split going from six to nine cycles. Twelve cycles produced the same rule totals as nine. The next experiment worth running is a matched test of the optional [mid-loop specialist refresh](config.py), measuring long pairs and decode time together. This run used only the first-cycle specialist selections.
+M5 gained one pair on each rule split going from six to nine cycles. Twelve cycles produced the same rule totals as nine.
+
+### Future research — mid-loop specialist refresh
+
+**Would later cycles help more if Kestrel could reconsider its specialist choices?** The 1B run reused specialist outputs from cycle one. As the model works through a rule chain or Lua program, the next step may need different specialists. The flat depth results motivate this hypothesis but leave the cause open.
+
+The [existing refresh option](model.py) reruns both routers and recomputes specialist outputs from the updated state at cycle `C // 2 + 1` (cycle five of nine). At nine cycles and 2,048 positions, [estimated training compute](config.py) rises from 370.83 to 390.10 MFLOPs per token (+5.2%) with no added parameters.
+
+Compare [training runs](MODAL.md) with and without `--mid-refresh`, matching initialization, data order, token budget and Path A training. At six, nine and twelve cycles, measure 4–5 hop rule pairs, paired Lua execution and cached decode speed. Record how often each bank changes specialists. Look for repeatable accuracy gains at comparable latency before scaling to 2B.
 
 ## Did the gains transfer to new prompts?
 
