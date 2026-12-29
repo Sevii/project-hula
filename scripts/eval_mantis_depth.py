@@ -25,6 +25,7 @@ from shared.model_api import (
     FIREFLY_PHASE_MODES,
     MANTIS_ARCHES,
     NAUTILUS_STACK_MODES,
+    PISTOLSHRIMP_PISTON_MODES,
     PORTIA_CANVAS_MODES,
     SCORPION_SKEPTIC_MODES,
     SIDEWINDER_DECODE_MODES,
@@ -88,6 +89,14 @@ def validate_decode_mode(model, decode_mode: str | None) -> str | None:
     return decode_mode
 
 
+def validate_piston_mode(model, piston_mode: str | None) -> str | None:
+    if piston_mode is None:
+        return None
+    if getattr(model, "ARCH", None) != "pistolshrimp26":
+        raise ValueError(f"--piston-mode requires pistolshrimp26, got {getattr(model, 'ARCH', None)!r}")
+    return piston_mode
+
+
 def build_compare_options(model, *, tie_writes: bool = False, disable_expert_offsets: bool = False):
     if not (tie_writes or disable_expert_offsets):
         return None
@@ -119,6 +128,7 @@ def navigation(
     skeptic_mode=None,
     canvas_mode=None,
     decode_mode=None,
+    piston_mode=None,
 ):
     settings = resolve_depth_kwargs(model, depth)
     if compare_options is not None:
@@ -137,6 +147,8 @@ def navigation(
         settings["canvas_mode"] = canvas_mode
     if decode_mode is not None:
         settings["decode_mode"] = decode_mode
+    if piston_mode is not None:
+        settings["piston_mode"] = piston_mode
     policy = model_policy(model, tok, device, settings=settings)
     decisions = []
 
@@ -228,6 +240,12 @@ def main():
         default=None,
         help="Sidewinder-36M decode mode (wavefront_lossless, serial_stage4, stage1_only)",
     )
+    p.add_argument(
+        "--piston-mode",
+        choices=PISTOLSHRIMP_PISTON_MODES,
+        default=None,
+        help="PistolShrimp-26M causal intervention (normal, zero_loops, mask_pistons)",
+    )
     args = p.parse_args()
     args.pilot = args.pilot.expanduser()
     if args.limit < 1 or min(args.cycles) < 0 or len(set(args.cycles)) != len(args.cycles):
@@ -271,6 +289,7 @@ def main():
         "skeptic_mode": args.skeptic_mode,
         "canvas_mode": args.canvas_mode,
         "decode_mode": args.decode_mode,
+        "piston_mode": args.piston_mode,
         "models": [],
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -291,6 +310,7 @@ def main():
         skeptic_mode = validate_skeptic_mode(model, args.skeptic_mode)
         canvas_mode = validate_canvas_mode(model, args.canvas_mode)
         decode_mode = validate_decode_mode(model, args.decode_mode)
+        piston_mode = validate_piston_mode(model, args.piston_mode)
         row = {
             "arch": model.ARCH,
             "ckpt": str(ckpt),
@@ -322,6 +342,7 @@ def main():
                     skeptic_mode=skeptic_mode,
                     canvas_mode=canvas_mode,
                     decode_mode=decode_mode,
+                    piston_mode=piston_mode,
                 )
             reasoning = {
                 k: eval_prontoqa_pairs(
@@ -337,6 +358,7 @@ def main():
                     skeptic_mode=skeptic_mode,
                     canvas_mode=canvas_mode,
                     decode_mode=decode_mode,
+                    piston_mode=piston_mode,
                     max_pairs=args.limit,
                     device=device,
                 )
@@ -356,6 +378,7 @@ def main():
                     skeptic_mode=skeptic_mode,
                     canvas_mode=canvas_mode,
                     decode_mode=decode_mode,
+                    piston_mode=piston_mode,
                     max_items=args.limit,
                     device=device,
                 )

@@ -18,6 +18,7 @@ from shared.model_api import (
     CUTTLEFISH_OP_MODES,
     FIREFLY_PHASE_MODES,
     NAUTILUS_STACK_MODES,
+    PISTOLSHRIMP_PISTON_MODES,
     PORTIA_CANVAS_MODES,
     SCORPION_SKEPTIC_MODES,
     SIDEWINDER_DECODE_MODES,
@@ -74,6 +75,7 @@ def score(
     skeptic_mode=None,
     canvas_mode=None,
     decode_mode=None,
+    piston_mode=None,
 ):
     ids = tok.encode(item["prompt"], add_special_tokens=False).ids
     eos = tok.token_to_id("<|eos|>")
@@ -88,6 +90,7 @@ def score(
         skeptic_mode=skeptic_mode,
         canvas_mode=canvas_mode,
         decode_mode=decode_mode,
+        piston_mode=piston_mode,
     )
     tokens = model.generate_asymmetric(
         torch.tensor([ids], device=device),
@@ -166,6 +169,12 @@ def main():
         default=None,
         help="Sidewinder-36M decode mode (wavefront_lossless, serial_stage4, stage1_only)",
     )
+    p.add_argument(
+        "--piston-mode",
+        choices=PISTOLSHRIMP_PISTON_MODES,
+        default=None,
+        help="PistolShrimp-26M causal intervention (normal, zero_loops, mask_pistons)",
+    )
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     rows = select_pairs(args.pairs, args.per_family)
@@ -194,6 +203,7 @@ def main():
         "skeptic_mode": args.skeptic_mode,
         "canvas_mode": args.canvas_mode,
         "decode_mode": args.decode_mode,
+        "piston_mode": args.piston_mode,
         "models": [],
     }
     for ckpt in args.checkpoints:
@@ -219,6 +229,8 @@ def main():
             raise ValueError(f"--canvas-mode requires portia28, got {getattr(model, 'ARCH', None)!r}")
         if args.decode_mode is not None and getattr(model, "ARCH", None) != "sidewinder36":
             raise ValueError(f"--decode-mode requires sidewinder36, got {getattr(model, 'ARCH', None)!r}")
+        if args.piston_mode is not None and getattr(model, "ARCH", None) != "pistolshrimp26":
+            raise ValueError(f"--piston-mode requires pistolshrimp26, got {getattr(model, 'ARCH', None)!r}")
         hits = defaultdict(list)
         for row in rows:
             hits[row["family"]].append(
@@ -237,6 +249,7 @@ def main():
                         skeptic_mode=args.skeptic_mode,
                         canvas_mode=args.canvas_mode,
                         decode_mode=args.decode_mode,
+                        piston_mode=args.piston_mode,
                     )
                     for s in ("a", "b")
                 )

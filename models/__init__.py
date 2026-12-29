@@ -145,6 +145,10 @@ def load_model_from_ckpt(
                 from models.sidewinder36.train import sidewinder36_custom_kernels
 
                 kernels = sidewinder36_custom_kernels()
+            elif arch == "pistolshrimp26":
+                from models.pistolshrimp26.train import pistolshrimp26_custom_kernels
+
+                kernels = pistolshrimp26_custom_kernels()
             else:
                 from models.mantis50.cli import custom_kernels
 
@@ -220,6 +224,13 @@ def load_model_from_ckpt(
             )
 
             model = Sidewinder36Transformer(Sidewinder36ModelConfig(**mcfg_dict), kernels).to(device)
+        elif arch == "pistolshrimp26":
+            from models.pistolshrimp26 import (
+                PistolShrimp26ModelConfig,
+                PistolShrimp26Transformer,
+            )
+
+            model = PistolShrimp26Transformer(PistolShrimp26ModelConfig(**mcfg_dict), kernels).to(device)
         elif arch == "mantis_prime":
             from models.mantis_prime import (
                 MantisPrimeModelConfig,

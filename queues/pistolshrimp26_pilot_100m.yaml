@@ -1,0 +1,29 @@
+batch: pistolshrimp26_pilot_100m_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 15
+
+jobs:
+  - name: pistolshrimp26_pilot_100m_v1
+    description: "100M PistolShrimp-26M pretraining pilot on mantis50_v1 (BF16 Muon, pretrain_v2 progressive R8->8/12->8/12/16, mb=4, ckpt-c16-only, detached 256-tok chunk folding + Stage-1 aux LM)"
+    est_min: 40
+    run_dir: runs/pistolshrimp26/pistolshrimp26_pilot_100m_v1
+    artifact: runs/pistolshrimp26/pistolshrimp26_pilot_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.pistolshrimp26.train
+      - --stage
+      - pilot
+      - --run-name
+      - pistolshrimp26_pilot_100m_v1
+      - --pretrain-v2
+      - --micro-batch-size
+      - "4"
+      - --no-grad-ckpt
+      - --kernels
+      - custom
