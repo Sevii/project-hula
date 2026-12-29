@@ -24,6 +24,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
+import models.chameleon38.kernels  # noqa: F401
 import models.mantis_turbo.kernels  # noqa: F401
 import models.trapdoor24.kernels  # noqa: F401
 from models.chameleon38.config import CHAMELEON38_ARCH, Chameleon38ModelConfig
@@ -232,8 +233,18 @@ class ChebyshevBurrowBasis(nn.Module):
         dtype: torch.dtype,
         *,
         basis_bank: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor] | None = None,
+        synth_backend: str = "torch",
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Materialize `(W_q, W_o, W_gate, W_up, W_down)` for one virtual depth `l` from `coeff [K]`."""
+        if synth_backend == "custom" and self.w_q_basis.is_cuda and basis_bank is None:
+            synth_fn = get_op("chameleon_cheb_synth", synth_backend)  # type: ignore[arg-type]
+            return (
+                synth_fn(coeff, self.w_q_basis, out_dtype=dtype),
+                synth_fn(coeff, self.w_o_basis, out_dtype=dtype),
+                synth_fn(coeff, self.w_gate_basis, out_dtype=dtype),
+                synth_fn(coeff, self.w_up_basis, out_dtype=dtype),
+                synth_fn(coeff, self.w_down_basis, out_dtype=dtype),
+            )
         w_q_b, w_o_b, w_gate_b, w_up_b, w_down_b = (
             self.cast_basis_bank(dtype) if basis_bank is None else basis_bank
         )
@@ -246,6 +257,23 @@ class ChebyshevBurrowBasis(nn.Module):
             w_down = torch.einsum("k,kij->ij", c, w_down_b)
         return w_q, w_o, w_gate, w_up, w_down
 
+    def synthesize_all(
+        self,
+        coeffs: torch.Tensor,
+        dtype: torch.dtype,
+        *,
+        synth_backend: str = "custom",
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Materialize all `L` virtual layers `(W_q..W_down) [L, out, in]` in one pass over each basis bank."""
+        synth_fn = get_op("chameleon_cheb_synth", synth_backend)  # type: ignore[arg-type]
+        return (
+            synth_fn(coeffs, self.w_q_basis, out_dtype=dtype),
+            synth_fn(coeffs, self.w_o_basis, out_dtype=dtype),
+            synth_fn(coeffs, self.w_gate_basis, out_dtype=dtype),
+            synth_fn(coeffs, self.w_up_basis, out_dtype=dtype),
+            synth_fn(coeffs, self.w_down_basis, out_dtype=dtype),
+        )
+
     @torch.no_grad()
     def get_materialized(
         self,
@@ -253,23 +281,30 @@ class ChebyshevBurrowBasis(nn.Module):
         *,
         cheb_mode: ChebMode,
         dtype: torch.dtype,
+        synth_backend: str = "torch",
     ) -> list[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]]:
         """Pre-materialize all `L` virtual layers once for zero-overhead `B=1` inference decode."""
         key = (depth, cheb_mode, dtype, self.w_q_basis.device, self._param_cache_tokens())
         if self._mat_cache_key == key and self._mat_cache_layers is not None:
             return self._mat_cache_layers
         coeffs = self.coefficients(depth, cheb_mode=cheb_mode)
-        basis_bank = self.cast_basis_bank(dtype)
-        layers = [self.synthesize_layer(coeffs[l], dtype, basis_bank=basis_bank) for l in range(depth)]
+        if synth_backend == "custom" and self.w_q_basis.is_cuda and depth > 0:
+            wq_a, wo_a, wg_a, wu_a, wd_a = self.synthesize_all(coeffs, dtype, synth_backend=synth_backend)
+            layers = [(wq_a[l], wo_a[l], wg_a[l], wu_a[l], wd_a[l]) for l in range(depth)]
+        else:
+            basis_bank = self.cast_basis_bank(dtype)
+            layers = [self.synthesize_layer(coeffs[l], dtype, basis_bank=basis_bank) for l in range(depth)]
         self._mat_cache_key = key
         self._mat_cache_layers = layers
         return layers
 
-    def ortho_loss(self) -> torch.Tensor:
+    def ortho_loss(self, *, ortho_backend: str = "torch") -> torch.Tensor:
         """Sum of pairwise squared cosine similarities across `W_down_basis` bases (0 when orthogonal)."""
         k = self.n_bases
         if k <= 1:
             return self.w_down_basis.new_zeros((), dtype=torch.float32)
+        if ortho_backend == "custom" and self.w_down_basis.is_cuda:
+            return get_op("chameleon_ortho_loss", ortho_backend)(self.w_down_basis, 1e-8)  # type: ignore[arg-type]
         with torch.amp.autocast(device_type=self.w_down_basis.device.type, enabled=False):
             flat = F.normalize(self.w_down_basis.float().reshape(k, -1), dim=-1, eps=1e-8)
             gram = flat @ flat.T
@@ -324,7 +359,8 @@ class Chameleon38Transformer(Mantis50Transformer):
         coeff = float(self.cfg.ortho_reg_coeff)
         if coeff <= 0.0 or self.cfg.n_cheb_bases <= 1:
             return None
-        return coeff * self.cheb_burrow.ortho_loss()
+        ortho_b = self.kernels.backend_for("chameleon_ortho_loss")
+        return coeff * self.cheb_burrow.ortho_loss(ortho_backend=ortho_b)
 
     def materialize_for_depth(
         self,
@@ -336,7 +372,10 @@ class Chameleon38Transformer(Mantis50Transformer):
         """Explicitly pre-materialize virtual layers `0..L-1` for zero-synthesis-cost inference."""
         eff_depth = self.cfg.default_eval_cycles if depth is None else int(depth)
         eff_dtype = self.cheb_burrow.w_q_basis.dtype if dtype is None else dtype
-        return self.cheb_burrow.get_materialized(eff_depth, cheb_mode=cheb_mode, dtype=eff_dtype)
+        synth_b = self.kernels.backend_for("chameleon_cheb_synth")
+        return self.cheb_burrow.get_materialized(
+            eff_depth, cheb_mode=cheb_mode, dtype=eff_dtype, synth_backend=synth_b
+        )
 
     def clear_materialized(self) -> None:
         self.cheb_burrow.clear_materialized()
@@ -484,14 +523,48 @@ class Chameleon38Transformer(Mantis50Transformer):
         bc = self.base.burrow_core
         assert bc is not None and bc.mhc is not None
         b, t, _, _ = lanes.shape
+        mhc_prep_b = self.kernels.backend_for("chameleon_mhc_prep")
+        lane_comb_b = self.kernels.backend_for("chameleon_lane_combine_rmsnorm")
+        qnorm_rope_b = self.kernels.backend_for("chameleon_qnorm_partial_rope")
+        ch_swiglu_b = self.kernels.backend_for("chameleon_swiglu")
+        ode_lerp_b = self.kernels.backend_for("chameleon_ode_lerp")
 
-        m_mat, alpha_a, beta_a, alpha_m, beta_m, gamma = bc.mhc(
-            lanes, h_sync, collapse_lanes=collapse_lanes, sinkhorn_backend=sinkhorn_backend
-        )
-        u_a = (lanes.float() * alpha_a.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
-        z_a = bc.attn_norm(u_a, rmsnorm_backend)
+        if collapse_lanes or mhc_prep_b != "custom" or not lanes.is_cuda:
+            m_mat, alpha_a, beta_a, alpha_m, beta_m, gamma = bc.mhc(
+                lanes, h_sync, collapse_lanes=collapse_lanes, sinkhorn_backend=sinkhorn_backend
+            )
+        else:
+            mhc = bc.mhc
+            rms_l, rms_d = get_op("chameleon_mhc_prep", mhc_prep_b)(lanes, h_sync, mhc.rmsnorm_eps)  # type: ignore[arg-type]
+            k = mhc.k_lanes
+            sig = mhc.w_sig(rms_l).reshape(b, t, k * mhc.w_sig.out_features)
+            d_feat = mhc.w_delta(rms_d)
+            raw = mhc.w_out(F.silu(mhc.w_h(torch.cat((sig, d_feat), dim=-1)))).float()
+            m_log, aa_log, ba_log, am_log, bm_log, g_log = torch.split(raw, [k * k, k, k, k, k, k], dim=-1)
+            sinkhorn_fn = get_op("trapdoor_sinkhorn", sinkhorn_backend)  # type: ignore[arg-type]
+            m_mat = sinkhorn_fn(m_log.view(b, t, k, k), mhc.sinkhorn_iters)
+            alpha_a = F.softmax(aa_log, dim=-1)
+            beta_a = torch.sigmoid(ba_log)
+            alpha_m = F.softmax(am_log, dim=-1)
+            beta_m = torch.sigmoid(bm_log)
+            gamma = torch.sigmoid(g_log)
+
+        if lane_comb_b == "custom" and lanes.is_cuda:
+            z_a = get_op("chameleon_lane_combine_rmsnorm", lane_comb_b)(  # type: ignore[arg-type]
+                lanes, alpha_a, bc.attn_norm.weight, bc.attn_norm.eps
+            )
+        else:
+            u_a = (lanes.float() * alpha_a.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
+            z_a = bc.attn_norm(u_a, rmsnorm_backend)
+
         q = F.linear(z_a, w_q).view(b, t, bc.n_q_heads, bc.head_dim).transpose(1, 2)
-        q = apply_partial_rope_single(bc.q_norm(q), cos, sin, bc.rotary_dim)
+        if qnorm_rope_b == "custom" and q.is_cuda:
+            q = get_op("chameleon_qnorm_partial_rope", qnorm_rope_b)(  # type: ignore[arg-type]
+                q, bc.q_norm.weight, cos, sin, bc.rotary_dim, bc.q_norm.eps
+            )
+        else:
+            q = apply_partial_rope_single(bc.q_norm(q), cos, sin, bc.rotary_dim)
+
         if is_cached:
             attn_out = _cached_causal_sdpa(q, k_mem, v_mem, start_pos)
         else:
@@ -502,13 +575,22 @@ class Chameleon38Transformer(Mantis50Transformer):
         lanes_mid, u_m = sc_fn(lanes, d_attn, beta_a, alpha_m)
 
         z_m = bc.mlp_norm(u_m, rmsnorm_backend)
-        swiglu_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
-        d_ffn = F.linear(swiglu_fn(F.linear(z_m, w_gate), F.linear(z_m, w_up)), w_down)
+        if ch_swiglu_b == "custom" and z_m.is_cuda:
+            d_ffn = F.linear(
+                get_op("chameleon_swiglu", ch_swiglu_b)(F.linear(z_m, w_gate), F.linear(z_m, w_up)),  # type: ignore[arg-type]
+                w_down,
+            )
+        else:
+            swiglu_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
+            d_ffn = F.linear(swiglu_fn(F.linear(z_m, w_gate), F.linear(z_m, w_up)), w_down)
 
         mw_fn = get_op("trapdoor_mhc_mix_writeback", mhc_mix_backend)  # type: ignore[arg-type]
         lanes_next = mw_fn(lanes_mid, m_mat, h_sync, d_ffn, gamma, beta_m)
         if dt_scale != 1.0:
-            lanes_next = (lanes.float() + dt_scale * (lanes_next.float() - lanes.float())).to(lanes.dtype)
+            if ode_lerp_b == "custom" and lanes.is_cuda:
+                lanes_next = get_op("chameleon_ode_lerp", ode_lerp_b)(lanes, lanes_next, dt_scale)  # type: ignore[arg-type]
+            else:
+                lanes_next = (lanes.float() + dt_scale * (lanes_next.float() - lanes.float())).to(lanes.dtype)
         return lanes_next
 
     def _pool_lanes(self, lanes: torch.Tensor) -> torch.Tensor:
@@ -576,6 +658,9 @@ class Chameleon38Transformer(Mantis50Transformer):
         cmp_prep_b = self.kernels.backend_for("mantis_compare_prep")
         cmp_wb_b = self.kernels.backend_for("mantis_compare_writeback")
         cmp_dec_b = self.kernels.backend_for("mantis_compare_decode")
+        cheb_synth_b = self.kernels.backend_for("chameleon_cheb_synth")
+        ch_swiglu_b = self.kernels.backend_for("chameleon_swiglu")
+        ode_lerp_b = self.kernels.backend_for("chameleon_ode_lerp")
 
         use_intra = self.cfg.intra_doc_mask if intra_doc_mask is None else bool(intra_doc_mask)
         block_mask = None
@@ -643,7 +728,9 @@ class Chameleon38Transformer(Mantis50Transformer):
         use_mat_now = can_use_mat and do_mat and c_req > 0
 
         mat_layers = (
-            self.cheb_burrow.get_materialized(c_req, cheb_mode=cheb_mode, dtype=work_dtype)
+            self.cheb_burrow.get_materialized(
+                c_req, cheb_mode=cheb_mode, dtype=work_dtype, synth_backend=cheb_synth_b
+            )
             if use_mat_now
             else None
         )
@@ -652,17 +739,23 @@ class Chameleon38Transformer(Mantis50Transformer):
             if use_mat_now
             else self.cheb_burrow.coefficients(c_req, cheb_mode=cheb_mode, device=input_ids.device)
         )
-        basis_bank = (
-            self.cheb_burrow.cast_basis_bank(work_dtype)
-            if (not use_mat_now and c_req > 0)
-            else None
-        )
 
         use_ckpt_a = self.cfg.grad_checkpoint_burrow and self.training and torch.is_grad_enabled()
         use_ckpt_b = (
             (self.cfg.grad_checkpoint_compare or self.cfg.grad_checkpoint_burrow)
             and self.training
             and torch.is_grad_enabled()
+        )
+        use_custom_synth = (cheb_synth_b == "custom") and input_ids.is_cuda
+        batched_layers = (
+            self.cheb_burrow.synthesize_all(coeffs, work_dtype, synth_backend=cheb_synth_b)
+            if (not use_mat_now and c_req > 0 and use_custom_synth and not (use_ckpt_a and not return_diagnostics))
+            else None
+        )
+        basis_bank = (
+            self.cheb_burrow.cast_basis_bank(work_dtype)
+            if (not use_mat_now and c_req > 0 and not use_custom_synth)
+            else None
         )
         rel_deltas: list[float] = []
         b_stats_list: list[dict[str, float]] = []
@@ -697,57 +790,125 @@ class Chameleon38Transformer(Mantis50Transformer):
                     start_pos=start_pos,
                     collapse_lanes=collapse_lanes,
                 )
+            elif batched_layers is not None:
+                lanes = self._virtual_gear_a_step(
+                    lanes,
+                    h_sync,
+                    k_mem_full,
+                    v_mem_full,
+                    cos,
+                    sin,
+                    w_q=batched_layers[0][l],
+                    w_o=batched_layers[1][l],
+                    w_gate=batched_layers[2][l],
+                    w_up=batched_layers[3][l],
+                    w_down=batched_layers[4][l],
+                    dt_scale=dt_scale,
+                    rmsnorm_backend=rmsnorm_b,
+                    swiglu_backend=swiglu_b,
+                    sinkhorn_backend=sinkhorn_b,
+                    mhc_scatter_backend=mhc_sc_b,
+                    mhc_mix_backend=mhc_mw_b,
+                    block_mask=block_mask,
+                    dense_mask=dense_mask,
+                    is_cached=cache is not None,
+                    start_pos=start_pos,
+                    collapse_lanes=collapse_lanes,
+                )
             else:
-                assert coeffs is not None and basis_bank is not None
+                assert coeffs is not None
                 c_l = coeffs[l]
                 if use_ckpt_a and not return_diagnostics:
+                    if use_custom_synth:
 
-                    def _ckpt_a(st, hs, km, vm, cf, wqb, wob, wgb, wub, wdb):
-                        wq, wo, wg, wu, wd = self.cheb_burrow.synthesize_layer(
-                            cf,
-                            work_dtype,
-                            basis_bank=(wqb, wob, wgb, wub, wdb),
-                        )
-                        return self._virtual_gear_a_step(
-                            st,
-                            hs,
-                            km,
-                            vm,
-                            cos,
-                            sin,
-                            w_q=wq,
-                            w_o=wo,
-                            w_gate=wg,
-                            w_up=wu,
-                            w_down=wd,
-                            dt_scale=dt_scale,
-                            rmsnorm_backend=rmsnorm_b,
-                            swiglu_backend=swiglu_b,
-                            sinkhorn_backend=sinkhorn_b,
-                            mhc_scatter_backend=mhc_sc_b,
-                            mhc_mix_backend=mhc_mw_b,
-                            block_mask=block_mask,
-                            dense_mask=dense_mask,
-                            is_cached=cache is not None,
-                            start_pos=start_pos,
-                            collapse_lanes=collapse_lanes,
-                        )
+                        def _ckpt_a_custom(st, hs, km, vm, cf):
+                            wq, wo, wg, wu, wd = self.cheb_burrow.synthesize_layer(
+                                cf, work_dtype, synth_backend=cheb_synth_b
+                            )
+                            return self._virtual_gear_a_step(
+                                st,
+                                hs,
+                                km,
+                                vm,
+                                cos,
+                                sin,
+                                w_q=wq,
+                                w_o=wo,
+                                w_gate=wg,
+                                w_up=wu,
+                                w_down=wd,
+                                dt_scale=dt_scale,
+                                rmsnorm_backend=rmsnorm_b,
+                                swiglu_backend=swiglu_b,
+                                sinkhorn_backend=sinkhorn_b,
+                                mhc_scatter_backend=mhc_sc_b,
+                                mhc_mix_backend=mhc_mw_b,
+                                block_mask=block_mask,
+                                dense_mask=dense_mask,
+                                is_cached=cache is not None,
+                                start_pos=start_pos,
+                                collapse_lanes=collapse_lanes,
+                            )
 
-                    lanes = checkpoint(
-                        _ckpt_a,
-                        lanes,
-                        h_sync,
-                        k_mem_full,
-                        v_mem_full,
-                        c_l,
-                        *basis_bank,
-                        use_reentrant=False,
-                    )
+                        lanes = checkpoint(
+                            _ckpt_a_custom,
+                            lanes,
+                            h_sync,
+                            k_mem_full,
+                            v_mem_full,
+                            c_l,
+                            use_reentrant=False,
+                        )
+                    else:
+                        assert basis_bank is not None
+
+                        def _ckpt_a(st, hs, km, vm, cf, wqb, wob, wgb, wub, wdb):
+                            wq, wo, wg, wu, wd = self.cheb_burrow.synthesize_layer(
+                                cf,
+                                work_dtype,
+                                basis_bank=(wqb, wob, wgb, wub, wdb),
+                            )
+                            return self._virtual_gear_a_step(
+                                st,
+                                hs,
+                                km,
+                                vm,
+                                cos,
+                                sin,
+                                w_q=wq,
+                                w_o=wo,
+                                w_gate=wg,
+                                w_up=wu,
+                                w_down=wd,
+                                dt_scale=dt_scale,
+                                rmsnorm_backend=rmsnorm_b,
+                                swiglu_backend=swiglu_b,
+                                sinkhorn_backend=sinkhorn_b,
+                                mhc_scatter_backend=mhc_sc_b,
+                                mhc_mix_backend=mhc_mw_b,
+                                block_mask=block_mask,
+                                dense_mask=dense_mask,
+                                is_cached=cache is not None,
+                                start_pos=start_pos,
+                                collapse_lanes=collapse_lanes,
+                            )
+
+                        lanes = checkpoint(
+                            _ckpt_a,
+                            lanes,
+                            h_sync,
+                            k_mem_full,
+                            v_mem_full,
+                            c_l,
+                            *basis_bank,
+                            use_reentrant=False,
+                        )
                 else:
                     w_q_l, w_o_l, w_gate_l, w_up_l, w_down_l = self.cheb_burrow.synthesize_layer(
                         c_l,
                         work_dtype,
                         basis_bank=basis_bank,
+                        synth_backend=cheb_synth_b,
                     )
                     lanes = self._virtual_gear_a_step(
                         lanes,
@@ -805,9 +966,12 @@ class Chameleon38Transformer(Mantis50Transformer):
                         return_stats=return_diagnostics,
                     )
                 if dt_scale != 1.0:
-                    lanes = (lanes_pre_b.float() + dt_scale * (lanes_b.float() - lanes_pre_b.float())).to(
-                        lanes_pre_b.dtype
-                    )
+                    if ode_lerp_b == "custom" and lanes_pre_b.is_cuda:
+                        lanes = get_op("chameleon_ode_lerp", ode_lerp_b)(lanes_pre_b, lanes_b, dt_scale)  # type: ignore[arg-type]
+                    else:
+                        lanes = (lanes_pre_b.float() + dt_scale * (lanes_b.float() - lanes_pre_b.float())).to(
+                            lanes_pre_b.dtype
+                        )
                 else:
                     lanes = lanes_b
                 if stats_b is not None:
@@ -827,8 +991,13 @@ class Chameleon38Transformer(Mantis50Transformer):
         eff_alpha = self.cfg.exit_sync_alpha if alpha is None else float(alpha)
         x = exit_boundary(pooled, h_sync, normalize=eff_norm, alpha=eff_alpha, eps=self.cfg.rmsnorm_eps)
         z = coda.coda_norm(x, rmsnorm_b)
-        swiglu_fn = get_op("swiglu", swiglu_b)  # type: ignore[arg-type]
-        h_coda = x + coda.w_down(swiglu_fn(coda.w_gate(z), coda.w_up(z)))
+        if ch_swiglu_b == "custom" and z.is_cuda:
+            h_coda = x + coda.w_down(
+                get_op("chameleon_swiglu", ch_swiglu_b)(coda.w_gate(z), coda.w_up(z))  # type: ignore[arg-type]
+            )
+        else:
+            swiglu_fn = get_op("swiglu", swiglu_b)  # type: ignore[arg-type]
+            h_coda = x + coda.w_down(swiglu_fn(coda.w_gate(z), coda.w_up(z)))
         h_out = m.final_norm(h_coda, rmsnorm_b)
 
         diag: dict[str, Any] | None = None

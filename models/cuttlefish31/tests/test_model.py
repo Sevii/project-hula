@@ -13,6 +13,7 @@ from models.cuttlefish31 import (
     Cuttlefish31ModelConfig,
     Cuttlefish31Transformer,
 )
+from shared.kernels.registry import KernelConfig
 from shared.muon import MuonAdamW
 
 
@@ -64,11 +65,11 @@ def test_full_width_exact_param_count_kv_depth_triple_and_2x_sync():
     cache = model.make_cache(batch_size=1, max_seq_len=2048, dtype=torch.bfloat16, device="cpu")
     assert cache.persistent_bytes() == 12 * 1024 * 1024
 
-    # BF16 fast-weight state footprint: 4 x 64 x 64 x 2B == 32.0 KiB/token
+    # FP32 fast-weight state footprint: 4 x 64 x 64 x 4B == 64.0 KiB/token (retained under BF16 autocast)
     with torch.no_grad(), torch.autocast("cpu", dtype=torch.bfloat16):
         m_ops = model.fast_op.init_operators(torch.randn(1, 4, cfg.d_model))
-        assert m_ops.dtype == torch.bfloat16
-        assert m_ops.numel() * m_ops.element_size() // 4 == 32 * 1024
+        assert m_ops.dtype == torch.float32
+        assert m_ops.numel() * m_ops.element_size() // 4 == 64 * 1024
 
 
 def test_damped_householder_identity_contraction_and_freeze_c1():
@@ -283,3 +284,213 @@ def test_checkpointing_gradient_load_parity_and_kill_switches():
             alt, _, _ = ref(x, cycles=6, **kw)
             assert alt is not None and torch.isfinite(alt).all()
             assert not torch.equal(alt, base_logits)
+
+
+@pytest.mark.parametrize("chunk_size", [1, 14])
+@torch.no_grad()
+def test_cached_document_isolation_across_eos_boundary(chunk_size):
+    torch.manual_seed(7)
+    model = Cuttlefish31Transformer(tiny()).eval()
+    ids = torch.randint(2, 64, (2, 24))
+    ids[0, 9] = model.cfg.eos_id
+    ids[1, 9:] = ids[0, 9:]
+
+    full = model(ids, cycles=4, intra_doc_mask=True)[0][:, 10:]
+    torch.testing.assert_close(full[0], full[1], rtol=1e-5, atol=1e-5)
+
+    def decode(mask: bool) -> torch.Tensor:
+        kv = model.make_cache(batch_size=2, max_seq_len=24, dtype=torch.float32, device="cpu")
+        model(ids[:, :10], cycles=0, cache=kv, prefix_only=True, intra_doc_mask=mask)
+        return torch.cat(
+            [
+                model(chunk, cache=kv, cycles=4, intra_doc_mask=mask)[0]
+                for chunk in ids[:, 10:].split(chunk_size, dim=1)
+            ],
+            dim=1,
+        )
+
+    unmasked = decode(False)
+    assert (unmasked[0] - unmasked[1]).abs().max().item() > 1e-3
+    masked = decode(True)
+    torch.testing.assert_close(masked[0], masked[1], rtol=1e-5, atol=1e-5)
+    torch.testing.assert_close(masked, full, rtol=1e-5, atol=1e-5)
+
+
+@torch.no_grad()
+def test_fp32_recurrent_operator_preserves_spectral_norm_under_bf16_autocast():
+    torch.manual_seed(1729)
+    model = Cuttlefish31Transformer(tiny()).eval()
+    ids = torch.randint(2, 64, (2, 12))
+
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        # Verify step() keeps m_next in FP32 even under BF16 autocast
+        lanes = torch.randn(1, 4, 4, 64, dtype=torch.bfloat16)
+        h_sync = torch.randn(1, 4, 64, dtype=torch.bfloat16)
+        m_ops = model.fast_op.init_operators(h_sync)
+        assert m_ops.dtype == torch.float32
+        _, m_next, _ = model.fast_op.step(
+            lanes,
+            model._pool_lanes(lanes),
+            m_ops,
+            h_sync,
+            cycle_idx=0,
+            op_mode="normal",
+            rmsnorm_backend="torch",
+            swiglu_backend="torch",
+        )
+        assert m_next.dtype == torch.float32
+
+        for cycles in (1, 12, 30):
+            _, _, diag = model(ids, cycles=cycles, intra_doc_mask=False, return_diagnostics=True)
+            assert diag is not None
+            assert diag["op_spec_norm_max"] <= 1.0 + 1e-5, (
+                f"BF16 autocast spectral norm drift at C={cycles}: {diag['op_spec_norm_max']}"
+            )
+
+
+@torch.no_grad()
+def test_diagonal_ablation_clears_offdiagonal_recurrent_memory():
+    torch.manual_seed(13)
+    model = Cuttlefish31Transformer(tiny()).eval()
+    fo = model.fast_op
+    eye = torch.eye(fo.op_dim).view(1, 1, 1, fo.op_dim, fo.op_dim)
+    off_mask = eye == 0
+
+    lanes = torch.randn(1, 4, 4, 64)
+    h_sync = torch.randn(1, 4, 64)
+    m_diag = fo.init_operators(h_sync)
+    for cyc in range(4):
+        lanes, m_diag, _ = fo.step(
+            lanes,
+            model._pool_lanes(lanes),
+            m_diag,
+            h_sync,
+            cycle_idx=cyc,
+            op_mode="diagonal",
+            rmsnorm_backend="torch",
+            swiglu_backend="torch",
+        )
+        assert m_diag.dtype == torch.float32
+        assert m_diag[..., off_mask.squeeze()].abs().max().item() == 0.0
+        assert torch.linalg.matrix_norm(m_diag, ord=2).max().item() <= 1.0 + 1e-5
+
+    ids = torch.randint(2, 64, (2, 12))
+    _, _, diag = model(ids, cycles=6, op_mode="diagonal", intra_doc_mask=False, return_diagnostics=True)
+    assert diag is not None
+    assert diag["op_offdiag_energy_frac"] == 0.0
+    assert diag["op_spec_norm_max"] <= 1.0 + 1e-5
+
+
+def test_sequential_matvec_matches_explicit_m_squared():
+    torch.manual_seed(42)
+    model = Cuttlefish31Transformer(tiny()).train()
+    fo = model.fast_op
+    lanes = torch.randn(1, 4, 4, 64, requires_grad=True)
+    p_a = torch.randn(1, 4, 64, requires_grad=True)
+    h_sync = torch.randn(1, 4, 64)
+    m_ops = fo.init_operators(h_sync)
+
+    # Actual sequential matvec implementation
+    lanes_seq, m_next_seq, _ = fo.step(
+        lanes, p_a, m_ops, h_sync, cycle_idx=0, op_mode="normal", rmsnorm_backend="torch", swiglu_backend="torch"
+    )
+    loss_seq = lanes_seq.float().square().mean() + m_next_seq.square().mean()
+    grads_seq = torch.autograd.grad(loss_seq, (lanes, p_a, fo.w_sub_in.weight, fo.w_comp_up.weight))
+
+    # Explicit M^2 reference calculation
+    b, t, _ = p_a.shape
+    g, m_dim, r = fo.n_op_groups, fo.op_dim, fo.op_rank
+    per_group = r * (2 * m_dim + 1)
+    vec_dim = 2 * r * m_dim
+    p_norm = fo.op_in_norm(p_a, "torch")
+    from models.trapdoor24.model import parameter_free_rms
+
+    comp_in = torch.cat(
+        (parameter_free_rms(p_a.float(), fo.eps), parameter_free_rms(p_a.float() - h_sync.float(), fo.eps)),
+        dim=-1,
+    )
+    raw = fo.w_comp_up(F.silu(fo.w_comp_down(comp_in))).float().view(b, t, g, per_group)
+    vecs = raw[..., :vec_dim].chunk(2 * r, dim=-1)
+    betas = torch.sigmoid(raw[..., vec_dim:])
+    m_ref = m_ops.float()
+    for k_idx in range(r):
+        u_k = F.normalize(vecs[2 * k_idx], dim=-1, eps=1e-6)
+        v_k = F.normalize(vecs[2 * k_idx + 1], dim=-1, eps=1e-6)
+        m_ref = fo.damped_householder_update(m_ref, u_k, v_k, betas[..., k_idx : k_idx + 1])
+    z0 = fo.w_sub_in(p_norm).float().view(b, t, g, m_dim)
+    m2 = torch.matmul(m_ref, m_ref)
+    z_exec = torch.einsum("btgij,btgj->btgi", m2, z0).reshape(b, t, fo.op_subspace_dim)
+    h_op = fo.w_sub_out(parameter_free_rms(z_exec, fo.eps))
+    u_op = fo.w_down(F.silu(fo.w_gate(h_op)) * fo.w_up(p_norm))
+    w_write = torch.tanh(F.linear(parameter_free_rms(h_op.float(), fo.eps), fo.w_lane_write.weight.float(), fo.w_lane_write.bias.float()))
+    lanes_ref = lanes.float() + w_write.unsqueeze(-1) * u_op.float().unsqueeze(-2)
+    loss_ref = lanes_ref.square().mean() + m_ref.square().mean()
+    grads_ref = torch.autograd.grad(loss_ref, (lanes, p_a, fo.w_sub_in.weight, fo.w_comp_up.weight))
+
+    torch.testing.assert_close(lanes_seq, lanes_ref, atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(m_next_seq, m_ref, atol=1e-5, rtol=1e-5)
+    for g_s, g_r in zip(grads_seq, grads_ref, strict=True):
+        torch.testing.assert_close(g_s, g_r, atol=1e-5, rtol=1e-5)
+
+
+@torch.no_grad()
+def test_batched_generation_eos_termination():
+    torch.manual_seed(7)
+    model = Cuttlefish31Transformer(tiny()).eval()
+    ids = torch.randint(2, 64, (1, 14))
+    first = int(model.generate_asymmetric(ids, 1).item())
+    single = model.generate_asymmetric(ids, 4, eos_id=first)
+    both = model.generate_asymmetric(ids.repeat(2, 1), 4, eos_id=first)
+    assert single.shape == (1, 1)
+    assert both.shape == (2, 1)
+    torch.testing.assert_close(both, single.repeat(2, 1))
+
+    # Staggered EOS: one row finishes immediately, another continues; finished row stays pinned at stop_id
+    other = ids.clone()
+    for seed in range(20):
+        cand = torch.randint(2, 64, (1, 14), generator=torch.Generator().manual_seed(seed))
+        if int(model.generate_asymmetric(cand, 1).item()) != first:
+            other = cand
+            break
+    mixed = torch.cat((ids, other), dim=0)
+    gen_mixed = model.generate_asymmetric(mixed, 4, eos_id=first)
+    assert gen_mixed.shape[0] == 2 and gen_mixed.shape[1] >= 2
+    assert (gen_mixed[0] == first).all()
+
+
+@torch.no_grad()
+def test_reference_cross_entropy_backend():
+    torch.manual_seed(17)
+    cfg = tiny()
+    m_torch = Cuttlefish31Transformer(cfg, KernelConfig(cross_entropy="torch")).eval()
+    m_ref = Cuttlefish31Transformer(cfg, KernelConfig(cross_entropy="ref")).eval()
+    m_ref.load_state_dict(m_torch.state_dict())
+
+    ids = torch.randint(2, 64, (2, 12))
+    targets = torch.randint(2, 64, (2, 12))
+    l_torch, loss_torch, _ = m_torch(ids, targets=targets, cycles=4, intra_doc_mask=False)
+    l_ref, loss_ref, _ = m_ref(ids, targets=targets, cycles=4, intra_doc_mask=False)
+    assert l_torch is not None and l_ref is not None
+    assert loss_torch is not None and loss_ref is not None
+    torch.testing.assert_close(l_ref, l_torch, atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(loss_ref, loss_torch, atol=1e-5, rtol=1e-5)
+
+
+@torch.no_grad()
+def test_fully_masked_diagnostics_independent_of_inactive_tokens():
+    torch.manual_seed(7)
+    model = Cuttlefish31Transformer(tiny()).eval()
+    mask = torch.zeros((2, 14), dtype=torch.bool)
+    a = torch.randint(2, 64, mask.shape)
+    b = torch.randint(2, 64, mask.shape)
+    stats_a = model.routing_diagnostics(a, mask)
+    stats_b = model.routing_diagnostics(b, mask)
+    assert stats_a == stats_b
+    assert all(v == 0.0 for v in stats_a.values())
+
+    _, _, full_a = model(a, cycles=4, active_mask=mask, return_diagnostics=True, intra_doc_mask=False)
+    _, _, full_b = model(b, cycles=4, active_mask=mask, return_diagnostics=True, intra_doc_mask=False)
+    assert full_a is not None and full_a == full_b
+    for k, v in full_a.items():
+        if isinstance(v, float):
+            assert v == 0.0, f"Expected 0.0 for fully masked {k}, got {v}"

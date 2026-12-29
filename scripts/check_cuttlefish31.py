@@ -2,8 +2,8 @@
 
 Verifies:
   1. Exact full-width parameter count (31,230,772), `(6, 9, 12)` depth triple, 2 untied Sync blocks/anchors & 12.0 MiB KV cache
-  2. BF16 fast-weight state footprint (`32.0 KiB`/token for `4 x 64x64` under autocast)
-  3. Exact two-sided damped Householder identity & strict `||M||_op <= 1.0` contraction over 30 cycles
+  2. FP32 fast-weight state footprint (`64.0 KiB`/token for `4 x 64x64`, preserved under BF16 autocast)
+  3. Exact two-sided damped Householder identity & strict `||M||_op <= 1.0` contraction over 30 cycles (FP32 & BF16 autocast)
   4. CPU BF16 autocast forward & backward (multi-token and single-token)
   5. Disjoint MuonAdamW `param_groups()` hygiene + step-0 non-zero grads on ALL `fast_op` params (incl. `(u,v)` compiler rows)
   6. Asymmetric C=0 prefill, cached decode parity, packed-document isolation & `active_mask`-invariant diagnostics
@@ -75,11 +75,11 @@ def main() -> None:
     c_eval, interventions = causal_interventions(full_model)
     assert c_eval == 9 and [name for name, _ in interventions] == ["diagonal", "freeze_c1", "no_square"]
 
-    # Check BF16 fast-weight state footprint (`4 x 64 x 64 x 2B = 32.0 KiB`/token)
+    # Check FP32 fast-weight state footprint (`4 x 64 x 64 x 4B = 64.0 KiB`/token, retained under BF16 autocast)
     with torch.no_grad(), torch.autocast("cpu", dtype=torch.bfloat16):
-        m_bf16 = full_model.fast_op.init_operators(torch.randn(1, 4, full_cfg.d_model))
-        assert m_bf16.dtype == torch.bfloat16
-        assert m_bf16.numel() * m_bf16.element_size() // 4 == 32 * 1024
+        m_fp32 = full_model.fast_op.init_operators(torch.randn(1, 4, full_cfg.d_model))
+        assert m_fp32.dtype == torch.float32
+        assert m_fp32.numel() * m_fp32.element_size() // 4 == 64 * 1024
 
     # 2. Optimizer param_groups hygiene
     groups = full_model.param_groups(0.1, use_muon=True, muon_weight_decay=0.05, core_lr_mult=0.7)
@@ -137,7 +137,7 @@ def main() -> None:
             m_mat = m_fast
             assert torch.linalg.matrix_norm(m_mat, ord=2).max().item() <= 1.0 + 1e-5
 
-    # 4. CPU BF16 autocast forward & backward (multi-token and single-token)
+    # 4. CPU BF16 autocast forward & backward (multi-token and single-token) + spectral norm guarantee
     bf16_m = Cuttlefish31Transformer(_tiny_cfg()).train()
     for seq_t in (16, 1):
         bf16_m.zero_grad(set_to_none=True)
@@ -148,6 +148,12 @@ def main() -> None:
         assert lb is not None and loss_b is not None and torch.isfinite(loss_b)
         loss_b.backward()
         assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in bf16_m.parameters())
+    bf16_m.eval()
+    with torch.no_grad(), torch.autocast("cpu", dtype=torch.bfloat16):
+        _, _, bf16_diag = bf16_m(
+            torch.randint(2, 128, (1, 16)), cycles=12, intra_doc_mask=False, return_diagnostics=True
+        )
+        assert bf16_diag is not None and bf16_diag["op_spec_norm_max"] <= 1.0 + 1e-5
 
     # 5. Step-0 non-zero grads on every fast_op parameter + step-1 full-network wake-up via MuonAdamW
     model.train()
@@ -192,6 +198,16 @@ def main() -> None:
         doc_logits = model(doc_ids, cycles=4, intra_doc_mask=True)[0]
         torch.testing.assert_close(doc_logits[0, 12:], doc_logits[1, 12:], atol=1e-5, rtol=1e-5)
 
+        # Cached packed-document isolation across EOS boundary
+        kv_doc = model.make_cache(batch_size=2, max_seq_len=24, dtype=torch.float32, device="cpu")
+        model(doc_ids[:, :12], cycles=0, cache=kv_doc, prefix_only=True, intra_doc_mask=True)
+        cached_doc = torch.cat(
+            [model(doc_ids[:, pos : pos + 1], cycles=4, cache=kv_doc, intra_doc_mask=True)[0] for pos in range(12, 24)],
+            dim=1,
+        )
+        torch.testing.assert_close(cached_doc[0], cached_doc[1], atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(cached_doc, doc_logits[:, 12:], atol=1e-5, rtol=1e-5)
+
         mask = torch.zeros(1, 16, dtype=torch.bool)
         mask[:, :8] = True
         ids_alt = ids.clone()
@@ -227,17 +243,20 @@ def main() -> None:
     assert gb_m.base.burrow_core.moe._load_total.item() == expected_loads
     assert full_c.base.burrow_core.moe._load_total.item() == expected_loads
 
-    # 8. Kill-switches: diagonal, freeze_c1, no_square
+    # 8. Kill-switches: diagonal (purely diagonal recurrent state), freeze_c1, no_square
     with torch.no_grad():
         base_out = model(ids, cycles=6, intra_doc_mask=False)[0]
         for mode in ("diagonal", "freeze_c1", "no_square"):
-            alt = model(ids, cycles=6, intra_doc_mask=False, op_mode=mode)[0]
+            alt, _, alt_diag = model(ids, cycles=6, intra_doc_mask=False, op_mode=mode, return_diagnostics=True)
             assert alt is not None and torch.isfinite(alt).all()
             assert not torch.equal(alt, base_out), f"Kill-switch op_mode={mode} had no effect"
+            assert alt_diag is not None and alt_diag["op_spec_norm_max"] <= 1.0 + 1e-5
+            if mode == "diagonal":
+                assert alt_diag["op_offdiag_energy_frac"] == 0.0
 
     print(
         f"PASS check_cuttlefish31 | params={actual_params:,} (59.57 MiB BF16) | "
-        f"depth_triple={full_cfg.depth_triple} | 4x64x64 Householder ops (32.0 KiB BF16/tok) | "
+        f"depth_triple={full_cfg.depth_triple} | 4x64x64 Householder ops (64.0 KiB FP32/tok) | "
         f"KV=12.0 MiB | C9={c9_mflops:.2f} MFLOP/tok"
     )
 

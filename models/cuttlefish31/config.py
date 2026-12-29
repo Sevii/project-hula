@@ -20,11 +20,12 @@ class Cuttlefish31ModelConfig(Mantis50ModelConfig):
         `SyncAnchor_A / SyncAnchor_B`, fixed `12.0 MiB` BF16 KV cache @ `B=1, T=2,048`) + `MemoryLatch`.
     Gear A (Fetch & Route): Trapdoor-24M 4-lane Sinkhorn `mHC` + Latch Cross-Attention + `32+1` top-2 Micro-MoE.
     Gear B (Prompt-Compiled Fast-Weight Operator):
-      - `4` token-private `64x64` fast-weight transition matrices `M_0..M_3` (`32.0 KiB` BF16/token transient).
+      - `4` token-private `64x64` FP32 fast-weight transition matrices `M_0..M_3` (`64.0 KiB` FP32/token transient).
       - Operator Compiler MLP emitting `4 x (u_1, v_1, u_2, v_2, beta_1, beta_2)` with non-zero `(u, v)` init
         (preventing step-0 dead gradients) and strictly contractive two-sided damped Householder updates:
         `M <- (I - 2*beta_k u_k u_k^T) M (I - 2*beta_k v_k v_k^T)` (`||M||_op <= 1` for all `C -> inf`).
-      - Multi-hop transitive execution `M^2 z_0` + Post-Operator SwiGLU (`2,048`) + signed 4-lane writeback.
+      - Multi-hop transitive execution `M (M z_0)` via sequential matvecs + Post-Operator SwiGLU (`2,048`)
+        + signed 4-lane writeback.
       - Mandatory Gear B gradient checkpointing (`checkpoint_gear_b=True`) for `mb=2 <= 12 GiB` VRAM headroom.
     Exit: Weighted 4-lane readout -> `RMS(pool) + 0.1 * RMS(h_sync)` -> Coda SwiGLU (1,280) -> Final norm.
     """
@@ -121,8 +122,8 @@ class Cuttlefish31ModelConfig(Mantis50ModelConfig):
         m = self.op_dim
         r = self.op_rank
         param_ops = self.fast_op_param_count()
-        # Per cycle fast-weight ops: r two-sided Householder updates (4*g*m^2 each) + M@M (g*m^3) + M^2 z_0 (g*m^2)
-        matrix_ops = g * (4 * r * m * m + m * m * m + m * m)
+        # Per cycle fast-weight ops: r two-sided Householder updates (4*g*m^2 each) + sequential M(M z_0) (2*g*m^2)
+        matrix_ops = g * (4 * r * m * m + 2 * m * m)
         return float(6.0 * cycles * (param_ops + matrix_ops))
 
     def training_flops_per_token(self, seq_len: int, cycles: int | None = None) -> float:

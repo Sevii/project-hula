@@ -91,8 +91,9 @@ def check_kernels(cfg) -> dict:
 @torch.no_grad()
 def measure(model: Chameleon38Transformer, ids: torch.Tensor, valid: torch.Tensor) -> dict:
     """Measure Chebyshev spectral diversity and basis synthesis overhead vs full 9-layer forward."""
-    synth_events = []
+    synth_events: list[tuple[torch.cuda.Event, torch.cuda.Event, int]] = []
     orig_synth = model.cheb_burrow.synthesize_layer
+    orig_synth_all = model.cheb_burrow.synthesize_all
 
     def wrapped_synth(*args, **kwargs):
         start = torch.cuda.Event(enable_timing=True)
@@ -100,18 +101,31 @@ def measure(model: Chameleon38Transformer, ids: torch.Tensor, valid: torch.Tenso
         start.record()
         out = orig_synth(*args, **kwargs)
         stop.record()
-        synth_events.append((start, stop))
+        synth_events.append((start, stop, 1))
+        return out
+
+    def wrapped_synth_all(*args, **kwargs):
+        start = torch.cuda.Event(enable_timing=True)
+        stop = torch.cuda.Event(enable_timing=True)
+        start.record()
+        out = orig_synth_all(*args, **kwargs)
+        stop.record()
+        n_layers = int(args[0].shape[0]) if args else 9
+        synth_events.append((start, stop, max(1, n_layers)))
         return out
 
     model.cheb_burrow.synthesize_layer = wrapped_synth
+    model.cheb_burrow.synthesize_all = wrapped_synth_all
     try:
         for _ in range(3):
             model.forward_hidden(ids, cycles=9, use_flex_mask=False, use_materialized=False)
         torch.cuda.synchronize()
     finally:
         model.cheb_burrow.synthesize_layer = orig_synth
+        model.cheb_burrow.synthesize_all = orig_synth_all
 
-    synth_ms_per_layer = sum(a.elapsed_time(b) for a, b in synth_events) / max(1, len(synth_events))
+    total_layers = sum(n for _, _, n in synth_events)
+    synth_ms_per_layer = sum(a.elapsed_time(b) for a, b, _ in synth_events) / max(1, total_layers)
     return {
         "synth_ms_per_layer": synth_ms_per_layer,
         "timing_positions": ids.numel(),

@@ -8,10 +8,11 @@ Architecture:
       * Gear B (Prompt-Compiled Fast-Weight Operator):
           1. Pool post-Gear-A 4 lanes -> `p_A` via Trapdoor's lane readout weights.
           2. Compile `4` groups x `rank-2` unit vectors `(u_k, v_k)` and damping gates `beta_k in (0, 1)`.
-          3. Apply strictly contractive two-sided damped Householder updates in FP32:
-             `M <- (I - 2*beta_k u_k u_k^T) M (I - 2*beta_k v_k v_k^T)` (`||M||_op <= 1` for all `C -> inf`).
-          4. Execute 2-step composed operator `M^2 z_0` (`M z_0` in `no_square`, `diag(M)^2 z_0` in `diagonal`),
-             project back, apply Post-Operator SwiGLU (`2,048`), and scatter signed writeback to all 4 lanes.
+          3. Apply strictly contractive two-sided damped Householder updates in FP32 and retain FP32 recurrent
+             state (`64.0 KiB`/token): `M <- (I - 2*beta_k u_k u_k^T) M (I - 2*beta_k v_k v_k^T)` (`||M||_op <= 1`).
+          4. Execute 2-step composed operator `M (M z_0)` via sequential matvecs (`M z_0` in `no_square`,
+             diagonal recurrent state `diag(M)` in `diagonal`), project back, apply Post-Operator SwiGLU
+             (`2,048`), and scatter signed writeback to all 4 lanes.
           5. Gear B activation checkpointing is enabled by default (`checkpoint_gear_b=True`) to keep
              `mb=2` comfortably under the `12.0 GiB` VRAM ceiling.
   - Exit: Weighted 4-lane readout -> `RMS(pool) + 0.1 * RMS(h_sync)` -> Coda SwiGLU (1,280) -> Final norm.
@@ -111,14 +112,9 @@ class FastWeightOperatorGear(nn.Module):
                 self.w_lane_write.bias.copy_(torch.linspace(-0.4, 0.6, self.k_lanes, dtype=torch.float32))
 
     def init_operators(self, h_sync: torch.Tensor) -> torch.Tensor:
-        """Initialize per-token fast operators `M^{(0)} = I [B, T, G, d_op, d_op]` (`32 KiB` BF16/tok under autocast)."""
+        """Initialize per-token FP32 fast operators `M^{(0)} = I [B, T, G, d_op, d_op]` (`64 KiB` FP32/tok)."""
         b, t, _ = h_sync.shape
-        m_dtype = (
-            torch.get_autocast_dtype(h_sync.device.type)
-            if torch.is_autocast_enabled(h_sync.device.type)
-            else h_sync.dtype
-        )
-        eye = self._eye.to(device=h_sync.device, dtype=m_dtype)
+        eye = self._eye.to(device=h_sync.device, dtype=torch.float32)
         return eye.view(1, 1, 1, self.op_dim, self.op_dim).expand(
             b, t, self.n_op_groups, self.op_dim, self.op_dim
         ).clone()
@@ -196,20 +192,21 @@ class FastWeightOperatorGear(nn.Module):
                     b_k = betas[..., k_idx : k_idx + 1]
                     m_f = self.damped_householder_update(m_f, u_k, v_k, b_k)
 
-            m_exec = m_f
             if op_mode == "diagonal":
                 eye = self._eye.to(device=m_f.device, dtype=torch.float32)
-                m_exec = m_exec * eye.view(1, 1, 1, m_dim, m_dim)
+                m_f = m_f * eye.view(1, 1, 1, m_dim, m_dim)
+            m_exec = m_f
 
             z0 = z0_proj.float().view(b, t, g, m_dim)
+            z1 = torch.einsum("btgij,btgj->btgi", m_exec, z0)
             if op_mode == "no_square":
-                z_exec = torch.einsum("btgij,btgj->btgi", m_exec, z0).reshape(b, t, self.op_subspace_dim)
+                z_exec = z1.reshape(b, t, self.op_subspace_dim)
             else:
-                m2 = torch.matmul(m_exec, m_exec)
-                z_exec = torch.einsum("btgij,btgj->btgi", m2, z0).reshape(b, t, self.op_subspace_dim)
+                z2 = torch.einsum("btgij,btgj->btgi", m_exec, z1)
+                z_exec = z2.reshape(b, t, self.op_subspace_dim)
 
             z_exec_norm = parameter_free_rms(z_exec, self.eps).to(p_a.dtype)
-            m_next = m_f.to(m_ops.dtype)
+            m_next = m_f
             beta_mean = beta_eff.mean(dim=(-2, -1))  # [B, T] FP32
 
         # 3. Project back, run Post-Operator SwiGLU under active autocast, and write signed residual to 4 lanes
@@ -378,8 +375,6 @@ class Cuttlefish31Transformer(Mantis50Transformer):
             diag_mask = active_mask.to(device=input_ids.device, dtype=torch.bool)
             if diag_mask.shape != (b, t):
                 raise ValueError(f"Expected active_mask shape {(b, t)}, got {tuple(diag_mask.shape)}")
-            if not diag_mask.any():
-                diag_mask = None
 
         start_pos = 0 if cache is None else cache.seq_len
         end_pos = start_pos + t
@@ -410,7 +405,18 @@ class Cuttlefish31Transformer(Mantis50Transformer):
         use_intra = self.cfg.intra_doc_mask if intra_doc_mask is None else bool(intra_doc_mask)
         block_mask = None
         dense_mask = None
-        if cache is None and use_intra:
+        if cache is not None:
+            all_doc_ids = cache.update_doc_ids(input_ids, self.cfg.eos_id, start_pos)
+            if use_intra:
+                q_doc = all_doc_ids[:, start_pos:end_pos]
+                same_doc = q_doc[:, :, None] == all_doc_ids[:, None, :]
+                if t == 1:
+                    dense_mask = same_doc[:, None, :, :]
+                else:
+                    q_pos = torch.arange(start_pos, end_pos, device=input_ids.device).view(t, 1)
+                    k_pos = torch.arange(end_pos, device=input_ids.device).view(1, end_pos)
+                    dense_mask = (same_doc & (k_pos <= q_pos))[:, None, :, :]
+        elif use_intra:
             doc_ids = compute_doc_ids(input_ids, eos_id=self.cfg.eos_id)
             if input_ids.is_cuda and t >= 128 and use_flex_mask:
                 block_mask = self._document_mask(doc_ids)
@@ -471,6 +477,9 @@ class Cuttlefish31Transformer(Mantis50Transformer):
         switch_rates: list[float] = []
         rel_deltas: list[float] = []
         beta_hist: list[float] = []
+        has_active = True
+        if return_diagnostics and diag_mask is not None:
+            has_active = bool(diag_mask.any().item())
 
         with self._moe_weight_cache(input_ids.device, n_tokens=b * t, cycles=c_req):
             for cyc in range(c_req):
@@ -550,17 +559,22 @@ class Cuttlefish31Transformer(Mantis50Transformer):
                         if prev_idx is not None:
                             switch_rates.append(_switch_rate(prev_idx, idx, active_mask))
                         prev_idx = idx.detach()
-                        b_val = beta_mean.detach()[diag_mask] if diag_mask is not None else beta_mean.detach()
-                        beta_hist.append(float(b_val.mean().item()))
-                        if prev_lanes is not None:
-                            cur_f = lanes.detach().float()
-                            prev_f = prev_lanes.detach().float()
-                            if diag_mask is not None:
-                                cur_f = cur_f[diag_mask]
-                                prev_f = prev_f[diag_mask]
-                            delta_rms = (cur_f - prev_f).pow(2).mean().sqrt()
-                            cur_rms = cur_f.pow(2).mean().sqrt().clamp_min(1e-6)
-                            rel_deltas.append(float((delta_rms / cur_rms).item()))
+                        if has_active:
+                            b_val = beta_mean.detach()[diag_mask] if diag_mask is not None else beta_mean.detach()
+                            beta_hist.append(float(b_val.mean().item()))
+                            if prev_lanes is not None:
+                                cur_f = lanes.detach().float()
+                                prev_f = prev_lanes.detach().float()
+                                if diag_mask is not None:
+                                    cur_f = cur_f[diag_mask]
+                                    prev_f = prev_f[diag_mask]
+                                delta_rms = (cur_f - prev_f).pow(2).mean().sqrt()
+                                cur_rms = cur_f.pow(2).mean().sqrt().clamp_min(1e-6)
+                                rel_deltas.append(float((delta_rms / cur_rms).item()))
+                        else:
+                            beta_hist.append(0.0)
+                            if prev_lanes is not None:
+                                rel_deltas.append(0.0)
 
         # 5. Weighted 4-Lane Readout + Normalized Exit Boundary + Token-Wise Coda SwiGLU
         coda = m.coda
@@ -576,36 +590,55 @@ class Cuttlefish31Transformer(Mantis50Transformer):
         diag: dict[str, Any] | None = None
         if return_diagnostics:
             with torch.no_grad():
-                lf_full = lanes.detach().float()
-                hs_full = h_sync.detach().float()
-                pl_full = pooled.detach().float()
-                mf_full = m_ops.detach().float()
-                if diag_mask is not None:
-                    lf = lf_full[diag_mask]
-                    hs_act = hs_full[diag_mask]
-                    pl_act = pl_full[diag_mask]
-                    mf = mf_full[diag_mask]  # [N_act, G, d_op, d_op]
+                if has_active:
+                    lf_full = lanes.detach().float()
+                    hs_full = h_sync.detach().float()
+                    pl_full = pooled.detach().float()
+                    mf_full = m_ops.detach().float()
+                    if diag_mask is not None:
+                        lf = lf_full[diag_mask]
+                        hs_act = hs_full[diag_mask]
+                        pl_act = pl_full[diag_mask]
+                        mf = mf_full[diag_mask]  # [N_act, G, d_op, d_op]
+                    else:
+                        lf = lf_full.reshape(-1, self.cfg.k_lanes, self.cfg.d_model)
+                        hs_act = hs_full.reshape(-1, self.cfg.d_model)
+                        pl_act = pl_full.reshape(-1, self.cfg.d_model)
+                        mf = mf_full.reshape(-1, self.cfg.n_op_groups, self.cfg.op_dim, self.cfg.op_dim)
+
+                    lnorm = F.normalize(lf, dim=-1)
+                    gram = torch.einsum("nid,njd->nij", lnorm, lnorm).mean(dim=0)
+                    off_mask = ~torch.eye(self.cfg.k_lanes, dtype=torch.bool, device=gram.device)
+                    lane_rms = lf.pow(2).mean(dim=-1).sqrt().mean(dim=0)
+
+                    eye = self.fast_op._eye.to(device=mf.device, dtype=torch.float32).view(
+                        1, 1, self.cfg.op_dim, self.cfg.op_dim
+                    )
+                    frob_id = (mf - eye).pow(2).sum(dim=(-2, -1)).sqrt().mean() / (self.cfg.op_dim ** 0.5)
+                    offdiag_m = mf * (1.0 - eye)
+                    offdiag_frac = (
+                        offdiag_m.pow(2).sum(dim=(-2, -1))
+                        / mf.pow(2).sum(dim=(-2, -1)).clamp_min(1e-8)
+                    ).mean()
+                    spec_max = torch.linalg.matrix_norm(mf, ord=2).max()
+
+                    lane_cos = float(gram[off_mask].mean().item()) if off_mask.any() else 0.0
+                    lane_rms_min = float(lane_rms.min().item())
+                    lane_rms_max = float(lane_rms.max().item())
+                    op_frob_dist = float(frob_id.item())
+                    op_offdiag_frac = float(offdiag_frac.item())
+                    op_spec_max = float(spec_max.item())
+                    h_sync_rms = float(hs_act.pow(2).mean().sqrt().item())
+                    pooled_rms = float(pl_act.pow(2).mean().sqrt().item())
                 else:
-                    lf = lf_full.reshape(-1, self.cfg.k_lanes, self.cfg.d_model)
-                    hs_act = hs_full.reshape(-1, self.cfg.d_model)
-                    pl_act = pl_full.reshape(-1, self.cfg.d_model)
-                    mf = mf_full.reshape(-1, self.cfg.n_op_groups, self.cfg.op_dim, self.cfg.op_dim)
-
-                lnorm = F.normalize(lf, dim=-1)
-                gram = torch.einsum("nid,njd->nij", lnorm, lnorm).mean(dim=0)
-                off_mask = ~torch.eye(self.cfg.k_lanes, dtype=torch.bool, device=gram.device)
-                lane_rms = lf.pow(2).mean(dim=-1).sqrt().mean(dim=0)
-
-                eye = self.fast_op._eye.to(device=mf.device, dtype=torch.float32).view(
-                    1, 1, self.cfg.op_dim, self.cfg.op_dim
-                )
-                frob_id = (mf - eye).pow(2).sum(dim=(-2, -1)).sqrt().mean() / (self.cfg.op_dim ** 0.5)
-                offdiag_m = mf * (1.0 - eye)
-                offdiag_frac = (
-                    offdiag_m.pow(2).sum(dim=(-2, -1))
-                    / mf.pow(2).sum(dim=(-2, -1)).clamp_min(1e-8)
-                ).mean()
-                spec_max = torch.linalg.matrix_norm(mf, ord=2).max()
+                    lane_cos = 0.0
+                    lane_rms_min = 0.0
+                    lane_rms_max = 0.0
+                    op_frob_dist = 0.0
+                    op_offdiag_frac = 0.0
+                    op_spec_max = 0.0
+                    h_sync_rms = 0.0
+                    pooled_rms = 0.0
 
                 diag = {
                     "r_sync": self.cfg.r_sync,
@@ -613,15 +646,15 @@ class Cuttlefish31Transformer(Mantis50Transformer):
                     "op_mode": op_mode,
                     "burrow_last_rel_delta": rel_deltas[-1] if rel_deltas else 0.0,
                     "burrow_mean_switch_rate": sum(switch_rates) / max(1, len(switch_rates)) if switch_rates else 0.0,
-                    "lane_mean_offdiag_cos": float(gram[off_mask].mean().item()) if off_mask.any() else 0.0,
-                    "lane_rms_min": float(lane_rms.min().item()),
-                    "lane_rms_max": float(lane_rms.max().item()),
+                    "lane_mean_offdiag_cos": lane_cos,
+                    "lane_rms_min": lane_rms_min,
+                    "lane_rms_max": lane_rms_max,
                     "op_mean_beta": sum(beta_hist) / max(1, len(beta_hist)) if beta_hist else 0.0,
-                    "op_frob_dist_from_id": float(frob_id.item()),
-                    "op_offdiag_energy_frac": float(offdiag_frac.item()),
-                    "op_spec_norm_max": float(spec_max.item()),
-                    "h_sync_rms": float(hs_act.pow(2).mean().sqrt().item()),
-                    "pooled_rms": float(pl_act.pow(2).mean().sqrt().item()),
+                    "op_frob_dist_from_id": op_frob_dist,
+                    "op_offdiag_energy_frac": op_offdiag_frac,
+                    "op_spec_norm_max": op_spec_max,
+                    "h_sync_rms": h_sync_rms,
+                    "pooled_rms": pooled_rms,
                 }
 
         return h_out, None, diag
@@ -668,8 +701,12 @@ class Cuttlefish31Transformer(Mantis50Transformer):
         logits = F.linear(h_out, self.tok_emb.weight)
         loss: torch.Tensor | None = None
         if targets is not None:
-            ce_fn = get_op("cross_entropy", self.kernels.backend_for("cross_entropy"))  # type: ignore[arg-type]
-            loss = ce_fn(h_out, self.tok_emb.weight, targets)
+            ce_backend = self.kernels.backend_for("cross_entropy")
+            ce_fn = get_op("cross_entropy", ce_backend)  # type: ignore[arg-type]
+            if ce_backend == "ref":
+                loss = ce_fn(logits, targets)
+            else:
+                loss = ce_fn(h_out, self.tok_emb.weight, targets)
         return logits, loss, diag
 
     @torch.no_grad()
@@ -734,12 +771,14 @@ class Cuttlefish31Transformer(Mantis50Transformer):
             assert logits is not None
             next_tok = logits[:, -1].argmax(dim=-1, keepdim=True)
             out_tokens.append(next_tok)
-            if not (b == 1 and int(next_tok.item()) == stop_id):
-                for _ in range(max_new_tokens - 1):
-                    logits, _, _ = self.forward(next_tok, cycles=c_ans, cache=cache, **step_kw)
-                    assert logits is not None
-                    next_tok = logits[:, -1].argmax(dim=-1, keepdim=True)
-                    out_tokens.append(next_tok)
-                    if b == 1 and int(next_tok.item()) == stop_id:
-                        break
+            finished = next_tok.squeeze(-1) == stop_id
+            for _ in range(max_new_tokens - 1):
+                if bool(finished.all().item()):
+                    break
+                logits, _, _ = self.forward(next_tok, cycles=c_ans, cache=cache, **step_kw)
+                assert logits is not None
+                next_tok = logits[:, -1].argmax(dim=-1, keepdim=True)
+                next_tok = torch.where(finished.unsqueeze(-1), next_tok.new_full((), stop_id), next_tok)
+                out_tokens.append(next_tok)
+                finished |= next_tok.squeeze(-1) == stop_id
         return torch.cat(out_tokens, dim=1)

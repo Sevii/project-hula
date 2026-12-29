@@ -51,6 +51,13 @@ def test_preflight_and_pilot_queue_manifests():
     assert cfg.recipe == "mantis50_v1" and cfg.seed == 1729
     assert cfg.micro_batch_size == 4 and not cfg.model.grad_checkpoint_burrow
     assert cfg.ckpt_c12_only and cfg.horizon_scaled_ema and cfg.save_pre_growth_ckpt
+    assert cfg.kernels.backend_for("chameleon_cheb_synth") == "custom"
+    assert cfg.kernels.backend_for("chameleon_mhc_prep") == "custom"
+    assert cfg.kernels.backend_for("chameleon_lane_combine_rmsnorm") == "custom"
+    assert cfg.kernels.backend_for("chameleon_qnorm_partial_rope") == "custom"
+    assert cfg.kernels.backend_for("chameleon_swiglu") == "custom"
+    assert cfg.kernels.backend_for("chameleon_ode_lerp") == "custom"
+    assert cfg.kernels.backend_for("chameleon_ortho_loss") == "custom"
     assert cfg.kernels.backend_for("trapdoor_sinkhorn") == "custom"
     assert cfg.kernels.backend_for("mantis_compare_prep") == "custom"
     assert cfg.kernels.backend_for("mantis_compare_decode") == "custom"

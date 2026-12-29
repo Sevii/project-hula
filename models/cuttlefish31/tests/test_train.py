@@ -125,6 +125,14 @@ def test_native_depth_validation_ckpt_and_preflight_gate(recipe, monkeypatch):
     with pytest.raises(RuntimeError, match="w_comp_up.weight"):
         c31_preflight.check_gradients(model)
 
+    # 3b. check_spectral_norm enforces ||M||_op <= PREFLIGHT_MAX_SPEC_NORM
+    c31_preflight.check_spectral_norm(1.0, context="unit_test")
+    c31_preflight.check_spectral_norm(1.0 + 1e-6, context="unit_test")
+    with pytest.raises(RuntimeError, match="spectral norm exceeded"):
+        c31_preflight.check_spectral_norm(1.019105, context="bf16_drift")
+    with pytest.raises(RuntimeError, match="spectral norm exceeded"):
+        c31_preflight.check_spectral_norm(float("nan"), context="nan_check")
+
     # 4. Preflight exercise runs Cuttlefish's (6, 6, 9, 12) + 20x C12 sustained gate and validates at C9
     pilot_cfg = parse_args(["--stage", "pilot", "--run-name", "pf", *c31_preflight.PILOT_TRAIN_ARGS])
     seen_cycles: list[int] = []

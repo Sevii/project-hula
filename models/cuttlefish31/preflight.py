@@ -21,6 +21,16 @@ PILOT_TRAIN_ARGS = (
 PREFLIGHT_MAX_DEPTH_UPDATES = 20
 PREFLIGHT_MAX_DEPTH_CYCLES = 12
 PREFLIGHT_MAX_RESERVED_GIB = 12.0
+PREFLIGHT_MAX_SPEC_NORM = 1.0 + 1e-4
+
+
+def check_spectral_norm(spec_norm: float, *, context: str, limit: float = PREFLIGHT_MAX_SPEC_NORM) -> None:
+    """Enforce Cuttlefish-31M's strict Householder contraction invariant (`||M||_op <= 1`)."""
+    if not (spec_norm <= limit):
+        raise RuntimeError(
+            f"Cuttlefish-31M spectral norm exceeded tolerance during {context}: "
+            f"op_spec_norm_max={spec_norm:.6f} > {limit:.6f}"
+        )
 
 
 def check_gradients(model: Cuttlefish31Transformer) -> None:
@@ -51,10 +61,20 @@ def check_kernels(cfg) -> dict:
     cycles = cfg.model.default_eval_cycles
 
     with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
-        base = model(ids, cycles=cycles, intra_doc_mask=False)[0]
+        base, _, base_diag = model(ids, cycles=cycles, intra_doc_mask=False, return_diagnostics=True)
+        _, _, deep_diag = model(
+            ids, cycles=cfg.model.max_train_cycles, intra_doc_mask=False, return_diagnostics=True
+        )
         diag_m = model(ids, cycles=cycles, intra_doc_mask=False, op_mode="diagonal")[0]
         frz = model(ids, cycles=cycles, intra_doc_mask=False, op_mode="freeze_c1")[0]
         nosq = model(ids, cycles=cycles, intra_doc_mask=False, op_mode="no_square")[0]
+
+    assert base_diag is not None and deep_diag is not None
+    check_spectral_norm(float(base_diag["op_spec_norm_max"]), context=f"check_kernels(C={cycles})")
+    check_spectral_norm(
+        float(deep_diag["op_spec_norm_max"]),
+        context=f"check_kernels(C={cfg.model.max_train_cycles})",
+    )
 
     for name, out in (("normal", base), ("diagonal", diag_m), ("freeze_c1", frz), ("no_square", nosq)):
         if not torch.isfinite(out).all():
@@ -72,6 +92,8 @@ def check_kernels(cfg) -> dict:
 
     return {
         "custom_vs_torch_bf16_max_err": backend_err,
+        "op_spec_norm_max": float(base_diag["op_spec_norm_max"]),
+        "op_spec_norm_max_deep": float(deep_diag["op_spec_norm_max"]),
         "diagonal_max_diff": (base.float() - diag_m.float()).abs().max().item(),
         "freeze_c1_max_diff": (base.float() - frz.float()).abs().max().item(),
         "no_square_max_diff": (base.float() - nosq.float()).abs().max().item(),
@@ -102,10 +124,12 @@ def measure(model: Cuttlefish31Transformer, ids: torch.Tensor, valid: torch.Tens
     finally:
         model._gear_b_step = orig_gear_b
 
+    routing = model.routing_diagnostics(ids, valid)
+    check_spectral_norm(float(routing["op_spec_norm_max"]), context="measure(eval)")
     return {
         "fast_op_ms_per_cycle": sum(a.elapsed_time(b) for a, b in events) / max(1, len(events)),
         "timing_positions": ids.numel(),
-        "routing": model.routing_diagnostics(ids, valid),
+        "routing": routing,
     }
 
 

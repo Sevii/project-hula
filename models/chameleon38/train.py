@@ -13,8 +13,15 @@ from shared.kernels.registry import KernelConfig
 
 
 def chameleon38_custom_kernels() -> KernelConfig:
-    """Blackwell sm_120 custom ops reused by Chameleon-38M (dense Chebyshev Gear A + Mantis Gear B)."""
+    """Blackwell sm_120 custom ops for Chameleon-38M (Chebyshev/mHC/ODE/RoPE/SwiGLU + donor Gear A/B)."""
     ops = (
+        "chameleon_cheb_synth",
+        "chameleon_mhc_prep",
+        "chameleon_lane_combine_rmsnorm",
+        "chameleon_qnorm_partial_rope",
+        "chameleon_swiglu",
+        "chameleon_ode_lerp",
+        "chameleon_ortho_loss",
         "trapdoor_sinkhorn",
         "trapdoor_mhc_scatter_combine",
         "trapdoor_mhc_mix_writeback",
