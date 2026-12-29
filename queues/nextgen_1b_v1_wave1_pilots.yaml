@@ -1,0 +1,134 @@
+# Matched 100M pretraining pilot screen on nextgen_1b_v1:
+# Mantis-Raptor control + all 4 Wave-1 architectures (Chameleon-38M, Termite-35M, Weaver-29M, Nautilus-24M).
+# Prerequisite: run queues/nextgen_1b_v1_data_build.yaml first to pack & audit shards_8k_nextgen_v1.
+batch: nextgen_1b_v1_wave1_pilots
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 25
+
+jobs:
+  - name: mantis_raptor_nextgen1b_ctrl_100m_v1
+    description: "Matched 100M Mantis-Raptor control on nextgen_1b_v1 (pretrain_v2 progressive depth, mask_all_eos_transitions)"
+    est_min: 55
+    run_dir: runs/mantis_raptor/mantis_raptor_nextgen1b_ctrl_100m_v1
+    artifact: runs/mantis_raptor/mantis_raptor_nextgen1b_ctrl_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.mantis_raptor.train
+      - --stage
+      - pilot
+      - --data-recipe
+      - nextgen_1b_v1
+      - --run-name
+      - mantis_raptor_nextgen1b_ctrl_100m_v1
+      - --pretrain-v2
+      - --micro-batch-size
+      - "4"
+      - --no-grad-ckpt
+      - --kernels
+      - custom
+
+  - name: chameleon38_nextgen1b_pilot_100m_v1
+    description: "100M Chameleon-38M pilot on nextgen_1b_v1 (K=6 Chebyshev weight manifold, pretrain_v2)"
+    est_min: 40
+    run_dir: runs/chameleon38/chameleon38_nextgen1b_pilot_100m_v1
+    artifact: runs/chameleon38/chameleon38_nextgen1b_pilot_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.chameleon38.train
+      - --stage
+      - pilot
+      - --data-recipe
+      - nextgen_1b_v1
+      - --run-name
+      - chameleon38_nextgen1b_pilot_100m_v1
+      - --pretrain-v2
+      - --micro-batch-size
+      - "4"
+      - --no-grad-ckpt
+      - --kernels
+      - custom
+
+  - name: termite35_nextgen1b_pilot_100m_v1
+    description: "100M Termite-35M pilot on nextgen_1b_v1 (4x4 toroidal CA + 8 dark cells, pretrain_v2, mb=2)"
+    est_min: 45
+    run_dir: runs/termite35/termite35_nextgen1b_pilot_100m_v1
+    artifact: runs/termite35/termite35_nextgen1b_pilot_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.termite35.train
+      - --stage
+      - pilot
+      - --data-recipe
+      - nextgen_1b_v1
+      - --run-name
+      - termite35_nextgen1b_pilot_100m_v1
+      - --pretrain-v2
+      - --micro-batch-size
+      - "2"
+      - --no-grad-ckpt
+      - --kernels
+      - torch
+
+  - name: weaver29_nextgen1b_pilot_100m_v1
+    description: "100M Weaver-29M pilot on nextgen_1b_v1 (8-group FSQ discrete micro-opcode tape, pretrain_v2)"
+    est_min: 40
+    run_dir: runs/weaver29/weaver29_nextgen1b_pilot_100m_v1
+    artifact: runs/weaver29/weaver29_nextgen1b_pilot_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.weaver29.train
+      - --stage
+      - pilot
+      - --data-recipe
+      - nextgen_1b_v1
+      - --run-name
+      - weaver29_nextgen1b_pilot_100m_v1
+      - --pretrain-v2
+      - --micro-batch-size
+      - "4"
+      - --no-grad-ckpt
+      - --kernels
+      - custom
+
+  - name: nautilus24_nextgen1b_pilot_100m_v1
+    description: "100M Nautilus-24M pilot on nextgen_1b_v1 (dual-stack chambered LIFO pushdown burrow, pretrain_v2, mb=2)"
+    est_min: 45
+    run_dir: runs/nautilus24/nautilus24_nextgen1b_pilot_100m_v1
+    artifact: runs/nautilus24/nautilus24_nextgen1b_pilot_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.nautilus24.train
+      - --stage
+      - pilot
+      - --data-recipe
+      - nextgen_1b_v1
+      - --run-name
+      - nautilus24_nextgen1b_pilot_100m_v1
+      - --pretrain-v2
+      - --micro-batch-size
+      - "2"
+      - --no-grad-ckpt
+      - --kernels
+      - torch

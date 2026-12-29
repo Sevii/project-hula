@@ -3,15 +3,15 @@
 Architecture:
   - Front End: Trapdoor-24M donor (`Prelude(1,024)` + shared `Sync(1,024) x 4` + `SyncAnchor` + `MemoryLatch`,
     fixed `12.0 MiB` BF16 KV cache @ `B=1, T=2,048`)
-  - Chambered Dual-Stack Pushdown Automaton (`2` stacks x `D = 12` chambers x `256` dims = `12.0 KiB`/token):
+  - Chambered Dual-Stack Pushdown Automaton (`2` stacks x `D = 12` chambers x `256` dims = `12.0 KiB` BF16/token):
       1. Fixed deeper chambers + explicit FP32 pointer distribution `alpha in Delta^D`: deeper chambers
          outside `w_addr` experience ZERO interpolation and ZERO Sinkhorn mixing until uncovered by `POP`.
-      2. Per-chamber occupancy tracking `occ in [0, 1]^D`: eliminates empty-chamber write attenuation
-         (`w_eff = w_addr / (w_addr + (1 - w_addr) * occ + eps)`) with zero extra parameters.
+      2. Pointer-derived live occupancy `occ[d] = sum_{k>=d} alpha_next[k]`: popped chambers vacate immediately
+         and fresh empty-chamber writes normalize to full payload (`w_eff = w_addr / occ`) with zero extra params.
       3. Top-of-Stack Burrow Core: Latch Cross-Attention + `32`-expert `d_expert=240` (`top_k=3`, `0` shared)
          Micro-MoE (`15x16` Tensor-Core aligned for `F.grouped_mm`).
       4. Pushdown Controller emitting `{PUSH, POP, REPLACE, NOOP}` per stack with checkpointed temperature
-         annealing (`op_tau: 1.0 -> 0.25`) and optional Straight-Through hard ops (`ste_ops`).
+         annealing (`op_tau: 1.0 -> 0.25`) and cooldown Straight-Through hard ops (`ste_ops_active`).
   - Exit: `W_stack_exit` on final `concat(top_A, top_B)` -> `RMS(p) + 0.1 * RMS(h_sync)` -> Coda SwiGLU (1,280).
 """
 
@@ -71,10 +71,37 @@ class DualStackPushdownController(nn.Module):
         # 4. Stack Exit Readout
         self.w_stack_exit = nn.Linear(d, d, bias=False)
 
-        # Persistent op temperature buffer (annealed linearly during training; preserved across save/resume)
+        # Persistent op temperature & STE buffers (updated during training; preserved across save/resume)
         self.register_buffer("op_tau", torch.tensor(float(cfg.op_tau_start), dtype=torch.float32))
+        self.register_buffer("ste_ops_active", torch.tensor(bool(cfg.ste_ops), dtype=torch.bool))
 
         self.reset_parameters(cfg.init_std, cfg.residual_init_std)
+
+    def _load_from_state_dict(
+        self,
+        state_dict: dict[str, Any],
+        prefix: str,
+        local_metadata: dict[str, Any],
+        strict: bool,
+        missing_keys: list[str],
+        unexpected_keys: list[str],
+        error_msgs: list[str],
+    ) -> None:
+        super()._load_from_state_dict(
+            state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs
+        )
+        self.ste_ops = bool(self.ste_ops_active.item())
+
+    def set_ste_ops(self, enabled: bool) -> None:
+        flag = bool(enabled)
+        self.ste_ops = flag
+        with torch.no_grad():
+            self.ste_ops_active.fill_(flag)
+
+    @staticmethod
+    def live_occupancy(alpha: torch.Tensor) -> torch.Tensor:
+        """Exact live chamber occupancy `P(ptr >= d) = sum_{k>=d} alpha[..., k]` in FP32."""
+        return torch.flip(torch.cumsum(torch.flip(alpha.float(), dims=(-1,)), dim=-1), dims=(-1,))
 
     def reset_parameters(self, init_std: float, resid_std: float) -> None:
         nn.init.normal_(self.w_seed.weight, mean=0.0, std=init_std)
@@ -91,23 +118,25 @@ class DualStackPushdownController(nn.Module):
 
     def init_state(
         self, h_sync: torch.Tensor
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Return `(chambers [B,T,S,D,d_s], alpha [B,T,S,D] FP32, occ [B,T,S,D] FP32)`."""
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return `(chambers [B,T,S,D,d_s], alpha [B,T,S,D] FP32)` with BF16 chambers under autocast."""
         b, t, _ = h_sync.shape
         ns, depth, ds = self.n_stacks, self.stack_depth, self.d_stack
-        s0 = self.w_seed(h_sync).unsqueeze(2) + self.stack_id_bias.to(h_sync.dtype).view(1, 1, ns, ds)
-        zeros_rest = torch.zeros((b, t, ns, depth - 1, ds), dtype=h_sync.dtype, device=h_sync.device)
+        s0_proj = self.w_seed(h_sync)
+        chamber_dtype = s0_proj.dtype
+        s0 = s0_proj.unsqueeze(2) + self.stack_id_bias.to(chamber_dtype).view(1, 1, ns, ds)
+        zeros_rest = torch.zeros((b, t, ns, depth - 1, ds), dtype=chamber_dtype, device=h_sync.device)
         chambers = torch.cat((s0.unsqueeze(3), zeros_rest), dim=3)  # [B, T, S, D, ds]
 
         alpha = torch.zeros((b, t, ns, depth), dtype=torch.float32, device=h_sync.device)
         alpha[..., 0] = 1.0
-        occ = alpha.clone()
-        return chambers, alpha, occ
+        return chambers, alpha
 
     def read_top(self, chambers: torch.Tensor, alpha: torch.Tensor) -> torch.Tensor:
-        """Read Top-of-Stack `[B, T, d_model]` in FP32 via pointer distribution `alpha`."""
+        """Read Top-of-Stack `[B, T, d_model]` in strict FP32 via pointer distribution `alpha`."""
         b, t = chambers.shape[:2]
-        return torch.einsum("btsd,btsdc->btsc", alpha, chambers.float()).reshape(b, t, self.d_model)
+        with torch.autocast(device_type=chambers.device.type, enabled=False):
+            return torch.einsum("btsd,btsdc->btsc", alpha.float(), chambers.float()).reshape(b, t, self.d_model)
 
     def query_from_top(self, top_fp32: torch.Tensor, h_sync: torch.Tensor) -> torch.Tensor:
         h_proj = self.w_top_proj(parameter_free_rms(top_fp32, self.eps).to(h_sync.dtype))
@@ -118,20 +147,23 @@ class DualStackPushdownController(nn.Module):
         self,
         chambers: torch.Tensor,
         alpha: torch.Tensor,
-        occ: torch.Tensor,
         top_fp32: torch.Tensor,
         u_moe: torch.Tensor,
         *,
         stack_mode: StackMode,
         ste_ops: bool | None = None,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Apply differentiable O(D) chambered pushdown op and return `(chambers, alpha, occ, probs)`."""
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Apply differentiable O(D) chambered pushdown op and return `(chambers, alpha, probs)`."""
         b, t, ns, depth, ds = chambers.shape
         use_ste = self.ste_ops if ste_ops is None else bool(ste_ops)
 
+        # Compute payload under active autocast (BF16 Tensor Cores on CUDA, FP32 outside autocast)
+        v_new_proj = self.w_push_val(u_moe).view(b, t, ns, ds)
+
         with torch.autocast(device_type=u_moe.device.type, enabled=False):
+            alpha_f = alpha.float()
             ctrl_in = torch.cat(
-                (parameter_free_rms(u_moe.float(), self.eps), parameter_free_rms(top_fp32, self.eps)),
+                (parameter_free_rms(u_moe.float(), self.eps), parameter_free_rms(top_fp32.float(), self.eps)),
                 dim=-1,
             )
             hidden = F.silu(F.linear(ctrl_in, self.w_op_down.weight.float()))
@@ -143,8 +175,9 @@ class DualStackPushdownController(nn.Module):
                 logits[..., 0] = -1e9
                 logits[..., 1] = -1e9
 
-            tau = float(self.op_tau.item())
-            probs = F.softmax(logits / max(tau, 1e-3), dim=-1)
+            # Device-side temperature scaling avoids host-device synchronization every cycle
+            tau = self.op_tau.float().clamp_min(1e-3)
+            probs = F.softmax(logits / tau, dim=-1)
             if use_ste:
                 hard = F.one_hot(probs.argmax(dim=-1), num_classes=4).to(probs.dtype)
                 probs = probs + (hard - probs).detach()
@@ -153,49 +186,52 @@ class DualStackPushdownController(nn.Module):
 
             # Shift pointer distribution FIRST with reflecting ceiling/floor boundaries
             max_idx = 1 if stack_mode == "max_depth_2" else (depth - 1)
-            alpha_up = F.pad(alpha[..., :-1], (1, 0))
+            alpha_up = F.pad(alpha_f[..., :-1], (1, 0))
             if max_idx < depth - 1:
-                overflow = alpha[..., max_idx:].sum(dim=-1)
+                overflow = alpha_f[..., max_idx:].sum(dim=-1)
                 alpha_up = alpha_up.clone()
                 alpha_up[..., max_idx] = alpha_up[..., max_idx] + overflow
                 alpha_up[..., max_idx + 1 :] = 0.0
             else:
                 alpha_up = alpha_up.clone()
-                alpha_up[..., max_idx] = alpha_up[..., max_idx] + alpha[..., max_idx]
+                alpha_up[..., max_idx] = alpha_up[..., max_idx] + alpha_f[..., max_idx]
 
-            alpha_dn = F.pad(alpha[..., 1:], (0, 1))
+            alpha_dn = F.pad(alpha_f[..., 1:], (0, 1))
             alpha_dn = alpha_dn.clone()
-            alpha_dn[..., 0] = alpha_dn[..., 0] + alpha[..., 0]
+            alpha_dn[..., 0] = alpha_dn[..., 0] + alpha_f[..., 0]
 
             if stack_mode == "fifo_corrupt":
                 # Corrupt LIFO order: POP jumps straight to bottom chamber 0 instead of d-1
-                alpha_pop_target = torch.zeros_like(alpha)
+                alpha_pop_target = torch.zeros_like(alpha_f)
                 alpha_pop_target[..., 0] = 1.0
             else:
                 alpha_pop_target = alpha_dn
 
-            # Write address distribution: PUSH writes at alpha_up; REPLACE writes at alpha; POP/NOOP write 0!
-            w_addr = (p_push.unsqueeze(-1) * alpha_up + p_rep.unsqueeze(-1) * alpha).clamp(0.0, 1.0)
-            # Occupancy-corrected write blend: eliminates empty-chamber shrinkage while preserving deep shielding!
-            w_eff = w_addr / (w_addr + (1.0 - w_addr) * occ + 1e-6)
+            alpha_raw = (
+                p_push.unsqueeze(-1) * alpha_up
+                + p_pop.unsqueeze(-1) * alpha_pop_target
+                + (p_rep + p_noop).unsqueeze(-1) * alpha_f
+            )
+            alpha_next = alpha_raw / alpha_raw.sum(dim=-1, keepdim=True).clamp_min(1e-8)
 
-            v_new = self.w_push_val(u_moe).view(b, t, ns, ds).float()
+            # Live chamber occupancy derived from post-op cumulative pointer mass:
+            # popped chambers above the pointer immediately vacate (occ -> 0), eliminating stale
+            # contamination on subsequent pushes while preserving deep shielding (w_addr == 0).
+            occ_next = self.live_occupancy(alpha_raw)
+            w_addr = (p_push.unsqueeze(-1) * alpha_up + p_rep.unsqueeze(-1) * alpha_f).clamp(0.0, 1.0)
+            live = occ_next > 0.0
+            safe_occ = torch.where(live, occ_next.clamp_min(1e-12), torch.ones_like(occ_next))
+            w_eff = torch.where(live, (w_addr / safe_occ).clamp(0.0, 1.0), torch.zeros_like(w_addr))
+
+            v_new = v_new_proj.float()
             chambers_next = (
                 (1.0 - w_eff.unsqueeze(-1)) * chambers.float() + w_eff.unsqueeze(-1) * v_new.unsqueeze(3)
             ).to(chambers.dtype)
-            occ_next = ((1.0 - w_addr) * occ + w_addr).clamp(0.0, 1.0)
 
-            alpha_next = (
-                p_push.unsqueeze(-1) * alpha_up
-                + p_pop.unsqueeze(-1) * alpha_pop_target
-                + (p_rep + p_noop).unsqueeze(-1) * alpha
-            )
-            alpha_next = alpha_next / alpha_next.sum(dim=-1, keepdim=True).clamp_min(1e-8)
-
-        return chambers_next, alpha_next, occ_next, probs
+        return chambers_next, alpha_next, probs
 
     def exit_readout(self, chambers: torch.Tensor, alpha: torch.Tensor) -> torch.Tensor:
-        top = self.read_top(chambers, alpha).to(chambers.dtype)
+        top = self.read_top(chambers, alpha).to(self.w_stack_exit.weight.dtype)
         return self.w_stack_exit(top)
 
 
@@ -217,17 +253,22 @@ class Nautilus24Transformer(Mantis50Transformer):
         with torch.no_grad():
             self.stacks.op_tau.fill_(float(tau))
 
+    def set_ste_ops(self, enabled: bool) -> None:
+        self.stacks.set_ste_ops(enabled)
+
     def on_train_step_start(self, *, seen: int, total_tokens: int, stable_end_tokens: int) -> None:
-        """Linearly anneal pushdown op temperature `op_tau_start -> op_tau_end` over `0 -> stable_end_tokens`."""
+        """Linearly anneal `op_tau_start -> op_tau_end` over `0 -> stable_end_tokens` and enable cooldown STE."""
         del total_tokens
         end = max(1, int(stable_end_tokens))
         frac = min(1.0, max(0.0, float(seen) / float(end)))
         tau = float(self.cfg.op_tau_start) + frac * (float(self.cfg.op_tau_end) - float(self.cfg.op_tau_start))
         self.set_op_tau(tau)
+        ste_active = bool(self.cfg.ste_ops) or (bool(self.cfg.cooldown_ste_ops) and int(seen) >= end)
+        self.set_ste_ops(ste_active)
 
-    def _moe_weight_cache(self, device: torch.device):
+    def _moe_weight_cache(self, device: torch.device, *, n_tokens: int, cycles: int):
         assert self.base.burrow_core is not None
-        if not (device.type == "cuda" and hasattr(F, "grouped_mm")):
+        if cycles <= 0 or n_tokens <= 1 or not (device.type == "cuda" and hasattr(F, "grouped_mm")):
             return nullcontext()
         mm_dtype = (
             torch.get_autocast_dtype("cuda")
@@ -305,6 +346,13 @@ class Nautilus24Transformer(Mantis50Transformer):
             raise ValueError(f"Nautilus24Transformer does not support compare_options={compare_options!r}")
 
         b, t = input_ids.shape
+        diag_mask: torch.Tensor | None = None
+        if active_mask is not None:
+            diag_mask = active_mask.to(device=input_ids.device, dtype=torch.bool)
+            if diag_mask.shape != (b, t):
+                raise ValueError(f"Expected active_mask shape {(b, t)}, got {tuple(diag_mask.shape)}")
+            if not diag_mask.any():
+                diag_mask = None
         start_pos = 0 if cache is None else cache.seq_len
         end_pos = start_pos + t
         c_req = self.cfg.default_eval_cycles if cycles is None else int(cycles)
@@ -378,7 +426,7 @@ class Nautilus24Transformer(Mantis50Transformer):
             return None, None, None
 
         # 4. Initialize Dual-Stack Pushdown Chambers and execute `c_req` pushdown cycles
-        chambers, ptr_alpha, occ = self.stacks.init_state(h_sync)
+        chambers, ptr_alpha = self.stacks.init_state(h_sync)
         use_ckpt = self.cfg.grad_checkpoint_burrow and self.training and torch.is_grad_enabled()
 
         first_idx: torch.Tensor | None = None
@@ -387,13 +435,18 @@ class Nautilus24Transformer(Mantis50Transformer):
         rel_deltas: list[float] = []
         op_probs_sum = torch.zeros(4, dtype=torch.float32, device=input_ids.device)
         depth_means: list[float] = []
+        d_idx = (
+            torch.arange(self.cfg.stack_depth, dtype=torch.float32, device=ptr_alpha.device)
+            if return_diagnostics
+            else None
+        )
 
-        with self._moe_weight_cache(input_ids.device):
+        with self._moe_weight_cache(input_ids.device, n_tokens=b * t, cycles=c_req):
             for cyc in range(c_req):
                 prev_top = self.stacks.read_top(chambers, ptr_alpha) if return_diagnostics else None
                 frozen_for_step = first_idx if (freeze_burrow1_routing and cyc > 0) else None
 
-                def _run_step(ch, al, oc, hs, km, vm, frozen):
+                def _run_step(ch, al, hs, km, vm, frozen):
                     top_f = self.stacks.read_top(ch, al)
                     h_q = self.stacks.query_from_top(top_f, hs)
                     d_attn = bc._cross_attn(
@@ -420,17 +473,16 @@ class Nautilus24Transformer(Mantis50Transformer):
                         swiglu_b,
                     ).view(b, t, self.cfg.d_model)
                     u_moe = h_mid + d_moe
-                    ch_n, al_n, oc_n, pr = self.stacks.update_stacks(
-                        ch, al, oc, top_f, u_moe, stack_mode=stack_mode, ste_ops=ste_ops
+                    ch_n, al_n, pr = self.stacks.update_stacks(
+                        ch, al, top_f, u_moe, stack_mode=stack_mode, ste_ops=ste_ops
                     )
-                    return ch_n, al_n, oc_n, ix, pr
+                    return ch_n, al_n, ix, pr
 
                 if use_ckpt and not return_diagnostics:
-                    chambers, ptr_alpha, occ, idx, probs = checkpoint(
+                    chambers, ptr_alpha, idx, probs = checkpoint(
                         _run_step,
                         chambers,
                         ptr_alpha,
-                        occ,
                         h_sync,
                         k_mem_full,
                         v_mem_full,
@@ -438,8 +490,8 @@ class Nautilus24Transformer(Mantis50Transformer):
                         use_reentrant=False,
                     )
                 else:
-                    chambers, ptr_alpha, occ, idx, probs = _run_step(
-                        chambers, ptr_alpha, occ, h_sync, k_mem_full, v_mem_full, frozen_for_step
+                    chambers, ptr_alpha, idx, probs = _run_step(
+                        chambers, ptr_alpha, h_sync, k_mem_full, v_mem_full, frozen_for_step
                     )
 
                 if track_load:
@@ -451,13 +503,23 @@ class Nautilus24Transformer(Mantis50Transformer):
                         if prev_idx is not None:
                             switch_rates.append(_switch_rate(prev_idx, idx, active_mask))
                         prev_idx = idx.detach()
-                        op_probs_sum += probs.detach().mean(dim=(0, 1, 2))
-                        d_idx = torch.arange(self.cfg.stack_depth, dtype=torch.float32, device=ptr_alpha.device)
-                        depth_means.append(float((ptr_alpha.detach() * d_idx).sum(dim=-1).mean().item()))
+                        probs_d = probs.detach()
+                        alpha_d = ptr_alpha.detach()
+                        if diag_mask is not None:
+                            probs_act = probs_d[diag_mask]  # [N_act, S, 4]
+                            alpha_act = alpha_d[diag_mask]  # [N_act, S, D]
+                        else:
+                            probs_act = probs_d.reshape(-1, self.cfg.n_stacks, 4)
+                            alpha_act = alpha_d.reshape(-1, self.cfg.n_stacks, self.cfg.stack_depth)
+                        op_probs_sum += probs_act.mean(dim=(0, 1))
+                        assert d_idx is not None
+                        depth_means.append(float((alpha_act * d_idx).sum(dim=-1).mean().item()))
                         if prev_top is not None:
                             cur_top = self.stacks.read_top(chambers, ptr_alpha)
-                            delta_rms = (cur_top - prev_top).pow(2).mean().sqrt()
-                            cur_rms = cur_top.pow(2).mean().sqrt().clamp_min(1e-6)
+                            cur_f = cur_top[diag_mask] if diag_mask is not None else cur_top
+                            prev_f = prev_top[diag_mask] if diag_mask is not None else prev_top
+                            delta_rms = (cur_f - prev_f).pow(2).mean().sqrt()
+                            cur_rms = cur_f.pow(2).mean().sqrt().clamp_min(1e-6)
                             rel_deltas.append(float((delta_rms / cur_rms).item()))
 
         # 5. Stack Exit Readout + Normalized Exit Boundary + Token-Wise Coda SwiGLU
@@ -475,22 +537,33 @@ class Nautilus24Transformer(Mantis50Transformer):
         if return_diagnostics:
             with torch.no_grad():
                 top_final = self.stacks.read_top(chambers, ptr_alpha).view(b, t, self.cfg.n_stacks, self.cfg.d_stack)
-                s_rms = top_final.pow(2).mean(dim=-1).sqrt().mean(dim=(0, 1))
-                snorm = F.normalize(top_final, dim=-1)
-                gram = torch.einsum("btid,btjd->btij", snorm, snorm).mean(dim=(0, 1))
+                hs_full = h_sync.detach().float()
+                pl_full = pooled.detach().float()
+                al_full = ptr_alpha.detach()
+                if diag_mask is not None:
+                    tf = top_final[diag_mask]  # [N_act, S, ds]
+                    hs_act = hs_full[diag_mask]
+                    pl_act = pl_full[diag_mask]
+                    al_act = al_full[diag_mask]
+                else:
+                    tf = top_final.reshape(-1, self.cfg.n_stacks, self.cfg.d_stack)
+                    hs_act = hs_full.reshape(-1, self.cfg.d_model)
+                    pl_act = pl_full.reshape(-1, self.cfg.d_model)
+                    al_act = al_full.reshape(-1, self.cfg.n_stacks, self.cfg.stack_depth)
+                s_rms = tf.pow(2).mean(dim=-1).sqrt().mean(dim=0)
+                snorm = F.normalize(tf, dim=-1)
+                gram = torch.einsum("nid,njd->nij", snorm, snorm).mean(dim=0)
                 off_mask = ~torch.eye(self.cfg.n_stacks, dtype=torch.bool, device=gram.device)
                 op_avg = (op_probs_sum / max(1, c_req)).tolist()
-                ptr_ent = float(
-                    -(ptr_alpha.detach().clamp_min(1e-12) * ptr_alpha.detach().clamp_min(1e-12).log())
-                    .sum(dim=-1)
-                    .mean()
-                    .item()
-                )
+                al_clamped = al_act.clamp_min(1e-12)
+                ptr_ent = float(-(al_clamped * al_clamped.log()).sum(dim=-1).mean().item())
+                eff_ste = self.stacks.ste_ops if ste_ops is None else bool(ste_ops)
                 diag = {
                     "r_sync": self.cfg.r_sync,
                     "cycles": c_req,
                     "stack_mode": stack_mode,
                     "op_tau": float(self.stacks.op_tau.item()),
+                    "ste_ops": bool(eff_ste),
                     "burrow_last_rel_delta": rel_deltas[-1] if rel_deltas else 0.0,
                     "burrow_mean_switch_rate": sum(switch_rates) / max(1, len(switch_rates)) if switch_rates else 0.0,
                     "lane_mean_offdiag_cos": float(gram[off_mask].mean().item()) if off_mask.any() else 0.0,
@@ -503,8 +576,8 @@ class Nautilus24Transformer(Mantis50Transformer):
                     "op_prob_pop": op_avg[1],
                     "op_prob_replace": op_avg[2],
                     "op_prob_noop": op_avg[3],
-                    "h_sync_rms": float(h_sync.detach().float().pow(2).mean().sqrt().item()),
-                    "pooled_rms": float(pooled.detach().float().pow(2).mean().sqrt().item()),
+                    "h_sync_rms": float(hs_act.pow(2).mean().sqrt().item()),
+                    "pooled_rms": float(pl_act.pow(2).mean().sqrt().item()),
                 }
 
         return h_out, None, diag
@@ -570,6 +643,7 @@ class Nautilus24Transformer(Mantis50Transformer):
             for k in (
                 "burrow_mean_switch_rate",
                 "op_tau",
+                "ste_ops",
                 "stack_mean_depth",
                 "stack_max_mean_depth",
                 "stack_ptr_entropy",

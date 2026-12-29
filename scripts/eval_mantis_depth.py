@@ -20,7 +20,7 @@ from shared.evaluation import maze
 from shared.evaluation.manifest import digest
 from shared.evaluation.maze.runner import model_policy
 from shared.evaluation.runner import check_tokenizer
-from shared.model_api import MANTIS_ARCHES, TERMITE_TORUS_MODES
+from shared.model_api import MANTIS_ARCHES, NAUTILUS_STACK_MODES, TERMITE_TORUS_MODES
 
 
 def validate_torus_mode(model, torus_mode: str | None) -> str | None:
@@ -29,6 +29,14 @@ def validate_torus_mode(model, torus_mode: str | None) -> str | None:
     if getattr(model, "ARCH", None) != "termite35":
         raise ValueError(f"--torus-mode requires termite35, got {getattr(model, 'ARCH', None)!r}")
     return torus_mode
+
+
+def validate_stack_mode(model, stack_mode: str | None) -> str | None:
+    if stack_mode is None:
+        return None
+    if getattr(model, "ARCH", None) != "nautilus24":
+        raise ValueError(f"--stack-mode requires nautilus24, got {getattr(model, 'ARCH', None)!r}")
+    return stack_mode
 
 
 def build_compare_options(model, *, tie_writes: bool = False, disable_expert_offsets: bool = False):
@@ -46,12 +54,14 @@ def build_compare_options(model, *, tie_writes: bool = False, disable_expert_off
     )
 
 
-def navigation(model, tok, device, depth, boards, extra, *, compare_options=None, torus_mode=None):
+def navigation(model, tok, device, depth, boards, extra, *, compare_options=None, torus_mode=None, stack_mode=None):
     settings = resolve_depth_kwargs(model, depth)
     if compare_options is not None:
         settings["compare_options"] = compare_options
     if torus_mode is not None:
         settings["torus_mode"] = torus_mode
+    if stack_mode is not None:
+        settings["stack_mode"] = stack_mode
     policy = model_policy(model, tok, device, settings=settings)
     decisions = []
 
@@ -107,6 +117,12 @@ def main():
         default=None,
         help="Termite-35M causal intervention (normal, sever_channels, mean_field_collapse, zero_dark_cells)",
     )
+    p.add_argument(
+        "--stack-mode",
+        choices=NAUTILUS_STACK_MODES,
+        default=None,
+        help="Nautilus-24M causal intervention (normal, flat_register, fifo_corrupt, max_depth_2)",
+    )
     args = p.parse_args()
     args.pilot = args.pilot.expanduser()
     if args.limit < 1 or min(args.cycles) < 0 or len(set(args.cycles)) != len(args.cycles):
@@ -144,6 +160,7 @@ def main():
             "disable_expert_offsets": bool(args.disable_expert_offsets),
         },
         "torus_mode": args.torus_mode,
+        "stack_mode": args.stack_mode,
         "models": [],
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -158,6 +175,7 @@ def main():
             disable_expert_offsets=args.disable_expert_offsets,
         )
         torus_mode = validate_torus_mode(model, args.torus_mode)
+        stack_mode = validate_stack_mode(model, args.stack_mode)
         row = {
             "arch": model.ARCH,
             "ckpt": str(ckpt),
@@ -183,6 +201,7 @@ def main():
                     extra,
                     compare_options=compare_options,
                     torus_mode=torus_mode,
+                    stack_mode=stack_mode,
                 )
             reasoning = {
                 k: eval_prontoqa_pairs(
@@ -192,6 +211,7 @@ def main():
                     cycles=c,
                     compare_options=compare_options,
                     torus_mode=torus_mode,
+                    stack_mode=stack_mode,
                     max_pairs=args.limit,
                     device=device,
                 )
@@ -205,6 +225,7 @@ def main():
                     cycles=c,
                     compare_options=compare_options,
                     torus_mode=torus_mode,
+                    stack_mode=stack_mode,
                     max_items=args.limit,
                     device=device,
                 )

@@ -6,7 +6,7 @@ defaults:
 
 jobs:
   - name: nautilus24_preflight
-    description: "Nautilus-24M BF16 preflight: dual-stack pushdown kill-switches, R=6/9/12 peak VRAM, isolation & cached decode"
+    description: "Nautilus-24M BF16 preflight: dual-stack pushdown kill-switches, R=8/12/16 + 20x R=16 <=12 GiB VRAM gate, isolation & cached decode"
     est_min: 5
     requires_paths:
       - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"

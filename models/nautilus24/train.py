@@ -38,7 +38,11 @@ def parse_args(argv=None) -> Nautilus24TrainConfig:
             },
             "ste_ops": {
                 "action": argparse.BooleanOptionalAction,
-                "help": "Use Straight-Through discrete one-hot pushdown ops (default: False)",
+                "help": "Use Straight-Through discrete one-hot pushdown ops throughout training (default: False)",
+            },
+            "cooldown_ste_ops": {
+                "action": argparse.BooleanOptionalAction,
+                "help": "Enable Straight-Through discrete one-hot pushdown ops during cooldown (default: True)",
             },
         },
         dense_decode=False,

@@ -69,9 +69,9 @@ Unless a model explicitly modifies a component (noted in its parameter ledger), 
 | 7 | **`Scorpion-32M`** (`scorpion32`) | `32,191,977` | `61.40 MiB` | `12.00 MiB` (6 banks) | `6.0 KiB` (`4` lanes + `h⁺/h⁻` pair) | Yes | Loop confirmation bias & `97%` edited-fact reading blindness |
 | 8 | **`Bombardier-30M`** (`bombardier30`) | `29,522,744` | `56.31 MiB` | `12.00 MiB` (6 banks) | `5.0 KiB` (`h_r` + critic grad `g_r`) | Yes | Monotonic OOD depth descent + test-time energy verification |
 | 9 | **`Archerfish-33M`** (`archerfish33`) | `32,308,929` | `61.62 MiB` | `12.00 MiB` (6 banks) | `8.1 KiB` (`P=8` × `512` particles) | Yes | Greedy mode collapse (`east` / choice `B`), branching search |
-| 10 | **`Weaver-29M`** (`weaver29`) | `28,606,700` | `54.56 MiB` | `12.00 MiB` (6 banks) | `28.0 KiB` (`4` lanes + `24×512` tape) | Yes | `6–10 hop` float-drift suppression + X-Ray decodable opcodes |
-| 11 | **`Termite-35M`** (`termite35`) | `35,144,976` | `67.03 MiB` | `12.00 MiB` (6 banks) | `4.0 KiB` (`4×4` × `128` cell torus) | Yes | `2,048`-dim spatial working state with `0` MoE dispatch cost |
-| 12 | **`Chameleon-38M`** (`chameleon38`) | `38,178,778` | `72.82 MiB` | `12.00 MiB` (6 banks) | `4.0 KiB` (`4` lanes; `36.4 MiB` L2 basis) | Yes | Non-looped untied stage specialization with dialable depth `L` |
+| 10 | **`Weaver-29M`** (`weaver29`) | `28,344,556` (`28,606,700` w/ CTC) | `54.06 MiB` | `12.00 MiB` (6 banks) | `28.0 KiB` (`4` lanes + `24×512` tape) | Yes | `6–10 hop` float-drift suppression + X-Ray decodable opcodes |
+| 11 | **`Termite-35M`** (`termite35`) | `34,718,480` | `66.22 MiB` | `12.00 MiB` (6 banks) | `4.0 KiB` (`4×4` × `128` cell torus) | Yes | `2,048`-dim spatial working state with `0` MoE dispatch cost |
+| 12 | **`Chameleon-38M`** (`chameleon38`) | `38,272,154` | `73.00 MiB` | `12.00 MiB` (6 banks) | `4.0 KiB` (`4` lanes; `36.4 MiB` L2 basis) | Yes | Non-looped untied stage specialization with dialable depth `L` |
 
 ---
 
@@ -179,10 +179,13 @@ alpha_dn = F.pad(alpha[..., 1:], (0, 1))                                        
 alpha_dn[..., 0] = alpha_dn[..., 0] + alpha[..., 0]                             # saturate floor
 
 # Write target distribution w_addr: PUSH writes at alpha_up; REPLACE writes at alpha; POP/NOOP write 0!
+# Occupancy-corrected write blend prevents zero-attenuation when pushing into an empty chamber (occ ~ 0):
 w_addr = (p_push.unsqueeze(-1) * alpha_up + p_rep.unsqueeze(-1) * alpha).clamp(0.0, 1.0)  # [N, 2, 12]
-S = ((1.0 - w_addr.unsqueeze(-1)) * S.float() + w_addr.unsqueeze(-1) * v_new.float().unsqueeze(2)).to(S.dtype)
+w_eff = w_addr / (w_addr + (1.0 - w_addr) * occ + 1e-6)
+S = ((1.0 - w_eff.unsqueeze(-1)) * S.float() + w_eff.unsqueeze(-1) * v_new.float().unsqueeze(2)).to(S.dtype)
+occ = (occ + w_addr * (1.0 - occ)).clamp(0.0, 1.0)
 
-# Advance live pointer for next step
+# Advance live pointer for next step (op_tau annealed smoothly 1.0 -> 0.25 over training; optional ste_ops=True)
 alpha = p_push.unsqueeze(-1) * alpha_up + p_pop.unsqueeze(-1) * alpha_dn + (p_rep + p_noop).unsqueeze(-1) * alpha
 ```
 
@@ -567,16 +570,16 @@ H = H - cross_particle_repulsion(repel_norm(H))
 ### 12.1 Hypothesis & Failure Mode Addressed
 Mechanistic length-generalization analysis (`[F17]` in [looped_transformers_report.md](../looped_transformers_report.md)) shows that continuous recurrent states accumulate small off-manifold floating-point errors at each pass, compounding into collapse past `4–5` reasoning hops. Meanwhile, explicit text CoT (`Trace-50M`) eliminates continuous drift by snapping every step to discrete vocabulary tokens, at the cost of `10–50×` more decoded positions. `Weaver-29M` embeds **8-group Lookup-Free Finite Scalar Quantization (`FSQ`, `4⁴ = 256` discrete codes/group = `8` symbolic bytes per cycle)** inside the silent loop—appending clean, drift-free discrete micro-opcodes onto an internal `R × 512` **Micro-Opcode Tape** (`0` emitted text tokens, `12.0 MiB` fixed KV cache, and human-readable Model X-Ray traces via optional Loop-Fuel CTC alignment!).
 
-### 12.2 Exact Configuration & Parameter Ledger (`28,606,700` params)
+### 12.2 Exact Configuration & Parameter Ledger (`28,344,556` pretrain / `28,606,700` w/ Stage-2 CTC bridge)
 
 | Component | Shapes & Hyperparameters | Init / Optimizer Group | Exact Params |
 |---|---|---|---:|
 | Base `Trapdoor24` donor | `T_trunk (11,824,808)` + `Exp_256(E=32, S=1) (13,008,896)` | Donor rules | `24,833,704` |
-| `8`-Group `FSQ` Bottleneck | `W_to_fsq [32, 512]`, per-dim scale/shift `[64]` (`8` groups × `4` channels × `4` levels `{-1.5, -0.5, +0.5, +1.5}` = `256` codes/group), `W_from_fsq [512, 32]`, tape step keys `E_step [32, 64]` | `0.02` (`AdamW` decay on `W`, no-decay on affine/`E_step`) | `34,880` |
-| Micro-Tape Cross-Reader | `4`-head × `64` cross-attn reading `T_sym[0..c-1]`: `W_q_t, W_k_t, W_v_t [256, 512]`, `W_o_t [512, 256]`, `tape_norm [512]` | `0.02` (`W_o_t`: res std) / `Muon` | `524,800` |
+| `8`-Group `FSQ` Bottleneck | `W_to_fsq [32, 512]`, per-dim scale/shift `[64]` (`8` groups × `4` channels × `4` levels `{-1.5, -0.5, +0.5, +1.5}` = `256` codes/group), `W_from_fsq [512, 32]`, tape step keys `E_step [32, 64]` | `0.02`, `fsq_scale=1.0, fsq_shift=0.0` (`AdamW` decay on `W`, no-decay on affine/`E_step`) | `34,880` |
+| Micro-Tape Cross-Reader | `4`-head × `64` cross-attn reading cached `(k_t, v_t)` over `T_sym[0..c-1]`: `W_q_t, W_k_t, W_v_t [256, 512]`, `W_o_t [512, 256]`, `tape_norm [512]` | `0.02` (`W_o_t`: res std) / `Muon` | `524,800` |
 | Symbolic-Continuous SwiGLU | `W_gate, W_up [1920, 512]`, `W_down [512, 1920]` (`f_sym = 1,920`) + signed 4-lane write `W_w [4, 512] + b_w [4]` | `0.02` (`W_down`: res std) / `Muon` | `2,951,172` |
-| X-Ray CTC Alignment Bridge | `W_ctc_bridge [512, 512]` mapping `W_from_fsq(z_q)` into tied `Emb` space during `Path A` trace-dropping (`0` inference cost when X-Ray off!) | `0.02` / `Muon` | `262,144` |
-| **Total (`Weaver-29M`)** | `C ∈ {6, 9, 12, 16}` cycles (`C = 20, 28` OOD stretch test) | | **`28,606,700`** |
+| Optional X-Ray CTC Bridge (`use_ctc_bridge=False` in Stage 1) | `W_ctc_bridge [512, 512]` instantiated only when `use_ctc_bridge=True` for Stage-2 `Path A` trace-dropping (`0` dead params in pretraining, `0` inference cost when X-Ray off) | `0.02` / `Muon` | `0` (`+262,144` in Stage 2) |
+| **Total (`Weaver-29M`)** | `C ∈ {6, 9, 12, 16}` cycles (`C = 20, 28` OOD stretch test with clamped step keys) | | **`28,344,556`** (`28,606,700` w/ CTC) |
 
 ### 12.3 Zero-Collapse FSQ Snap-to-Grid & Loop-Fuel CTC Alignment
 Unlike VQ-VAE codebooks (which collapse without EMA resets and commitment losses), **4-level FSQ** (`Mentzer et al.`) has **zero learnable codebook vectors** and `100%` gradient pass-through via Straight-Through Estimation (STE):
@@ -625,17 +628,17 @@ Inspired by *Neural Network of Transformers* ([docs/Neural Network of Transforme
 * **8 Dark Interior Cells (`c ∈ {8..15}`)** never touch the prompt directly—forming a noise-shielded internal workspace reachable only via multi-hop spatial waves across the torus.
 * **16 Cell-Pinned SwiGLU Specialists** run via **100% dense batched matrix multiplies (`torch.bmm` on `[16, N_tok, 128]`) with zero router sorting or gather/scatter overhead**, alternating Odd/Even specialist banks across ticks while communicating strictly with their `4` torus neighbors `(N, S, E, W)` via rank-32 communication subspaces!
 
-### 13.2 Exact Configuration & Parameter Ledger (`35,144,976` params)
+### 13.2 Exact Configuration & Parameter Ledger (`34,718,480` params)
 
 | Component | Shapes & Hyperparameters | Init / Optimizer Group | Exact Params |
 |---|---|---|---:|
-| Untied-Sync Trunk & Coda | `Emb (4,194,304)` + `Prelude (2,360,448)` + **`4` untied `Sync` blocks** (`4 × 2,360,448 = 9,441,792`) + `Latch (262,720)` + `T_coda (1,967,104)` | Donor rules (`Muon` 2D) | `18,226,368` |
-| Torus Scatter Seeder | `W_scatter [2048, 512]` + `E_cell [16, 128]` seeding `[N, 16, 128]` cell states from `h_sync` | `0.02` (`W`: `Muon`; `E_cell`: `AdamW` no-decay) | `1,050,624` |
-| 8-Cell Sensory Latch Read | `W_q_sense [8, 64, 128]` (`8` perimeter cells → `8Q` heads!), `W_o_sense [8, 128, 64]`, `Q_sense_norm [64]` | `0.02` (`W_o`: res std) / `AdamW` decay | `131,136` |
-| Toroidal 4-Neighbor Channel | `W_send [16, 4, 32, 128]` (`N,S,E,W` rank-32 out-maps), `W_recv [16, 128, 128]` (`4×32` neighbor pack → `128`), retention/anchor gates `g_self, g_seed [16, 128]`, `2` per-cell norms `[16, 2, 128]` | `W_recv`: `0.01`, `g_self = 1.0`, `g_seed = -2.2` / `AdamW` | `532,480` |
-| Odd/Even Cell-Pinned FFNs | `2` alternating gears × `16` pinned SwiGLUs (`W_gate, W_up [2, 16, 1152, 128]`, `W_down [2, 16, 128, 1152]`, `f_cell = 1,152`) | `0.02` (`W_down`: res std) / `Muon` (orthogonalized per `(gear, cell)` slice!) | `14,155,776` |
+| Untied-Sync Trunk & Coda | `Emb (4,194,304)` + `Prelude (2,360,448)` + **`4` untied `Sync` blocks** (`4 × 2,360,448 = 9,441,792`) + `SyncAnchor (98,816)` + `Latch (262,720)` + `T_coda (1,967,104)` | Donor rules (`Muon` 2D) | `18,325,184` |
+| Sensory-Only Torus Seeder | `W_scatter [1024, 512]` (seeds sensory cells `0..7` only so dark cells `8..15` stay bit-exact prompt-shielded at `t=0`!) + `E_cell [16, 128]` | `0.02` (`W`: `Muon`; `E_cell`: `AdamW` no-decay) | `526,336` |
+| 8-Cell Sensory Latch Read | `W_q_sense [8, 64, 128]` (`8` perimeter cells → `8Q` heads with `Q_sense_norm [64]` + 50% Partial RoPE matching `K_mem`), `W_o_sense [8, 128, 64]`, `cell_norm1 [8, 128]` | `0.02` (`W_o`: res std) / `AdamW` decay (`Q_sense_norm`/norm: no-decay) | `132,160` |
+| Toroidal 4-Neighbor Channel | `W_send [16, 4, 32, 128]` (`N,S,E,W` rank-32 out-maps), `W_recv [16, 128, 128]` (`4×32` neighbor pack → `128`), retention/anchor gates `g_self, g_seed [16, 128]`, `cell_norm2 [16, 128]` | `W_recv`: `0.01`, `g_self = 1.0`, `g_seed = -2.2` / `AdamW` | `530,432` |
+| Odd/Even Cell-Pinned FFNs | `2` separate 3D `[16, ...]` alternating gears (`odd`/`even` `W_gate, W_up [16, 1152, 128]`, `W_down [16, 128, 1152]`, `f_cell = 1,152`) | `0.02` (`W_down`: res std) / `Muon` (native 3D batched NS5 per cell!) | `14,155,776` |
 | Torus Gather Exit | `W_gather [512, 2048]` + learned cell gate `w_cell [16]` before normalized Coda boundary | Residual std / `Muon` (`W`), `AdamW` no-decay (`w_cell`) | `1,048,592` |
-| **Total (`Termite-35M`)** | `R_ticks ∈ {4, 6, 8, 10}` cellular ticks (`R = 8` primary: radius-4 full-torus diameter mixing) | | **`35,144,976`** |
+| **Total (`Termite-35M`)** | `R_ticks ∈ {4, 6, 8, 10}` cellular ticks (`R = 8` primary: radius-4 full-torus diameter mixing) | | **`34,718,480`** |
 
 ### 13.3 Coalesced Zero-Router Torus Forward Step
 Define fixed `4×4` torus neighbor index lookup `NBR_IDX ∈ {0..15}^{16 × 4}` (`((r±1)%4)*4 + c`, `r*4 + ((c±1)%4)`). On tick `t = 0 .. R_ticks - 1` (`gear = t % 2`):
@@ -644,6 +647,7 @@ Define fixed `4×4` torus neighbor index lookup `NBR_IDX ∈ {0..15}^{16 × 4}` 
 # C_state: [N, 16, 128], C_seed: [N, 16, 128]
 # 1. Perimeter Sensory Cells (0..7) read Latch in ONE standard 8Q/4KV FlashAttention call!
 q_perim = torch.einsum("ncd,chd->nch", cell_norm1(C_state[:, :8]), W_q_sense)   # [N, 8, 64] == [B, T, 8Q, 64]!
+q_perim = apply_partial_rope(Q_sense_norm(q_perim), cos_pos, sin_pos)           # matches K_mem Partial RoPE!
 attn_perim = flash_gqa_8q_4kv(q_perim, K_mem, V_mem, attn_mask)                 # [N, 8, 64]
 sense_upd = torch.einsum("nch,cdh->ncd", attn_perim, W_o_sense)                 # [N, 8, 128]
 C_state = torch.cat([C_state[:, :8] + sense_upd, C_state[:, 8:]], dim=1)        # Cells 8..15 stay DARK!
@@ -653,14 +657,15 @@ msgs_out = torch.einsum("ncd,ckrd->nckr", rms_free(C_state.float()), W_send.floa
 # Gather (South_of_N, North_of_S, West_of_E, East_of_W) incoming messages per cell -> [N, 16, 128]
 msgs_in = gather_torus_neighbors(msgs_out, NBR_IDX).reshape(N, 16, 128)
 wave = torch.einsum("ncm,cdm->ncd", msgs_in, W_recv.float())
+alpha_self = torch.sigmoid(g_self)[None, :, :]
 alpha_seed = torch.sigmoid(g_seed)[None, :, :]
-C_mid = (1.0 - alpha_seed) * (C_state.float() + wave) + alpha_seed * C_seed.float()
+C_mid = (1.0 - alpha_seed) * (alpha_self * C_state.float() + wave) + alpha_seed * C_seed.float()
 
 # 3. 100% Dense Coalesced Batched GEMM across all 16 Cell-Pinned SwiGLU Specialists (ZERO routing!)
 z_ffn = cell_norm2(C_mid.to(dtype)).transpose(0, 1)                             # [16, N, 128] contiguous
-gate = torch.bmm(z_ffn, W_gate[t % 2].transpose(1, 2))                          # [16, N, 1152]
-up   = torch.bmm(z_ffn, W_up[t % 2].transpose(1, 2))                            # [16, N, 1152]
-upd  = torch.bmm(F.silu(gate) * up, W_down[t % 2].transpose(1, 2)).transpose(0, 1)
+gate = torch.bmm(z_ffn, W_gate_gear.transpose(1, 2))                            # [16, N, 1152]
+up   = torch.bmm(z_ffn, W_up_gear.transpose(1, 2))                              # [16, N, 1152]
+upd  = torch.bmm(F.silu(gate) * up, W_down_gear.transpose(1, 2)).transpose(0, 1)
 C_state = C_mid.to(dtype) + upd                                                 # [N, 16, 128]
 ```
 
@@ -678,15 +683,16 @@ Pure weight tying forces a single operator `W` to execute incompatible stages of
 
 `Chameleon-38M` is **not strictly looped**: it stores **`K = 6` orthogonal Basis Burrow Blocks `{W^{(0)}..W^{(5)}}`** (`36.4 MiB` BF16—**100% resident inside the `RTX 5070 Ti`'s `48 MiB` L2 cache!**) behind an untied 4-block Sync + `12.0 MiB` Latch. Treating normalized depth `τ_l = (l + 0.5) / L ∈ (0, 1)` as a continuous coordinate for **any requested test-time depth `L ∈ {4, 8, 12, 16, 24}`**, virtual layer `l` **materializes its own distinct weight matrices `W(τ_l) = Σ_{k=0}^5 c_k(τ_l) W^{(k)}` once per batch in L2 (`< 25 µs` across `3.18M` layer weights!)** and executes a non-stationary depth trajectory with `1/L` ODE step scaling!
 
-### 14.2 Exact Configuration & Parameter Ledger (`38,178,778` params)
+### 14.2 Exact Configuration & Parameter Ledger (`38,272,154` params)
 
 | Component | Shapes & Hyperparameters | Init / Optimizer Group | Exact Params |
 |---|---|---|---:|
-| Untied-Sync Trunk, `mHC` & Coda | `Emb (4,194,304)` + `Prelude (2,360,448)` + **`4` untied `Sync` blocks** (`9,441,792`) + `Latch (262,720)` + `T_mhc4 (55,592)` + `T_coda (1,967,104)` | Donor rules (`Muon` 2D) | `18,281,960` |
-| `K = 6` Chebyshev Basis Blocks | `6` orthogonal basis sets `k = 0..5`, each storing `W_q^{(k)}, W_o^{(k)} [512,512]`, `Q_norm^{(k)} [64]`, `2` pre-norms `[512]`, and dense SwiGLU `W_gate^{(k)}, W_up^{(k)} [1728,512]`, `W_down^{(k)} [512,1728]` (`3,179,584` each) | Basis `k=0`: standard `0.02`/res std; bases `k=1..5`: orthogonalized across `k` with std `0.01` (`Muon` per `k`!) | `19,077,504` |
+| Untied-Sync Trunk, `mHC` & Coda | `Emb (4,194,304)` + `Prelude (2,360,448)` + **`4` untied `Sync` blocks** (`9,441,792`) + `SyncAnchor (98,816)` + `Latch (262,720)` + `T_mhc4 (55,592)` + `T_coda (1,967,104)` | Donor rules (`Muon` 2D) | `18,380,776` |
+| Shared Burrow RMSNorms | Shared positive `Q_norm [64]`, `attn_norm [512]`, `mlp_norm [512]` (avoids signed Chebyshev norm sign flips!) | `1.0` / `AdamW` no-decay | `1,088` |
+| `K = 6` Chebyshev Basis Blocks | `6` orthogonal 3D basis tensors `W_q, W_o [6, 512, 512]`, `W_gate, W_up [6, 1728, 512]`, `W_down [6, 512, 1728]` (`3,178,496` each; `36.38 MiB` BF16 L2-resident; pre-materialized per fixed `L` during `B=1` decode!) | QR-orthogonalized equal-variance init across all `k=0..5` (`Muon` 3D per `k`!) | `19,070,976` |
 | Shared Gear B (`CompareLanes`) | Mantis `CompareLanes` (`W_qk [64,512]`, `r,v [64]`, `b_r,b_w [8]`, `3 × [512,512]`) run after each virtual step | Mantis donor rules | `819,272` |
 | Chebyshev Spectral Mixer | `A_cheb [6, 6]` (`init = diag([1.0, 0.25, 0.15, 0.10, 0.05, 0.05])`) + basis gain `g_cheb [6]` (`init = 1.0`) | `AdamW` no-decay (`lr × 0.5`) | `42` |
-| **Total (`Chameleon-38M`)** | Train across sampled `L ∈ {6, 9, 12, 16}`; evaluate arbitrary `L ∈ {0, 4, 6, 9, 12, 16, 20, 24}` | | **`38,178,778`** |
+| **Total (`Chameleon-38M`)** | Train across sampled `L ∈ {6, 9, 12, 16}`; evaluate arbitrary `L ∈ {0, 4, 6, 9, 12, 16, 20, 24}` | | **`38,272,154`** |
 
 ### 14.3 Batch-Once L2 Weight Synthesis & ODE Step-Size Scaling (`Δτ = L_ref / L`)
 Evaluate shifted Chebyshev polynomials of the first kind `T_m(x)` on `x_l = 2 τ_l - 1 ∈ (-1, 1)` where `τ_l = (l + 0.5) / L` (`T₀(x) = 1`, `T₁(x) = x`, `T_m(x) = 2x T_{m-1}(x) - T_{m-2}(x)`):

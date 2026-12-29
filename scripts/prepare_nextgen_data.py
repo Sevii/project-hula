@@ -386,16 +386,20 @@ def build_nextgen_dataset(
         }
         if smoke
         else {
-            # Sized for 2B single-pass headroom (`<92%` utilization at 2B positions)
-            "rt_easy": 14_000,
-            "rt_train": 70_000,
-            "rt_val": 600,
-            "schema_train": 135_000,
-            "schema_val": 1_000,
-            "state_train": 145_000,
-            "state_val": 1_000,
+            # Sized from measured 8K BPE lengths for 2B single-pass headroom (`<92%` utilization at 2B)
+            # and guaranteed >=48 distinct 2048-token validation blocks (>=24 paired blocks) per domain:
+            # rt_easy ~365 tok/pair -> 22k = ~8.0M tok; rt_train ~685 tok/pair -> 60k = ~41.1M tok;
+            # schema ~258 tok/doc -> 145k = ~37.5M tok; state ~114 tok/doc -> 320k = ~36.4M tok;
+            # lua_func ~226 tok/doc -> 120k = ~27.1M tok.
+            "rt_easy": 22_000,
+            "rt_train": 60_000,
+            "rt_val": 1_200,
+            "schema_train": 145_000,
+            "schema_val": 2_000,
+            "state_train": 320_000,
+            "state_val": 2_000,
             "lua_func_train": 120_000,
-            "lua_func_val": 800,
+            "lua_func_val": 2_400,
         }
     )
 

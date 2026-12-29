@@ -192,3 +192,14 @@ def test_nextgen_data_build_queue_manifest():
     assert len(batch.jobs) == 2
     assert batch.jobs[0].name == "nextgen_1b_v1_pack"
     assert list(batch.jobs[1].depends_on) == ["nextgen_1b_v1_pack"]
+
+    pilots = load_manifest(queues_dir / "nextgen_1b_v1_wave1_pilots.yaml")
+    assert len(pilots.jobs) == 5
+    assert [j.name for j in pilots.jobs] == [
+        "mantis_raptor_nextgen1b_ctrl_100m_v1",
+        "chameleon38_nextgen1b_pilot_100m_v1",
+        "termite35_nextgen1b_pilot_100m_v1",
+        "weaver29_nextgen1b_pilot_100m_v1",
+        "nautilus24_nextgen1b_pilot_100m_v1",
+    ]
+    assert all("--data-recipe" in j.cmd and NEXTGEN_RECIPE in j.cmd for j in pilots.jobs)

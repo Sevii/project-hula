@@ -20,6 +20,7 @@ from models.mantis_turbo.model import GearMode, MantisTurboTransformer
 from shared.data import MultiDomainDataLoader
 from shared.evaluation.lua_exec import check_lua_exec
 from shared.model_api import (
+    NAUTILUS_STACK_MODES,
     TERMITE_TORUS_MODES,
     asymmetric_gen_kwargs,
     causal_interventions,
@@ -38,6 +39,7 @@ def eval_prontoqa_pairs(
     compare_options: Any = None,
     torus_mode: str | None = None,
     fsq_mode: str | None = None,
+    stack_mode: str | None = None,
     max_pairs: int = 200,
     device: torch.device,
 ) -> dict[str, Any]:
@@ -50,6 +52,7 @@ def eval_prontoqa_pairs(
         compare_options=compare_options,
         torus_mode=torus_mode,
         fsq_mode=fsq_mode,
+        stack_mode=stack_mode,
     )
     rows = [json.loads(l) for l in pairs_jsonl.open("r", encoding="utf-8") if l.strip()][:max_pairs]
     n_pairs = 0
@@ -103,6 +106,7 @@ def eval_lua_exec(
     compare_options: Any = None,
     torus_mode: str | None = None,
     fsq_mode: str | None = None,
+    stack_mode: str | None = None,
     max_items: int = 200,
     device: torch.device,
 ) -> dict[str, Any]:
@@ -117,6 +121,7 @@ def eval_lua_exec(
         compare_options=compare_options,
         torus_mode=torus_mode,
         fsq_mode=fsq_mode,
+        stack_mode=stack_mode,
     )
     all_rows = [json.loads(l) for l in eval_jsonl.open("r", encoding="utf-8") if l.strip()]
     if max_items > 0 and len(all_rows) > max_items:
@@ -189,6 +194,7 @@ def main() -> None:
     parser.add_argument("--lua-exec-ood", type=Path, default=None)
     parser.add_argument("--cycle-sweep", type=str, default=None)
     parser.add_argument("--torus-mode", choices=TERMITE_TORUS_MODES, default=None)
+    parser.add_argument("--stack-mode", choices=NAUTILUS_STACK_MODES, default=None)
     parser.add_argument("--max-em", type=int, default=200)
     parser.add_argument("--val-batches", type=int, default=12)
     parser.add_argument("--kernels", choices=["torch", "custom"], default="custom")
@@ -203,6 +209,8 @@ def main() -> None:
         sweep = [int(x) for x in args.cycle_sweep.split(",") if x.strip()]
     elif getattr(model, "ARCH", None) == "termite35":
         sweep = [0, *getattr(model.cfg, "depth_triple", (6, 8, 10)), 12]
+    elif getattr(model, "ARCH", None) == "nautilus24":
+        sweep = [0, *getattr(model.cfg, "depth_triple", (8, 12, 16)), 20]
     else:
         sweep = [0, 6, 9, 12, 15]
 
@@ -212,6 +220,7 @@ def main() -> None:
         "step": ckpt.get("step"),
         "tokens_seen": ckpt.get("tokens_seen"),
         "torus_mode": args.torus_mode,
+        "stack_mode": args.stack_mode,
         "cycle_sweep": {},
         "interventions": {},
     }
@@ -234,6 +243,8 @@ def main() -> None:
             fwd_kw: dict[str, Any] = {"cycles": c, "use_flex_mask": False}
             if args.torus_mode is not None:
                 fwd_kw["torus_mode"] = args.torus_mode
+            if args.stack_mode is not None:
+                fwd_kw["stack_mode"] = args.stack_mode
             v = evaluate_val_losses(
                 model, val_batches, present, device.type == "cuda", device.type, fwd_kw
             )
@@ -259,6 +270,7 @@ def main() -> None:
                 args.prontoqa_pairs,
                 cycles=c,
                 torus_mode=args.torus_mode,
+                stack_mode=args.stack_mode,
                 max_pairs=args.max_em,
                 device=device,
             )
@@ -269,6 +281,7 @@ def main() -> None:
                 args.lua_exec_id,
                 cycles=c,
                 torus_mode=args.torus_mode,
+                stack_mode=args.stack_mode,
                 max_items=args.max_em,
                 device=device,
             )
@@ -279,6 +292,7 @@ def main() -> None:
                 args.lua_exec_ood,
                 cycles=c,
                 torus_mode=args.torus_mode,
+                stack_mode=args.stack_mode,
                 max_items=args.max_em,
                 device=device,
             )

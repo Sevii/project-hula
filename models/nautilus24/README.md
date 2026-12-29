@@ -13,7 +13,8 @@ Full design & plan: **[docs/model_concepts/next_gen_20_40m_looping_concepts.md](
 | **Exact parameters** | `24,681,352` (`47.08 MiB` BF16 — matches `Trapdoor-24M`'s `24.83M`) |
 | **Dual-Stack working state / token** | `2` stacks × `12` chambers × `256` dims (`12.0 KiB` BF16 + `96 B` FP32 pointers) |
 | **Top-of-Stack Micro-MoE** | `E = 32` routed, `S = 0` shared, `d_expert = 240` (`15×16` TC-aligned), `top_k = 3` (`720` active width) |
-| **Op temperature annealing** | Persistent buffer `op_tau: 1.0 → 0.25` linearly over `0 → stable_end_tokens` + optional `ste_ops=True` |
+| **Op temperature & cooldown STE** | Persistent `op_tau: 1.0 → 0.25` over `0 → stable_end_tokens` + `ste_ops_active=True` in cooldown |
+| **Native depth triple** | `(8, 12, 16)` (`R = 12` primary eval, deep-only grad checkpointing at `R = 16`) |
 | **KV cache (`B = 1, T = 2,048`, BF16)** | **`12.0 MiB`** fixed (`R = 0` exact prompt prefill) |
 | **Zero-training kill-switches** | `stack_mode="flat_register"`, `stack_mode="fifo_corrupt"`, `stack_mode="max_depth_2"` |
 
@@ -29,7 +30,7 @@ Full design & plan: **[docs/model_concepts/next_gen_20_40m_looping_concepts.md](
 # 2. Unit & training recovery test suite (CPU-safe)
 .venv/bin/pytest -v models/nautilus24/tests/
 
-# 3. GPU preflight gate (BF16 kill-switches, R=6/9/12 peak VRAM, isolation & cached decode)
+# 3. GPU preflight gate (exact pilot flags, BF16 kill-switches, R=8/12/16 + 20x R=16 <= 12 GiB VRAM, isolation & cached decode)
 uv run hula-q submit queues/nautilus24_preflight.yaml
 
 # 4. 100M Nautilus-24M pretraining pilot (BF16 Muon, pretrain_v2 progressive depth, mb=2)

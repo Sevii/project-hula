@@ -67,7 +67,6 @@ class Mantis50DataConfig:
     data_mix: ClassVar[str] = "v3_1b"
     model: ClassVar[TokenSpec] = TokenSpec()
     horizons: ClassVar[dict[str, int]] = HORIZONS
-    data_recipe: str = "mantis50_v1"
     stage: str = "pilot"
     data_dir: str = V3_ROOT
     micro_batch_size: int = 4
@@ -87,6 +86,7 @@ class Mantis50DataConfig:
     trace_w_prompt: float = 0.25
     trace_w_answer: float = 1.5
     trace_w_eos: float = 1.0
+    data_recipe: str = "mantis50_v1"
     domain_weights: dict[str, float] = field(init=False)
     cooldown_domain_weights: dict[str, float] = field(init=False)
 

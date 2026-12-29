@@ -9,6 +9,19 @@ from models.nautilus24.config import NAUTILUS24_EXACT_PARAMS
 from models.nautilus24.model import Nautilus24Transformer
 from models.nautilus24.train import parse_args
 
+# Exact training flags used by queues/nautilus24_pilot_100m.yaml (minus --stage/--run-name).
+PILOT_TRAIN_ARGS = (
+    "--pretrain-v2",
+    "--micro-batch-size",
+    "2",
+    "--no-grad-ckpt",
+    "--kernels",
+    "torch",
+)
+PREFLIGHT_MAX_DEPTH_UPDATES = 20
+PREFLIGHT_MAX_DEPTH_CYCLES = 16
+PREFLIGHT_MAX_RESERVED_GIB = 12.0
+
 
 def check_gradients(model: Nautilus24Transformer) -> None:
     """Confirm every Dual-Stack Pushdown Controller parameter receives finite non-zero gradients."""
@@ -34,13 +47,14 @@ def check_kernels(cfg) -> dict:
     torch.manual_seed(cfg.seed)
     model = Nautilus24Transformer(cfg.model, cfg.kernels).cuda().eval()
     ids = torch.randint(2, cfg.model.vocab_size, (1, 32), device="cuda")
+    cycles = cfg.model.default_eval_cycles
 
     with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
-        base = model(ids, cycles=12, intra_doc_mask=False)[0]
-        flat = model(ids, cycles=12, intra_doc_mask=False, stack_mode="flat_register")[0]
-        fifo = model(ids, cycles=12, intra_doc_mask=False, stack_mode="fifo_corrupt")[0]
-        d2 = model(ids, cycles=12, intra_doc_mask=False, stack_mode="max_depth_2")[0]
-        ste = model(ids, cycles=12, intra_doc_mask=False, ste_ops=True)[0]
+        base = model(ids, cycles=cycles, intra_doc_mask=False)[0]
+        flat = model(ids, cycles=cycles, intra_doc_mask=False, stack_mode="flat_register")[0]
+        fifo = model(ids, cycles=cycles, intra_doc_mask=False, stack_mode="fifo_corrupt")[0]
+        d2 = model(ids, cycles=cycles, intra_doc_mask=False, stack_mode="max_depth_2")[0]
+        ste = model(ids, cycles=cycles, intra_doc_mask=False, ste_ops=True)[0]
 
     for name, out in (("normal", base), ("flat_register", flat), ("fifo_corrupt", fifo), ("max_depth_2", d2), ("ste", ste)):
         if not torch.isfinite(out).all():
@@ -75,7 +89,7 @@ def measure(model: Nautilus24Transformer, ids: torch.Tensor, valid: torch.Tensor
     model.stacks.update_stacks = wrapped_upd
     try:
         for _ in range(3):
-            model.forward_hidden(ids, cycles=12, use_flex_mask=False)
+            model.forward_hidden(ids, cycles=model.cfg.default_eval_cycles, use_flex_mask=False)
         torch.cuda.synchronize()
     finally:
         model.stacks.update_stacks = orig_upd
@@ -95,6 +109,10 @@ def main() -> None:
         check_gradients,
         check_kernels=check_kernels,
         measure=measure,
+        train_args=PILOT_TRAIN_ARGS,
+        max_depth_updates=PREFLIGHT_MAX_DEPTH_UPDATES,
+        max_depth_cycles=PREFLIGHT_MAX_DEPTH_CYCLES,
+        max_reserved_gib=PREFLIGHT_MAX_RESERVED_GIB,
     )
 
 

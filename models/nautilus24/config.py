@@ -21,12 +21,13 @@ class Nautilus24ModelConfig(Mantis50ModelConfig):
     = `12.0 KiB` BF16/token):
       - Front End: Trapdoor-24M donor (`Prelude(1,024)` + shared `Sync(1,024) x 4` + `SyncAnchor` + `MemoryLatch`,
         fixed `12.0 MiB` BF16 KV cache @ `B=1, T=2,048`)
-      - Chambered Pointer Stack: explicit FP32 pointer distribution `alpha in Delta^D` with per-chamber
-        occupancy mass `occ` (zero empty-chamber write attenuation, zero deep-chamber Sinkhorn mixing!)
+      - Chambered Pointer Stack: explicit FP32 pointer distribution `alpha in Delta^D` with pointer-derived
+        live occupancy `occ[d] = sum_{k>=d} alpha_next[k]` (popped chambers vacate immediately, zero
+        empty-chamber write attenuation, zero deep-chamber Sinkhorn mixing!)
       - Top-of-Stack Burrow Core: Latch Cross-Attention + `32`-expert `d_expert=240` (`top_k=3`, `0` shared)
         Micro-MoE (`15x16` Tensor-Core aligned for `F.grouped_mm`)
       - Pushdown Controller: emits `{PUSH, POP, REPLACE, NOOP}` per stack with checkpointed temperature
-        annealing (`tau: 1.0 -> 0.25`) + optional Straight-Through hard ops (`ste_ops`)
+        annealing (`tau: 1.0 -> 0.25`) + cooldown Straight-Through hard ops (`cooldown_ste_ops=True`)
       - Exit: `W_stack_exit` on final `concat(top_A, top_B)` -> `RMS(p) + 0.1 * RMS(h_sync)` -> Coda (1,280).
     """
 
@@ -47,9 +48,10 @@ class Nautilus24ModelConfig(Mantis50ModelConfig):
     stack_ctrl_hidden: int = 64
     op_tau_start: float = 1.0
     op_tau_end: float = 0.25
-    ste_ops: bool = False  # Straight-Through discrete one-hot ops for crisp zero-blur deep chambers
+    ste_ops: bool = False  # Always-on Straight-Through discrete one-hot ops
+    cooldown_ste_ops: bool = True  # Enable Straight-Through discrete ops during cooldown (seen >= stable_end_tokens)
 
-    # Primary eval/train loop depth (matches Trapdoor-24M R=12 primary, 8..16 train)
+    # Primary eval/train loop depth triple: (8, 12, 16) -> R=12 primary eval
     default_eval_cycles: int = 12
     max_train_cycles: int = 16
 
@@ -63,6 +65,15 @@ class Nautilus24ModelConfig(Mantis50ModelConfig):
             raise ValueError(f"stack_depth must be >= 2, got {self.stack_depth}")
         if self.op_tau_start <= 0.0 or self.op_tau_end <= 0.0:
             raise ValueError("op_tau_start and op_tau_end must be > 0")
+
+    @property
+    def depth_triple(self) -> tuple[int, int, int]:
+        """Native (shallow, mid, deep) cycle triple aligned with `default_eval_cycles` and `max_train_cycles`."""
+        mid = int(self.default_eval_cycles)
+        deep = max(mid, int(self.max_train_cycles))
+        step = max(1, deep - mid) if deep > mid else 0
+        shallow = max(1, mid - step) if step else mid
+        return (shallow, mid, deep)
 
     @property
     def arch(self) -> str:

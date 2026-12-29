@@ -37,6 +37,7 @@ def make_policy(
     gear: str = "compare",
     collapse_lanes: bool = False,
     torus_mode: str | None = None,
+    stack_mode: str | None = None,
     **extra_kwargs: Any,
 ):
     tokenizer.no_padding()
@@ -48,6 +49,7 @@ def make_policy(
         gear=gear,
         collapse_lanes=collapse_lanes,
         torus_mode=torus_mode,
+        stack_mode=stack_mode,
         intra_doc_mask=False,
     )
     fwd_kwargs.update(extra_kwargs)
