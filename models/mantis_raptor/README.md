@@ -65,7 +65,7 @@ In Mantis-Turbo and Mantis-Prime, only **Gear A** has routed micro-experts; **Ge
 
 ## Experimental Results
 
-Full reports: **[Mantis-50M 3-Model Comparison](../../docs/mantis50_1b_design_comparison.md)** · **[Hive & Raptor Post-Training](../../docs/mantis_hive_raptor_1b_posttrain_benchmarks.md)** · **[Raptor Maze Routes v3 (`33/36`)](../../docs/mantis_raptor_maze_routes_v3.md)** · **[Direct Maze RL Pilot](../../docs/mantis_raptor_1b_m5_maze_rl_pilot_v1.md)**
+Full reports: **[Mantis-50M 3-Model Comparison](../../docs/results/mantis50_1b_design_comparison.md)** · **[Hive & Raptor Post-Training](../../docs/results/mantis_hive_raptor_1b_posttrain_benchmarks.md)** · **[Raptor Maze Routes v3 (`33/36`)](../../docs/results/mantis_raptor_maze_routes_v3.md)** · **[Direct Maze RL Pilot](../../docs/results/mantis_raptor_1b_m5_maze_rl_pilot_v1.md)**
 
 ### 1B Base → Loop-Fuel Path A → M5 SFT (`C = 9`)
 
@@ -132,4 +132,4 @@ uv run hula-q submit queues/mantis_raptor_maze_routes_v3.yaml
 - `preflight.py` — GPU VRAM, throughput, numerical parity, and cached decode verification
 - `tests/` — Pytest suite verifying parameter counts, dual-bank dispatch, causality, and intervention parity
 
-**Further reading:** [docs/model_concepts/mantis_raptor_concept.md](../../docs/model_concepts/mantis_raptor_concept.md) · [MANTIS50_TRAINING_PLAN.md](../../MANTIS50_TRAINING_PLAN.md) · [docs/mantis50_1b_design_comparison.md](../../docs/mantis50_1b_design_comparison.md)
+**Further reading:** [docs/model_concepts/mantis_raptor_concept.md](../../docs/model_concepts/mantis_raptor_concept.md) · [MANTIS50_TRAINING_PLAN.md](../../MANTIS50_TRAINING_PLAN.md) · [docs/results/mantis50_1b_design_comparison.md](../../docs/results/mantis50_1b_design_comparison.md)

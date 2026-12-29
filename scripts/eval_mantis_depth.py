@@ -21,6 +21,7 @@ from shared.evaluation.manifest import digest
 from shared.evaluation.maze.runner import model_policy
 from shared.evaluation.runner import check_tokenizer
 from shared.model_api import (
+    ARCHERFISH_SMC_MODES,
     CUTTLEFISH_OP_MODES,
     FIREFLY_PHASE_MODES,
     MANTIS_ARCHES,
@@ -97,6 +98,14 @@ def validate_piston_mode(model, piston_mode: str | None) -> str | None:
     return piston_mode
 
 
+def validate_smc_mode(model, smc_mode: str | None) -> str | None:
+    if smc_mode is None:
+        return None
+    if getattr(model, "ARCH", None) != "archerfish33":
+        raise ValueError(f"--smc-mode requires archerfish33, got {getattr(model, 'ARCH', None)!r}")
+    return smc_mode
+
+
 def build_compare_options(model, *, tie_writes: bool = False, disable_expert_offsets: bool = False):
     if not (tie_writes or disable_expert_offsets):
         return None
@@ -129,6 +138,7 @@ def navigation(
     canvas_mode=None,
     decode_mode=None,
     piston_mode=None,
+    smc_mode=None,
 ):
     settings = resolve_depth_kwargs(model, depth)
     if compare_options is not None:
@@ -149,6 +159,8 @@ def navigation(
         settings["decode_mode"] = decode_mode
     if piston_mode is not None:
         settings["piston_mode"] = piston_mode
+    if smc_mode is not None:
+        settings["smc_mode"] = smc_mode
     policy = model_policy(model, tok, device, settings=settings)
     decisions = []
 
@@ -246,6 +258,12 @@ def main():
         default=None,
         help="PistolShrimp-26M causal intervention (normal, zero_loops, mask_pistons)",
     )
+    p.add_argument(
+        "--smc-mode",
+        choices=ARCHERFISH_SMC_MODES,
+        default=None,
+        help="Archerfish-33M causal intervention (normal, no_prune_uniform, single_particle)",
+    )
     args = p.parse_args()
     args.pilot = args.pilot.expanduser()
     if args.limit < 1 or min(args.cycles) < 0 or len(set(args.cycles)) != len(args.cycles):
@@ -290,6 +308,7 @@ def main():
         "canvas_mode": args.canvas_mode,
         "decode_mode": args.decode_mode,
         "piston_mode": args.piston_mode,
+        "smc_mode": args.smc_mode,
         "models": [],
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -311,6 +330,7 @@ def main():
         canvas_mode = validate_canvas_mode(model, args.canvas_mode)
         decode_mode = validate_decode_mode(model, args.decode_mode)
         piston_mode = validate_piston_mode(model, args.piston_mode)
+        smc_mode = validate_smc_mode(model, args.smc_mode)
         row = {
             "arch": model.ARCH,
             "ckpt": str(ckpt),
@@ -343,6 +363,7 @@ def main():
                     canvas_mode=canvas_mode,
                     decode_mode=decode_mode,
                     piston_mode=piston_mode,
+                    smc_mode=smc_mode,
                 )
             reasoning = {
                 k: eval_prontoqa_pairs(
@@ -359,6 +380,7 @@ def main():
                     canvas_mode=canvas_mode,
                     decode_mode=decode_mode,
                     piston_mode=piston_mode,
+                    smc_mode=smc_mode,
                     max_pairs=args.limit,
                     device=device,
                 )
@@ -379,6 +401,7 @@ def main():
                     canvas_mode=canvas_mode,
                     decode_mode=decode_mode,
                     piston_mode=piston_mode,
+                    smc_mode=smc_mode,
                     max_items=args.limit,
                     device=device,
                 )

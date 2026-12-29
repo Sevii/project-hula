@@ -4,7 +4,7 @@
 
 Raptor splits [Prime's](mantis_prime_concept.md) 64 experts into two banks of 32. Gear A selects two experts after reading the prompt. Gear B selects two more after seeing the updated lanes. A second decision can depend on what the first one just produced.
 
-**Status** — [Raptor](../../models/mantis_raptor/README.md) passed its [GPU readiness checks](../audits/mantis_raptor_preflight_v1.json) and completed the 1B run, Loop Fuel Path A and M5. The [checkpoint comparison](../mantis50_1b_design_comparison.md) covers both routing interventions and the results against Prime and Hive. The [successor experiments](mantis_raptor_successor_experiments.md) describe four proposed follow-ups.
+**Status** — [Raptor](../../models/mantis_raptor/README.md) passed its [GPU readiness checks](../audits/mantis_raptor_preflight_v1.json) and completed the 1B run, Loop Fuel Path A and M5. The [checkpoint comparison](../results/mantis50_1b_design_comparison.md) covers both routing interventions and the results against Prime and Hive. The [successor experiments](mantis_raptor_successor_experiments.md) describe four proposed follow-ups.
 
 | Design quantity | Raptor |
 | --- | ---: |
@@ -17,7 +17,7 @@ Raptor splits [Prime's](mantis_prime_concept.md) 64 experts into two banks of 32
 
 ## Why give the second gear experts?
 
-On the [Turbo maze rollout v1 checkpoint](../mantis_turbo_maze_results.md), reversing Gear B's signed difference reduced complete solves from 34 to 27 out of 36. Replacing learned peer attention with uniform weights reduced solves to 24. Yet on long-delay pairs, skipping Gear B improved the score from 104 to 113 out of 150. The effect depends on the task. Raptor gives the model a choice of transformations at this point.
+On the [Turbo maze rollout v1 checkpoint](../results/mantis_turbo_maze_results.md), reversing Gear B's signed difference reduced complete solves from 34 to 27 out of 36. Replacing learned peer attention with uniform weights reduced solves to 24. Yet on long-delay pairs, skipping Gear B improved the score from 104 to 113 out of 150. The effect depends on the task. Raptor gives the model a choice of transformations at this point.
 
 A useful diagnostic is a pair of additions, `38 + 21` and `38 + 22`. The first produces 59. The second produces 60 and requires a carry. Change the operands, wording and digit length across held-out groups. Look for an increase in the fraction of pairs solved together. Routing differences alone cannot establish that an expert learned to carry.
 
@@ -104,7 +104,7 @@ The [100M pilot](../audits/mantis50_pilot_v1.json) averages 377.58 MFLOPs per po
 
 ## How to separate better routing from more computation
 
-Use [`mantis50_v1`](../../models/mantis50/data.py), seed 1729 and identical packed rows. Train at six cycles through 65M positions, twelve through 80M, then mix 6/9/12 at 30/40/30% for cooldown. Use the same short [Path A curriculum](../loop_fuel_release_v1_exp6a_results.md) across designs. Keep the same arithmetic and Lua examples for every model.
+Use [`mantis50_v1`](../../models/mantis50/data.py), seed 1729 and identical packed rows. Train at six cycles through 65M positions, twelve through 80M, then mix 6/9/12 at 30/40/30% for cooldown. Use the same short [Path A curriculum](../results/loop_fuel_release_v1_exp6a_results.md) across designs. Keep the same arithmetic and Lua examples for every model.
 
 | Test | Interpretation |
 | --- | --- |

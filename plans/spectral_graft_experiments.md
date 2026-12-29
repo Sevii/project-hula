@@ -1,6 +1,6 @@
 # Spectral graft experiments for Hula
 
-**Status — [experiment 1 complete](../docs/spectral_graft_results.md).** Corrected Raptor solved 42/200 long pairs against a target of 59, so we kept the original six- and nine-cycle options. The [four-arm Kestrel screen](../queues/kestrel25_spectral_v1.yaml) is implemented. Experiment 3 remains proposed.
+**Status — [experiment 1 complete](../docs/results/spectral_graft_results.md).** Corrected Raptor solved 42/200 long pairs against a target of 59, so we kept the original six- and nine-cycle options. The [four-arm Kestrel screen](../queues/kestrel25_spectral_v1.yaml) is implemented. Experiment 3 remains proposed.
 
 Start with Raptor's six-cycle exit. It tests a measurable speed and accuracy tradeoff without pretraining. Then test initialization on Kestrel-25M and skill transfer between Prime and Raptor. Each experiment has its own decision. A negative result in one leaves the others worth running.
 
@@ -37,7 +37,7 @@ Use the following keys in the [audited checkpoint registry](../docs/audits/manti
 | 2 | `prime_raw`, `hive_raw`, `raptor_raw` | Raw 1B final weights, before Path A |
 | 3 | `prime_pathA`, `raptor_pathA` | Path A final EMA, step 10,000, before M5 |
 
-- [ ] On the [GPU workstation](../docs/queue.md), check the six checkpoint hashes, rule rosters, Lua data and v3 shards. The three raw files are present in the local checkout. The M5 and Path A files are absent at their audited local paths. Verify them on `popos` before scheduling the affected jobs.
+- [ ] On the [GPU workstation](../docs/guides/queue.md), check the six checkpoint hashes, rule rosters, Lua data and v3 shards. The three raw files are present in the local checkout. The M5 and Path A files are absent at their audited local paths. Verify them on `popos` before scheduling the affected jobs.
 - [ ] Pin `data/lua_sft/tokenizer.json` to SHA-256 `de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d`. Pin `~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json` to `2f623c4b590c17b8656b3f6cccf2d336e96b12e90d7a77c3a6449ac9d0a8832d`. Keep the [next-generation scratch runs](nextgen_1b_pretrain_plan.md) separate.
 - [ ] Create a manifest per experiment under `runs/spectral_graft/v1/e{1,2,3}/`. Follow the [provenance standard](versioning_and_provenance_v1.md). Include all donor hashes, exact input IDs, source revision, split hashes, seeds, backend, precision and settings. Cache activations by these inputs. Keep parents immutable.
 
@@ -54,7 +54,7 @@ Use the following keys in the [audited checkpoint registry](../docs/audits/manti
 - [ ] Add capture, alignment, reduced-rank ridge and scoring helpers under a proposed `shared/spectral_graft/` package. Use native Hula models. Avoid the upstream compiler CLI, whose [default purge flag](https://github.com/danveloper/stage0-spectral-graft/blob/7f4390686418f4e49199425fee008ddbca986307/scripts/compile_stage0.py#L103) invokes [whole-cache deletion](https://github.com/danveloper/stage0-spectral-graft/blob/7f4390686418f4e49199425fee008ddbca986307/stage0_graft/compiler.py#L65-L72).
 - [ ] Test recovery on synthetic rotated states and known low-rank updates. Perturb held-out rows and confirm fitted tensors remain unchanged. Reject nonfinite tensors, incorrect tokenizer IDs, mismatched shapes and overlapping splits.
 - [ ] Verify that a disabled hook and a zero correction recover baseline logits and greedy outputs. Compare cached decoding with full forward passes. Confirm normal prefix-only prefill, unchanged KV allocation and consistent CPU FP32 and CUDA BF16 results within documented tolerances.
-- [ ] Extend the scorers to emit per-pair records. Replay untouched controls on the same code snapshot. Investigate differences from the [published scores](../docs/mantis_hive_raptor_1b_posttrain_benchmarks.md) before interpreting gains.
+- [ ] Extend the scorers to emit per-pair records. Replay untouched controls on the same code snapshot. Investigate differences from the [published scores](../docs/results/mantis_hive_raptor_1b_posttrain_benchmarks.md) before interpreting gains.
 
 ## Experiment 1 — predict Raptor's final three cycles
 
@@ -156,6 +156,6 @@ Outputs on `popos` live under `~/Projects/hula/runs/spectral_graft/v1/e2/1729/`.
 
 ## Execution and closeout
 
-1. Build Phase 0 and run a small smoke test on every path before scheduling full jobs. Include one Kestrel optimizer update and checkpoint restore per arm. Use [snapshot-isolated queue jobs](../docs/queue.md) with unique output paths and explicit input checks.
+1. Build Phase 0 and run a small smoke test on every path before scheduling full jobs. Include one Kestrel optimizer update and checkpoint restore per arm. Use [snapshot-isolated queue jobs](../docs/guides/queue.md) with unique output paths and explicit input checks.
 2. Run experiment 1, pilot experiment 2, then run experiment 3. Queue confirmation seeds separately. The Kestrel recipe estimates 16 minutes of training per pilot, about **64 minutes for the four-arm screen** or **192 minutes for all twelve runs**. These estimates exclude added scoring, capture, fitting and experiments 1 and 3. Replace estimates with observed times after the first pilot.
-3. Publish `docs/spectral_graft_results.md` and a machine-readable audit under `docs/audits/`. For each experiment include the exact comparison, observed effects and uncertainty, failed controls, compute cost, artifact hashes and a decision to adopt, revisit or stop. Preserve negative results and any deviations from this plan.
+3. Publish `docs/results/spectral_graft_results.md` and a machine-readable audit under `docs/audits/`. For each experiment include the exact comparison, observed effects and uncertainty, failed controls, compute cost, artifact hashes and a decision to adopt, revisit or stop. Preserve negative results and any deviations from this plan.

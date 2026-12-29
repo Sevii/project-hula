@@ -176,4 +176,4 @@ uv run python -m shared.inspection.runner \
 - `kernels/` — Model-specific kernel hooks
 - `tests/` — Pytest suite verifying parameter counts, FP32 central-diff JVP accuracy, strict causality, and KV equivalence
 
-**Further reading:** [PROBELOOP50_TRAINING_PLAN.md](../../PROBELOOP50_TRAINING_PLAN.md) · [docs/probeloop50_results.md](../../docs/probeloop50_results.md) · [docs/model_concepts/probeloop50_spec.md](../../docs/model_concepts/probeloop50_spec.md) · [INSPECTION_PLAN.md](../../INSPECTION_PLAN.md)
+**Further reading:** [PROBELOOP50_TRAINING_PLAN.md](../../PROBELOOP50_TRAINING_PLAN.md) · [docs/results/probeloop50_results.md](../../docs/results/probeloop50_results.md) · [docs/model_concepts/probeloop50_spec.md](../../docs/model_concepts/probeloop50_spec.md) · [INSPECTION_PLAN.md](../../INSPECTION_PLAN.md)

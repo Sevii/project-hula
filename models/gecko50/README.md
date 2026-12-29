@@ -97,7 +97,7 @@ Gecko trains on a stratified 5-domain blend designed to test both everyday fluen
 
 ## Experimental Results (1B Looped vs. FLOP-Matched 1.303B Control)
 
-Full report: [docs/gecko50_results.md](../../docs/gecko50_results.md)
+Full report: [docs/results/gecko50_results.md](../../docs/results/gecko50_results.md)
 
 | Metric | `gecko50_1B` (`p=1`) | `gecko50_1B` (`p=2`) | `gecko50_1B` (`p=3`) | `ctrl_nonlooped_1303M` (`p=1`) |
 | --- | ---: | ---: | ---: | ---: |

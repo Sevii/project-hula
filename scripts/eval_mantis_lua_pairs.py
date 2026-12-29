@@ -15,6 +15,7 @@ from shared.evaluation.lua_exec import check_lua_exec
 from shared.evaluation.manifest import digest, fingerprint
 from shared.evaluation.runner import check_tokenizer
 from shared.model_api import (
+    ARCHERFISH_SMC_MODES,
     CUTTLEFISH_OP_MODES,
     FIREFLY_PHASE_MODES,
     NAUTILUS_STACK_MODES,
@@ -76,6 +77,7 @@ def score(
     canvas_mode=None,
     decode_mode=None,
     piston_mode=None,
+    smc_mode=None,
 ):
     ids = tok.encode(item["prompt"], add_special_tokens=False).ids
     eos = tok.token_to_id("<|eos|>")
@@ -91,6 +93,7 @@ def score(
         canvas_mode=canvas_mode,
         decode_mode=decode_mode,
         piston_mode=piston_mode,
+        smc_mode=smc_mode,
     )
     tokens = model.generate_asymmetric(
         torch.tensor([ids], device=device),
@@ -175,6 +178,12 @@ def main():
         default=None,
         help="PistolShrimp-26M causal intervention (normal, zero_loops, mask_pistons)",
     )
+    p.add_argument(
+        "--smc-mode",
+        choices=ARCHERFISH_SMC_MODES,
+        default=None,
+        help="Archerfish-33M causal intervention (normal, no_prune_uniform, single_particle)",
+    )
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     rows = select_pairs(args.pairs, args.per_family)
@@ -204,6 +213,7 @@ def main():
         "canvas_mode": args.canvas_mode,
         "decode_mode": args.decode_mode,
         "piston_mode": args.piston_mode,
+        "smc_mode": args.smc_mode,
         "models": [],
     }
     for ckpt in args.checkpoints:
@@ -231,6 +241,8 @@ def main():
             raise ValueError(f"--decode-mode requires sidewinder36, got {getattr(model, 'ARCH', None)!r}")
         if args.piston_mode is not None and getattr(model, "ARCH", None) != "pistolshrimp26":
             raise ValueError(f"--piston-mode requires pistolshrimp26, got {getattr(model, 'ARCH', None)!r}")
+        if args.smc_mode is not None and getattr(model, "ARCH", None) != "archerfish33":
+            raise ValueError(f"--smc-mode requires archerfish33, got {getattr(model, 'ARCH', None)!r}")
         hits = defaultdict(list)
         for row in rows:
             hits[row["family"]].append(
@@ -250,6 +262,7 @@ def main():
                         canvas_mode=args.canvas_mode,
                         decode_mode=args.decode_mode,
                         piston_mode=args.piston_mode,
+                        smc_mode=args.smc_mode,
                     )
                     for s in ("a", "b")
                 )

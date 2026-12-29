@@ -15,7 +15,7 @@ The [CPU reference](../../scripts/check_kestrel25.py) verifies the parameter cou
 | Modulation | Double-`tanh` additive gate shift (`≤ ±1`) | **Unbounded FiLM** (1D `gain_shift` + multiplicative `1 + gain_scale · mix`) | Lets specialists suppress, amplify, or invert hidden channels as a continuous sub-network mask instead of a tiny bounded bias. |
 | Router prior | Raw `s[i] - s[j]` | **`2 · tanh((s_sel − mean(s_sel)) / 2)`** | Shift-invariant and bounded in `(-2, 2)`, preventing growing router logits from saturating softmax and collapsing dynamic mixing. |
 | Optimizer hygiene | Fused `gu`/`expert_gu`, 2D `gain (8, 1)` | Separate `w_gate`/`w_up`, **1D gains `(8,)`** | Matches Trapdoor's Muon orthogonalization and prevents `gain` from receiving weight decay or Newton-Schulz orthogonalization. |
-| Precision scope | Inline FP8 + CUTLASS 79a NVFP4 plan | Split into [blackwell_fp8_nvfp4_plan.md](../blackwell_fp8_nvfp4_plan.md) | Gates low-precision kernel work behind a Step 0 GPU profile and a passing BF16 architecture pilot. |
+| Precision scope | Inline FP8 + CUTLASS 79a NVFP4 plan | Split into [blackwell_fp8_nvfp4_plan.md](../../plans/blackwell_fp8_nvfp4_plan.md) | Gates low-precision kernel work behind a Step 0 GPU profile and a passing BF16 architecture pilot. |
 
 ## Moving sparse dispatch before the loop
 
@@ -113,11 +113,11 @@ Run the [CPU reference](../../scripts/check_kestrel25.py) from the repo root wit
 
 ## Precision backend (deferred to separate workstream)
 
-Low-precision FP8 training and Blackwell SM120 NVFP4 inference are decoupled into [docs/blackwell_fp8_nvfp4_plan.md](../blackwell_fp8_nvfp4_plan.md) because they apply equally to all Hula architectures with dense FFNs (`Prelude`, `Sync`, `Coda`, and Kestrel's Burrow FFN). **Do not start FP8 or CUTLASS 79a NVFP4 integration until BF16 Kestrel-25M clears Steps 0–2 below.**
+Low-precision FP8 training and Blackwell SM120 NVFP4 inference are decoupled into [plans/blackwell_fp8_nvfp4_plan.md](../../plans/blackwell_fp8_nvfp4_plan.md) because they apply equally to all Hula architectures with dense FFNs (`Prelude`, `Sync`, `Coda`, and Kestrel's Burrow FFN). **Do not start FP8 or CUTLASS 79a NVFP4 integration until BF16 Kestrel-25M clears Steps 0–2 below.**
 
 ## Pilot and decision criteria
 
-0. **Profile Trapdoor on the 5070 Ti first (30-minute go/no-go gate).** Before implementing training/kernels, profile compiled Trapdoor-24M (`torch.profiler`) at `B_micro = 4, T = 2,048, R = 12` to measure the exact wall-time share of MoE dispatch (`argsort` / `grouped_mm` / `index_add`) vs FlexAttention, mHC, and Sync. Also profile `B = 1` decode (`R = 12`, currently `7.79 ms/tok` eager in [trapdoor24_slot_ablation_results.md](../trapdoor24_slot_ablation_results.md)) **with CUDA Graphs** and prefix Coda/LM-head skipping enabled. If MoE dispatch is `<12%` of compiled training time *and* `<12%` of CUDA-graphed `B = 1` decode, Kestrel's BF16 speedup ceiling is too small—revisit before training.
+0. **Profile Trapdoor on the 5070 Ti first (30-minute go/no-go gate).** Before implementing training/kernels, profile compiled Trapdoor-24M (`torch.profiler`) at `B_micro = 4, T = 2,048, R = 12` to measure the exact wall-time share of MoE dispatch (`argsort` / `grouped_mm` / `index_add`) vs FlexAttention, mHC, and Sync. Also profile `B = 1` decode (`R = 12`, currently `7.79 ms/tok` eager in [trapdoor24_slot_ablation_results.md](../results/trapdoor24_slot_ablation_results.md)) **with CUDA Graphs** and prefix Coda/LM-head skipping enabled. If MoE dispatch is `<12%` of compiled training time *and* `<12%` of CUDA-graphed `B = 1` decode, Kestrel's BF16 speedup ceiling is too small—revisit before training.
 1. **Isolate architecture (BF16, parameter-matched).** Train Trapdoor-24M (`24.83M`) and Kestrel-25M (`25.21M`) from scratch for `100M` tokens in BF16 using the identical `0.1`-scale WSD schedule, tokenizer, bin-packed data order, sampled depths, and optimizer (`AdamW` baseline first; verify `MuonAdamW` parity if Muon is used). Apply the same 5-family Loop-Fuel continuation to both.
 2. **Test the mechanism (causal interventions).** On the trained Kestrel-25M checkpoint, evaluate four inference interventions on held-out text and Loop-Fuel by depth:
    - `gain_shift = gain_scale = 0` (**zero-conditioning kill-switch** — proves the 12.6M specialists earn their keep);
@@ -130,4 +130,4 @@ Low-precision FP8 training and Blackwell SM120 NVFP4 inference are decoupled int
    - **Speed bar:** `≥15%` higher training `tok/s` **or** `≥15%` lower CUDA-graphed `B = 1` decode latency at `R = 12` vs optimized Trapdoor-24M.
    - **Quality bar (iso-tokens at `R = 12`):** Within `0.015 nats/tok` on held-out text and within `1.5 pp` on mean paired Loop-Fuel accuracy (inspecting `pointer_chasing`, `lua_exec` D4, and `PrOntoQA` 4–5h separately—no silent depth cliff!).
    - **Iso-compute / iso-latency upside:** Also compare Kestrel trained for the **same wall-clock time** and evaluated at **matched decode latency** (e.g., Kestrel `R = 16` vs Trapdoor `R = 12`), where Kestrel should match or beat Trapdoor outright. Repeat close calls across seeds with paired bootstrap intervals. Leave sealed splits untouched.
-5. **Only if Steps 1–4 pass:** Execute [blackwell_fp8_nvfp4_plan.md](../blackwell_fp8_nvfp4_plan.md) (FP8 training with per-depth activation/grad scales; NVFP4 prefill and `M ≥ 128` batched decode) and evaluate the `E = 64` (`37.81M`) scale-up for multi-billion-token runs.
+5. **Only if Steps 1–4 pass:** Execute [blackwell_fp8_nvfp4_plan.md](../../plans/blackwell_fp8_nvfp4_plan.md) (FP8 training with per-depth activation/grad scales; NVFP4 prefill and `M ≥ 128` batched decode) and evaluate the `E = 64` (`37.81M`) scale-up for multi-billion-token runs.

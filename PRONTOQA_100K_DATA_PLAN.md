@@ -6,7 +6,7 @@ The [generator](scripts/generate_prontoqa.py) and [independent verifier](shared/
 
 ## Full release verification
 
-All 100,000 training proofs passed. Each edit reversed the answer while preserving the query and word counts. [Browse all 50,000 training pairs](data/prontoqa/100k_v1/full_review.md) with the edits highlighted or open the [first 100 prompts](docs/prontoqa_smoke_review.md) from the smoke run. The [proof targets](data/prontoqa/100k_v1/full/reason.jsonl) and [direct answers](data/prontoqa/100k_v1/full/direct.jsonl) use the same problem IDs in the same order.
+All 100,000 training proofs passed. Each edit reversed the answer while preserving the query and word counts. [Browse all 50,000 training pairs](data/prontoqa/100k_v1/full_review.md) with the edits highlighted or open the [first 100 prompts](docs/reviews/prontoqa_smoke_review.md) from the smoke run. The [proof targets](data/prontoqa/100k_v1/full/reason.jsonl) and [direct answers](data/prontoqa/100k_v1/full/direct.jsonl) use the same problem IDs in the same order.
 
 | Split | Prompts | Pairs | True | False | Verified deductions |
 | --- | ---: | ---: | ---: | ---: | ---: |

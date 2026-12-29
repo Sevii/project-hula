@@ -53,7 +53,7 @@ Models like Trapdoor-24M and Mantis-Turbo re-run sparse MoE routing (`argsort`, 
 
 ## Experimental Results
 
-Full reports: **[1B v2 Base Results](../../docs/kestrel25_1b_v2_results.md)** · **[Loop Fuel & M5 Post-Training](../../docs/kestrel25_v2_posttraining_results.md)** · **[v2 Data Audit](../../docs/audits/kestrel25_1b_pretraining.md)**
+Full reports: **[1B v2 Base Results](../../docs/results/kestrel25_1b_v2_results.md)** · **[Loop Fuel & M5 Post-Training](../../docs/results/kestrel25_v2_posttraining_results.md)** · **[v2 Data Audit](../../docs/audits/kestrel25_1b_pretraining.md)**
 
 ### Pretraining Speed & Efficiency vs. Mantis-Turbo (1B v2)
 
@@ -114,4 +114,4 @@ uv run python -m models.kestrel25.eval \
 - `kernels/` — Custom Blackwell `sm_120` fused FiLM-SwiGLU CUDA kernel (`kernels/custom/film_swiglu/`) + FP32 reference
 - `tests/` — Pytest suite covering parameter counts, permutation/shift invariance, causality, and kernel parity
 
-**Further reading:** [docs/model_concepts/kestrel25_concept.md](../../docs/model_concepts/kestrel25_concept.md) · [docs/kestrel25_1b_v2_results.md](../../docs/kestrel25_1b_v2_results.md) · [docs/kestrel25_v2_posttraining_results.md](../../docs/kestrel25_v2_posttraining_results.md)
+**Further reading:** [docs/model_concepts/kestrel25_concept.md](../../docs/model_concepts/kestrel25_concept.md) · [docs/results/kestrel25_1b_v2_results.md](../../docs/results/kestrel25_1b_v2_results.md) · [docs/results/kestrel25_v2_posttraining_results.md](../../docs/results/kestrel25_v2_posttraining_results.md)

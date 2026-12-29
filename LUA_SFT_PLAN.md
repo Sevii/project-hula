@@ -2,7 +2,7 @@
 
 Build **100 reviewed training conversations**, then grow the same set to **1,000** and **20,000**. The first experiment asks whether a Hula checkpoint can respond to a user's request in the requested form. A good model should know when to fix a function, when to explain its behavior, and when to ask a question.
 
-Start with the [100 authoring briefs](docs/lua_sft_pilot.md). Each brief gives a task and a way to catch a plausible wrong answer. Only accepted conversations count toward the supervised fine-tuning (SFT) milestones. Keep evaluation prompts separate.
+Start with the [100 authoring briefs](docs/reviews/lua_sft_pilot.md). Each brief gives a task and a way to catch a plausible wrong answer. Only accepted conversations count toward the supervised fine-tuning (SFT) milestones. Keep evaluation prompts separate.
 
 ## What to build
 
@@ -39,7 +39,7 @@ Write fresh examples from the behavior. For repository-derived work, record the 
 
 ## First 100 · establish the standard
 
-1. **Start with ten.** Draft I01–I03, F01–F02, E01, T01, P01, X01 and C01 from the [pilot list](docs/lua_sft_pilot.md). Cover every request type. Have the reviewer solve each prompt without seeing its target. Revise any prompt that admits two materially different interpretations unless the question itself is the task.
+1. **Start with ten.** Draft I01–I03, F01–F02, E01, T01, P01, X01 and C01 from the [pilot list](docs/reviews/lua_sft_pilot.md). Cover every request type. Have the reviewer solve each prompt without seeing its target. Revise any prompt that admits two materially different interpretations unless the question itself is the task.
 2. **Write the checks before the reference answer.** State the public contract, one ordinary case, an edge case and a tempting mistake. Keep hidden cases consistent with everything the user was told. For a code task, demonstrate that a plausible wrong implementation fails. For prose, list required facts and a disqualifying misconception.
 3. **Calibrate the format and grader on those ten.** Validate the records, render training text, inspect the first and last supervised tokens and run the checks. Intentionally submit a correct answer with the wrong format to test instruction compliance. Fix the process before drafting the other 90.
 4. **Finish in three batches of 30.** Vary prompt length and style. Include tersely reported bugs, snippets with incomplete context for clarification, and explicit restrictions such as preserving inputs or returning two values. Review all 100, replace rejects within their category, freeze the release and publish the counts.

@@ -2,11 +2,11 @@
 
 **First deliverable — a reproducible baseline.** Load the frozen `shrew16_1B` checkpoint, run Quick at 2,048 tokens, generate answers on independent Lua and assistant prompts, and compare the checkpoint with itself. Once that comparison works, repeat it with one epoch of v9 SFT. This separates evaluator defects from changes caused by training.
 
-This is a proposed implementation sequence following the [readiness assessment](docs/shrew16_v9_readiness.md). The [general post-training plan](POST_TRAINING_PLAN.md) covers later stages. Keep RL, replay, custom kernel work and mixture sweeps outside this first experiment.
+This is a proposed implementation sequence following the [readiness assessment](docs/reviews/shrew16_v9_readiness.md). The [general post-training plan](POST_TRAINING_PLAN.md) covers later stages. Keep RL, replay, custom kernel work and mixture sweeps outside this first experiment.
 
 ## Implementation status
 
-**Phases 1–6 implemented, verified, and executed on `popos` (RTX 5070 Ti).** Full paired results, frozen artifact hashes, and the gating decision are documented in [docs/shrew16_sft_v9_results.md](docs/shrew16_sft_v9_results.md).
+**Phases 1–6 implemented, verified, and executed on `popos` (RTX 5070 Ti).** Full paired results, frozen artifact hashes, and the gating decision are documented in [docs/results/shrew16_sft_v9_results.md](docs/results/shrew16_sft_v9_results.md).
 
 - **Phases 1–2 (Model interface & 2,048-token Quick/Mid manifest):** Built `data/eval/quick_mid_2048_v1.json` (`6493756dbe402d0b5815422fc57f8d660f5e479e1e7f48d9fed67e0e8e57b819`) twice on `popos` with byte-identical output (`438` Quick / `4,464` Mid base items). Two Quick runs on frozen `runs/shrew16/shrew16_1B/ckpt_final.pt` matched across all `438/438` items with `0.0` delta.
 - **Phase 3 (v9 renderer, contracts & masked CE fix):** Fixed chunked denominator in `shared/kernels/torch_ops.py::cross_entropy_torch`, implemented `shared/posttrain/{format,contracts,datasets}.py`, verified dense FP32 gradient parity and the exact full-v9 audit (`2,000` conversations, `381,841` rendered tokens, `169,068` supervised tokens, max `721`).
@@ -45,7 +45,7 @@ Keep existing `hula-1` manifests and the default 4,096-token build unchanged. Ad
 1. Pass the selected length through shard construction, block offsets, calibration, prose sampling and validation. A length of 2,048 requires **2,049 IDs per loss block** for shifted labels. Retain 32 loss blocks and one disjoint calibration block per domain.
 2. At build and load time check every scored variant, including story-free questions, edited graphs and multiple-choice continuations. Budget generation and teacher-forced scoring separately. Never trim a selected example. Count rejected candidates and fail with the deficient stratum if a quota cannot be filled.
 3. In [runner.py](shared/evaluation/runner.py) validate the checkpoint against the manifest's context, vocabulary and tokenizer. Write the actual version and context into results. In [report.py](shared/evaluation/report.py) preserve manifest and ID matching and reject mismatched context or inference settings. Use the same frozen file on both sides.
-4. Document and smoke-test the command path in [the evaluation guide](docs/evaluation.md). Use `python -m shared.evaluation.manifest`, `python -m hula.eval --suite quick --manifest … --ckpt …` and `python -m shared.evaluation.report`. The legacy manifest and report shims currently only import modules.
+4. Document and smoke-test the command path in [the evaluation guide](docs/guides/evaluation.md). Use `python -m shared.evaluation.manifest`, `python -m hula.eval --suite quick --manifest … --ckpt …` and `python -m shared.evaluation.report`. The legacy manifest and report shims currently only import modules.
 
 **Feasibility check.** Applying the 2,048-token budget to the local bAbI, Gym, harness and Python pools excluded one bAbI QA3 candidate for length. The six remaining QA3 answer groups each had at least 25 candidates against a Mid requirement of 16. The other local groups also cover their quotas. Packed validation shards, synthetic splits and private code holdout still need a full build on the training host.
 
@@ -113,7 +113,7 @@ Use [existing telemetry](shared/telemetry.py) for loss, supervised and padded to
 
 ## 6. Run and decide
 
-1. **Preflight on popos.** Verify checkpoint hash, architecture, mode, context, CUDA availability and the training tokenizer against the [v9 checksum](docs/shrew16_v9_readiness.md). Record any limits on proving historical tokenizer identity. Confirm the full data audit, sandbox checks and peak memory on a longest-batch trial. If memory is tight, reduce microbatch size and increase accumulation to keep 16 examples per step.
+1. **Preflight on popos.** Verify checkpoint hash, architecture, mode, context, CUDA availability and the training tokenizer against the [v9 checksum](docs/reviews/shrew16_v9_readiness.md). Record any limits on proving historical tokenizer identity. Confirm the full data audit, sandbox checks and peak memory on a longest-batch trial. If memory is tight, reduce microbatch size and increase accumulation to keep 16 examples per step.
 2. **Freeze the baseline.** Run Quick twice and score the 120 development prompts on the untouched parent. Save all artifact hashes. Keep the blind test sealed.
 3. **Train once from the parent.** After the diagnostic passes, start a fresh optimizer. Save at update boundaries and at step 125. Verify 2,000 unique rows and 169,068 supervised tokens. Reload the final checkpoint in a separate process and repeat Quick and dev with identical settings.
 4. **Decide from paired results.** Flag a rise above 0.05 nats/token in either Quick prose or code loss. A missing required score leaves the decision pending. A proposed rule for opening the blind panel is that at least one dataset improves on dev, neither loses correct responses overall, and both drift checks pass. Inspect per-intent regressions even when totals improve.

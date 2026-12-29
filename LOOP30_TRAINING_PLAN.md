@@ -125,7 +125,7 @@ Target training budget across the full experiment: **~1.5B unique tokens** (1.0B
 
 ### 3.2 Synthetic Arithmetic & State-Tracking Suite (`crates/hula-synth`)
 
-This 10% bucket directly powers Loop30's acceptance benchmark and tests whether Pass 2 learns genuine iterative computation (per [docs/looped_transformers_report.md](docs/looped_transformers_report.md)):
+This 10% bucket directly powers Loop30's acceptance benchmark and tests whether Pass 2 learns genuine iterative computation (per [docs/papers/looped_transformers_report.md](docs/papers/looped_transformers_report.md)):
 
 | Task Family | Why It Tests Looping | Training Distribution | Held-Out ID Eval | Held-Out OOD (Depth/Length) Eval |
 | --- | --- | --- | --- | --- |

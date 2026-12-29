@@ -1,4 +1,4 @@
-"""Generate the 100 Lua SFT pilot candidates with OpenCode. See docs/lua_sft_generation.md."""
+"""Generate the 100 Lua SFT pilot candidates with OpenCode. See docs/guides/lua_sft_generation.md."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ else:
     from scripts.opencode_client import MODEL, Retry, api_key, chat
 
 ROOT = Path(__file__).resolve().parents[1]
-BRIEFS = ROOT / "docs/lua_sft_pilot.md"
+BRIEFS = ROOT / "docs/reviews/lua_sft_pilot.md"
 OUTPUT = ROOT / "data/lua_sft/pilot"
 INTENTS = {
     "I": "implement",

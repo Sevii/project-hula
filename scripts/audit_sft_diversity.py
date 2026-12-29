@@ -440,7 +440,7 @@ def report(summary, groups, rows, pairs):
             "All scores use only this corpus. Prompt similarity uses user turns, with pasted Lua scored separately. "
             "The latent score estimates related topics from word co-occurrence and can miss paraphrases or overvalue shared wording. "
             "Code matching normalizes identifiers and optionally literals. It cannot establish functional equivalence. "
-            "See the diversity section in docs/sft_validation.md for the thresholds and limitations."
+            "See the diversity section in docs/reviews/sft_validation.md for the thresholds and limitations."
         ),
         "",
     ]

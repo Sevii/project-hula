@@ -1,0 +1,20 @@
+batch: archerfish33_preflight
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 3
+
+jobs:
+  - name: archerfish33_preflight
+    description: "Archerfish-33M BF16 preflight (--pretrain-v2 mb=1 + full grad-ckpt pilot config): P=8 SMC STE top-4, custom MoE parity, 20x 65K R8 <=12 GiB VRAM gate, isolation & R=0 prefill"
+    est_min: 8
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    artifact: runs/archerfish33/preflight_v1.json
+    cmd:
+      - python
+      - -m
+      - models.archerfish33.preflight
+      - --output
+      - runs/archerfish33/preflight_v1.json

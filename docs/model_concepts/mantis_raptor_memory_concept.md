@@ -21,9 +21,9 @@ Keep [Raptor’s](mantis_raptor_concept.md) normal attention over every visible 
 
 Imagine two histories ending at the same junction. In the first, the agent already explored the east branch and found a dead end. In the second, it explored the west branch instead. The last six moves, present view and destination are identical. If the only unfinished exit is west in the first case and east in the second, credit requires both choices. A second control changes the order of two irrelevant trips while preserving the correct move.
 
-[Hive](mantis_hive_concept.md) publishes a cycle-three summary for every token. Restricting Hive to its own snapshot reduced its paired Lua score from 192/600 to zero in the [intervention study](../mantis50_1b_design_comparison.md). That establishes dependence on earlier states. It leaves open whether a small set of events helps Raptor use information across a delay.
+[Hive](mantis_hive_concept.md) publishes a cycle-three summary for every token. Restricting Hive to its own snapshot reduced its paired Lua score from 192/600 to zero in the [intervention study](../results/mantis50_1b_design_comparison.md). That establishes dependence on earlier states. It leaves open whether a small set of events helps Raptor use information across a delay.
 
-Raptor M5 chose east on every distinct test Maze input and solved 0/40 [Arcade mazes](../mantis_m5_context_arcade_v1.md). It had received plain-prompt SFT. To measure the value of memory, train ordinary Raptor on the same interactive examples as the proposed variant.
+Raptor M5 chose east on every distinct test Maze input and solved 0/40 [Arcade mazes](../results/mantis_m5_context_arcade_v1.md). It had received plain-prompt SFT. To measure the value of memory, train ordinary Raptor on the same interactive examples as the proposed variant.
 
 ## When to write an entry
 
@@ -58,7 +58,7 @@ Each head owns a bias-free 16 × 512 key projection and a separate value project
 
 At position `t`, select up to **64** most recent completed entries in the same document and episode with `j ≤ t`. Raising capacity from 16 to 64 avoids evicting the decisive first visit during 22-move nested backtracking and 30–55 move `5×5`/`6×6` DFS episodes, at a cost of only 16 KiB per sequence (0.13% of the 12 MiB token KV cache). Age zero denotes the newest entry.
 
-On cycles `c = 2, 5, 8`, when reached, query from Gear A’s normalized fetch input `z_a = attn_norm(u_A)` (already computed for ordinary attention). Reading on `(2, 5, 8)` instead of `(4, 7, 10)` makes two reads available by cycle 6—where [Turbo maze accuracy already saturates](../mantis_turbo_maze_results.md)—and activates all three gates during default nine-cycle inference so early Gear B comparisons can act on retrieved history.
+On cycles `c = 2, 5, 8`, when reached, query from Gear A’s normalized fetch input `z_a = attn_norm(u_A)` (already computed for ordinary attention). Reading on `(2, 5, 8)` instead of `(4, 7, 10)` makes two reads available by cycle 6—where [Turbo maze accuracy already saturates](../results/mantis_turbo_maze_results.md)—and activates all three gates during default nine-cycle inference so early Gear B comparisons can act on retrieved history.
 
 Apply `PerHeadRMSNorm(16)` to `q[m]` and `K[m, j]` (matching [`PrivateBurrowSlots`](../../models/trapdoor24/model.py)) to prevent `d_head = 16` softmax collapse during short fine-tunes. Append one learned **null key** `k_null[m] ∈ R^16` paired with a fixed **zero value** `v_null = 0`: when the agent arrives at an unvisited junction, unmatched queries can place weight on the null slot and return zero rather than hallucinating an action from a different cell.
 
@@ -103,7 +103,7 @@ Share the projections, QK norms, null keys and recency parameters across cycles.
 
 ## Separate the training effect from the memory effect
 
-On the dedicated maze suite, [Turbo](../mantis_turbo_maze_results.md) solved 289/300 paired decisions but only 1/36 fresh episodes after direct training. A further mixed rollout stage reached 34/36 fresh episodes. Run an equal-update control on Raptor before attributing any improvement to the new heads.
+On the dedicated maze suite, [Turbo](../results/mantis_turbo_maze_results.md) solved 289/300 paired decisions but only 1/36 fresh episodes after direct training. A further mixed rollout stage reached 34/36 fresh episodes. Run an equal-update control on Raptor before attributing any improvement to the new heads.
 
 1. **Learn the interface.** Start ordinary Raptor from `mantis_raptor_1b_stage2_pathA_v1/ckpt_final_ema.pt`. Use 1,000 [direct updates](../../maze_loop_fuel/train.py) on paired histories with reasoning and replay. Keep the common checkpoint.
 2. **Choose a curriculum.** Fork two 1,000-update continuations from that checkpoint. Set `rollout_frac` to 0 or 0.5. In the mixed arm, alternate the maze batch between paired decisions and supervised actions from full trajectories including wall recovery. In both arms, retain two reasoning batches and one replay batch per update. Log actual token counts, peak memory and elapsed time. Use separate development layouts to select the recipe.

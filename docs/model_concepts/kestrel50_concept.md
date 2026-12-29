@@ -24,7 +24,7 @@ Kestrel-50M is a **50,461,840-parameter** (`96.25 MiB` BF16) successor to [Kestr
 
 Kestrel-25M proved that moving sparse dispatch outside the recurrent loop works surprisingly well: on `v2_1b`, it finished 1B pretraining **41 minutes faster** than Mantis-Turbo (`2h 34m`, `107.8k pos/s`, `6.63 GiB` VRAM), decoded in **`2.09 ms/tok`** under CUDA Graphs, reached **`5.33%`** raw base on `math_lua_v1`, and hit **`17.00%`** after M5—the highest `math_lua_v1` score among all 25M models and the only Hula checkpoint to score both **`3/100` GSM8K** and **`2/100` MBPP-Lua WASM `pass@1`** (`99%` valid, `0` caps), trailing only 50.3M Mantis-Hive (`17.44%`, overlapping paired CI).
 
-At the same time, the [Kestrel-25M evaluations](../kestrel25_1b_v2_results.md), [post-training review](../kestrel25_v2_posttraining_results.md), and [Mantis-50M design comparison](../mantis50_1b_design_comparison.md) exposed **four concrete bottlenecks** that simply scaling Kestrel-25M's expert count (`E = 32 → 64`) would not fix:
+At the same time, the [Kestrel-25M evaluations](../results/kestrel25_1b_v2_results.md), [post-training review](../results/kestrel25_v2_posttraining_results.md), and [Mantis-50M design comparison](../results/mantis50_1b_design_comparison.md) exposed **four concrete bottlenecks** that simply scaling Kestrel-25M's expert count (`E = 32 → 64`) would not fix:
 
 | Measured bottleneck | Evidence in this repository | Kestrel-50M fix |
 | --- | --- | --- |
@@ -225,7 +225,7 @@ Before writing a training package, verify on CPU:
 - Run the standard `bench.py` worst-case memory gate at `C = 12`, `T = 2,048`, `B_micro ∈ {2, 4}` (`≤12.0 GiB` reserved), plus CUDA-Graph `B = 1` and `B = 32` decode benchmarks head-to-head against **Mantis-Prime (`~170 tok/s`)**, **Mantis-Raptor (`~123 tok/s`)**, and **Kestrel-25M (`~478 tok/s`)**.
 
 ### Step 2 — Controlled 100M Pilot + Loop Fuel Path A (`mantis50_v1`, seed `1729`)
-Train from scratch on the exact [`mantis50_v1`](../../models/mantis50/data.py) stream and ordered/cooldown schedule (`C = 6` to `65M`, `12` to `80M`, `30/40/30%` at `6/9/12` to `100M`), followed by identical **Loop Fuel Path A** (`10,000` updates) and **M5** (plus the clean Lua-replay SFT arm recommended in [the Mantis-50M comparison](../mantis50_1b_design_comparison.md)):
+Train from scratch on the exact [`mantis50_v1`](../../models/mantis50/data.py) stream and ordered/cooldown schedule (`C = 6` to `65M`, `12` to `80M`, `30/40/30%` at `6/9/12` to `100M`), followed by identical **Loop Fuel Path A** (`10,000` updates) and **M5** (plus the clean Lua-replay SFT arm recommended in [the Mantis-50M comparison](../results/mantis50_1b_design_comparison.md)):
 
 | Pilot Arm | Isolates |
 | --- | --- |

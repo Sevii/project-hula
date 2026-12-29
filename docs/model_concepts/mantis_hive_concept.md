@@ -20,7 +20,7 @@ Turbo and Prime store contextualized representations from the Sync stack. Those 
 
 Consider the [paired maze example](../../maze_loop_fuel/reuse/README.md). Two players arrive at the same junction from the west and finish the same trip north. Earlier, one explored east and the other explored south. The same local view now requires different moves. An earlier position might encode a completed branch in its third-cycle summary. A later query could retrieve that event. Measure how often the model solves both members of a pair as the delay grows.
 
-The [Turbo rollout v1 results](../mantis_turbo_maze_results.md) give a useful reference. The model solved 295/300 ordinary pairs and 104/150 long-delay pairs. Its 34/36 successful fresh episodes show why success on entire games needs a separate measurement.
+The [Turbo rollout v1 results](../results/mantis_turbo_maze_results.md) give a useful reference. The model solved 295/300 ordinary pairs and 104/150 long-delay pairs. Its 34/36 successful fresh episodes show why success on entire games needs a separate measurement.
 
 ## Forward pass
 
@@ -120,7 +120,7 @@ The [100M pilot](../audits/mantis50_pilot_v1.json) averages 343.77 MFLOPs per po
 
 ## Test whether information actually crosses positions
 
-Use [the shared training plan](../../MANTIS50_TRAINING_PLAN.md) and seed 1729. Train six cycles to 65M positions, twelve to 80M, then 6/9/12 with 30/40/30% of cooldown updates. Use the same [Loop Fuel v1 Path A](../loop_fuel_release_v1_exp6a_results.md) and [maze rollout curriculum](../mantis_turbo_maze_results.md) as the other designs. Score identical examples at nine cycles.
+Use [the shared training plan](../../MANTIS50_TRAINING_PLAN.md) and seed 1729. Train six cycles to 65M positions, twelve to 80M, then 6/9/12 with 30/40/30% of cooldown updates. Use the same [Loop Fuel v1 Path A](../results/loop_fuel_release_v1_exp6a_results.md) and [maze rollout curriculum](../results/mantis_turbo_maze_results.md) as the other designs. Score identical examples at nine cycles.
 
 | Comparison | Question |
 | --- | --- |

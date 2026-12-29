@@ -66,7 +66,7 @@ In Trapdoor-24M, Mantis-Turbo, and Mantis-Prime, every token's Burrow loop is st
 
 ## Experimental Results (1B Base → Loop-Fuel Path A → M5 SFT)
 
-Full reports: **[Mantis-50M 3-Model Comparison](../../docs/mantis50_1b_design_comparison.md)** · **[Hive & Raptor Post-Training](../../docs/mantis_hive_raptor_1b_posttrain_benchmarks.md)** · **[Prime vs. Hive 1B](../../docs/mantis_prime_vs_hive_1b.md)**
+Full reports: **[Mantis-50M 3-Model Comparison](../../docs/results/mantis50_1b_design_comparison.md)** · **[Hive & Raptor Post-Training](../../docs/results/mantis_hive_raptor_1b_posttrain_benchmarks.md)** · **[Prime vs. Hive 1B](../../docs/results/mantis_prime_vs_hive_1b.md)**
 
 | Evaluation (`C = 9`) | 1B Base (Raw) | Loop-Fuel Path A (EMA) | M5 Align SFT (EMA) |
 | --- | ---: | ---: | ---: |
@@ -96,7 +96,7 @@ Hive genuinely relies on its published `M_3` memory bank, even though it trailed
 # 1. Run unit tests (dual-memory causality, memory_mode switches, cached generation parity)
 uv run python -m pytest -q models/mantis_hive/tests tests/test_mantis50_data.py
 
-# 2. Pretraining (local GPU via hula-q, or single H100 on Modal — see docs/modal_hive.md)
+# 2. Pretraining (local GPU via hula-q, or single H100 on Modal — see docs/guides/modal_hive.md)
 uv run hula-q submit queues/mantis_hive_pilot_100m.yaml
 uv run hula-q submit queues/mantis_hive_full_2b.yaml
 
@@ -114,4 +114,4 @@ uv run hula-q submit queues/mantis_hive_1b_stage2_m5.yaml
 - `preflight.py` — GPU VRAM, FlexAttention throughput, isolation, and cached decode verification
 - `tests/` — Pytest suite verifying dual-memory causality, intervention switches, and cache parity
 
-**Further reading:** [docs/model_concepts/mantis_hive_concept.md](../../docs/model_concepts/mantis_hive_concept.md) · [docs/modal_hive.md](../../docs/modal_hive.md) · [docs/mantis50_1b_design_comparison.md](../../docs/mantis50_1b_design_comparison.md)
+**Further reading:** [docs/model_concepts/mantis_hive_concept.md](../../docs/model_concepts/mantis_hive_concept.md) · [docs/guides/modal_hive.md](../../docs/guides/modal_hive.md) · [docs/results/mantis50_1b_design_comparison.md](../../docs/results/mantis50_1b_design_comparison.md)

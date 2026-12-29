@@ -1,8 +1,8 @@
 # Project Hula — `hula_loop_fuel_v1` Release & Training Execution Plan
 
-> **M1–M5 & Experiment 6B COMPLETE · 26 Dec 2026.** Executed Path A across the full audited `1.2M`-row, 10-family `data/loop_fuel/release_v1/` corpus (`training_cleared: true`, `overlaps: 0`, `558` reference bodies pinned, `372k` Lua WASM verifications): **Exp 6A** (`9.00%` `math_lua_v1`, `100%` valid MBPP-Lua + 1st `pass@1`, `100%` PrOntoQA dev, `85.5%` unseen syntax), **M5 Alignment SFT + Lua WASM RLOO** (`16.22%` `math_lua_v1`, `85%` GSM8K valid, `12/16` `lua_expression`, `32/96` diagnostics, RLOO sampled pass `67.0% → 74.8%`), and **Exp 6B** (`200M`-token WSD cooldown @ `35%` `loop_fuel_2048` → new records on `lua_exec` `64.6%` ID / `16.3%` D4, `word_math` `99.3%`, `order_constraints` `84.7%`, `state_automata` `83.0%`, `code_trace` `54.5%`, while showing `35%` cooldown over-specializes unseen PrOntoQA syntax `85.5% → 44.5%`). See [Exp 6A results](docs/loop_fuel_release_v1_exp6a_results.md) and [M5 & Exp 6B results](docs/m5_and_exp6b_results.md).
+> **M1–M5 & Experiment 6B COMPLETE · 26 Dec 2026.** Executed Path A across the full audited `1.2M`-row, 10-family `data/loop_fuel/release_v1/` corpus (`training_cleared: true`, `overlaps: 0`, `558` reference bodies pinned, `372k` Lua WASM verifications): **Exp 6A** (`9.00%` `math_lua_v1`, `100%` valid MBPP-Lua + 1st `pass@1`, `100%` PrOntoQA dev, `85.5%` unseen syntax), **M5 Alignment SFT + Lua WASM RLOO** (`16.22%` `math_lua_v1`, `85%` GSM8K valid, `12/16` `lua_expression`, `32/96` diagnostics, RLOO sampled pass `67.0% → 74.8%`), and **Exp 6B** (`200M`-token WSD cooldown @ `35%` `loop_fuel_2048` → new records on `lua_exec` `64.6%` ID / `16.3%` D4, `word_math` `99.3%`, `order_constraints` `84.7%`, `state_automata` `83.0%`, `code_trace` `54.5%`, while showing `35%` cooldown over-specializes unseen PrOntoQA syntax `85.5% → 44.5%`). See [Exp 6A results](docs/results/loop_fuel_release_v1_exp6a_results.md) and [M5 & Exp 6B results](docs/results/m5_and_exp6b_results.md).
 > **Parent Spec:** [LOOP_FUEL_DATA_PLAN.md](LOOP_FUEL_DATA_PLAN.md)  
-> **Related Results:** [docs/loop_fuel_pilot_review.md](docs/loop_fuel_pilot_review.md) · [docs/trapdoor24_sft_v9_results.md](docs/trapdoor24_sft_v9_results.md) · [docs/trapdoor24_rloo_results.md](docs/trapdoor24_rloo_results.md)  
+> **Related Results:** [docs/reviews/loop_fuel_pilot_review.md](docs/reviews/loop_fuel_pilot_review.md) · [docs/results/trapdoor24_sft_v9_results.md](docs/results/trapdoor24_sft_v9_results.md) · [docs/results/trapdoor24_rloo_results.md](docs/results/trapdoor24_rloo_results.md)  
 > **Target Hardware:** `popos` (`RTX 5070 Ti`, 16 GB VRAM, Blackwell `sm_120`, Ryzen 9 9950X 16-core, using verified `--kernels custom`)
 
 ---
@@ -98,7 +98,7 @@ For an independent audit, run `python scripts/audit_loop_fuel.py --root data/loo
 
 #### M0.5 evaluation and diagnosis · 25 Dec 2026
 
-The [full results](docs/loop_fuel_bridge_m05_results.md) cover the eight-depth sweep, Quick (438 items), the `math_lua_v1` development pilot (596 items) and HumanEval-Lua (161 items). All evaluations used saved checkpoints. No training ran during M0.5.
+The [full results](docs/results/loop_fuel_bridge_m05_results.md) cover the eight-depth sweep, Quick (438 items), the `math_lua_v1` development pilot (596 items) and HumanEval-Lua (161 items). All evaluations used saved checkpoints. No training ran during M0.5.
 
 - At 12 loops, the bridge solved 61/200 PrOntoQA depth pairs against 42/200 for the matched Stage 2 v2 rerun. Lua D4 fell to 33/240 from 39/240. Increasing depth to 32 recovered just one Lua program.
 - On the same 300 word problems, the step-1,000 teacher got 194 final answers right with visible steps. The final EMA got 27 right directly. Supplying prior results and the last operation raised next-number accuracy to 274/300. Supplying just the last operation yielded 16/300.
@@ -106,7 +106,7 @@ The [full results](docs/loop_fuel_bridge_m05_results.md) cover the eight-depth s
 
 #### M0.6 controlled word-math trace-retention run · 25 Dec 2026
 
-Executed the exact compute- and data-matched follow-up (`trapdoor24_1B_loop_fuel_bridge5_m06`, `--schedule m06_math_trace`, `4,000` steps on audited `bridge_220k`, SHA-256 `fae8b6a0...`; [full results](docs/loop_fuel_bridge_m06_results.md)):
+Executed the exact compute- and data-matched follow-up (`trapdoor24_1B_loop_fuel_bridge5_m06`, `--schedule m06_math_trace`, `4,000` steps on audited `bridge_220k`, SHA-256 `fae8b6a0...`; [full results](docs/results/loop_fuel_bridge_m06_results.md)):
 
 - **Trace circuit cured:** `word_math_steps` `first_step_correct` jumped `131 → 294/300` (`98.0%`), `ends_after_first` dropped `48 → 0/300`, `prior_and_op` hit `296/300` (`98.7%`), counterfactual `follows_edit` hit `292/300` (`97.3%`), and `first_sign` full-chain accuracy jumped `37 → 282/300` (**`94.0%`**, `281/300` exact traces).
 - **Direct zero-CoT mode split:** Unprompted bare-digit accuracy dropped `27 → 4/300` (`1.3%`, M0 gate `2/5` passed: PrOntoQA dev `99.5%`, unseen syntax `95.5%`; Boolean pairs `54%`, Lua ID `56.7%`).
@@ -194,7 +194,7 @@ Before generating or admitting a single `lua_plan_to_code` row:
 Once Experiment 6A/6B produces a stronger Loop-Fuel base (`MBPP-Lua` valid/pass@1 up, `lua_exec` `>= 70%`, `BBH` & `PrOntoQA` strong):
 1. **Gentle SFT (`v9` `ep1 @ 1e-5` and `ep3 @ 5e-5`)** via [shared/posttrain/sft.py](shared/posttrain/sft.py) (`--kernels custom`, ~2 min total) to align chat/instruction formatting while checking silent-loop retention (`PrOntoQA`, `lua_exec`, `Quick`).
 2. **Upgrade [shared/posttrain/rloo.py](shared/posttrain/rloo.py) with hard-frontier filtering (`--hard-frontier-only`):**
-   - Directly addressing our finding from [docs/trapdoor24_rloo_results.md](docs/trapdoor24_rloo_results.md) (unfiltered zero-CoT RLOO sharpened logits without lifting greedy `lua_exec`): add an offline/online filter keeping **only prompts where `greedy == 0` AND `pass@G > 0`**.
+   - Directly addressing our finding from [docs/results/trapdoor24_rloo_results.md](docs/results/trapdoor24_rloo_results.md) (unfiltered zero-CoT RLOO sharpened logits without lifting greedy `lua_exec`): add an offline/online filter keeping **only prompts where `greedy == 0` AND `pass@G > 0`**.
    - Run verifiable **Lua 5.4 WASM RLOO (`--task lua_sft`)** + **hard-frontier `lua_exec` RLOO** to convert the Loop-Fuel checkpoint's expanded `pass@k` envelope into verified `instructions_v1/dev` (`70` Lua WASM) and `MBPP-Lua` `pass@1` gains.
    - Keep `data/eval/instructions_v1/test` (240 blind items) **strictly sealed** until the `120-dev` gate clearly improves on verified passes.
 
@@ -205,7 +205,7 @@ Once Experiment 6A/6B produces a stronger Loop-Fuel base (`MBPP-Lua` valid/pass@
 | Milestone | Key Deliverable | Primary Verification Gate | Est. `popos` GPU Time |
 |---|---|---|---:|
 | **M0** | `bridge_220k` 5-family scale check | `PrOntoQA dev >= 90%`, `test_in_range >= 80%`, `bool paired >= 60%`, `word math >= 25%`, `lua_exec >= 60%` | `~40 min` |
-| **M0.5** | [Frozen bridge evaluation](docs/loop_fuel_bridge_m05_results.md) | Eight depths, Quick, `math_lua_v1` and matched word-math controls completed | Evaluation only |
+| **M0.5** | [Frozen bridge evaluation](docs/results/loop_fuel_bridge_m05_results.md) | Eight depths, Quick, `math_lua_v1` and matched word-math controls completed | Evaluation only |
 | **M1** | Rust `--emit-trace` + `84k` PrOntoQA + decimals/1024-ptr | `10,000/10,000` `lua.wasm` trace+answer parity; `0` sealed family leaks | CPU (`~5 min`) |
 | **M2** | 5 new builders + `558`-body hash index | `100%` solver + `lua.wasm` tests; `558/558` body index pinned in `overlap.py` | CPU (`~10 min`) |
 | **M3** | `release_v1` (`1.2M` rows) + `val.jsonl` | Strict `popos` `audit_loop_fuel.py`: `overlaps == 0`, `training_cleared: true` | CPU (`~15–25 min`) |

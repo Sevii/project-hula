@@ -10,14 +10,14 @@ Project Hula is an open research repository exploring how far we can push weight
 
 Rather than scaling parameter counts upward, Project Hula asks how much reasoning, program execution, and spatial memory we can pack into **tiny models (`32–100 MiB` in BF16)** by spending **latent compute across depth** at inference time:
 
-1. **Fast single-GPU iteration:** Every architecture targets `1B` pretraining tokens in roughly **`1.5–3.5` hours** on a single 16 GB consumer GPU (`NVIDIA GeForce RTX 5070 Ti`), with built-in VRAM/throughput preflight gates (`bench.py`) before every long run. See **[docs/hardware.md](docs/hardware.md)** for full workstation specs, storage layout, and remote job queue setup.
+1. **Fast single-GPU iteration:** Every architecture targets `1B` pretraining tokens in roughly **`1.5–3.5` hours** on a single 16 GB consumer GPU (`NVIDIA GeForce RTX 5070 Ti`), with built-in VRAM/throughput preflight gates (`bench.py`) before every long run. See **[docs/guides/hardware.md](docs/guides/hardware.md)** for full workstation specs, storage layout, and remote job queue setup.
 2. **Iterative architectural evolution:** We treat each model as a clean scientific hypothesis built directly on measured bottlenecks from the previous generation:
    - **Dense two-pass looping** (`Loop30`, `Gecko-50M`) and **active finite-difference probing** (`ProbeLoop-50M`)
    - **Cross-loop delta-routed Micro-MoE** (`Shrew-16M`) so tokens switch specialists across laps
    - **Fixed-KV Causal Memory Latch + 4-lane `mHC` Burrow** (`Trapdoor-24M`), keeping KV cache fixed at `12 MiB` at `T=2,048` and enabling exact zero-loop prompt prefill
    - **Two-Gear alternating loops** (`Mantis-Turbo`) pairing fetch/route (`Gear A`) with signed inter-lane peer comparison (`Gear B`), and **once-per-token FiLM specialists** (`Kestrel-25M`)
    - **Controlled 50M scaling ablations** (`Mantis-Prime`, `Mantis-Hive`, `Mantis-Raptor`) trained on the exact same `1B` v3 data stream and seed
-3. **Custom Blackwell (`sm_120`) CUDA kernels:** Exotic looped primitives (Sinkhorn `mHC`, micro-MoE decode, `CompareLanes`, fused FiLM-SwiGLU) are often launch-bound in eager PyTorch. We write verified `torch.library.custom_op` CUDA kernels (`3×–20×` isolated speedups, `0` `compute-sanitizer` errors) so custom designs run at real hardware speed. See **[docs/kernel_authoring.md](docs/kernel_authoring.md)**.
+3. **Custom Blackwell (`sm_120`) CUDA kernels:** Exotic looped primitives (Sinkhorn `mHC`, micro-MoE decode, `CompareLanes`, fused FiLM-SwiGLU) are often launch-bound in eager PyTorch. We write verified `torch.library.custom_op` CUDA kernels (`3×–20×` isolated speedups, `0` `compute-sanitizer` errors) so custom designs run at real hardware speed. See **[docs/guides/kernel_authoring.md](docs/guides/kernel_authoring.md)**.
 4. **Silent reasoning & verifiable post-training:** Our post-training stack combines **Loop-Fuel** (leakage-free synthetic implicit chain-of-thought with progressive trace dropping), **M5 plain-prompt alignment SFT**, **verifiable Lua 5.4 WebAssembly RLOO**, and **counterfactual twin / full-episode maze rollouts**.
 5. **Falsification-first evaluation:** Every model ships with zero-training causal switches (lane collapse, frozen routing, flipped peer differences, memory restrictions), paired changed-input benchmarks (`hula-bench`), and **Model X-Ray** mechanistic diagnostics.
 
@@ -143,12 +143,12 @@ All four benchmark figures below are generated reproducibly from audited reposit
 
 ### Full Technical Reports & Scorecards
 
-- **[Mantis-Turbo Technical Report](docs/mantis_turbo_technical_report.md)** — Full architecture, Blackwell `sm_120` kernels, post-training pipeline, and causal ablations
-- **[What We Learned from the Three Mantis-50M Models](docs/mantis50_1b_design_comparison.md)** — Head-to-head 1B + Path A + M5 comparison of Prime, Hive, and Raptor with Holm-adjusted McNemar tests and inference interventions
-- **[21-Model `math_lua_v1` Pilot Scorecard](docs/math_lua_model_comparison.md)** — Cross-architecture comparison on GSM8K, BBH logic, MBPP-Lua (WASM Lua 5.4), and 96 diagnostics
-- **[Mantis-Turbo Maze Loop-Fuel & Rollout Results](docs/mantis_turbo_maze_results.md)** & **[Raptor Maze Routes v3 (`33/36`)](docs/mantis_raptor_maze_routes_v3.md)** — Interactive spatial memory, backtracking, and counterfactual twin verification
+- **[Mantis-Turbo Technical Report](docs/results/mantis_turbo_technical_report.md)** — Full architecture, Blackwell `sm_120` kernels, post-training pipeline, and causal ablations
+- **[What We Learned from the Three Mantis-50M Models](docs/results/mantis50_1b_design_comparison.md)** — Head-to-head 1B + Path A + M5 comparison of Prime, Hive, and Raptor with Holm-adjusted McNemar tests and inference interventions
+- **[21-Model `math_lua_v1` Pilot Scorecard](docs/results/math_lua_model_comparison.md)** — Cross-architecture comparison on GSM8K, BBH logic, MBPP-Lua (WASM Lua 5.4), and 96 diagnostics
+- **[Mantis-Turbo Maze Loop-Fuel & Rollout Results](docs/results/mantis_turbo_maze_results.md)** & **[Raptor Maze Routes v3 (`33/36`)](docs/results/mantis_raptor_maze_routes_v3.md)** — Interactive spatial memory, backtracking, and counterfactual twin verification
 - **[Pretraining Scaling Poster (`posters/hula_all_models.png`)](posters/hula_all_models.png)** — Calibrated prose & code bits-per-byte frontier across the first five architectures
-- **[Unified Evaluation Harness (`hula-bench`)](docs/benchmarks.md)** — Quick/Mid (`core`), `math-lua`, `instructions`, `maze`, `lm-eval`, and `math500`
+- **[Unified Evaluation Harness (`hula-bench`)](docs/guides/benchmarks.md)** — Quick/Mid (`core`), `math-lua`, `instructions`, `maze`, `lm-eval`, and `math500`
 
 ---
 
@@ -223,14 +223,14 @@ hula/
 
 ## Custom Training, RL, Mazes & Arcade
 
-Project Hula includes a complete custom training and environment stack built for tiny looped transformers — read the full walkthrough in **[docs/custom_training.md](docs/custom_training.md)**:
+Project Hula includes a complete custom training and environment stack built for tiny looped transformers — read the full walkthrough in **[docs/guides/custom_training.md](docs/guides/custom_training.md)**:
 
 - **[Rust Data Synthesis & Packing (`crates/`)](crates/README.md)** — `hula-synth` (deterministic algorithmic, pointer-grid & Lua 5.4 VM traces) and `hula-pack` (parallel `uint16` binpacking, 4-role loss sidecars & lockstep counterfactual twin shards)
-- **[Shared Post-Training (`shared/posttrain/`)](shared/posttrain/README.md)** — Model-agnostic PyTorch SFT, verifiable Lua 5.4 WASM RLOO (zero Docker), and strict manifest/tokenizer contracts ([v2 spec](docs/posttrain_v2.md))
-- **[Loop-Fuel Progressive Trace-Dropping (`iCoT`)](docs/loop_fuel_release_v1_exp6a_results.md)** — 10-family `1.2M`-row audited reasoning curriculum that gradually drops explicit trace steps into silent recurrent loops
+- **[Shared Post-Training (`shared/posttrain/`)](shared/posttrain/README.md)** — Model-agnostic PyTorch SFT, verifiable Lua 5.4 WASM RLOO (zero Docker), and strict manifest/tokenizer contracts ([v2 spec](docs/guides/posttrain_v2.md))
+- **[Loop-Fuel Progressive Trace-Dropping (`iCoT`)](docs/results/loop_fuel_release_v1_exp6a_results.md)** — 10-family `1.2M`-row audited reasoning curriculum that gradually drops explicit trace steps into silent recurrent loops
 - **[Maze Loop-Fuel, Rollouts & Maze RL (`maze_loop_fuel/`)](maze_loop_fuel/README.md)** — Dihedral-deduplicated counterfactual twins, DFS rollouts (`34/36` & `33/36` unseen solves), targeted recovery, 7-way [Maze Reuse](maze_loop_fuel/reuse/README.md), and [online Maze RL](maze_loop_fuel/rl/README.md) (`direct`, `guided`, and unrestricted `lua` policies)
 - **[Hula Arcade (`arcade/`)](arcade/README.md)** — 13 deterministic offline/CLI/RL games ([5 twin puzzles](arcade/index.html), [6 games of chance](arcade/chance/README.md), [Expedition](arcade/expedition/README.md), and Maze) with [Arcade Benchmark v1](arcade/benchmark/README.md) and unified [Arcade RL](arcade/rl/README.md)
-- **[Targeted Diagnostic Curricula](docs/training_curriculum_v1.md)** — Balanced choice permutations, Two Orchards paired exploration, and Podman-sandboxed tool demonstrations
+- **[Targeted Diagnostic Curricula](docs/results/training_curriculum_v1.md)** — Balanced choice permutations, Two Orchards paired exploration, and Podman-sandboxed tool demonstrations
 
 ---
 
@@ -238,8 +238,8 @@ Project Hula includes a complete custom training and environment stack built for
 
 Lower-level workstation details, dataset inventories, and operational runbooks live in dedicated docs:
 
-- **[Hardware, Storage & Infrastructure](docs/hardware.md)** — Reference RTX 5070 Ti workstation specs, storage layout (`trainingdata/` vs `hula_shards/`), custom corpora, `hula-q` remote queue, and dashboard setup
-- **[Training Data Inventory & Formats](docs/trainingdata.md)** — Token counts, shard manifests, tokenizers, and packing formats
-- **[Custom Kernel Authoring Guide](docs/kernel_authoring.md)** — Blackwell `sm_120` CUDA 13.2 conventions, `torch.library.custom_op` patterns, and 5-stage gatekeeper
-- **[Job Queue Runbook (`hula-q`)](docs/queue.md)** — Snapshot-isolated `pueue` execution for local/remote GPU runs
-- **[Model X-Ray & Research Dashboard](docs/research.md)** — Activation heatmaps, sparse autoencoder features, and mechanistic diagnostics
+- **[Hardware, Storage & Infrastructure](docs/guides/hardware.md)** — Reference RTX 5070 Ti workstation specs, storage layout (`trainingdata/` vs `hula_shards/`), custom corpora, `hula-q` remote queue, and dashboard setup
+- **[Training Data Inventory & Formats](docs/guides/trainingdata.md)** — Token counts, shard manifests, tokenizers, and packing formats
+- **[Custom Kernel Authoring Guide](docs/guides/kernel_authoring.md)** — Blackwell `sm_120` CUDA 13.2 conventions, `torch.library.custom_op` patterns, and 5-stage gatekeeper
+- **[Job Queue Runbook (`hula-q`)](docs/guides/queue.md)** — Snapshot-isolated `pueue` execution for local/remote GPU runs
+- **[Model X-Ray & Research Dashboard](docs/guides/research.md)** — Activation heatmaps, sparse autoencoder features, and mechanistic diagnostics

@@ -17,7 +17,7 @@
 
 ## Why separate the writes?
 
-In the [M5 intervention study](../mantis50_1b_design_comparison.md), removing Gear B’s routed update dropped paired Lua execution from 212 to 36 out of 600. Holding expert identities fixed across cycles reduced it to 141. Raptor uses the routed contribution. At the same time, Raptor’s Lua deficit versus Prime already existed at raw 1B (`228` vs `266/600`), and Path A actually lifted Raptor slightly more (`+30 → 258`) than Prime (`+27 → 293`). The open question is whether forcing dense and both routed experts through one shared lane write limits what the model can retain and update simultaneously.
+In the [M5 intervention study](../results/mantis50_1b_design_comparison.md), removing Gear B’s routed update dropped paired Lua execution from 212 to 36 out of 600. Holding expert identities fixed across cycles reduced it to 141. Raptor uses the routed contribution. At the same time, Raptor’s Lua deficit versus Prime already existed at raw 1B (`228` vs `266/600`), and Path A actually lifted Raptor slightly more (`+30 → 258`) than Prime (`+27 → 293`). The open question is whether forcing dense and both routed experts through one shared lane write limits what the model can retain and update simultaneously.
 
 Consider a program that changes a table after saving a reference.
 

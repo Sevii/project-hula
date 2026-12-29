@@ -142,7 +142,7 @@ To evaluate `Superintelligence-1` on Track B (`MBPP-Lua`, `HumanEval-Lua`, `BBH`
 
 ### Phase 4 — Unified Scoreboard & Queue Manifest
 - Implement `scripts/compare_superintelligence1.py` (Markdown + JSON report + optional poster-ready summary).
-- Add `queues/examples/eval_vs_si1.yaml` and document usage in `docs/evaluation.md`.
+- Add `queues/examples/eval_vs_si1.yaml` and document usage in `docs/guides/evaluation.md`.
 - Run a full end-to-end comparison on your best current checkpoint (e.g., `Trapdoor-24M` / `Mantis-Turbo`) vs. `Superintelligence-1`.
 
 ---

@@ -39,7 +39,7 @@ All rows use nine cycles on the RTX 5070 Ti. Each row represents one trained che
 
 Kestrel had the fastest prompt prefill in this group. Its cached decode rate was about 24% higher than Raptor’s and 13% higher than Prime top-4’s. [Profiling](../../shared/bench.py) used batch size one, BF16, a 512-token prefill and a 1,024-token cached prefix for decode. Rates are rounded from median per-token latency.
 
-The [earlier Mantis comparison](../../docs/mantis_hive_raptor_1b_posttrain_benchmarks.md) covers Raptor, Prime top-2 and Hive. The [Prime top-4 run](../../queues/mantis_prime_top4_1b_pathA_v2.yaml) used the same rule files, Lua pair IDs and validation manifest as Kestrel.
+The [earlier Mantis comparison](../../docs/results/mantis_hive_raptor_1b_posttrain_benchmarks.md) covers Raptor, Prime top-2 and Hive. The [Prime top-4 run](../../queues/mantis_prime_top4_1b_pathA_v2.yaml) used the same rule files, Lua pair IDs and validation manifest as Kestrel.
 
 ## What extra cycles bought
 
@@ -66,7 +66,7 @@ Compare [training runs](MODAL.md) with and without `--mid-refresh`, matching ini
 
 ## Did the gains transfer to new prompts?
 
-The [Math/Lua pilot](../../docs/math_lua.md) weights GSM8K, the mean of three logic tasks, and MBPP-Lua equally. The score excludes 96 diagnostic items. Each task below has 100 questions.
+The [Math/Lua pilot](../../docs/guides/math_lua.md) weights GSM8K, the mean of three logic tasks, and MBPP-Lua equally. The score excludes 96 diagnostic items. Each task below has 100 questions.
 
 | Checkpoint | Boolean | Ordering | Tracking | GSM8K | MBPP-Lua |
 | --- | ---: | ---: | ---: | ---: | ---: |

@@ -71,7 +71,7 @@ A trapdoor spider hides underground behind a hinged lid—sensing vibrations and
 
 Trapdoor-24M was the first Hula architecture to pair a fixed-KV front end with deep multi-lane looping, and the testbed that established our **Loop-Fuel `release_v1` Path A** (progressive trace-dropping iCoT) + **M5 Alignment SFT / Lua WASM RLOO** post-training stack.
 
-Full reports: [Exp 6A (`release_v1` Path A)](../../docs/loop_fuel_release_v1_exp6a_results.md) · [M5 & Exp 6B](../../docs/m5_and_exp6b_results.md) · [Slot Ablation](../../docs/trapdoor24_slot_ablation_results.md) · [21-Model Scorecard](../../docs/math_lua_model_comparison.md)
+Full reports: [Exp 6A (`release_v1` Path A)](../../docs/results/loop_fuel_release_v1_exp6a_results.md) · [M5 & Exp 6B](../../docs/results/m5_and_exp6b_results.md) · [Slot Ablation](../../docs/results/trapdoor24_slot_ablation_results.md) · [21-Model Scorecard](../../docs/results/math_lua_model_comparison.md)
 
 | Checkpoint | `math_lua_v1` Pilot | GSM8K (`valid`) | BBH Logic (`bool` / `ded` / `track`) | `mbpp-lua` (`valid` / `EOS`) | Diagnostics (`/96`) |
 | --- | ---: | ---: | --- | --- | ---: |
@@ -84,7 +84,7 @@ Full reports: [Exp 6A (`release_v1` Path A)](../../docs/loop_fuel_release_v1_exp
 - **Zero-CoT algorithmic mastery (`Exp 6A`):** **`100.0%` (`200/200`)** WASM `pass@1` on `lua_plan_to_code`, **`100.0%` (`200/200`)** pairs on `PrOntoQA dev` (`0%` at `R=0` → `53%` at `R=4` → `100%` at `R=12/16/20`), **`85.5%`** on unseen-syntax `PrOntoQA test_in_range`, **`98.7%`** on `word_math_steps`, and **`62.1%`** on `lua_exec val_id` (`64.6%` after Exp 6B).
 - **First Hula `mbpp-lua` pass:** Achieved `100%` runnable Lua 5.4 (`0` syntax errors) on `mbpp-lua` and `96.9%` runnable on `humaneval-lua`.
 - **Arithmetic & state diagnostics leader:** Held Project Hula's top `math_lua_v1` diagnostic mark (`32/96`: `8/16` `sum2`, `5/16` `swap1`, `5/16` `swap3`, `12/16` `lua_expression`).
-- **Controlled Slot Ablation (`docs/trapdoor24_slot_ablation_results.md`):** Showed that external writable slots offered no persistent-memory advantage over read-only slots—motivating **Mantis-Turbo**'s explicit inter-lane peer comparison (`Gear B`) instead.
+- **Controlled Slot Ablation (`docs/results/trapdoor24_slot_ablation_results.md`):** Showed that external writable slots offered no persistent-memory advantage over read-only slots—motivating **Mantis-Turbo**'s explicit inter-lane peer comparison (`Gear B`) instead.
 
 ---
 
@@ -120,4 +120,4 @@ uv run python -m models.trapdoor24.eval \
 - `kernels/` — Custom Blackwell `sm_120` CUDA kernels for Sinkhorn, `mHC`, and micro-MoE decode
 - `tests/` — Pytest suite verifying exact parameter counts, causality, KV parity, and kernel equivalence
 
-**Further reading:** [docs/model_concepts/trapdoor24_concept.md](../../docs/model_concepts/trapdoor24_concept.md) · [docs/loop_fuel_release_v1_exp6a_results.md](../../docs/loop_fuel_release_v1_exp6a_results.md) · [docs/m5_and_exp6b_results.md](../../docs/m5_and_exp6b_results.md)
+**Further reading:** [docs/model_concepts/trapdoor24_concept.md](../../docs/model_concepts/trapdoor24_concept.md) · [docs/results/loop_fuel_release_v1_exp6a_results.md](../../docs/results/loop_fuel_release_v1_exp6a_results.md) · [docs/results/m5_and_exp6b_results.md](../../docs/results/m5_and_exp6b_results.md)

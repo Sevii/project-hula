@@ -2,7 +2,7 @@
 
 See the [Loop-Fuel v2 dataset expansion plan](LOOP_FUEL_EXPANSION_PLAN.md) for harder Lua tasks, Maze Loop Fuel and Maze Reuse v1 integration.
 
-> **Status** v0.5 (25 Dec 2026) · [10,000-row pilot v2](#61-five-family-pilot) passed [independent review](docs/loop_fuel_pilot_review.md) AND **strict `popos` Quick/Mid audit (`overlaps: 0`, `training_cleared: true`)** · Stage 2 trainer generalized for Loop-Fuel pilot
+> **Status** v0.5 (25 Dec 2026) · [10,000-row pilot v2](#61-five-family-pilot) passed [independent review](docs/reviews/loop_fuel_pilot_review.md) AND **strict `popos` Quick/Mid audit (`overlaps: 0`, `training_cleared: true`)** · Stage 2 trainer generalized for Loop-Fuel pilot
 >
 > **Target Models:** `trapdoor24` (`TrapdoorSpider-24M`) and future deep-burrow looped models  
 > **Related Docs:** [trapdoor24_concept.md](docs/model_concepts/trapdoor24_concept.md) · [TRAINING_FIXES_PLAN.md](TRAINING_FIXES_PLAN.md) · [POST_TRAINING_PLAN.md](POST_TRAINING_PLAN.md) · [EVALUATION_PLAN.md](EVALUATION_PLAN.md)
@@ -224,7 +224,7 @@ Before training, run [the audit](scripts/audit_loop_fuel.py) with all required i
 
 ### 6.1 Five-family pilot
 
-**Pilot v2 on 25 Dec 2026.** The [builder](scripts/generate_loop_fuel.py) repaired the 205 rows flagged by the [v1 review](docs/loop_fuel_pilot_review.md) and kept 9,795 rows byte-for-byte unchanged. The allocation remains 10,000 training rows in 7,200 JSONL records, including 2,800 pairs and 4,400 singles. The [audit](scripts/audit_loop_fuel.py) replayed each prompt and checked every pair edit. Three Luna reviewers independently verified train and reserve. The [schema](scripts/loop_fuel/schema.py) and [tests](tests/test_loop_fuel.py) cover the shared Phase 1 contracts. The audit currently accepts only the five pilot families.
+**Pilot v2 on 25 Dec 2026.** The [builder](scripts/generate_loop_fuel.py) repaired the 205 rows flagged by the [v1 review](docs/reviews/loop_fuel_pilot_review.md) and kept 9,795 rows byte-for-byte unchanged. The allocation remains 10,000 training rows in 7,200 JSONL records, including 2,800 pairs and 4,400 singles. The [audit](scripts/audit_loop_fuel.py) replayed each prompt and checked every pair edit. Three Luna reviewers independently verified train and reserve. The [schema](scripts/loop_fuel/schema.py) and [tests](tests/test_loop_fuel.py) cover the shared Phase 1 contracts. The audit currently accepts only the five pilot families.
 
 | Family | Rows | Twin pairs | Singles | Maximum tokens | Pilot coverage |
 |---|---:|---:|---:|---:|---|
@@ -260,7 +260,7 @@ python scripts/generate_loop_fuel.py --repair-from data/loop_fuel/pilot_10k \
 python scripts/audit_loop_fuel.py --root data/loop_fuel/pilot_10k_v2
 ```
 
-The builder refuses to overwrite an existing output. For an exact local rebuild, use the pinned v1 files and a fresh output path. Without v1, omit `--repair-from` and its argument to sample a new pilot with the same quotas. To reproduce the local development run when Quick is absent, append `--allow-missing-quick` to both Python Loop-Fuel commands. This exception covers only a missing Quick file. The strict command checks the original [Quick/Mid digest](docs/shrew16_sft_v9_results.md) and fails on missing or altered inputs. Re-audit the existing pilot on `popos` without the exception. If Quick overlaps occur, build into a fresh directory with Quick present and rerun the strict audit.
+The builder refuses to overwrite an existing output. For an exact local rebuild, use the pinned v1 files and a fresh output path. Without v1, omit `--repair-from` and its argument to sample a new pilot with the same quotas. To reproduce the local development run when Quick is absent, append `--allow-missing-quick` to both Python Loop-Fuel commands. This exception covers only a missing Quick file. The strict command checks the original [Quick/Mid digest](docs/results/shrew16_sft_v9_results.md) and fails on missing or altered inputs. Re-audit the existing pilot on `popos` without the exception. If Quick overlaps occur, build into a fresh directory with Quick present and rerun the strict audit.
 
 **Pilot Stage 2 run (`trapdoor24_1B_loop_fuel_pilot5`, `2,000` steps, `22.5 min` on `popos`):** Launched from `trapdoor24_1B/ckpt_final.pt` with the generalized `LoopFuelBatchSampler` (`--kl-coeff 0.0 --phase2c-anchor-prob 0.1`, 4 static buckets `(128, 192, 288, 512)`, `25%` replay, `lf_pad_density = 74–86%`, `10.2 GiB` peak VRAM):
 

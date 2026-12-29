@@ -1,6 +1,6 @@
 # Loop-Fuel v2 dataset expansion
 
-**Proposal.** Expand the frozen [1.2M-row release](docs/loop_fuel_release_v1_exp6a_results.md) to **1.4M supervised training rows**. Start with a 12,618-row pilot drawn from the proposed 200,000-row addition. Package harder Lua and mazes separately so each can be audited and used independently. All new sizes are targets pending the pilot.
+**Proposal.** Expand the frozen [1.2M-row release](docs/results/loop_fuel_release_v1_exp6a_results.md) to **1.4M supervised training rows**. Start with a 12,618-row pilot drawn from the proposed 200,000-row addition. Package harder Lua and mazes separately so each can be audited and used independently. All new sizes are targets pending the pilot.
 
 The deliverable is a versioned corpus with reproducible generators, private grading data, blind evaluation inputs, an overlap report and verified exports. Model training, sampling weights, optimizer schedules and reinforcement learning are outside this plan.
 
@@ -24,7 +24,7 @@ The deliverable is a versioned corpus with reproducible generators, private grad
 
 Count a twin group as two rows. The release addition has 47,000 twin groups and 106,000 singles, or 153,000 JSONL groups. Of the 48,000 maze rows, 14,000 also exercise Lua. Count them once under mazes. Validation, tests, reserve candidates, program fixtures, reward boards and the optional rollout extension are outside these totals.
 
-**Why these tasks.** In the [matched pretraining runs](docs/kestrel25_1b_v2_results.md), Mantis-Turbo solved 138/200 familiar Lua programs and 35/200 deeper ones. Kestrel solved 113/200 and 31/200. In [Experiment 6A](docs/loop_fuel_release_v1_exp6a_results.md), Trapdoor passed 200/200 internal synthesis tasks and 1/100 MBPP-Lua tasks. These results motivate separate challenges for sustained execution and implementing unfamiliar combinations of rules.
+**Why these tasks.** In the [matched pretraining runs](docs/results/kestrel25_1b_v2_results.md), Mantis-Turbo solved 138/200 familiar Lua programs and 35/200 deeper ones. Kestrel solved 113/200 and 31/200. In [Experiment 6A](docs/results/loop_fuel_release_v1_exp6a_results.md), Trapdoor passed 200/200 internal synthesis tasks and 1/100 MBPP-Lua tasks. These results motivate separate challenges for sustained execution and implementing unfamiliar combinations of rules.
 
 ## 2. Harder Lua
 
@@ -150,7 +150,7 @@ Build a separately versioned v2 grader. Reproduce the rule comparison from the g
 
 ### Separate extension for full episodes
 
-After the core audit, package [the rollout generator](maze_loop_fuel/rollout.py) as an optional train-only supplement. Target 16,000 general DFS and recovery decisions and 12,000 hard-fork decisions. Keep these streams separate because [the maze results](docs/mantis_turbo_maze_results.md) show different behavior on repeated forks and long delays. Preserve complete episode IDs, board seeds, actual versus recommended actions, stopping reasons and history prefixes. Exclude every core and reserved layout, then exclude general rollout boards from the hard-fork stream. Replay with wall-hit semantics and check projected holdout histories. Bound the full rendered row at 1,024 tokens, never cut a history, and report actual totals at episode boundaries.
+After the core audit, package [the rollout generator](maze_loop_fuel/rollout.py) as an optional train-only supplement. Target 16,000 general DFS and recovery decisions and 12,000 hard-fork decisions. Keep these streams separate because [the maze results](docs/results/mantis_turbo_maze_results.md) show different behavior on repeated forks and long delays. Preserve complete episode IDs, board seeds, actual versus recommended actions, stopping reasons and history prefixes. Exclude every core and reserved layout, then exclude general rollout boards from the hard-fork stream. Replay with wall-hit semantics and check projected holdout histories. Bound the full rendered row at 1,024 tokens, never cut a history, and report actual totals at episode boundaries.
 
 ## 4. Data contracts and exports
 

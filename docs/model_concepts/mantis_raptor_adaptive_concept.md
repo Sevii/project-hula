@@ -18,7 +18,7 @@ Run six complete A/B cycles for each prediction. A small controller reads the po
 
 ## What the depth sweep suggests
 
-The [M5 depth sweep](../mantis_hive_raptor_1b_posttrain_benchmarks.md) produced very different returns from additional computation. Both answers must be correct for a rule pair to count.
+The [M5 depth sweep](../results/mantis_hive_raptor_1b_posttrain_benchmarks.md) produced very different returns from additional computation. Both answers must be correct for a rule pair to count.
 
 | Cycles | Short pairs /200 | Long pairs /200 | Cached tokens/s |
 |---:|---:|---:|---:|

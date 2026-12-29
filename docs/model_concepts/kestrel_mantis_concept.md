@@ -23,7 +23,7 @@ Both desktop pilots trained on 100,007,936 tokens in 1,984 updates with the `v2_
 
 **Why Gear B might help.** Disabling FiLM conditioning in Kestrel raised loss by 0.1178 nats/token. Freezing the mixture at its first-step value cost only 0.00077. Kestrel uses specialist information, but the pilot gives little evidence that repeatedly changing the mixture helped. Gear B could make those later choices matter by changing which evidence Gear A reads next.
 
-**Why it might fail.** Gear B cannot add a specialist that the first selection excluded. At six cycles in Mantis’s 100M pilot, freezing the initial expert IDs raised PrOntoQA loss from 1.111 to 1.394. Skipping Gear B gave 1.101. Dynamic expert selection could explain part of Mantis’s advantage. On the separately trained [Mantis maze v1 checkpoint](../mantis_turbo_maze_results.md), skipping Gear B reduced fresh solves from 34 to 30 of 36 but improved long-delay pairs from 104 to 113 of 150. Measure PrOntoQA, BBH and navigation separately.
+**Why it might fail.** Gear B cannot add a specialist that the first selection excluded. At six cycles in Mantis’s 100M pilot, freezing the initial expert IDs raised PrOntoQA loss from 1.111 to 1.394. Skipping Gear B gave 1.101. Dynamic expert selection could explain part of Mantis’s advantage. On the separately trained [Mantis maze v1 checkpoint](../results/mantis_turbo_maze_results.md), skipping Gear B reduced fresh solves from 34 to 30 of 36 but improved long-delay pairs from 104 to 113 of 150. Measure PrOntoQA, BBH and navigation separately.
 
 Pilot sources on `popos` are `runs/kestrel25/pilot_kestrel25_100M_v2/` and `runs/mantis_turbo/pilot_mantis_ordered_100M_v2/`. The depth sweeps and interventions come from `eval_summary.json`. Timings use `metrics.jsonl` and `evals.jsonl`. See the [Kestrel evaluation](../../queues/kestrel25_pilot_100m_eval.yaml) and [Mantis pilot](../../queues/mantis_turbo_100m_v2.yaml) manifests.
 
@@ -152,7 +152,7 @@ Rescore the saved parents first. Use identical validation tensors, masks, loss w
 
 **4. Decide whether to scale.** Proposed pilot targets are at least 15% higher training throughput than Mantis, code loss within 0.02 nats/token of Kestrel and recovery of at least half the remeasured PrOntoQA loss gap if Mantis still leads. Check strict Lua execution on the same unfamiliar examples with paired uncertainty. Repeat close results with a second seed. If comparison adds no benefit over context alone, keep the simpler Kestrel baseline for the next run.
 
-For promising arms, apply identical [Loop-Fuel training](../loop_fuel_release_v1_exp6a_results.md), [maze supervision](../mantis_turbo_maze_results.md) and [M5 practice](../m5_and_exp6b_results.md). Score four- and five-hop PrOntoQA pairs, the three [BBH pilot tasks](../math_lua_model_comparison.md), 36 fresh maze solves and long-delay memory pairs at corresponding checkpoints. Keep the 1,966-item confirmation set sealed during development.
+For promising arms, apply identical [Loop-Fuel training](../results/loop_fuel_release_v1_exp6a_results.md), [maze supervision](../results/mantis_turbo_maze_results.md) and [M5 practice](../results/m5_and_exp6b_results.md). Score four- and five-hop PrOntoQA pairs, the three [BBH pilot tasks](../results/math_lua_model_comparison.md), 36 fresh maze solves and long-delay memory pairs at corresponding checkpoints. Keep the 1,966-item confirmation set sealed during development.
 
 ### Production handoff
 

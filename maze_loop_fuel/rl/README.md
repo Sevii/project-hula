@@ -4,7 +4,7 @@ The pilot trains two kinds of policies on the same maze starts. One chooses the 
 
 ## Run locally
 
-The [curriculum readiness probe](readiness.py) samples four candidates on each of 64 starts per tier with no optimizer. The [Raptor recipe](../../queues/mantis_raptor_maze_probe_v1.yaml) pins the checkpoint. To audit a completed probe, replace `--ckpt PATH` with `--verify` and keep the same parent hash, inputs and output directory. The audit reconstructs the starts, replays the recorded moves and checks each score and tier decision. See the [curriculum report](../../docs/training_curriculum_v1.md) for the full results.
+The [curriculum readiness probe](readiness.py) samples four candidates on each of 64 starts per tier with no optimizer. The [Raptor recipe](../../queues/mantis_raptor_maze_probe_v1.yaml) pins the checkpoint. To audit a completed probe, replace `--ckpt PATH` with `--verify` and keep the same parent hash, inputs and output directory. The audit reconstructs the starts, replays the recorded moves and checks each score and tier decision. See the [curriculum report](../../docs/results/training_curriculum_v1.md) for the full results.
 
 Use the Hula checkout and its virtual environment. The simulator itself needs only Python. Model training uses PyTorch and the project tokenizer. Lua uses Node on PATH and the project's pinned Lua 5.4 binary at `data/lua_sft/lua.wasm`. Neither machine needs Docker. No model download or trained checkpoint is required for the checks below.
 
@@ -57,7 +57,7 @@ The observation contains the goal and a copy of the history. Each turn contains 
 
 The default `mixed` schedule alternates a batch of procedural games with a batch of complete training pairs. The game curriculum moves from 4×4 through 5×5 to 6×6. `--batch-size` counts games or whole pairs. Select `--source games` or `--source pairs` to isolate one task. The schedule is generated before sampling and has a fingerprint. Repeating the seed, number of groups, source and batch size gives matched starts across modes.
 
-Procedural training rejects all 12,089 protected layouts, including symmetries of the original pilot, Tiny MazeEval, demo boards, the first 128 fresh boards and all 50 Arcade v1 dev/test mazes. It also rejects matching opening observations for Tiny, fresh and Arcade. This changes the [seed-1729 schedule](../../docs/maze_rollouts_v3.md). Twins come from the 600-pair checked training roster. Training has no evaluation split argument. The evaluation command uses one greedy policy on the chosen splits. It never updates weights or selects candidates. For Lua, the same generated program plays every evaluation split.
+Procedural training rejects all 12,089 protected layouts, including symmetries of the original pilot, Tiny MazeEval, demo boards, the first 128 fresh boards and all 50 Arcade v1 dev/test mazes. It also rejects matching opening observations for Tiny, fresh and Arcade. This changes the [seed-1729 schedule](../../docs/reviews/maze_rollouts_v3.md). Twins come from the 600-pair checked training roster. Training has no evaluation split argument. The evaluation command uses one greedy policy on the chosen splits. It never updates weights or selects candidates. For Lua, the same generated program plays every evaluation split.
 
 | Evaluation split | Unit | Main measurement |
 | --- | ---: | --- |

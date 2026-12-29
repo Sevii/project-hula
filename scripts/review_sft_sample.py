@@ -176,7 +176,7 @@ def main():
     from scripts.generate_assistant_sft import check as check_answer
 
     root = Path(__file__).resolve().parents[1]
-    notes = (root / "docs/sft_sample_review.md").read_text()
+    notes = (root / "docs/reviews/sft_sample_review.md").read_text()
     decisions = {
         k: (decision, reason)
         for k, decision, reason in re.findall(

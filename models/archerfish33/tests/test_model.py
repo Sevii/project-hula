@@ -1,0 +1,254 @@
+"""Unit tests for Archerfish-33M (`archerfish33`) Latent SMC Particle Fork-and-Prune Tournament."""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+import torch
+
+from models import load_model_from_ckpt
+from models.archerfish33 import (
+    ARCHERFISH33_ARCH,
+    ARCHERFISH33_EXACT_PARAMS,
+    Archerfish33ModelConfig,
+    Archerfish33Transformer,
+)
+from shared.data import ROLE_ANSWER, ROLE_PROMPT
+from shared.model_api import (
+    MANTIS_ARCHES,
+    ZERO_PREFIX_MANTIS_ARCHES,
+    asymmetric_gen_kwargs,
+    causal_interventions,
+    final_hidden,
+    hidden_eval_kwargs,
+)
+from shared.muon import MuonAdamW
+
+
+def tiny(**overrides) -> Archerfish33ModelConfig:
+    kw = dict(
+        vocab_size=64,
+        d_model=32,
+        n_q_heads=4,
+        n_kv_heads=2,
+        head_dim=8,
+        d_ff_prelude=64,
+        d_ff_sync=64,
+        d_ff_coda=80,
+        r_sync=2,
+        anchor_bottleneck=16,
+        n_routed_experts=4,
+        n_shared_experts=1,
+        d_expert=16,
+        top_k=2,
+        n_particles=4,
+        repel_rank=8,
+        fit_hidden=16,
+        fork_hidden=16,
+        wta_max_tokens=16,
+        q_chunk_tokens=4,
+        default_eval_cycles=6,
+        max_train_cycles=8,
+        max_seq_len=48,
+        grad_checkpoint_burrow=False,
+    )
+    kw.update(overrides)
+    return Archerfish33ModelConfig(**kw)
+
+
+def test_exact_parameter_count_kv_qr_offsets_and_muon_param_groups():
+    cfg = Archerfish33ModelConfig()
+    assert cfg.arch == ARCHERFISH33_ARCH
+    assert cfg.expected_param_count() == ARCHERFISH33_EXACT_PARAMS
+    assert cfg.depth_triple == (4, 6, 8)
+    assert cfg.persistent_kv_bytes(1, 2048, 2) == 12 * 1024 * 1024
+
+    model = Archerfish33Transformer(cfg)
+    assert model.count_parameters() == ARCHERFISH33_EXACT_PARAMS
+    assert ARCHERFISH33_ARCH in ZERO_PREFIX_MANTIS_ARCHES
+    assert ARCHERFISH33_ARCH in MANTIS_ARCHES
+    assert model.prefix_cycles == 0
+
+    cache = model.make_cache(batch_size=1, max_seq_len=2048, dtype=torch.bfloat16)
+    assert cache.persistent_bytes() == 12 * 1024 * 1024
+
+    # QR-orthogonal p_offsets with exact RMS = 0.25
+    po = model.p_offsets.detach().float()
+    row_rms = po.pow(2).mean(dim=-1).sqrt()
+    torch.testing.assert_close(row_rms, torch.full_like(row_rms, 0.25), atol=1e-5, rtol=1e-5)
+    gram = po @ po.T
+    off = ~torch.eye(cfg.n_particles, dtype=torch.bool)
+    assert gram[off].abs().max().item() < 1e-4
+
+    groups = model.param_groups(0.1, use_muon=True, muon_weight_decay=0.05, core_lr_mult=0.7)
+    grouped = [id(p) for g in groups for p in g["params"]]
+    all_params = [id(p) for p in model.parameters()]
+    assert len(grouped) == len(set(grouped)) == len(all_params)
+    assert set(grouped) == set(all_params)
+
+    for g in groups:
+        for p in g["params"]:
+            if g["use_muon"]:
+                assert p.ndim in (2, 3)
+            if p.ndim == 1:
+                assert not g["use_muon"] and g["weight_decay"] == 0.0
+            if id(p) in (id(model.tok_emb.weight), id(model.p_offsets), id(model.fitness.w_fit2.bias)):
+                assert not g["use_muon"] and g["weight_decay"] == 0.0
+            if id(p) in (
+                id(model.w_seed_gain.weight),
+                id(model.tournament.w_qk_repel.weight),
+                id(model.fitness.w_q_fit.weight),
+                id(model.fitness.w_fit1.weight),
+                id(model.fitness.w_fit2.weight),
+                id(model.tournament.w_fork1.weight),
+                id(model.tournament.w_fork2.weight),
+                id(model.particle_moe.router.weight),
+            ):
+                assert not g["use_muon"] and math.isclose(g["weight_decay"], 0.1)
+
+
+def test_ste_top4_tournament_step0_gradients_and_wta_gating():
+    torch.manual_seed(7)
+    model = Archerfish33Transformer(tiny(wta_max_tokens=8)).train()
+    opt = MuonAdamW(
+        model.param_groups(0.1, use_muon=True, muon_weight_decay=0.05, core_lr_mult=0.7),
+        muon_lr=3e-3,
+        adam_lr=4e-4,
+    )
+    x = torch.randint(2, 64, (2, 12))  # 24 tokens > wta_max_tokens=8 -> exercises WTA gating!
+    y = torch.randint(2, 64, (2, 12))
+    roles = torch.full((2, 12), ROLE_PROMPT, dtype=torch.uint8)
+    roles[:, 8:] = ROLE_ANSWER
+
+    for step_idx in range(2):
+        opt.zero_grad(set_to_none=True)
+        model.reset_load_stats()
+        _, loss, _ = model(x, targets=y, cycles=6, aux_roles=roles, track_load=True)
+        assert loss is not None and torch.isfinite(loss)
+        loss.backward()
+        for name, p in model.named_parameters():
+            assert p.grad is not None and torch.isfinite(p.grad).all(), f"Bad grad on {name}"
+            if step_idx == 1 or "anchor.w_down" not in name:
+                assert p.grad.abs().sum().item() > 0.0, f"Zero grad on {name} at step {step_idx}"
+        opt.step()
+        model.update_load_balance_biases(0.05, zero_center=True)
+    assert model.particle_moe.load_balance_bias.mean().abs().item() < 1e-6
+
+
+def test_asymmetric_r0_prefill_cached_decode_and_smc_kill_switches():
+    torch.manual_seed(13)
+    model = Archerfish33Transformer(tiny()).eval()
+    seq = torch.randint(2, 64, (1, 16))
+
+    with torch.no_grad():
+        full_l, _, _ = model(seq, cycles=6, intra_doc_mask=False)
+        assert full_l is not None
+
+        kv = model.make_cache(batch_size=1, max_seq_len=32)
+        model(seq[:, :10], cycles=0, cache=kv, prefix_only=True, intra_doc_mask=False)
+        assert kv.seq_len == 10
+        outs = []
+        for pos in range(10, 16):
+            sl, _, _ = model(seq[:, pos : pos + 1], cycles=6, cache=kv, intra_doc_mask=False)
+            assert sl is not None
+            outs.append(sl)
+        assert kv.seq_len == 16
+        torch.testing.assert_close(torch.cat(outs, dim=1), full_l[:, 10:], atol=1e-4, rtol=1e-4)
+
+        # generate_asymmetric works cleanly for normal + both kill-switches
+        gen = model.generate_asymmetric(seq[:, :10], max_new_tokens=5, cycles_answer=6)
+        assert gen.shape == (1, 5)
+
+        l_np, _, _ = model(seq, cycles=6, smc_mode="no_prune_uniform", intra_doc_mask=False)
+        l_sp, _, diag_sp = model(
+            seq, cycles=6, smc_mode="single_particle", return_diagnostics=True, intra_doc_mask=False
+        )
+        assert l_np is not None and l_sp is not None and diag_sp is not None
+        assert not torch.allclose(full_l, l_np, atol=1e-5)
+        assert not torch.allclose(full_l, l_sp, atol=1e-5)
+        assert math.isclose(diag_sp["particle_mean_offdiag_cos"], 1.0, abs_tol=1e-4)
+
+        # cycles=0 baseline runs cleanly
+        l0, _, diag0 = model(seq, cycles=0, return_diagnostics=True, intra_doc_mask=False)
+        assert l0 is not None and diag0 is not None and diag0["cycles"] == 0
+
+
+def test_packed_doc_isolation_bf16_ckpt_and_active_mask_diagnostics():
+    torch.manual_seed(29)
+    model = Archerfish33Transformer(tiny(grad_checkpoint_burrow=True)).train()
+
+    for seq_t in (12, 1):
+        model.zero_grad(set_to_none=True)
+        x = torch.randint(2, 64, (1, seq_t))
+        y = torch.randint(2, 64, (1, seq_t))
+        with torch.autocast("cpu", dtype=torch.bfloat16):
+            l, loss, _ = model(x, targets=y, cycles=4, intra_doc_mask=False)
+        assert l is not None and loss is not None and torch.isfinite(loss)
+        loss.backward()
+        assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in model.parameters())
+
+    model.eval()
+    packed = torch.randint(2, 64, (2, 20))
+    packed[:, 9] = 1
+    packed[1, 10:] = packed[0, 10:]
+    alt = packed.clone()
+    alt[1, :9] = torch.randint(2, 64, (9,))
+    with torch.no_grad():
+        la, _, _ = model(packed, cycles=6, intra_doc_mask=True)
+        lb, _, _ = model(alt, cycles=6, intra_doc_mask=True)
+        assert la is not None and lb is not None
+        torch.testing.assert_close(la[1, 10:], lb[1, 10:], atol=1e-5, rtol=1e-5)
+
+        lu_a, _, _ = model(packed, cycles=6, intra_doc_mask=False)
+        lu_b, _, _ = model(alt, cycles=6, intra_doc_mask=False)
+        assert lu_a is not None and lu_b is not None
+        assert not torch.allclose(lu_a[1, 10:], lu_b[1, 10:], atol=1e-5)
+
+    x1 = torch.randint(2, 64, (1, 16))
+    x2 = x1.clone()
+    x2[:, 10:] = torch.randint(2, 64, (1, 6))
+    mask = torch.ones((1, 16), dtype=torch.bool)
+    mask[:, 10:] = False
+    d1 = model.routing_diagnostics(x1, active_mask=mask)
+    d2 = model.routing_diagnostics(x2, active_mask=mask)
+    for k in d1:
+        assert d1[k] == pytest.approx(d2[k], rel=1e-6, abs=1e-6)
+
+
+def test_checkpoint_roundtrip_and_model_api(tmp_path):
+    torch.manual_seed(43)
+    cfg = tiny()
+    model = Archerfish33Transformer(cfg).eval()
+    ckpt_path = tmp_path / "af33.pt"
+    torch.save(
+        {
+            "arch": ARCHERFISH33_ARCH,
+            "model_config": cfg.to_dict(),
+            "model_state_dict": model.state_dict(),
+        },
+        ckpt_path,
+    )
+    loaded, _ = load_model_from_ckpt(ckpt_path, torch.device("cpu"))
+    assert isinstance(loaded, Archerfish33Transformer)
+    x = torch.randint(2, 64, (1, 10))
+    with torch.no_grad():
+        h_a, _ = final_hidden(model, x, **hidden_eval_kwargs(model, cycles=6))
+        h_b, _ = final_hidden(loaded, x, **hidden_eval_kwargs(loaded, cycles=6))
+        torch.testing.assert_close(h_a, h_b)
+
+    assert asymmetric_gen_kwargs(loaded, cycles=6, smc_mode="no_prune_uniform") == {
+        "cycles_answer": 6,
+        "smc_mode": "no_prune_uniform",
+        "compare_options": None,
+    }
+    assert hidden_eval_kwargs(loaded, cycles=6, smc_mode="single_particle") == {
+        "cycles": 6,
+        "intra_doc_mask": False,
+        "smc_mode": "single_particle",
+    }
+    c_c, intervs = causal_interventions(loaded)
+    assert c_c == 6 and intervs == [
+        ("no_prune_uniform", {"smc_mode": "no_prune_uniform"}),
+        ("single_particle", {"smc_mode": "single_particle"}),
+    ]

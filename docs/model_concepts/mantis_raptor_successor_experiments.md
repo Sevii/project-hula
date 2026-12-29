@@ -2,7 +2,7 @@
 
 **Start with the offline Raptor-Adaptive oracle audit and Raptor-Split.** The Adaptive audit runs on frozen checkpoints in minutes to measure realistic early-exit headroom and sync overhead; Split tests a specific Gear B write constraint for 36–196 extra parameters. Next establish a working maze Raptor and test Raptor-Memory. Gate the expensive fresh Raptor-Asymmetric pilots on confirming 100M long-rule power and prioritizing `Prime top-4` vs `32/32`. Keep each change independent until it beats its own control.
 
-These are proposals. The measurements below come from the [nine-checkpoint comparison](../mantis50_1b_design_comparison.md), the [depth sweep](../mantis_hive_raptor_1b_posttrain_benchmarks.md) and the [interactive evaluations](../mantis_m5_context_arcade_v1.md).
+These are proposals. The measurements below come from the [nine-checkpoint comparison](../results/mantis50_1b_design_comparison.md), the [depth sweep](../results/mantis_hive_raptor_1b_posttrain_benchmarks.md) and the [interactive evaluations](../results/mantis_m5_context_arcade_v1.md).
 
 ## Design files
 

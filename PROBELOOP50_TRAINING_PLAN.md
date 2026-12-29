@@ -323,7 +323,7 @@ Treat the **1B Warm-Start** as a frozen, reusable foundation checkpoint (`runs/p
 4. **Stage 2C & 2D — Mechanistic Controls (`200M` tokens each, strict FP32 core):** `random_probe` and `mean_only` (prioritized once Stage 2A shows signal over Stage 2B / response-scrambling).
 
 ### Phase 5 — Decisive Acceptance Evaluation & Report (~30 min)
-Run `models.probeloop50.eval` and `models.probeloop50.bench` across all checkpoints and write `docs/probeloop50_results.md`:
+Run `models.probeloop50.eval` and `models.probeloop50.bench` across all checkpoints and write `docs/results/probeloop50_results.md`:
 1. **Held-out cross-entropy loss** (overall + prose / code / synth).
 2. **Exact-match accuracy:** existing 5 synth tasks (ID + OOD + 2D pointer-chasing grid) + new **relevant vs. irrelevant edit-sensitivity** paired accuracy.
 3. **Round-count extrapolation sweep:** evaluate Stage 2A at `R ∈ {1, 2, 3, 4, 6, 8}` vs. Stage 2B at `K ∈ {2, 4, 6, 8, 12, 16}`.

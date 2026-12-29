@@ -140,8 +140,8 @@ def build_math_lua_leaderboard(repo_root: Path, out_dir: Path) -> tuple[Path, Pa
     hive_base = _pct(hive_base_audit["math_lua_v1"]["domains"]["overall"])
     prime_base = _pct(prime_base_audit["math_lua_v1"]["mantis_prime"]["domains"]["overall"])
 
-    # Verified rows across all 10 trained architectures (docs/math_lua_model_comparison.md,
-    # docs/kestrel25_v2_posttraining_results.md, and Mantis-50M audit JSONs)
+    # Verified rows across all 10 trained architectures (docs/results/math_lua_model_comparison.md,
+    # docs/results/kestrel25_v2_posttraining_results.md, and Mantis-50M audit JSONs)
     # (label, params_str, overall_pct, stage)
     rows = [
         ("Mantis-Hive · M5 SFT", "50.3M", hive_m5, "post_m5"),
@@ -277,7 +277,7 @@ def build_math_lua_leaderboard(repo_root: Path, out_dir: Path) -> tuple[Path, Pa
     _add_footer(
         fig,
         "Note: Paired 95% bootstrap intervals overlap zero among the top six M5 checkpoints (16.11–17.44%). "
-        "Three-choice BBH gains after M5 reflect format unlock near chance; see docs/mantis50_1b_design_comparison.md & docs/math_lua_model_comparison.md.",
+        "Three-choice BBH gains after M5 reflect format unlock near chance; see docs/results/mantis50_1b_design_comparison.md & docs/results/math_lua_model_comparison.md.",
     )
     return _save(fig, out_dir, "benchmark_math_lua_leaderboard")
 
@@ -516,7 +516,7 @@ def build_maze_navigation(repo_root: Path, out_dir: Path) -> tuple[Path, Path]:
 
     _add_footer(
         fig,
-        "Sources: docs/mantis_turbo_maze_results.md & docs/audits/mantis_raptor_maze_routes_v3.json. "
+        "Sources: docs/results/mantis_turbo_maze_results.md & docs/audits/mantis_raptor_maze_routes_v3.json. "
         "All three route-trained models solved 32–34/36 unseen 4×4–6×6 mazes with 0.0% wall hits.",
     )
     return _save(fig, out_dir, "benchmark_maze_navigation")
@@ -602,8 +602,8 @@ def build_speed_efficiency(repo_root: Path, out_dir: Path) -> tuple[Path, Path]:
 
     _add_footer(
         fig,
-        "Sources: docs/mantis_turbo_technical_report.md, docs/kestrel25_1b_v2_results.md, docs/model_concepts/shrew16_results.md, "
-        "docs/gecko50_results.md, and docs/mantis50_1b_design_comparison.md.",
+        "Sources: docs/results/mantis_turbo_technical_report.md, docs/results/kestrel25_1b_v2_results.md, docs/model_concepts/shrew16_results.md, "
+        "docs/results/gecko50_results.md, and docs/results/mantis50_1b_design_comparison.md.",
     )
     return _save(fig, out_dir, "benchmark_speed_efficiency")
 

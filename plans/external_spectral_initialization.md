@@ -1,6 +1,6 @@
 # Experiment A — Can spectral initialization replace part of pretraining?
 
-**Start with the [single-H100 screen](../docs/kestrel_graft_starter.md).** Allow 115 minutes for up to six Kestrel-25M pilots. Run scratch, Qwen and its shuffle first. Use the remaining time to separate Raptor's embeddings, front end and post-training effects.
+**Start with the [single-H100 screen](kestrel_graft_starter.md).** Allow 115 minutes for up to six Kestrel-25M pilots. Run scratch, Qwen and its shuffle first. Use the remaining time to separate Raptor's embeddings, front end and post-training effects.
 
 **Full donor panel** · Nine matched Kestrel-25M pilots, seed 1729, 100M training positions each. Budget about three hours on `popos` including evaluation. The starter adds a post-trained Raptor arm and defers Nemotron, Inkling and their controls. Shorter runs and other recipients are separate follow-ups.
 
@@ -14,11 +14,11 @@ The decisive comparison is a **finished shorter run** against a finished scratch
 
 ## What we know going in
 
-In the [original Kestrel run](../docs/spectral_graft_results.md#experiment-2--kestrel-25m-spectral-initialization), Raptor embeddings plus the front end improved raw bits per byte (BPB, lower is better) by 11.1% at 20M positions. That lead disappeared at 65M. At 100M the graft scored **1.11001** against **1.11993** from scratch, a 0.89% advantage on one seed. The previous embeddings-only arm mixed three donors. It cannot tell us how much Raptor's front end contributed.
+In the [original Kestrel run](../docs/results/spectral_graft_results.md#experiment-2--kestrel-25m-spectral-initialization), Raptor embeddings plus the front end improved raw bits per byte (BPB, lower is better) by 11.1% at 20M positions. That lead disappeared at 65M. At 100M the graft scored **1.11001** against **1.11993** from scratch, a 0.89% advantage on one seed. The previous embeddings-only arm mixed three donors. It cannot tell us how much Raptor's front end contributed.
 
 The [saved curves](../docs/audits/kestrel25_spectral_v1.json) show why the distinction matters. Take scratch's 80M score of 1.16300 and look for the first deep-phase check that stayed at or below it through 80M. Raptor reached it at 70.06M and scratch at 74.06M. That is a **5.4% earlier sustained match** on this grid. Neither run had completed cooldown at that point.
 
-In our [external donor screen](../docs/external_graft_screen.md), all 12 donor–recipient combinations on trained checkpoints beat a shuffled edit. None improved aggregate next-token loss over the untouched checkpoint. For this experiment every recipient starts fresh and trains normally after initialization.
+In our [external donor screen](../docs/results/external_graft_screen.md), all 12 donor–recipient combinations on trained checkpoints beat a shuffled edit. None improved aggregate next-token loss over the untouched checkpoint. For this experiment every recipient starts fresh and trains normally after initialization.
 
 ## 1. Freeze the nine arms
 
@@ -88,7 +88,7 @@ Report **positions saved** as `1 − actual short positions / actual 100M scratc
 | Nemotron | 3,136 | 7,614 | 83.4% | 92.47% |
 | Inkling | 2,304 | 7,044 | 83.5% | 95.21% |
 
-These are [prior measurements](../docs/external_graft_screen.md) averaged across recipients where applicable. Token retrieval measures whether a projected donor vector identifies the correct trained Hula row. Its value as a predictor of training gains is still open.
+These are [prior measurements](../docs/results/external_graft_screen.md) averaged across recipients where applicable. Token retrieval measures whether a projected donor vector identifies the correct trained Hula row. Its value as a predictor of training gains is still open.
 
 - **Can the transfer be made?** We need accessible weights, unambiguous byte-piece mapping and enough independent directions for the chosen rank. Donor width, layer count and model size can differ. Never equate numeric token IDs. Preserve unmatched rows and the recipient's tied head.
 - **Does the correspondence help?** Log donor-specific coverage and coverage after masking by domain. The shared mask holds transferred positions constant. Compare prior retrieval and cosine scores with early and final BPB gains over scratch and shuffle. Check whether Nemotron and Inkling's retrieval lead or Qwen's smaller frozen-edit penalty predicts training benefit. Three donors give a descriptive comparison with limited power to generalize.
@@ -96,7 +96,7 @@ These are [prior measurements](../docs/external_graft_screen.md) averaged across
 
 ### Follow-up note — Gemma 4 E2B base versus instruction-tuned
 
-**Preferred external pair for the donor-stage comparison.** Use [`google/gemma-4-E2B`](https://huggingface.co/google/gemma-4-E2B) as the pretrained donor and [`google/gemma-4-E2B-it`](https://huggingface.co/google/gemma-4-E2B-it) as the instruction-tuned donor. [Google's continued-pretraining guide](https://gemma.ai/tuning/continued-pretraining/) identifies the base checkpoint. This follow-up is outside the [single-H100 starter](../docs/kestrel_graft_starter.md).
+**Preferred external pair for the donor-stage comparison.** Use [`google/gemma-4-E2B`](https://huggingface.co/google/gemma-4-E2B) as the pretrained donor and [`google/gemma-4-E2B-it`](https://huggingface.co/google/gemma-4-E2B-it) as the instruction-tuned donor. [Google's continued-pretraining guide](https://gemma.ai/tuning/continued-pretraining/) identifies the base checkpoint. This follow-up is outside the [single-H100 starter](kestrel_graft_starter.md).
 
 | Release | Repository files | Published weight file |
 |---|---|---|
@@ -135,4 +135,4 @@ For each cell show `100 × (scratch BPB − graft BPB) / scratch BPB` and the an
 | First 90M test with S, RE, RF, one external donor and its shuffle | About 1.35 GPU-hours plus overhead |
 | Two additional 50M recipients, seven arms each, one seed | About 11 h 40 min using the existing 45- and 55-minute queue estimates |
 
-The [previous run](../docs/spectral_graft_results.md#reproduction-and-cost) peaked at 6.63 GiB per Kestrel-25M pilot. External input tables total 3.02 GB on disk and can be prepared on CPU. No full external model needs to fit in VRAM. Check free space for all retained checkpoints before queuing. Budget confirmations and larger recipients separately from the first nine runs.
+The [previous run](../docs/results/spectral_graft_results.md#reproduction-and-cost) peaked at 6.63 GiB per Kestrel-25M pilot. External input tables total 3.02 GB on disk and can be prepared on CPU. No full external model needs to fit in VRAM. Check free space for all retained checkpoints before queuing. Budget confirmations and larger recipients separately from the first nine runs.

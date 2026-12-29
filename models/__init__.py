@@ -149,6 +149,10 @@ def load_model_from_ckpt(
                 from models.pistolshrimp26.train import pistolshrimp26_custom_kernels
 
                 kernels = pistolshrimp26_custom_kernels()
+            elif arch == "archerfish33":
+                from models.archerfish33.train import archerfish33_custom_kernels
+
+                kernels = archerfish33_custom_kernels()
             else:
                 from models.mantis50.cli import custom_kernels
 
@@ -231,6 +235,13 @@ def load_model_from_ckpt(
             )
 
             model = PistolShrimp26Transformer(PistolShrimp26ModelConfig(**mcfg_dict), kernels).to(device)
+        elif arch == "archerfish33":
+            from models.archerfish33 import (
+                Archerfish33ModelConfig,
+                Archerfish33Transformer,
+            )
+
+            model = Archerfish33Transformer(Archerfish33ModelConfig(**mcfg_dict), kernels).to(device)
         elif arch == "mantis_prime":
             from models.mantis_prime import (
                 MantisPrimeModelConfig,

@@ -1,6 +1,6 @@
 # Hula benchmarks for longer contexts and 100–300M models
 
-**First implementation available.** The [1,000-episode development trial](../docs/context_trial.md) implements a subset of this plan in [Hula's context runner](../shared/evaluation/context/). It has live and fixed conversations, synthetic reading, a reviewed-book importer and interactive Lua, Bash and SQLite workers. The [three-checkpoint queue job](../queues/mantis_context_trial.yaml) targets final M5 EMA weights. Use the trial guide for executable commands. The larger release, full book pipeline and additional diagnostics below remain proposals.
+**First implementation available.** The [1,000-episode development trial](context_trial.md) implements a subset of this plan in [Hula's context runner](../shared/evaluation/context/). It has live and fixed conversations, synthetic reading, a reviewed-book importer and interactive Lua, Bash and SQLite workers. The [three-checkpoint queue job](../queues/mantis_context_trial.yaml) targets final M5 EMA weights. Use the trial guide for executable commands. The larger release, full book pipeline and additional diagnostics below remain proposals.
 
 Keep one common set of short cases for today's models and add longer cases as checkpoints support them. The research question is how parameter count, recurrence and external actions affect the smallest model that can complete a sustained task.
 

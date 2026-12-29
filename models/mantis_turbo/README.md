@@ -65,7 +65,7 @@ Trapdoor-24M gave each token four parallel register lanes (`mHC`), mixed them wi
 
 ## Experimental Results
 
-Full technical report: **[docs/mantis_turbo_technical_report.md](../../docs/mantis_turbo_technical_report.md)** · **[Maze Results](../../docs/mantis_turbo_maze_results.md)** · **[21-Model Scorecard](../../docs/math_lua_model_comparison.md)**
+Full technical report: **[docs/results/mantis_turbo_technical_report.md](../../docs/results/mantis_turbo_technical_report.md)** · **[Maze Results](../../docs/results/mantis_turbo_maze_results.md)** · **[21-Model Scorecard](../../docs/results/math_lua_model_comparison.md)**
 
 | Benchmark | Result | Checkpoint |
 | --- | --- | --- |
@@ -117,4 +117,4 @@ uv run python -m models.mantis_turbo.eval \
 - `kernels/` — Custom Blackwell `sm_120` CUDA kernels (`compare_lanes.cu`: `prep`, `writeback`, single-launch `decode`)
 - `tests/` — Pytest suite verifying exact parameter counts, causality, KV parity, and kernel parity
 
-**Further reading:** [docs/mantis_turbo_technical_report.md](../../docs/mantis_turbo_technical_report.md) · [docs/mantis_turbo_maze_results.md](../../docs/mantis_turbo_maze_results.md) · [MANTIS_TURBO_TRAINING_PLAN.md](../../MANTIS_TURBO_TRAINING_PLAN.md)
+**Further reading:** [docs/results/mantis_turbo_technical_report.md](../../docs/results/mantis_turbo_technical_report.md) · [docs/results/mantis_turbo_maze_results.md](../../docs/results/mantis_turbo_maze_results.md) · [MANTIS_TURBO_TRAINING_PLAN.md](../../MANTIS_TURBO_TRAINING_PLAN.md)

@@ -16,7 +16,7 @@ Prime is the single-memory baseline for the [Mantis-50M program](../../MANTIS50_
 
 ## Why spend capacity before the loop?
 
-In the [Turbo depth sweep](../mantis_turbo_technical_report.md), familiar Lua execution reached 69% at both nine and twelve cycles. After Stage 2, Turbo scored 71.25% on familiar programs and 17.1% on unfamiliar ones. These results leave two plausible explanations. The loop may start with a weak representation, or it may lack the operations needed to use a good one.
+In the [Turbo depth sweep](../results/mantis_turbo_technical_report.md), familiar Lua execution reached 69% at both nine and twelve cycles. After Stage 2, Turbo scored 71.25% on familiar programs and 17.1% on unfamiliar ones. These results leave two plausible explanations. The loop may start with a weak representation, or it may lack the operations needed to use a good one.
 
 Prime tests the first explanation. Consider two Lua fragments that differ in a single operator.
 
@@ -112,7 +112,7 @@ The [pilot schedule](../audits/mantis50_pilot_v1.json) averages 342.19 MFLOPs pe
 
 ## The experiment that decides the design
 
-Train the [shared recipe](../../models/mantis50/data.py) from scratch with seed 1729. Run six cycles through 65M positions, twelve through 80M, then shuffle exits 6/9/12 at 30/40/30% during cooldown. Use nine cycles for the primary comparison. Run the same short [Loop Fuel v1 Path A](../loop_fuel_release_v1_exp6a_results.md) curriculum across designs. Hold word math at compact traces. Compare exact outputs before and after post-training.
+Train the [shared recipe](../../models/mantis50/data.py) from scratch with seed 1729. Run six cycles through 65M positions, twelve through 80M, then shuffle exits 6/9/12 at 30/40/30% during cooldown. Use nine cycles for the primary comparison. Run the same short [Loop Fuel v1 Path A](../results/loop_fuel_release_v1_exp6a_results.md) curriculum across designs. Hold word math at compact traces. Compare exact outputs before and after post-training.
 
 | Comparison | What it isolates |
 | --- | --- |
@@ -121,6 +121,6 @@ Train the [shared recipe](../../models/mantis50/data.py) from scratch with seed 
 | Prime with 32 routed experts, 37,452,912 parameters | Extra expert capacity at fixed top-2 routing |
 | Prime with both changes reverted, 28,012,272 parameters | Wider Prelude, Sync and Coda relative to Turbo |
 
-Run all three pilots first. Use the smaller controls to explain an observed gain. Compare paired Lua execution, held-out rule wording, code and prose loss, then measure the [Math/Lua pilot](../math_lua_model_comparison.md) after identical alignment. Report valid syntax separately from unit-test passes. Repeat close outcomes with a second seed.
+Run all three pilots first. Use the smaller controls to explain an observed gain. Compare paired Lua execution, held-out rule wording, code and prose loss, then measure the [Math/Lua pilot](../results/math_lua_model_comparison.md) after identical alignment. Report valid syntax separately from unit-test passes. Repeat close outcomes with a second seed.
 
 **Decision.** Favor Prime for a fresh 2B run if better held-out execution and rule following survive matched training time without a material prose regression. If the tied control performs equally well, reconsider the extra Sync storage. If familiar loss improves alone, test Raptor's local computation and Hive's cross-position memory before attributing the gap to model size.

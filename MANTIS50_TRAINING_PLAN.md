@@ -31,11 +31,11 @@ Prime and Raptor prefill the prefix at zero cycles and use 12 MiB of BF16 KV cac
 
 ## Why change the training mix?
 
-The [Mantis-Turbo report](docs/mantis_turbo_technical_report.md) shows a large gap between familiar and unfamiliar tasks. Stage 2 passed 200/200 procedural Lua plan-to-code problems. The later maze + M5 checkpoint produced 93/100 valid Lua submissions on MBPP-Lua, passed only 1/100 and solved 3/100 GSM8K items. The goal is to improve transfer while retaining navigation and rule following.
+The [Mantis-Turbo report](docs/results/mantis_turbo_technical_report.md) shows a large gap between familiar and unfamiliar tasks. Stage 2 passed 200/200 procedural Lua plan-to-code problems. The later maze + M5 checkpoint produced 93/100 valid Lua submissions on MBPP-Lua, passed only 1/100 and solved 3/100 GSM8K items. The goal is to improve transfer while retaining navigation and rule following.
 
 The [v2 replay](docs/audits/kestrel25_1b_pretraining.md) found that per-update rounding omitted Lua OSS and allocated 121.88M positions to Lua execution against a 62M target. The [corrected 1B replay](docs/audits/kestrel25_v3_replay.json) restores the intended proportions. At 2B those proportions would require 28M Lua OSS positions from 14.65M available, 36M easy PrOntoQA positions from 21.75M, and 148M full PrOntoQA positions from 88.42M.
 
-**Use 2B per full run.** This gives all three candidates the same audited data without repacking or cycling any split. Keep PrOntoQA near 92M positions, increase FineMath, code and varied algorithmic practice, and shift some Lua reading to StarCoder. Keep Loop Fuel at 12% during cooldown. The [35% cooldown experiment](docs/m5_and_exp6b_results.md) improved several familiar tasks but lost accuracy on unseen PrOntoQA wording.
+**Use 2B per full run.** This gives all three candidates the same audited data without repacking or cycling any split. Keep PrOntoQA near 92M positions, increase FineMath, code and varied algorithmic practice, and shift some Lua reading to StarCoder. Keep Loop Fuel at 12% during cooldown. The [35% cooldown experiment](docs/results/m5_and_exp6b_results.md) improved several familiar tasks but lost accuracy on unseen PrOntoQA wording.
 
 | Group | Observed v2 at 1B | Corrected v3 at 1B | Mantis-50M target | Positions at 2B | Mean loss weight at 2B |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -103,6 +103,6 @@ On a matching desktop snapshot, run `python -m models.mantis50.data --stage pilo
 
 ## How to judge the pilots
 
-Run the three 100M pilots from scratch. Compare loss by domain at six, nine and twelve cycles and use the same prompts for familiar and deeper Lua execution. Follow each with an identical short [Loop Fuel Path A](docs/loop_fuel_release_v1_exp6a_results.md) run, retaining compact math steps. Compare unseen syntax, paired state changes, arithmetic and Lua program behavior. Repeat close results with a second seed. A fresh Turbo run on this mix would isolate the architecture effect from the data change.
+Run the three 100M pilots from scratch. Compare loss by domain at six, nine and twelve cycles and use the same prompts for familiar and deeper Lua execution. Follow each with an identical short [Loop Fuel Path A](docs/results/loop_fuel_release_v1_exp6a_results.md) run, retaining compact math steps. Compare unseen syntax, paired state changes, arithmetic and Lua program behavior. Repeat close results with a second seed. A fresh Turbo run on this mix would isolate the architecture effect from the data change.
 
 For the full runs, add matched maze rollouts and M5 practice after pretraining. Include arithmetic corrections and Lua functions with new algorithm families and executable tests. Measure GSM8K exact answers, MBPP-Lua pass@1, object tracking, unseen maze solves and wall collisions at the same checkpoints. Record formatting and runtime errors separately. Keep the confirmation and instruction test splits sealed while selecting the recipe.

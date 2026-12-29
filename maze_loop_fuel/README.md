@@ -2,17 +2,17 @@
 
 Counterfactual maze twins, leakage-free full-episode DFS rollouts, targeted failure recovery, 7-way multi-task reuse, and online Maze RL (`direct`, `guided`, and unrestricted `lua` policies) for testing spatial working memory and backtracking in tiny looped transformers.
 
-- **Full-route supervision (`v3`):** See [docs/maze_rollouts_v3.md](../docs/maze_rollouts_v3.md) (cleanly excludes all Arcade v1 maze layouts; earlier v1/v2 route pools overlap Arcade v1).
+- **Full-route supervision (`v3`):** See [docs/reviews/maze_rollouts_v3.md](../docs/reviews/maze_rollouts_v3.md) (cleanly excludes all Arcade v1 maze layouts; earlier v1/v2 route pools overlap Arcade v1).
 - **Online Maze RL:** See [maze_loop_fuel/rl/README.md](rl/README.md) (`MazeEnv` + leave-one-out REINFORCE for direct actions, guided Lua, and unrestricted Lua policy synthesis).
 - **7-Way Multi-Task Reuse:** See [maze_loop_fuel/reuse/README.md](reuse/README.md) (Direction, Trace, Execute Lua, Write Lua, Repair Lua, Strategy Selection, and Live Reward over 600 paired histories).
-- **Targeted Recovery Curriculum:** See [`recovery.py`](recovery.py) and [docs/training_curriculum_v1.md](../docs/training_curriculum_v1.md#maze-recovery).
+- **Targeted Recovery Curriculum:** See [`recovery.py`](recovery.py) and [docs/results/training_curriculum_v1.md](../docs/results/training_curriculum_v1.md#maze-recovery).
 
 ### Key Experimental Results
-- **Mantis-Turbo (`25.65M`):** 1,000 steps of counterfactual twins (`direct`) jumped held-out twins from `0.0% → 96.3%` (`289/300`) and OOD `6–8` step delays to `69.3%` (`104/150`). Adding full-episode DFS rollouts (`maze_rollout_v1`) achieved **`34/36` (`94.4%`, `0.0%` wall hits)** on unseen `4×4–6×6` mazes, and hard-fork continuation (`maze_rollout_v2`) hit **`20/20` (`100%`)** on frozen Tiny MazeEval and **`299/300`** on `val` twins. See [docs/mantis_turbo_maze_results.md](../docs/mantis_turbo_maze_results.md).
-- **Mantis-Raptor (`50.07M`):** Mixed `v3` routes + pairs lifted fresh unseen maze solving from **`0/36 → 33/36` (`91.7%`, `0/682` wall hits)** and Tiny MazeEval to **`19/20`**. See [docs/mantis_raptor_maze_routes_v3.md](../docs/mantis_raptor_maze_routes_v3.md).
+- **Mantis-Turbo (`25.65M`):** 1,000 steps of counterfactual twins (`direct`) jumped held-out twins from `0.0% → 96.3%` (`289/300`) and OOD `6–8` step delays to `69.3%` (`104/150`). Adding full-episode DFS rollouts (`maze_rollout_v1`) achieved **`34/36` (`94.4%`, `0.0%` wall hits)** on unseen `4×4–6×6` mazes, and hard-fork continuation (`maze_rollout_v2`) hit **`20/20` (`100%`)** on frozen Tiny MazeEval and **`299/300`** on `val` twins. See [docs/results/mantis_turbo_maze_results.md](../docs/results/mantis_turbo_maze_results.md).
+- **Mantis-Raptor (`50.07M`):** Mixed `v3` routes + pairs lifted fresh unseen maze solving from **`0/36 → 33/36` (`91.7%`, `0/682` wall hits)** and Tiny MazeEval to **`19/20`**. See [docs/results/mantis_raptor_maze_routes_v3.md](../docs/results/mantis_raptor_maze_routes_v3.md).
 - **Causal proof:** All memory tasks score `0.0%` at `C = 0` loops and `0.0%` under the local-suffix truncation control; collapsing the 4 `mHC` lanes or ablating Gear B severely degrades multi-step maze solving.
 
-All generated dataset files live under the Git-ignored `maze_loop_fuel/outputs/` directory. For the original pilot design spec, see [docs/maze_loop_fuel.md](../docs/maze_loop_fuel.md).
+All generated dataset files live under the Git-ignored `maze_loop_fuel/outputs/` directory. For the original pilot design spec, see [plans/maze_loop_fuel.md](../plans/maze_loop_fuel.md).
 
 ## Reproduce from the Hula root
 

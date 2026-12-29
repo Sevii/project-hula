@@ -2,7 +2,7 @@
 
 Runs across arbitrary cycle depths (default: 0,6,9,12,15) on a Mantis-Turbo / Trapdoor24 checkpoint:
   1. Frozen Tiny MazeEval (20 four-way + 20 open-passages-only + 16 recovery probes)
-  2. Exact 24-permutation fixed compass-order shortcut test (reproduces docs/maze_eval.md)
+  2. Exact 24-permutation fixed compass-order shortcut test (reproduces docs/guides/maze_eval.md)
   3. 12 illustrative counterfactual A/B demo pairs (runs/maze_loop_fuel_demo/pairs.jsonl)
 """
 

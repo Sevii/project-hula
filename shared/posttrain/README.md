@@ -2,7 +2,7 @@
 
 `shared.posttrain` is Project Hula's native PyTorch post-training engine for **Supervised Fine-Tuning (`sft`)** and **Verifiable Leave-One-Out Reinforcement Learning (`rloo`)**. It loads any registered Hula architecture (`loop30`, `probeloop50`, `gecko50`, `shrew16`, `trapdoor24`, `mantis_turbo`, `kestrel25`, `mantis_prime`, `mantis_hive`, `mantis_raptor`) through `models.load_model_from_ckpt` and enforces strict tokenizer, manifest, and split-isolation contracts.
 
-Full grading rules, token budgets, and resume contracts: **[docs/posttrain_v2.md](../../docs/posttrain_v2.md)** · **[docs/custom_training.md](../../docs/custom_training.md)**.
+Full grading rules, token budgets, and resume contracts: **[docs/guides/posttrain_v2.md](../../docs/guides/posttrain_v2.md)** · **[docs/guides/custom_training.md](../../docs/guides/custom_training.md)**.
 
 ---
 
@@ -10,7 +10,7 @@ Full grading rules, token budgets, and resume contracts: **[docs/posttrain_v2.md
 
 ### 1. Supervised Fine-Tuning (`python -m shared.posttrain sft`)
 
-Trains on reviewed Lua and general-assistant conversation bundles (with optional `--extra-bundle NAME DIR` additions such as [Smol-SmolTalk](../../docs/smol_sft.md)):
+Trains on reviewed Lua and general-assistant conversation bundles (with optional `--extra-bundle NAME DIR` additions such as [Smol-SmolTalk](../../docs/reviews/smol_sft.md)):
 
 - **Safety gates:** `--dry-run` audits bundle manifests, vocab/tokenizer hashes, and token counts before allocating GPU time; `--diagnostic-16` runs a fixed 16-row overfit check and discards weights.
 - **Memory & router hygiene:** Supports chunked cross-entropy (`--ce-chunk-tokens`), BF16 autocast, custom Blackwell kernels (`--kernels custom`), and periodic MoE expert utilization probes (`--expert-probe-every`).

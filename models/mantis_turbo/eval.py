@@ -20,6 +20,7 @@ from models.mantis_turbo.model import GearMode, MantisTurboTransformer
 from shared.data import MultiDomainDataLoader
 from shared.evaluation.lua_exec import check_lua_exec
 from shared.model_api import (
+    ARCHERFISH_SMC_MODES,
     CUTTLEFISH_OP_MODES,
     FIREFLY_PHASE_MODES,
     MANTIS_ARCHES,
@@ -53,6 +54,7 @@ def eval_prontoqa_pairs(
     canvas_mode: str | None = None,
     decode_mode: str | None = None,
     piston_mode: str | None = None,
+    smc_mode: str | None = None,
     max_pairs: int = 200,
     device: torch.device,
 ) -> dict[str, Any]:
@@ -72,6 +74,7 @@ def eval_prontoqa_pairs(
         canvas_mode=canvas_mode,
         decode_mode=decode_mode,
         piston_mode=piston_mode,
+        smc_mode=smc_mode,
     )
     rows = [json.loads(l) for l in pairs_jsonl.open("r", encoding="utf-8") if l.strip()][:max_pairs]
     n_pairs = 0
@@ -132,6 +135,7 @@ def eval_lua_exec(
     canvas_mode: str | None = None,
     decode_mode: str | None = None,
     piston_mode: str | None = None,
+    smc_mode: str | None = None,
     max_items: int = 200,
     device: torch.device,
 ) -> dict[str, Any]:
@@ -153,6 +157,7 @@ def eval_lua_exec(
         canvas_mode=canvas_mode,
         decode_mode=decode_mode,
         piston_mode=piston_mode,
+        smc_mode=smc_mode,
     )
     all_rows = [json.loads(l) for l in eval_jsonl.open("r", encoding="utf-8") if l.strip()]
     if max_items > 0 and len(all_rows) > max_items:
@@ -232,6 +237,7 @@ def main() -> None:
     parser.add_argument("--canvas-mode", choices=PORTIA_CANVAS_MODES, default=None)
     parser.add_argument("--decode-mode", choices=SIDEWINDER_DECODE_MODES, default=None)
     parser.add_argument("--piston-mode", choices=PISTOLSHRIMP_PISTON_MODES, default=None)
+    parser.add_argument("--smc-mode", choices=ARCHERFISH_SMC_MODES, default=None)
     parser.add_argument("--max-em", type=int, default=200)
     parser.add_argument("--val-batches", type=int, default=12)
     parser.add_argument("--kernels", choices=["torch", "custom"], default="custom")
@@ -256,6 +262,8 @@ def main() -> None:
         sweep = [0, 1, 2, 3, 4]
     elif getattr(model, "ARCH", None) == "pistolshrimp26":
         sweep = [0, 4, *getattr(model.cfg, "depth_triple", (8, 12, 16))]
+    elif getattr(model, "ARCH", None) == "archerfish33":
+        sweep = [0, *getattr(model.cfg, "depth_triple", (4, 6, 8)), 10]
     else:
         sweep = [0, 6, 9, 12, 15]
 
@@ -272,6 +280,7 @@ def main() -> None:
         "canvas_mode": args.canvas_mode,
         "decode_mode": args.decode_mode,
         "piston_mode": args.piston_mode,
+        "smc_mode": args.smc_mode,
         "cycle_sweep": {},
         "interventions": {},
     }
@@ -308,6 +317,8 @@ def main() -> None:
                 fwd_kw["decode_mode"] = args.decode_mode
             if args.piston_mode is not None:
                 fwd_kw["piston_mode"] = args.piston_mode
+            if args.smc_mode is not None:
+                fwd_kw["smc_mode"] = args.smc_mode
             v = evaluate_val_losses(
                 model, val_batches, present, device.type == "cuda", device.type, fwd_kw
             )
@@ -340,6 +351,7 @@ def main() -> None:
                 canvas_mode=args.canvas_mode,
                 decode_mode=args.decode_mode,
                 piston_mode=args.piston_mode,
+                smc_mode=args.smc_mode,
                 max_pairs=args.max_em,
                 device=device,
             )
@@ -357,6 +369,7 @@ def main() -> None:
                 canvas_mode=args.canvas_mode,
                 decode_mode=args.decode_mode,
                 piston_mode=args.piston_mode,
+                smc_mode=args.smc_mode,
                 max_items=args.max_em,
                 device=device,
             )
@@ -374,6 +387,7 @@ def main() -> None:
                 canvas_mode=args.canvas_mode,
                 decode_mode=args.decode_mode,
                 piston_mode=args.piston_mode,
+                smc_mode=args.smc_mode,
                 max_items=args.max_em,
                 device=device,
             )

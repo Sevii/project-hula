@@ -8,7 +8,7 @@
 
 ## 0. Motivation & Relationship to `mantis50_v1`
 
-Keep `mantis50_v1` (`v3_1b`, manifest `2f623c4b`) frozen for all historical `Mantis-50M` (`Prime`, `Raptor`, `Hive`) and `Kestrel-50M` comparisons. The audited `1B` + `Path A` + `M5` results ([mantis50_1b_design_comparison.md](../docs/mantis50_1b_design_comparison.md)) and pretraining audit ([training_curriculum_v1_pretraining_addendum.md](training_curriculum_v1_pretraining_addendum.md)) exposed five concrete gaps in `mantis50_v1` that directly constrain the new generation:
+Keep `mantis50_v1` (`v3_1b`, manifest `2f623c4b`) frozen for all historical `Mantis-50M` (`Prime`, `Raptor`, `Hive`) and `Kestrel-50M` comparisons. The audited `1B` + `Path A` + `M5` results ([mantis50_1b_design_comparison.md](../docs/results/mantis50_1b_design_comparison.md)) and pretraining audit ([training_curriculum_v1_pretraining_addendum.md](training_curriculum_v1_pretraining_addendum.md)) exposed five concrete gaps in `mantis50_v1` that directly constrain the new generation:
 
 1. **Raw `1B` rule-following blindness:** All three `50M` models solved `0/200` long rule pairs and `1–2/200` short pairs before Stage-2 `Path A`, driven by `C=9` receiving only `8%` of tokens (all during `1-sqrt` LR decay) and `loop_fuel` (`2.5%`) / `openfrontier` (`0%`) arriving largely after peak LR ended.
 2. **Lua quality imbalance:** `lua_oss` was squeezed to `0.5%` (`5M` tokens at `1B`) by its `14.65M` cap while `9%` came from dialect-noisy `lua_starcoder` (Roblox Luau, WoW addons, Neovim configs, LuaJIT FFI), leaving `mbpp-lua` at `0–3/100`.
@@ -24,7 +24,7 @@ Keep `mantis50_v1` (`v3_1b`, manifest `2f623c4b`) frozen for all historical `Man
 
 ## 1. Pre-Flight Gate: 8K Tokenizer Refit
 
-All 12 next-gen models train **from scratch** (zero checkpoint weight inheritance from `Prime`/`Raptor`), making this the one clean window to adopt the refitted `8,192`-vocab byte-level BPE ([mantis_tokenizer.md](../docs/mantis_tokenizer.md)):
+All 12 next-gen models train **from scratch** (zero checkpoint weight inheritance from `Prime`/`Raptor`), making this the one clean window to adopt the refitted `8,192`-vocab byte-level BPE ([mantis_tokenizer.md](mantis_tokenizer.md)):
 - **Estimated token savings at `0` extra parameters:** `-4.96%` overall, `-29.7%` on PrOntoQA pairs, `-11.7%` on Loop Fuel, `-7.1%` on FineMath, `-3.6%` on Lua execution (single ASCII digits remain isolated; `eos_id = 1`).
 - **Go/No-Go Gate before packing `shards_8k_nextgen_v1/`:** Run the matched `100M` tokenizer pilot (`current 8K` vs. `refitted 8K` via [build_mantis_tokenizer_v2.py](../scripts/build_mantis_tokenizer_v2.py) and [mantis_raptor_tokenizer_v2_build.yaml](../queues/mantis_raptor_tokenizer_v2_build.yaml)), scoring **bits per UTF-8 byte**, renamed-rule transfer, and paired Lua after identical Path A supervision. Freeze the winning `8,192`-vocab tokenizer (`SHA-256` pinned in `MANIFEST.json`) for every next-gen run.
 

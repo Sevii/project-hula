@@ -183,7 +183,7 @@ Registered in `pyproject.toml` as `[project.scripts] hula-q = "shared.queue.cli:
 | `hula-q gc [--days 7] [--dry-run]` | Prune unreferenced old code snapshots & clean finished `pueue` entries | Never deletes snapshots used by queued/running jobs |
 | `hula-q dashboard [status\|tunnel]` | Check `hula-dashboard.service` on `popos` and print/launch the `localhost:8787` SSH tunnel | One-command setup |
 
-**Agent runbook (`docs/queue.md`):**
+**Agent runbook (`docs/guides/queue.md`):**
 - Documents the standard non-interactive agent workflow: `hula-q doctor --json` → `hula-q submit ... --dry-run --json` → `hula-q submit ... --json`, plus checking results via `hula-q status --json` and `hula-q logs <id> --tail 100`.
 - Supports `--submitted-by` / `HULA_SUBMITTED_BY` tagging so the Dashboard distinguishes agent-submitted vs. human-submitted jobs.
 
@@ -250,7 +250,7 @@ While modularizing `runs.js`, address current dashboard limitations:
   - `runner.py`: remote wrapper (`systemd-inhibit`, `flock`, runtime artifact skip/verify, metadata sidecar).
   - `pueue_client.py`: local & SSH `pueue --json` bridge.
   - `cli.py`: `doctor`, `status`, `submit`, `add`, `logs`, `pause`, `resume`, `cancel`, `restart`, `gc`, `dashboard`.
-- Add `queues/examples/` (migrating `scripts/train_queue.py` presets + a ready-to-use Mantis-Turbo pilot template) and `docs/queue.md` (concise human + agent reference).
+- Add `queues/examples/` (migrating `scripts/train_queue.py` presets + a ready-to-use Mantis-Turbo pilot template) and `docs/guides/queue.md` (concise human + agent reference).
 - Add unit tests in `tests/test_queue.py` (DAG resolution, cycle detection, duplicate artifact guard, dry-run output, `runner.py` artifact verification, `pueue` JSON parsing).
 
 ### Phase 3 — Modular Dashboard Refactor & Queue Integration

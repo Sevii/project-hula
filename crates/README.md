@@ -67,4 +67,4 @@ Tokenizes `.jsonl` / `.jsonl.zst` corpora in parallel via `rayon` + Hugging Face
   --pack-mode binpack --block-size 2048 --emit-roles
 ```
 
-**Further reading:** [docs/custom_training.md](../docs/custom_training.md) · [docs/trainingdata.md](../docs/trainingdata.md)
+**Further reading:** [docs/guides/custom_training.md](../docs/guides/custom_training.md) · [docs/guides/trainingdata.md](../docs/guides/trainingdata.md)

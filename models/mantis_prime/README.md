@@ -58,7 +58,7 @@ When scaling Mantis-Turbo from `25.65M` to `50M` parameters, we designed three c
 
 ## Experimental Results (1B Base → Loop-Fuel Path A → M5 SFT)
 
-Full reports: **[Mantis-50M 3-Model Comparison](../../docs/mantis50_1b_design_comparison.md)** · **[Prime Post-Training Report](../../docs/mantis_prime_1b_posttraining_results.md)** · **[Prime vs. Hive 1B](../../docs/mantis_prime_vs_hive_1b.md)** · **[Prime 1B Benchmarks](../../docs/mantis_prime_1b_benchmarks.md)**
+Full reports: **[Mantis-50M 3-Model Comparison](../../docs/results/mantis50_1b_design_comparison.md)** · **[Prime Post-Training Report](../../docs/results/mantis_prime_1b_posttraining_results.md)** · **[Prime vs. Hive 1B](../../docs/results/mantis_prime_vs_hive_1b.md)** · **[Prime 1B Benchmarks](../../docs/results/mantis_prime_1b_benchmarks.md)**
 
 All scores below use `C = 9` cycles on the matched RTX 5070 Ti evaluation suite. Pair metrics require **both** changed-input sides to be exact.
 
@@ -107,4 +107,4 @@ uv run hula-q submit queues/mantis_prime_1b_benchmarks.yaml
 - `preflight.py` — GPU VRAM, throughput, causal isolation, and cached decode verification
 - `tests/` — Unit tests for parameter counts, top-2/top-4 routing, and cached generation parity
 
-**Further reading:** [docs/model_concepts/mantis_prime_concept.md](../../docs/model_concepts/mantis_prime_concept.md) · [MANTIS50_TRAINING_PLAN.md](../../MANTIS50_TRAINING_PLAN.md) · [docs/mantis50_1b_design_comparison.md](../../docs/mantis50_1b_design_comparison.md)
+**Further reading:** [docs/model_concepts/mantis_prime_concept.md](../../docs/model_concepts/mantis_prime_concept.md) · [MANTIS50_TRAINING_PLAN.md](../../MANTIS50_TRAINING_PLAN.md) · [docs/results/mantis50_1b_design_comparison.md](../../docs/results/mantis50_1b_design_comparison.md)

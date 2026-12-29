@@ -6,7 +6,7 @@
 
 ## 1. Concept and claim to test
 
-Empirical results from [Loop30](loop30_results.md) show that a dense shared-weight looped core can beat a FLOP-matched 1-pass control on OOD state-tracking and long-range context integration while losing on raw language-modeling and code loss because repeated passes fight over the same MLP capacity. Controlled sparse-looping literature (MoEUT, SMELT, MiMiMo; see [looped_transformers_report.md](../looped_transformers_report.md)) points to sparse routing as the cleanest way to separate stored capacity from reusable depth.
+Empirical results from [Loop30](loop30_results.md) show that a dense shared-weight looped core can beat a FLOP-matched 1-pass control on OOD state-tracking and long-range context integration while losing on raw language-modeling and code loss because repeated passes fight over the same MLP capacity. Controlled sparse-looping literature (MoEUT, SMELT, MiMiMo; see [looped_transformers_report.md](../papers/looped_transformers_report.md)) points to sparse routing as the cleanest way to separate stored capacity from reusable depth.
 
 **RouteLoop-16M** tests heavy recurrence (`4–8` loops in training, extrapolating to `12–16` at inference) inside a genuinely tiny **`16.6M`** model by looping a **2-block fine-grained MoE core** (`1` shared + `16` routed SwiGLU micro-experts, top-`2` active) anchored to the prelude representation via a bounded convex gate. On every loop, the router sees both the normalized state and the accumulated state delta $h - e$, letting a token dynamically invoke different micro-experts across depth without hard-coded loop-index embeddings.
 
@@ -151,7 +151,7 @@ Target hardware: NVIDIA GeForce RTX 5070 Ti (`16 GB` VRAM, `sm_120`, `300 W`).
 
 ## 7. Custom Blackwell (`sm_120`) kernel targets
 
-Naive PyTorch MoE dispatch over 16 tiny experts (`d = 384, f_e = 256`) × 2 core blocks × 8 loops produces hundreds of launch-bound micro-GEMMs per step. Following [docs/kernel_authoring.md](../kernel_authoring.md), two custom ops target the exact bottlenecks:
+Naive PyTorch MoE dispatch over 16 tiny experts (`d = 384, f_e = 256`) × 2 core blocks × 8 loops produces hundreds of launch-bound micro-GEMMs per step. Following [docs/guides/kernel_authoring.md](../guides/kernel_authoring.md), two custom ops target the exact bottlenecks:
 
 1. **`fused_micro_moe_swiglu`:**
    - *Training / prefill:* token-sorted grouped GEMM fusing gate/up projection, SiLU multiply, down projection, and weighted scatter-add alongside the always-on shared expert.
@@ -170,7 +170,7 @@ Naive PyTorch MoE dispatch over 16 tiny experts (`d = 384, f_e = 256`) × 2 core
 
 - **Depth × Expert Heatmap (`R × 16`) & Cross-Loop Switch Rate:** Track `P(Top2(r) != Top2(r-1))` per token and per task family (prose vs. code vs. pointer chasing).
 - **Fixed-Loop-1 Routing Ablation (kill-switch test):** At evaluation, freeze every token's expert indices `(idx_c0, idx_c1)` to its Loop-1 selection for all loops `r = 2..R`. If loss and state-tracking accuracy do not degrade, dynamic re-routing across loops is not contributing.
-- **Test-Time Depth Extrapolation Curve:** Evaluate one trained checkpoint across `R in {1, 2, 4, 6, 8, 12, 16}` on held-out val loss, the frozen `Mid` suite ([docs/evaluation.md](../evaluation.md)), 2D Pointer-Chasing Grid (hop depth × length), and OOD PrOntoQA hops.
+- **Test-Time Depth Extrapolation Curve:** Evaluate one trained checkpoint across `R in {1, 2, 4, 6, 8, 12, 16}` on held-out val loss, the frozen `Mid` suite ([docs/guides/evaluation.md](../guides/evaluation.md)), 2D Pointer-Chasing Grid (hop depth × length), and OOD PrOntoQA hops.
 - **Self-Speculative Loop Drafting:** Draft tokens at `R = 1` or `R = 2` and verify in parallel at `R = 6` (lossless exact match to `R = 6` greedy decoding); report acceptance rate and measured `tok/s` at batch 1.
 - **KV Policy Comparison:** Compare pass-by-pass KV vs. Loop-1 Shared KV across `R = 4, 6, 8`.
 

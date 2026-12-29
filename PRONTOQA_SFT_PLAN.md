@@ -102,7 +102,7 @@ Decode greedily with a fresh KV cache per problem, no demonstrations, gold histo
 | Answer accuracy | Score individual rows with the same rule. Credit a correct proof-arm label even if its proof fails, then count these cases separately. |
 | Verified proof and answer | Parse the starting fact, then alternating rule and conclusion lines. Check the fact and each rule against the prompt, apply each rule to the preceding fact for the same entity, and require the last signed literal to support the answer. Reject skips, invented facts, loops, contradictions and extraneous steps. Accept equivalent valid paths. |
 | Failure location | Report malformed output, wrong starting fact, first invalid deduction, wrong final polarity and cap hits by depth and edit position. Track valid prefix length and the share of correct labels with invalid proofs. |
-| Cost and retention | Report generated tokens, median and p95 latency per problem, GPU time per correct pair, and [Quick](docs/evaluation.md) prose and code loss changes from each parent. |
+| Cost and retention | Report generated tokens, median and p95 latency per problem, GPU time per correct pair, and [Quick](docs/guides/evaluation.md) prose and code loss changes from each parent. |
 
 ### What would count as a gain?
 

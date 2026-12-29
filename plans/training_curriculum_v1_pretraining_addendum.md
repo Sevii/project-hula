@@ -2,7 +2,7 @@
 
 **Addendum to [Hula training curriculum v1](training_curriculum_v1.md) (Section 1: Pre-training).** Keep `pretrain_v1` (`mantis50_v1`) frozen for all existing 1B comparisons and continuation baselines. Apply the changes below as **`pretrain_v2`** before launching fresh 2B runs or multi-arm [Raptor successor](../docs/model_concepts/mantis_raptor_successor_experiments.md) pretraining pilots (`Raptor-Asymmetric`, `Prime top-4`).
 
-This addendum synthesizes code and telemetry findings from [MANTIS50_TRAINING_PLAN.md](../MANTIS50_TRAINING_PLAN.md), [models/mantis50/training.py](../models/mantis50/training.py), [models/mantis50/continuation.py](../models/mantis50/continuation.py), [docs/audits/mantis50_full_v1.json](../docs/audits/mantis50_full_v1.json), [docs/audits/mantis_prime_warmup_check_v1.json](../docs/audits/mantis_prime_warmup_check_v1.json), [docs/audits/mantis_raptor_preflight_v1.json](../docs/audits/mantis_raptor_preflight_v1.json), and [docs/mantis_tokenizer.md](../docs/mantis_tokenizer.md).
+This addendum synthesizes code and telemetry findings from [MANTIS50_TRAINING_PLAN.md](../MANTIS50_TRAINING_PLAN.md), [models/mantis50/training.py](../models/mantis50/training.py), [models/mantis50/continuation.py](../models/mantis50/continuation.py), [docs/audits/mantis50_full_v1.json](../docs/audits/mantis50_full_v1.json), [docs/audits/mantis_prime_warmup_check_v1.json](../docs/audits/mantis_prime_warmup_check_v1.json), [docs/audits/mantis_raptor_preflight_v1.json](../docs/audits/mantis_raptor_preflight_v1.json), and [plans/mantis_tokenizer.md](mantis_tokenizer.md).
 
 ## Summary of gaps in `pretrain_v1`
 
@@ -105,12 +105,12 @@ At 2B positions under `mantis50_v1`, several key v3 pools are nearly tapped out 
 | `Loop Fuel` | 88M | **88.3%** | Also reuses Stage-2 Path A release; Path A revisits pretraining examples |
 | `PrOntoQA` | 92M | **83.7%** | Leaves <17% headroom for >2B or heavier rule mixes |
 | `Paired Lua execution` | 54M | **83.4%** | Tight ceiling if increasing Lua execution share |
-| `FineMath` | 368M | **73.6%** | Expandable via `finemath-4plus` / `infiwebmath-4plus` ([subset selection](../docs/pretraining_subset_selection.md)) |
+| `FineMath` | 368M | **73.6%** | Expandable via `finemath-4plus` / `infiwebmath-4plus` ([subset selection](pretraining_subset_selection.md)) |
 | `StarCoder Lua` | 174M | **69.6%** | Needs dialect audit (Lua 5.4 vs Roblox/WoW/Neovim boilerplate) |
 | `Lua OSS` | 10M (`0.5%`) | **68.3%** | Squeezed to 0.5% solely by its 14.65M cap while MBPP-Lua sits at `0–3/100` |
 
 **Concrete data upgrades for `pretrain_v2`:**
-1. **Expand clean Lua 5.4 source + unit tests (`lua_oss`)** by ~40–50M distinct tokens (per [pretraining_subset_selection.md](../docs/pretraining_subset_selection.md)) and audit `lua_starcoder` for non-5.4 dialect noise before raising `lua_oss` back toward `2–3%`.
+1. **Expand clean Lua 5.4 source + unit tests (`lua_oss`)** by ~40–50M distinct tokens (per [pretraining_subset_selection.md](pretraining_subset_selection.md)) and audit `lua_starcoder` for non-5.4 dialect noise before raising `lua_oss` back toward `2–3%`.
 2. **Keep Stage-2 `Loop Fuel` disjoint from pretraining `Loop Fuel`.** Reserve fresh synthetic Loop Fuel seeds/families for `sft_v1/reasoning` (Path A) so Stage 2 teaches generalization rather than revisiting examples already consumed at `88.3%` during 2B pretraining.
 3. **Test a broader `synth` reallocation if the 2pp pilot succeeds.** `synth` currently uses `148M` tokens at 2B (`7.5%` / `7%`), larger than `Science` (`112M`) or `PrOntoQA` (`92M`). Keep the clean 2pp pilot in [training_curriculum_v1.md](training_curriculum_v1.md) first (1pp schemas/tables/logs + 1pp verified state transitions); if it beats `pretrain_v1`, test moving 3–4pp out of `synth` into schemas, state transitions, and executable Lua functions with assertions.
 4. **Ablate cooldown-only `OpenFrontier` (`0% → 7%`).** Either blend `1–2%` during the stable phase (avoiding a cooldown-only distribution shock on a domain omitted from weighted validation loss) or verify in a 100M ablation that `OpenFrontier` improves downstream math/reasoning.
@@ -118,7 +118,7 @@ At 2B positions under `mantis50_v1`, several key v3 pools are nearly tapped out 
 
 ### Run the 8K tokenizer refit pilot *before* repacking for 2B
 
-Per [docs/mantis_tokenizer.md](../docs/mantis_tokenizer.md), refitting an 8,192-token BPE on the Mantis mix saves **4.96% of text tokens** overall (**29.7%** on PrOntoQA pairs, **11.7%** on Loop Fuel, **7.1%** on FineMath) at **zero added parameters**. Fresh `pretrain_v2` / `2B` is the only clean window to adopt a new vocabulary without invalidating donor checkpoints.
+Per [plans/mantis_tokenizer.md](mantis_tokenizer.md), refitting an 8,192-token BPE on the Mantis mix saves **4.96% of text tokens** overall (**29.7%** on PrOntoQA pairs, **11.7%** on Loop Fuel, **7.1%** on FineMath) at **zero added parameters**. Fresh `pretrain_v2` / `2B` is the only clean window to adopt a new vocabulary without invalidating donor checkpoints.
 - Run the matched 100M Raptor tokenizer pilot (scoring **bits per UTF-8 byte**, renamed rules, paired Lua, and throughput) **before** packing `pretrain_v2` shards or launching `Raptor-Asymmetric` / `2B` runs.
 - Keep `pretrain_v1` shards and existing 1B checkpoints pinned to the current tokenizer (`de370561…a16d`).
 
