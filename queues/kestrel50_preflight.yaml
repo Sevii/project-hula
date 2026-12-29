@@ -1,0 +1,20 @@
+batch: kestrel50_preflight
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 3
+
+jobs:
+  - name: kestrel50_preflight
+    description: "Kestrel-50M BF16 preflight: extended 7-mode FiLM-SwiGLU CUDA parity, C=6/9/12 peak VRAM, isolation & cached decode"
+    est_min: 5
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    artifact: runs/kestrel50/preflight_v1.json
+    cmd:
+      - python
+      - -m
+      - models.kestrel50.preflight
+      - --output
+      - runs/kestrel50/preflight_v1.json

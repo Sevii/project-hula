@@ -1,0 +1,54 @@
+# Matched 2-arm 100M Kestrel-50M pilot comparing 1x Cycle-1 prep vs. single mid-loop refresh.
+batch: kestrel50_pilot_100m_compare_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 25
+
+jobs:
+  - name: kestrel50_pilot_100m_1x_v1
+    description: "100M Kestrel-50M primary arm (1x post-fetch Cycle-1 prep, decoupled FiLM, pretrain_v2)"
+    est_min: 45
+    run_dir: runs/kestrel50/kestrel50_pilot_100m_1x_v1
+    artifact: runs/kestrel50/kestrel50_pilot_100m_1x_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.kestrel50.train
+      - --stage
+      - pilot
+      - --run-name
+      - kestrel50_pilot_100m_1x_v1
+      - --pretrain-v2
+      - --micro-batch-size
+      - "4"
+      - --no-grad-ckpt
+      - --kernels
+      - custom
+
+  - name: kestrel50_pilot_100m_midref_v1
+    description: "100M Kestrel-50M mid-refresh arm (1x refresh of Gear A & B at cycle = C//2 + 1, pretrain_v2)"
+    est_min: 48
+    run_dir: runs/kestrel50/kestrel50_pilot_100m_midref_v1
+    artifact: runs/kestrel50/kestrel50_pilot_100m_midref_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.kestrel50.train
+      - --stage
+      - pilot
+      - --run-name
+      - kestrel50_pilot_100m_midref_v1
+      - --pretrain-v2
+      - --mid-refresh
+      - --micro-batch-size
+      - "4"
+      - --no-grad-ckpt
+      - --kernels
+      - custom

@@ -105,11 +105,23 @@ def load_model_from_ckpt(
         from models.mantis_turbo.model import MantisTurboTransformer
 
         if kernel_backend == "custom":
-            from models.mantis50.cli import custom_kernels
+            if arch == "kestrel50":
+                from models.kestrel50.train import kestrel50_custom_kernels
 
-            kernels = custom_kernels(dense_decode=arch not in RAPTOR_ARCHES)
+                kernels = kestrel50_custom_kernels()
+            else:
+                from models.mantis50.cli import custom_kernels
+
+                kernels = custom_kernels(dense_decode=arch not in RAPTOR_ARCHES)
         mcfg_dict = {k: v for k, v in ckpt["model_config"].items() if k != "arch"}
-        if arch == "mantis_prime":
+        if arch == "kestrel50":
+            from models.kestrel50 import (
+                Kestrel50ModelConfig,
+                Kestrel50Transformer,
+            )
+
+            model = Kestrel50Transformer(Kestrel50ModelConfig(**mcfg_dict), kernels).to(device)
+        elif arch == "mantis_prime":
             from models.mantis_prime import (
                 MantisPrimeModelConfig,
                 MantisPrimeTransformer,

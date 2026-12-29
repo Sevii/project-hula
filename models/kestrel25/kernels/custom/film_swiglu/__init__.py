@@ -13,7 +13,7 @@ _SRC = str(Path(__file__).resolve().parent / "film_swiglu.cu")
 
 
 def _ext():
-    return load_cuda_extension("hula_kestrel25_film_swiglu", (_SRC,))
+    return load_cuda_extension("hula_kestrel_film_swiglu_v2", (_SRC,))
 
 
 @torch.library.custom_op("hula::kestrel_film_swiglu_fwd", mutates_args=())

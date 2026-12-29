@@ -85,14 +85,28 @@ __global__ void kestrel_film_swiglu_fwd_kernel(
         return;
     }
 
-    // 1. Per-64-channel RMSNorm on gate
-    const float sq = warp_reduce_sum(g0 * g0 + g1 * g1);
-    const float inv_rms = rsqrtf(sq * (1.0f / 64.0f) + eps);
-    const float gh0 = g0 * inv_rms;
-    const float gh1 = g1 * inv_rms;
+    const bool is_uniform = (mode_id == 1 || mode_id == 5);
+    const bool is_decoupled = (mode_id == 3 || mode_id == 4);
+    const bool is_mult = (mode_id == 4 || mode_id == 5 || mode_id == 6);
+
+    // 1. Per-64-channel RMSNorm on gate (and up when decoupled)
+    float gh0 = 0.0f, gh1 = 0.0f;
+    if (!is_uniform) {
+        const float sq_g = warp_reduce_sum(g0 * g0 + g1 * g1);
+        const float inv_rms_g = rsqrtf(sq_g * (1.0f / 64.0f) + eps);
+        gh0 = g0 * inv_rms_g;
+        gh1 = g1 * inv_rms_g;
+    }
+    float uh0 = 0.0f, uh1 = 0.0f;
+    if (is_decoupled) {
+        const float sq_u = warp_reduce_sum(u0 * u0 + u1 * u1);
+        const float inv_rms_u = rsqrtf(sq_u * (1.0f / 64.0f) + eps);
+        uh0 = u0 * inv_rms_u;
+        uh1 = u1 * inv_rms_u;
+    }
 
     // 2. Load 4 specialist basis vectors for (n, k, g, :) & compute dots
-    float c0[K_TOP], c1[K_TOP], logits[K_TOP];
+    float c0[K_TOP], c1[K_TOP], logits_g[K_TOP], logits_u[K_TOP];
     const int tok_code_base = n * (K_TOP * D_FF) + g * GROUP_SIZE;
     const float* sp_row = s_prior + n * K_TOP;
 
@@ -101,41 +115,70 @@ __global__ void kestrel_film_swiglu_fwd_kernel(
         const int coff = tok_code_base + k * D_FF;
         c0[k] = to_f32(codes[coff + lane]);
         c1[k] = to_f32(codes[coff + lane + 32]);
-        if (mode_id == 0) {
-            const float dot = warp_reduce_sum(gh0 * c0[k] + gh1 * c1[k]) * INV_SQRT_G;
-            logits[k] = sp_row[k] + dot;
+        if (!is_uniform) {
+            const float dot_g = warp_reduce_sum(gh0 * c0[k] + gh1 * c1[k]) * INV_SQRT_G;
+            logits_g[k] = sp_row[k] + dot_g;
+            if (is_decoupled) {
+                const float dot_u = warp_reduce_sum(uh0 * c0[k] + uh1 * c1[k]) * INV_SQRT_G;
+                logits_u[k] = sp_row[k] + dot_u;
+            }
         }
     }
 
     // 3. 4-way softmax in registers
-    float p[K_TOP];
-    if (mode_id == 1) {
+    float p_g[K_TOP], p_u[K_TOP];
+    if (is_uniform) {
         #pragma unroll
-        for (int k = 0; k < K_TOP; ++k) p[k] = 0.25f;
+        for (int k = 0; k < K_TOP; ++k) {
+            p_g[k] = 0.25f;
+            p_u[k] = 0.25f;
+        }
     } else {
-        float m = fmaxf(fmaxf(logits[0], logits[1]), fmaxf(logits[2], logits[3]));
-        float e0 = expf(logits[0] - m);
-        float e1 = expf(logits[1] - m);
-        float e2 = expf(logits[2] - m);
-        float e3 = expf(logits[3] - m);
-        float inv_s = 1.0f / (e0 + e1 + e2 + e3);
-        p[0] = e0 * inv_s;
-        p[1] = e1 * inv_s;
-        p[2] = e2 * inv_s;
-        p[3] = e3 * inv_s;
+        float mg = fmaxf(fmaxf(logits_g[0], logits_g[1]), fmaxf(logits_g[2], logits_g[3]));
+        float eg0 = expf(logits_g[0] - mg);
+        float eg1 = expf(logits_g[1] - mg);
+        float eg2 = expf(logits_g[2] - mg);
+        float eg3 = expf(logits_g[3] - mg);
+        float inv_sg = 1.0f / (eg0 + eg1 + eg2 + eg3);
+        p_g[0] = eg0 * inv_sg;
+        p_g[1] = eg1 * inv_sg;
+        p_g[2] = eg2 * inv_sg;
+        p_g[3] = eg3 * inv_sg;
+
+        if (is_decoupled) {
+            float mu = fmaxf(fmaxf(logits_u[0], logits_u[1]), fmaxf(logits_u[2], logits_u[3]));
+            float eu0 = expf(logits_u[0] - mu);
+            float eu1 = expf(logits_u[1] - mu);
+            float eu2 = expf(logits_u[2] - mu);
+            float eu3 = expf(logits_u[3] - mu);
+            float inv_su = 1.0f / (eu0 + eu1 + eu2 + eu3);
+            p_u[0] = eu0 * inv_su;
+            p_u[1] = eu1 * inv_su;
+            p_u[2] = eu2 * inv_su;
+            p_u[3] = eu3 * inv_su;
+        } else {
+            #pragma unroll
+            for (int k = 0; k < K_TOP; ++k) p_u[k] = p_g[k];
+        }
     }
 
-    // 4. Mix codes + FiLM shift/scale + SwiGLU
-    const float mix0 = p[0] * c0[0] + p[1] * c0[1] + p[2] * c0[2] + p[3] * c0[3];
-    const float mix1 = p[0] * c1[0] + p[1] * c1[1] + p[2] * c1[2] + p[3] * c1[3];
+    // 4. Mix codes + FiLM modulation + SwiGLU
+    const float mix_g0 = p_g[0] * c0[0] + p_g[1] * c0[1] + p_g[2] * c0[2] + p_g[3] * c0[3];
+    const float mix_g1 = p_g[0] * c1[0] + p_g[1] * c1[1] + p_g[2] * c1[2] + p_g[3] * c1[3];
+    const float mix_u0 = is_decoupled
+        ? (p_u[0] * c0[0] + p_u[1] * c0[1] + p_u[2] * c0[2] + p_u[3] * c0[3])
+        : mix_g0;
+    const float mix_u1 = is_decoupled
+        ? (p_u[0] * c1[0] + p_u[1] * c1[1] + p_u[2] * c1[2] + p_u[3] * c1[3])
+        : mix_g1;
 
     const float gs = gain_shift[g];
     const float gc = gain_scale[g];
 
-    const float gm0 = g0 + gs * mix0;
-    const float gm1 = g1 + gs * mix1;
-    const float sm0 = 1.0f + gc * mix0;
-    const float sm1 = 1.0f + gc * mix1;
+    const float gm0 = is_mult ? (g0 * (1.0f + gs * mix_g0)) : (g0 + gs * mix_g0);
+    const float gm1 = is_mult ? (g1 * (1.0f + gs * mix_g1)) : (g1 + gs * mix_g1);
+    const float sm0 = 1.0f + gc * mix_u0;
+    const float sm1 = 1.0f + gc * mix_u1;
 
     act_out[oi0] = from_f32<scalar_t>(silu_f32(gm0) * (u0 * sm0));
     act_out[oi1] = from_f32<scalar_t>(silu_f32(gm1) * (u1 * sm1));
@@ -209,13 +252,27 @@ __global__ void kestrel_film_swiglu_bwd_kernel(
             continue;
         }
 
-        // Recompute forward intermediates in registers
-        const float sq = warp_reduce_sum(g0 * g0 + g1 * g1);
-        const float inv_rms = rsqrtf(sq * (1.0f / 64.0f) + eps);
-        const float gh0 = g0 * inv_rms;
-        const float gh1 = g1 * inv_rms;
+        const bool is_uniform = (mode_id == 1 || mode_id == 5);
+        const bool is_decoupled = (mode_id == 3 || mode_id == 4);
+        const bool is_mult = (mode_id == 4 || mode_id == 5 || mode_id == 6);
 
-        float c0[K_TOP], c1[K_TOP], logits[K_TOP];
+        // Recompute forward intermediates in registers
+        float inv_rms_g = 0.0f, gh0 = 0.0f, gh1 = 0.0f;
+        if (!is_uniform) {
+            const float sq_g = warp_reduce_sum(g0 * g0 + g1 * g1);
+            inv_rms_g = rsqrtf(sq_g * (1.0f / 64.0f) + eps);
+            gh0 = g0 * inv_rms_g;
+            gh1 = g1 * inv_rms_g;
+        }
+        float inv_rms_u = 0.0f, uh0 = 0.0f, uh1 = 0.0f;
+        if (is_decoupled) {
+            const float sq_u = warp_reduce_sum(u0 * u0 + u1 * u1);
+            inv_rms_u = rsqrtf(sq_u * (1.0f / 64.0f) + eps);
+            uh0 = u0 * inv_rms_u;
+            uh1 = u1 * inv_rms_u;
+        }
+
+        float c0[K_TOP], c1[K_TOP], logits_g[K_TOP], logits_u[K_TOP];
         const int tok_code_base = n * (K_TOP * D_FF) + g * GROUP_SIZE;
         const float* sp_row = s_prior + n * K_TOP;
 
@@ -224,36 +281,67 @@ __global__ void kestrel_film_swiglu_bwd_kernel(
             const int coff = tok_code_base + k * D_FF;
             c0[k] = to_f32(codes[coff + lane]);
             c1[k] = to_f32(codes[coff + lane + 32]);
-            if (mode_id == 0) {
-                const float dot = warp_reduce_sum(gh0 * c0[k] + gh1 * c1[k]) * INV_SQRT_G;
-                logits[k] = sp_row[k] + dot;
+            if (!is_uniform) {
+                const float dot_g = warp_reduce_sum(gh0 * c0[k] + gh1 * c1[k]) * INV_SQRT_G;
+                logits_g[k] = sp_row[k] + dot_g;
+                if (is_decoupled) {
+                    const float dot_u = warp_reduce_sum(uh0 * c0[k] + uh1 * c1[k]) * INV_SQRT_G;
+                    logits_u[k] = sp_row[k] + dot_u;
+                }
             }
         }
 
-        float p[K_TOP];
-        if (mode_id == 1) {
+        float p_g[K_TOP], p_u[K_TOP];
+        if (is_uniform) {
             #pragma unroll
-            for (int k = 0; k < K_TOP; ++k) p[k] = 0.25f;
+            for (int k = 0; k < K_TOP; ++k) {
+                p_g[k] = 0.25f;
+                p_u[k] = 0.25f;
+            }
         } else {
-            float m = fmaxf(fmaxf(logits[0], logits[1]), fmaxf(logits[2], logits[3]));
-            float e0 = expf(logits[0] - m);
-            float e1 = expf(logits[1] - m);
-            float e2 = expf(logits[2] - m);
-            float e3 = expf(logits[3] - m);
-            float inv_s = 1.0f / (e0 + e1 + e2 + e3);
-            p[0] = e0 * inv_s;
-            p[1] = e1 * inv_s;
-            p[2] = e2 * inv_s;
-            p[3] = e3 * inv_s;
+            float mg = fmaxf(fmaxf(logits_g[0], logits_g[1]), fmaxf(logits_g[2], logits_g[3]));
+            float eg0 = expf(logits_g[0] - mg);
+            float eg1 = expf(logits_g[1] - mg);
+            float eg2 = expf(logits_g[2] - mg);
+            float eg3 = expf(logits_g[3] - mg);
+            float inv_sg = 1.0f / (eg0 + eg1 + eg2 + eg3);
+            p_g[0] = eg0 * inv_sg;
+            p_g[1] = eg1 * inv_sg;
+            p_g[2] = eg2 * inv_sg;
+            p_g[3] = eg3 * inv_sg;
+
+            if (is_decoupled) {
+                float mu = fmaxf(fmaxf(logits_u[0], logits_u[1]), fmaxf(logits_u[2], logits_u[3]));
+                float eu0 = expf(logits_u[0] - mu);
+                float eu1 = expf(logits_u[1] - mu);
+                float eu2 = expf(logits_u[2] - mu);
+                float eu3 = expf(logits_u[3] - mu);
+                float inv_su = 1.0f / (eu0 + eu1 + eu2 + eu3);
+                p_u[0] = eu0 * inv_su;
+                p_u[1] = eu1 * inv_su;
+                p_u[2] = eu2 * inv_su;
+                p_u[3] = eu3 * inv_su;
+            } else {
+                #pragma unroll
+                for (int k = 0; k < K_TOP; ++k) p_u[k] = p_g[k];
+            }
         }
 
-        const float mix0 = p[0] * c0[0] + p[1] * c0[1] + p[2] * c0[2] + p[3] * c0[3];
-        const float mix1 = p[0] * c1[0] + p[1] * c1[1] + p[2] * c1[2] + p[3] * c1[3];
+        const float mix_g0 = p_g[0] * c0[0] + p_g[1] * c0[1] + p_g[2] * c0[2] + p_g[3] * c0[3];
+        const float mix_g1 = p_g[0] * c1[0] + p_g[1] * c1[1] + p_g[2] * c1[2] + p_g[3] * c1[3];
+        const float mix_u0 = is_decoupled
+            ? (p_u[0] * c0[0] + p_u[1] * c0[1] + p_u[2] * c0[2] + p_u[3] * c0[3])
+            : mix_g0;
+        const float mix_u1 = is_decoupled
+            ? (p_u[0] * c1[0] + p_u[1] * c1[1] + p_u[2] * c1[2] + p_u[3] * c1[3])
+            : mix_g1;
 
-        const float gm0 = g0 + gs * mix0;
-        const float gm1 = g1 + gs * mix1;
-        const float sm0 = 1.0f + gc * mix0;
-        const float sm1 = 1.0f + gc * mix1;
+        const float g_fac0 = is_mult ? (1.0f + gs * mix_g0) : 1.0f;
+        const float g_fac1 = is_mult ? (1.0f + gs * mix_g1) : 1.0f;
+        const float gm0 = is_mult ? (g0 * g_fac0) : (g0 + gs * mix_g0);
+        const float gm1 = is_mult ? (g1 * g_fac1) : (g1 + gs * mix_g1);
+        const float sm0 = 1.0f + gc * mix_u0;
+        const float sm1 = 1.0f + gc * mix_u1;
 
         const float sig0 = 1.0f / (1.0f + expf(-gm0));
         const float sig1 = 1.0f / (1.0f + expf(-gm1));
@@ -268,54 +356,101 @@ __global__ void kestrel_film_swiglu_bwd_kernel(
         const float d_sm0 = da0 * silu0 * u0;
         const float d_sm1 = da1 * silu1 * u1;
 
-        d_up[i0] = from_f32<scalar_t>(da0 * silu0 * sm0);
-        d_up[i1] = from_f32<scalar_t>(da1 * silu1 * sm1);
+        const float d_g_dir0 = is_mult ? (d_gm0 * g_fac0) : d_gm0;
+        const float d_g_dir1 = is_mult ? (d_gm1 * g_fac1) : d_gm1;
+        const float d_u_dir0 = da0 * silu0 * sm0;
+        const float d_u_dir1 = da1 * silu1 * sm1;
 
-        const float d_mix0 = d_gm0 * gs + d_sm0 * gc;
-        const float d_mix1 = d_gm1 * gs + d_sm1 * gc;
+        const float d_gs_mix0 = is_mult ? (d_gm0 * g0) : d_gm0;
+        const float d_gs_mix1 = is_mult ? (d_gm1 * g1) : d_gm1;
 
         // Register-accumulate per-group gain gradients across strided tokens
-        acc_dgs += warp_reduce_sum(d_gm0 * mix0 + d_gm1 * mix1);
-        acc_dgc += warp_reduce_sum(d_sm0 * mix0 + d_sm1 * mix1);
+        acc_dgs += warp_reduce_sum(d_gs_mix0 * mix_g0 + d_gs_mix1 * mix_g1);
+        acc_dgc += warp_reduce_sum(d_sm0 * mix_u0 + d_sm1 * mix_u1);
 
-        float d_logit[K_TOP];
-        if (mode_id == 1) {
+        const float d_mix_g0 = d_gs_mix0 * gs;
+        const float d_mix_g1 = d_gs_mix1 * gs;
+        const float d_mix_u0 = d_sm0 * gc;
+        const float d_mix_u1 = d_sm1 * gc;
+
+        float d_logit_g[K_TOP], d_logit_u[K_TOP];
+        if (is_uniform) {
             #pragma unroll
-            for (int k = 0; k < K_TOP; ++k) d_logit[k] = 0.0f;
-        } else {
+            for (int k = 0; k < K_TOP; ++k) {
+                d_logit_g[k] = 0.0f;
+                d_logit_u[k] = 0.0f;
+            }
+        } else if (!is_decoupled) {
+            const float d_mix0 = d_mix_g0 + d_mix_u0;
+            const float d_mix1 = d_mix_g1 + d_mix_u1;
             float d_p[K_TOP];
             #pragma unroll
             for (int k = 0; k < K_TOP; ++k) {
                 d_p[k] = warp_reduce_sum(d_mix0 * c0[k] + d_mix1 * c1[k]);
             }
-            const float dot_p_dp = p[0] * d_p[0] + p[1] * d_p[1] + p[2] * d_p[2] + p[3] * d_p[3];
+            const float dot_p_dp = p_g[0] * d_p[0] + p_g[1] * d_p[1] + p_g[2] * d_p[2] + p_g[3] * d_p[3];
             #pragma unroll
             for (int k = 0; k < K_TOP; ++k) {
-                d_logit[k] = p[k] * (d_p[k] - dot_p_dp);
+                d_logit_g[k] = p_g[k] * (d_p[k] - dot_p_dp);
+                d_logit_u[k] = 0.0f;
+            }
+        } else {
+            float d_pg[K_TOP], d_pu[K_TOP];
+            #pragma unroll
+            for (int k = 0; k < K_TOP; ++k) {
+                d_pg[k] = warp_reduce_sum(d_mix_g0 * c0[k] + d_mix_g1 * c1[k]);
+                d_pu[k] = warp_reduce_sum(d_mix_u0 * c0[k] + d_mix_u1 * c1[k]);
+            }
+            const float dot_pg = p_g[0] * d_pg[0] + p_g[1] * d_pg[1] + p_g[2] * d_pg[2] + p_g[3] * d_pg[3];
+            const float dot_pu = p_u[0] * d_pu[0] + p_u[1] * d_pu[1] + p_u[2] * d_pu[2] + p_u[3] * d_pu[3];
+            #pragma unroll
+            for (int k = 0; k < K_TOP; ++k) {
+                d_logit_g[k] = p_g[k] * (d_pg[k] - dot_pg);
+                d_logit_u[k] = p_u[k] * (d_pu[k] - dot_pu);
             }
         }
 
-        // Write d_codes and accumulate d_gh
-        float d_gh0 = 0.0f;
-        float d_gh1 = 0.0f;
+        // Write d_codes and accumulate d_gh / d_uh
+        float d_gh0 = 0.0f, d_gh1 = 0.0f;
+        float d_uh0 = 0.0f, d_uh1 = 0.0f;
         #pragma unroll
         for (int k = 0; k < K_TOP; ++k) {
-            const float dl_s = d_logit[k] * INV_SQRT_G;
-            d_gh0 += dl_s * c0[k];
-            d_gh1 += dl_s * c1[k];
+            const float dlg_s = d_logit_g[k] * INV_SQRT_G;
+            const float dlu_s = d_logit_u[k] * INV_SQRT_G;
+            d_gh0 += dlg_s * c0[k];
+            d_gh1 += dlg_s * c1[k];
+            if (is_decoupled) {
+                d_uh0 += dlu_s * c0[k];
+                d_uh1 += dlu_s * c1[k];
+            }
             const int coff = tok_code_base + k * D_FF;
-            d_codes[coff + lane] = from_f32<code_t>(p[k] * d_mix0 + dl_s * gh0);
-            d_codes[coff + lane + 32] = from_f32<code_t>(p[k] * d_mix1 + dl_s * gh1);
+            const float dc0 = p_g[k] * d_mix_g0 + p_u[k] * d_mix_u0 + dlg_s * gh0 + (is_decoupled ? dlu_s * uh0 : 0.0f);
+            const float dc1 = p_g[k] * d_mix_g1 + p_u[k] * d_mix_u1 + dlg_s * gh1 + (is_decoupled ? dlu_s * uh1 : 0.0f);
+            d_codes[coff + lane] = from_f32<code_t>(dc0);
+            d_codes[coff + lane + 32] = from_f32<code_t>(dc1);
         }
 
-        // Backprop through per-64-channel RMSNorm into d_gate
-        const float c_rms = warp_reduce_sum(d_gh0 * gh0 + d_gh1 * gh1) * (1.0f / 64.0f);
-        d_gate[i0] = from_f32<scalar_t>(d_gm0 + inv_rms * (d_gh0 - gh0 * c_rms));
-        d_gate[i1] = from_f32<scalar_t>(d_gm1 + inv_rms * (d_gh1 - gh1 * c_rms));
+        // Backprop through per-64-channel RMSNorm into d_gate (and d_up when decoupled)
+        if (!is_uniform) {
+            const float c_rms_g = warp_reduce_sum(d_gh0 * gh0 + d_gh1 * gh1) * (1.0f / 64.0f);
+            d_gate[i0] = from_f32<scalar_t>(d_g_dir0 + inv_rms_g * (d_gh0 - gh0 * c_rms_g));
+            d_gate[i1] = from_f32<scalar_t>(d_g_dir1 + inv_rms_g * (d_gh1 - gh1 * c_rms_g));
+        } else {
+            d_gate[i0] = from_f32<scalar_t>(d_g_dir0);
+            d_gate[i1] = from_f32<scalar_t>(d_g_dir1);
+        }
+        if (is_decoupled) {
+            const float c_rms_u = warp_reduce_sum(d_uh0 * uh0 + d_uh1 * uh1) * (1.0f / 64.0f);
+            d_up[i0] = from_f32<scalar_t>(d_u_dir0 + inv_rms_u * (d_uh0 - uh0 * c_rms_u));
+            d_up[i1] = from_f32<scalar_t>(d_u_dir1 + inv_rms_u * (d_uh1 - uh1 * c_rms_u));
+        } else {
+            d_up[i0] = from_f32<scalar_t>(d_u_dir0);
+            d_up[i1] = from_f32<scalar_t>(d_u_dir1);
+        }
 
         // Reduce d_s_prior[n, 0..3] across the 8 warps in shared memory (zero atomics!)
         if (lane < K_TOP) {
-            sh_sp[g][lane] = d_logit[lane];
+            sh_sp[g][lane] = d_logit_g[lane] + d_logit_u[lane];
         }
         __syncthreads();
         if (g == 0 && lane < K_TOP) {
@@ -349,7 +484,7 @@ void check_inputs(
                 && codes.size(2) == N_GROUPS && codes.size(3) == GROUP_SIZE, "Expected codes [N, 4, 8, 64]");
     TORCH_CHECK(prior.dim() == 2 && prior.size(0) == n && prior.size(1) == K_TOP
                 && shift.numel() == N_GROUPS && scale.numel() == N_GROUPS, "Invalid prior or gains");
-    TORCH_CHECK(mode >= 0 && mode <= 2, "Invalid conditioning mode");
+    TORCH_CHECK(mode >= 0 && mode <= 6, "Invalid conditioning mode");
     TORCH_CHECK(n <= INT_MAX / (K_TOP * D_FF), "Too many rows for 32-bit indexing");
 }
 

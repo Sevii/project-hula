@@ -258,7 +258,7 @@ def measure_expert_usage_unpadded(
         if was_training:
             model.train()
         out: dict[str, float] = {}
-        if arch in RAPTOR_ARCHES:
+        if arch in RAPTOR_ARCHES or arch == "kestrel50":
             out.update({f"probe_{key}": float(value) for key, value in lb_stats.items() if key.startswith(("a_", "b_"))})
         if "load_entropy" in lb_stats:
             out["probe_expert_entropy_norm"] = float(lb_stats["load_entropy"])
