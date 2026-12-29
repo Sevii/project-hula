@@ -25,6 +25,7 @@ from shared.model_api import (
     FIREFLY_PHASE_MODES,
     MANTIS_ARCHES,
     NAUTILUS_STACK_MODES,
+    PORTIA_CANVAS_MODES,
     SCORPION_SKEPTIC_MODES,
     TERMITE_TORUS_MODES,
 )
@@ -70,6 +71,14 @@ def validate_skeptic_mode(model, skeptic_mode: str | None) -> str | None:
     return skeptic_mode
 
 
+def validate_canvas_mode(model, canvas_mode: str | None) -> str | None:
+    if canvas_mode is None:
+        return None
+    if getattr(model, "ARCH", None) != "portia28":
+        raise ValueError(f"--canvas-mode requires portia28, got {getattr(model, 'ARCH', None)!r}")
+    return canvas_mode
+
+
 def build_compare_options(model, *, tie_writes: bool = False, disable_expert_offsets: bool = False):
     if not (tie_writes or disable_expert_offsets):
         return None
@@ -99,6 +108,7 @@ def navigation(
     phase_mode=None,
     op_mode=None,
     skeptic_mode=None,
+    canvas_mode=None,
 ):
     settings = resolve_depth_kwargs(model, depth)
     if compare_options is not None:
@@ -113,6 +123,8 @@ def navigation(
         settings["op_mode"] = op_mode
     if skeptic_mode is not None:
         settings["skeptic_mode"] = skeptic_mode
+    if canvas_mode is not None:
+        settings["canvas_mode"] = canvas_mode
     policy = model_policy(model, tok, device, settings=settings)
     decisions = []
 
@@ -192,6 +204,12 @@ def main():
         default=None,
         help="Scorpion-32M causal intervention (normal, off, echo_chamber, always_veto)",
     )
+    p.add_argument(
+        "--canvas-mode",
+        choices=PORTIA_CANVAS_MODES,
+        default=None,
+        help="Portia-28M causal intervention (normal, causal, diagonal_isolated)",
+    )
     args = p.parse_args()
     args.pilot = args.pilot.expanduser()
     if args.limit < 1 or min(args.cycles) < 0 or len(set(args.cycles)) != len(args.cycles):
@@ -233,6 +251,7 @@ def main():
         "phase_mode": args.phase_mode,
         "op_mode": args.op_mode,
         "skeptic_mode": args.skeptic_mode,
+        "canvas_mode": args.canvas_mode,
         "models": [],
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -251,6 +270,7 @@ def main():
         phase_mode = validate_phase_mode(model, args.phase_mode)
         op_mode = validate_op_mode(model, args.op_mode)
         skeptic_mode = validate_skeptic_mode(model, args.skeptic_mode)
+        canvas_mode = validate_canvas_mode(model, args.canvas_mode)
         row = {
             "arch": model.ARCH,
             "ckpt": str(ckpt),
@@ -280,6 +300,7 @@ def main():
                     phase_mode=phase_mode,
                     op_mode=op_mode,
                     skeptic_mode=skeptic_mode,
+                    canvas_mode=canvas_mode,
                 )
             reasoning = {
                 k: eval_prontoqa_pairs(
@@ -293,6 +314,7 @@ def main():
                     phase_mode=phase_mode,
                     op_mode=op_mode,
                     skeptic_mode=skeptic_mode,
+                    canvas_mode=canvas_mode,
                     max_pairs=args.limit,
                     device=device,
                 )
@@ -310,6 +332,7 @@ def main():
                     phase_mode=phase_mode,
                     op_mode=op_mode,
                     skeptic_mode=skeptic_mode,
+                    canvas_mode=canvas_mode,
                     max_items=args.limit,
                     device=device,
                 )

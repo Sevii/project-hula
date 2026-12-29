@@ -1,0 +1,1178 @@
+"""Portia-28M (`28,247,401` params) — Bidirectional `W = 8` Future-Canvas Block Looper.
+
+Architecture:
+  - Front End: Trapdoor-24M donor (`Prelude(1,024)` + shared `Sync(1,024) x 4` + `SyncAnchor` + `MemoryLatch`,
+    fixed `12.0 MiB` BF16 KV cache @ `B=1, T=2,048`).
+  - Training (`1.0x` Memory Strided Block Partitioning):
+      * Plain streams: random phase `u ~ Uniform{0..W-1}` disjoint `W=8` blocks (cut cleanly at `<|eos|>` boundaries).
+      * Binpack reasoning/twin domains: anchors `a_m` pinned to exact `role == 2` (`ROLE_ANSWER`) starts.
+      * Strict block-causal Latch mask: all `W=8` canvas slots of block `m` share anchor `a_m` and attend ONLY
+        to `j <= a_m` within `doc_ids[j] == doc_ids[a_m]` (zero future target leakage).
+  - Eval / Cached Inference:
+      * Each anchor position `t` opens a full `W=8` future draft canvas `[F_0..F_7]` seeded exclusively from
+        `h_sync[t]` and attending to `K_mem[<=t]`, reading `w = 0` for exact cached-decode parity and
+        `w = 0..7` + `accept_probs` for lossless self-speculative multi-token block decoding.
+  - Per-Cycle Loop (`C in {4, 6, 8}`, `C = 6` primary):
+      * Gear A: Trapdoor-24M 4-lane Sinkhorn `mHC` + block-causal Latch Cross-Attention + `32+1` top-2 Micro-MoE.
+      * Gear B (Future-to-Past Canvas Sync): bidirectional `8x8` self-attention with relative horizon bias `B_rel`
+        + centered acausal finite difference `p'_{w+1} - p'_{w-1}` + SwiGLU (`1,024`) broadcast to all 4 lanes.
+  - Exit: Weighted 4-lane readout -> `RMS(pool) + 0.1 * RMS(h_sync)` -> Coda SwiGLU (1,280) -> Final norm
+    + calibrated Block Acceptance Gate (`W_accept [1, 512] + b_accept [1]`).
+"""
+
+from __future__ import annotations
+
+import math
+from contextlib import nullcontext
+from typing import Any, Literal, get_args
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
+
+import models.trapdoor24.kernels  # noqa: F401
+from models.mantis50.model import Mantis50Transformer
+from models.mantis_turbo.model import _switch_rate, exit_boundary
+from models.portia28.config import PORTIA28_ARCH, Portia28ModelConfig
+from models.trapdoor24.model import (
+    PerHeadRMSNorm,
+    RMSNorm,
+    Trapdoor24KVCache,
+    apply_partial_rope_single,
+    parameter_free_rms,
+)
+from shared.blocks import build_intra_doc_dense_mask, compute_doc_ids
+from shared.data import ROLE_ANSWER
+from shared.kernels.registry import KernelConfig, get_op
+
+CanvasMode = Literal["normal", "causal", "diagonal_isolated"]
+
+
+def _precompute_rope(max_len: int, rotary_dim: int, base: float) -> tuple[torch.Tensor, torch.Tensor]:
+    inv_freq = 1.0 / (base ** (torch.arange(0, rotary_dim, 2, dtype=torch.float32) / rotary_dim))
+    pos = torch.arange(max_len, dtype=torch.float32)
+    freqs = torch.outer(pos, inv_freq)
+    return freqs.cos()[None, None, :, :], freqs.sin()[None, None, :, :]
+
+
+def _build_training_block_plan(
+    b: int,
+    t: int,
+    canvas_width: int,
+    *,
+    doc_ids: torch.Tensor | None,
+    aux_roles: torch.Tensor | None,
+    phase_u: int,
+    device: torch.device,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Partition each sequence `0..T-1` into disjoint blocks of width `<= W`.
+
+    - Cuts blocks at document boundaries (`doc_ids[p] != doc_ids[p-1]`) so no block crosses `<|eos|>`.
+    - Pins anchors `a_m` to exact `role == 2` (`ROLE_ANSWER`) starts whenever `aux_roles` is provided.
+    - Uses random phase `phase_u in {0..W-1}` on plain spans so every token offset trains uniformly across `w=0..W-1`.
+
+    Returns:
+        anchor_idx: `[B, M_max]` long anchor index `a_m in [0, T-1]`
+        slot_pos: `[B, M_max, W]` long RoPE position `a_m + w`
+        slot_valid: `[B, M_max, W]` bool mask of active in-document slots
+        inv_slot_idx: `[B, T]` long bijection mapping each token `t` to its unique flat slot `m * W + w`
+    """
+    w = int(canvas_width)
+    doc_cpu = doc_ids.detach().cpu().tolist() if doc_ids is not None else None
+    roles_cpu = aux_roles.detach().cpu().tolist() if aux_roles is not None else None
+
+    per_row_blocks: list[list[tuple[int, int]]] = []
+    inv_rows: list[list[int]] = []
+
+    for bi in range(b):
+        d_row = doc_cpu[bi] if doc_cpu is not None else None
+        r_row = roles_cpu[bi] if roles_cpu is not None else None
+
+        # Forced cut points: document starts & exact ROLE_ANSWER starts
+        cuts = {0}
+        if d_row is not None:
+            for p in range(1, t):
+                if d_row[p] != d_row[p - 1]:
+                    cuts.add(p)
+        has_ans = False
+        if r_row is not None:
+            for p in range(t):
+                if r_row[p] == ROLE_ANSWER and (p == 0 or r_row[p - 1] != ROLE_ANSWER):
+                    cuts.add(p)
+                    has_ans = True
+
+        sorted_cuts = sorted(cuts)
+        sorted_cuts.append(t)
+
+        blocks: list[tuple[int, int]] = []
+        inv = [0] * t
+        for seg_idx in range(len(sorted_cuts) - 1):
+            seg_start = sorted_cuts[seg_idx]
+            seg_end = sorted_cuts[seg_idx + 1]
+            cur = seg_start
+            # Apply random phase u only on plain-stream segments (never shift pinned ROLE_ANSWER starts!)
+            is_ans_start = r_row is not None and r_row[seg_start] == ROLE_ANSWER
+            if not has_ans and not is_ans_start and seg_start == 0 and phase_u > 0 and cur < seg_end:
+                first_len = min(phase_u, seg_end - cur)
+                m_idx = len(blocks)
+                blocks.append((cur, first_len))
+                for off in range(first_len):
+                    inv[cur + off] = m_idx * w + off
+                cur += first_len
+            while cur < seg_end:
+                blk_len = min(w, seg_end - cur)
+                m_idx = len(blocks)
+                blocks.append((cur, blk_len))
+                for off in range(blk_len):
+                    inv[cur + off] = m_idx * w + off
+                cur += blk_len
+
+        per_row_blocks.append(blocks)
+        inv_rows.append(inv)
+
+    m_max = max(len(blks) for blks in per_row_blocks)
+    anchor_t = torch.zeros((b, m_max), dtype=torch.long)
+    pos_t = torch.zeros((b, m_max, w), dtype=torch.long)
+    valid_t = torch.zeros((b, m_max, w), dtype=torch.bool)
+    for bi, blks in enumerate(per_row_blocks):
+        for mi, (a, blen) in enumerate(blks):
+            anchor_t[bi, mi] = a
+            for wi in range(w):
+                pos_t[bi, mi, wi] = a + wi
+                if wi < blen:
+                    valid_t[bi, mi, wi] = True
+
+    inv_t = torch.tensor(inv_rows, dtype=torch.long, device=device)
+    return anchor_t.to(device), pos_t.to(device), valid_t.to(device), inv_t
+
+
+class FutureCanvasGear(nn.Module):
+    """Bidirectional `W=8` Future-Canvas Seeder, `8x8` Self-Attention, Acausal Neighbor-Diff SwiGLU & Acceptance Gate."""
+
+    def __init__(self, cfg: Portia28ModelConfig) -> None:
+        super().__init__()
+        self.d_model = int(cfg.d_model)
+        self.n_q_heads = int(cfg.n_q_heads)
+        self.head_dim = int(cfg.head_dim)
+        self.canvas_width = int(cfg.canvas_width)
+        self.d_ff_canvas = int(cfg.d_ff_canvas)
+        self.eps = float(cfg.rmsnorm_eps)
+
+        d, w = self.d_model, self.canvas_width
+
+        # 1. Horizon Canvas Seeder: E_horizon [W, D] + W_canvas_init [D, D]
+        self.e_horizon = nn.Parameter(torch.empty(w, d))
+        self.w_canvas_init = nn.Linear(d, d, bias=False)
+
+        # 2. Bidirectional 8x8 Canvas Self-Attention
+        self.canvas_attn_norm = RMSNorm(d, eps=self.eps)
+        self.w_q = nn.Linear(d, d, bias=False)
+        self.w_k = nn.Linear(d, d, bias=False)
+        self.w_v = nn.Linear(d, d, bias=False)
+        self.w_o = nn.Linear(d, d, bias=False)
+        self.q_norm = PerHeadRMSNorm(self.head_dim, eps=self.eps)
+        self.k_norm = PerHeadRMSNorm(self.head_dim, eps=self.eps)
+        self.b_rel = nn.Parameter(torch.empty(w, w))
+
+        # 3. Acausal Neighbor-Diff SwiGLU
+        self.canvas_ffn_norm = RMSNorm(d, eps=self.eps)
+        self.w_gate = nn.Linear(2 * d, self.d_ff_canvas, bias=False)
+        self.w_up = nn.Linear(d, self.d_ff_canvas, bias=False)
+        self.w_down = nn.Linear(self.d_ff_canvas, d, bias=False)
+
+        # 4. Block Acceptance Gate: predicts calibrated P(argmax(logits) == y)
+        self.w_accept = nn.Linear(d, 1, bias=True)
+
+        self.reset_parameters(cfg.init_std, cfg.residual_init_std)
+
+    def reset_parameters(self, init_std: float, resid_std: float) -> None:
+        nn.init.normal_(self.e_horizon, mean=0.0, std=init_std)
+        nn.init.normal_(self.w_canvas_init.weight, mean=0.0, std=init_std)
+        nn.init.ones_(self.canvas_attn_norm.weight)
+        nn.init.normal_(self.w_q.weight, mean=0.0, std=init_std)
+        nn.init.normal_(self.w_k.weight, mean=0.0, std=init_std)
+        nn.init.normal_(self.w_v.weight, mean=0.0, std=init_std)
+        nn.init.normal_(self.w_o.weight, mean=0.0, std=resid_std)
+        nn.init.ones_(self.q_norm.weight)
+        nn.init.ones_(self.k_norm.weight)
+        nn.init.zeros_(self.b_rel)
+        nn.init.ones_(self.canvas_ffn_norm.weight)
+        nn.init.normal_(self.w_gate.weight, mean=0.0, std=init_std)
+        nn.init.normal_(self.w_up.weight, mean=0.0, std=init_std)
+        nn.init.normal_(self.w_down.weight, mean=0.0, std=resid_std)
+        nn.init.zeros_(self.w_accept.weight)
+        nn.init.zeros_(self.w_accept.bias)
+
+    def seed_canvas(self, h_anchor: torch.Tensor) -> torch.Tensor:
+        """Seed `[B, M, W, D]` draft states from anchor states `h_anchor [B, M, D]`."""
+        base = self.w_canvas_init(h_anchor)  # [B, M, D]
+        return base.unsqueeze(-2) + self.e_horizon.to(base.dtype).view(1, 1, self.canvas_width, self.d_model)
+
+    def sync_block(
+        self,
+        lanes_blk: torch.Tensor,
+        p_blk: torch.Tensor,
+        slot_valid: torch.Tensor,
+        *,
+        canvas_mode: CanvasMode,
+        rmsnorm_backend: str,
+        swiglu_backend: str,
+    ) -> torch.Tensor:
+        """Run Gear B (8x8 Canvas Attention + Acausal Neighbor-Diff SwiGLU) and broadcast update to 4 lanes.
+
+        Args:
+            lanes_blk: `[M_tot, W, K, D]`
+            p_blk: collapsed lane state `[M_tot, W, D]`
+            slot_valid: `[M_tot, W]` bool mask of active slots in each block
+        """
+        m_tot, w, d = p_blk.shape
+        h_n, hd = self.n_q_heads, self.head_dim
+
+        # 1. 8x8 Canvas Self-Attention (normal=bidirectional, causal=lower-tri, diagonal_isolated=identity)
+        z_a = self.canvas_attn_norm(p_blk, rmsnorm_backend)
+        q = self.q_norm(self.w_q(z_a).view(m_tot, w, h_n, hd).transpose(1, 2))  # [M_tot, H, W, hd]
+        k = self.k_norm(self.w_k(z_a).view(m_tot, w, h_n, hd).transpose(1, 2))
+        v = self.w_v(z_a).view(m_tot, w, h_n, hd).transpose(1, 2)
+
+        with torch.autocast(device_type=p_blk.device.type, enabled=False):
+            scale = hd ** -0.5
+            scores = torch.matmul(q.float(), k.float().transpose(-2, -1)) * scale  # [M_tot, H, W, W]
+            scores = scores + self.b_rel.float().view(1, 1, w, w)
+
+            # Build [M_tot, W, W] boolean allow-mask (always allow self-attention on diagonal to avoid NaN softmax!)
+            eye = torch.eye(w, dtype=torch.bool, device=p_blk.device)
+            if canvas_mode == "diagonal_isolated":
+                allow = eye.unsqueeze(0).expand(m_tot, w, w)
+            elif canvas_mode == "causal":
+                tril = torch.tril(torch.ones((w, w), dtype=torch.bool, device=p_blk.device))
+                allow = (tril.unsqueeze(0) & slot_valid.unsqueeze(1)) | eye.unsqueeze(0)
+            else:
+                allow = slot_valid.unsqueeze(1).expand(m_tot, w, w) | eye.unsqueeze(0)
+
+            scores = scores.masked_fill(~allow.unsqueeze(1), float("-inf"))
+            attn_w = F.softmax(scores, dim=-1)
+            attn_out = torch.matmul(attn_w, v.float()).transpose(1, 2).contiguous().view(m_tot, w, d).to(p_blk.dtype)
+
+        p_mid = p_blk + self.w_o(attn_out)
+
+        # 2. Acausal centered finite difference `p'_{w+1} - p'_{w-1}` (masked at invalid / cross-doc slots!)
+        with torch.autocast(device_type=p_blk.device.type, enabled=False):
+            if canvas_mode == "diagonal_isolated":
+                diff_fb = torch.zeros_like(p_mid)
+            else:
+                p_masked = p_mid.float() * slot_valid.unsqueeze(-1).float()
+                p_pad = F.pad(p_masked, (0, 0, 1, 1))  # [M_tot, W+2, D]
+                if canvas_mode == "causal":
+                    # Causal mode receives ZERO future slot (w+1) information
+                    raw_diff = -p_pad[:, :-2]
+                else:
+                    raw_diff = p_pad[:, 2:] - p_pad[:, :-2]
+                diff_fb = parameter_free_rms(raw_diff, self.eps).to(p_blk.dtype)
+
+        # 3. Neighbor-Diff SwiGLU broadcast back to all 4 lanes
+        z_norm = self.canvas_ffn_norm(p_mid, rmsnorm_backend)
+        gate_in = torch.cat((z_norm, diff_fb), dim=-1)  # [M_tot, W, 2*D]
+        swiglu_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
+        upd = self.w_down(swiglu_fn(self.w_gate(gate_in), self.w_up(z_norm)))
+        upd = upd * slot_valid.to(upd.dtype).unsqueeze(-1)
+        return lanes_blk + upd.unsqueeze(-2)
+
+
+class Portia28Transformer(Mantis50Transformer):
+    """Portia-28M (`28,247,401` params) — Bidirectional `W = 8` Future-Canvas Block Looper."""
+
+    ARCH = PORTIA28_ARCH
+    prefix_cycles = 0
+    uses_microbatch_aux = True
+
+    def __init__(self, cfg: Portia28ModelConfig, kernels: KernelConfig | None = None) -> None:
+        super().__init__(cfg, kernels)
+        assert self.base.burrow_core is not None and self.base.burrow_core.uses_mhc
+        # Replace Mantis-Turbo's CompareLanes with Portia-28M's Bidirectional Future-Canvas Gear
+        self.compare = None  # type: ignore[assignment]
+        self.canvas = FutureCanvasGear(cfg)
+        self._last_microbatch_aux: torch.Tensor | None = None
+
+        # Extended RoPE table (`max_seq_len + canvas_width`) so future draft offsets `a_m + w` never OOB at `T = max_seq_len`
+        rcos, rsin = _precompute_rope(cfg.max_seq_len + cfg.canvas_width, cfg.rotary_dim, cfg.rope_base)
+        self.register_buffer("_canvas_rope_cos", rcos, persistent=False)
+        self.register_buffer("_canvas_rope_sin", rsin, persistent=False)
+
+    def consume_microbatch_aux_loss(self) -> torch.Tensor | None:
+        loss = self._last_microbatch_aux
+        self._last_microbatch_aux = None
+        return loss
+
+    def _moe_weight_cache(self, device: torch.device, *, n_tokens: int, cycles: int):
+        assert self.base.burrow_core is not None
+        if cycles <= 0 or n_tokens <= 1 or not (device.type == "cuda" and hasattr(F, "grouped_mm")):
+            return nullcontext()
+        mm_dtype = (
+            torch.get_autocast_dtype("cuda")
+            if torch.is_autocast_enabled("cuda")
+            else next(self.parameters()).dtype
+        )
+        return self.base.burrow_core.moe.grouped_weight_cache(mm_dtype, fuse_gate_up=True)
+
+    def param_groups(
+        self,
+        weight_decay: float,
+        *,
+        use_muon: bool = False,
+        muon_weight_decay: float = 0.05,
+        core_lr_mult: float = 1.0,
+    ) -> list[dict[str, Any]]:
+        """Disjoint Muon/AdamW groups: Trapdoor24 + Canvas 2D maps -> Muon; E_horizon/B_rel/norms/accept -> AdamW no-decay."""
+        groups = self.base.param_groups(
+            weight_decay,
+            use_muon=use_muon,
+            muon_weight_decay=muon_weight_decay,
+            core_lr_mult=core_lr_mult,
+        )
+
+        cv = self.canvas
+        muon_core: list[nn.Parameter] = [
+            cv.w_canvas_init.weight,
+            cv.w_q.weight,
+            cv.w_k.weight,
+            cv.w_v.weight,
+            cv.w_o.weight,
+            cv.w_gate.weight,
+            cv.w_up.weight,
+            cv.w_down.weight,
+        ]
+        adam_decay: list[nn.Parameter] = []
+        adam_nodecay: list[nn.Parameter] = [
+            cv.e_horizon,
+            cv.b_rel,
+            cv.q_norm.weight,
+            cv.k_norm.weight,
+            cv.canvas_attn_norm.weight,
+            cv.canvas_ffn_norm.weight,
+            cv.w_accept.weight,
+            cv.w_accept.bias,
+        ]
+
+        if use_muon:
+            groups.append(
+                {"params": muon_core, "use_muon": True, "weight_decay": muon_weight_decay, "lr_mult": core_lr_mult}
+            )
+        else:
+            adam_decay.extend(muon_core)
+        if adam_decay:
+            groups.append({"params": adam_decay, "use_muon": False, "weight_decay": weight_decay, "lr_mult": 1.0})
+        groups.append({"params": adam_nodecay, "use_muon": False, "weight_decay": 0.0, "lr_mult": 1.0})
+        return groups
+
+    def _pool_lanes(self, lanes: torch.Tensor) -> torch.Tensor:
+        coda = self.base.coda
+        assert coda is not None and coda.w_ro is not None and coda.b_ro is not None
+        with torch.autocast(device_type=lanes.device.type, enabled=False):
+            normed = parameter_free_rms(lanes.float(), self.cfg.rmsnorm_eps)
+            scores = torch.einsum("...kd,kd->...k", normed, coda.w_ro.float()) + coda.b_ro.float()
+            w_out = F.softmax(scores, dim=-1)
+            return (lanes.float() * w_out.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
+
+    def _run_canvas_blocks(
+        self,
+        h_anchor: torch.Tensor,
+        slot_pos: torch.Tensor,
+        slot_valid: torch.Tensor,
+        latch_attn_mask: torch.Tensor | None,
+        k_mem_full: torch.Tensor,
+        v_mem_full: torch.Tensor,
+        *,
+        c_req: int,
+        canvas_mode: CanvasMode,
+        collapse_lanes: bool,
+        freeze_burrow1_routing: bool,
+        track_load: bool,
+        slot_load_mask: torch.Tensor | None,
+        return_diagnostics: bool,
+        rmsnorm_b: str,
+        swiglu_b: str,
+        sinkhorn_b: str,
+        mhc_sc_b: str,
+        mhc_mw_b: str,
+        moe_dec_b: str,
+    ) -> tuple[torch.Tensor, list[float], list[float], torch.Tensor]:
+        """Execute `c_req` Gear A + Gear B canvas cycles on `[B, M, W]` blocks.
+
+        Returns `(pooled_slots [B, M, W, D], switch_rates, rel_deltas, lanes_final [B, M, W, K, D])`.
+        """
+        bc = self.base.burrow_core
+        assert bc is not None and bc.mhc is not None and bc.p_lane is not None
+        b, m_cnt, w = slot_pos.shape
+        n_q = m_cnt * w
+        d = self.cfg.d_model
+        k_l = self.cfg.k_lanes
+
+        # Seed `[B, M, W, D]` draft canvas from anchor states + horizon embeddings
+        h_seed = self.canvas.seed_canvas(h_anchor)  # [B, M, W, D]
+        h_anchor_exp = h_anchor.unsqueeze(2).expand(b, m_cnt, w, d).reshape(b, n_q, d)
+        lanes = (
+            h_seed.reshape(b, n_q, d).unsqueeze(-2)
+            + bc.p_lane.to(h_seed.dtype).view(1, 1, k_l, d)
+        )  # [B, n_q, K, D]
+
+        # Gather exact per-slot RoPE frequencies `[B, 1, n_q, rotary_dim // 2]`
+        flat_pos = slot_pos.reshape(b, n_q)
+        cos_table = self._canvas_rope_cos[0, 0]  # [max_len+W, r_half]
+        sin_table = self._canvas_rope_sin[0, 0]
+        q_cos = cos_table[flat_pos].unsqueeze(1)  # [B, 1, n_q, r_half]
+        q_sin = sin_table[flat_pos].unsqueeze(1)
+
+        # Pre-expand KV heads for manual block-causal SDPA
+        n_rep = bc.n_q_heads // self.cfg.n_kv_heads
+        k_exp = k_mem_full.repeat_interleave(n_rep, dim=1) if n_rep > 1 else k_mem_full
+        v_exp = v_mem_full.repeat_interleave(n_rep, dim=1) if n_rep > 1 else v_mem_full
+
+        sc_fn = get_op("trapdoor_mhc_scatter_combine", mhc_sc_b)  # type: ignore[arg-type]
+        mw_fn = get_op("trapdoor_mhc_mix_writeback", mhc_mw_b)  # type: ignore[arg-type]
+        sv_flat = slot_valid.reshape(b * m_cnt, w)
+
+        use_ckpt = self.cfg.grad_checkpoint_burrow and self.training and torch.is_grad_enabled() and not return_diagnostics
+        first_idx: torch.Tensor | None = None
+        prev_idx: torch.Tensor | None = None
+        switch_rates: list[float] = []
+        rel_deltas: list[float] = []
+
+        with self._moe_weight_cache(h_anchor.device, n_tokens=b * n_q, cycles=c_req):
+            for cyc in range(c_req):
+                prev_lanes = lanes if return_diagnostics else None
+                frozen_for_step = first_idx if (freeze_burrow1_routing and cyc > 0) else None
+
+                def _run_cycle(ln, hs_q, km, vm, frozen):
+                    # Gear A: 4-lane mHC + Block-Causal Latch Cross-Attention + 32+1 top-2 Micro-MoE
+                    m_mat, alpha_a, beta_a, alpha_m, beta_m, gamma = bc.mhc(
+                        ln, hs_q, collapse_lanes=collapse_lanes, sinkhorn_backend=sinkhorn_b
+                    )
+                    u_a = (ln.float() * alpha_a.unsqueeze(-1)).sum(dim=-2).to(ln.dtype)
+                    z_a = bc.attn_norm(u_a, rmsnorm_b)
+                    q = bc.wq(z_a).view(b, n_q, bc.n_q_heads, bc.head_dim).transpose(1, 2)
+                    q = apply_partial_rope_single(bc.q_norm(q), q_cos, q_sin, bc.rotary_dim)
+                    attn_out = F.scaled_dot_product_attention(
+                        q, km, vm, attn_mask=latch_attn_mask, is_causal=False
+                    )
+                    d_attn = bc.wo(attn_out.transpose(1, 2).contiguous().view(b, n_q, d))
+                    lanes_mid, u_m = sc_fn(ln, d_attn, beta_a, alpha_m)
+
+                    z_m = bc.mlp_norm(u_m, rmsnorm_b)
+                    d_moe, ix = bc.moe(
+                        z_m,
+                        u_m - hs_q,
+                        swiglu_backend=swiglu_b,
+                        moe_decode_backend=moe_dec_b,
+                        frozen_idx=frozen,
+                        track_load=False,
+                    )
+                    ln_a = mw_fn(lanes_mid, m_mat, hs_q, d_moe, gamma, beta_m)
+
+                    # Gear B: Acausal Bidirectional 8x8 Canvas Sync + Centered Neighbor-Diff SwiGLU
+                    ln_blk = ln_a.reshape(b * m_cnt, w, k_l, d)
+                    p_blk = self._pool_lanes(ln_blk)
+                    ln_b = self.canvas.sync_block(
+                        ln_blk,
+                        p_blk,
+                        sv_flat,
+                        canvas_mode=canvas_mode,
+                        rmsnorm_backend=rmsnorm_b,
+                        swiglu_backend=swiglu_b,
+                    ).reshape(b, n_q, k_l, d)
+                    return ln_b, ix
+
+                if use_ckpt:
+                    lanes, idx = checkpoint(
+                        _run_cycle,
+                        lanes,
+                        h_anchor_exp,
+                        k_exp,
+                        v_exp,
+                        frozen_for_step,
+                        use_reentrant=False,
+                    )
+                else:
+                    lanes, idx = _run_cycle(lanes, h_anchor_exp, k_exp, v_exp, frozen_for_step)
+
+                if track_load:
+                    bc.moe.record_load(idx, slot_load_mask)
+                if cyc == 0:
+                    first_idx = idx.detach()
+                if return_diagnostics:
+                    with torch.no_grad():
+                        if prev_idx is not None:
+                            switch_rates.append(_switch_rate(prev_idx, idx, slot_load_mask))
+                        prev_idx = idx.detach()
+                        if prev_lanes is not None:
+                            cur_f = lanes.detach().float()
+                            prev_f = prev_lanes.detach().float()
+                            if slot_load_mask is not None and bool(slot_load_mask.any().item()):
+                                cur_f = cur_f[slot_load_mask]
+                                prev_f = prev_f[slot_load_mask]
+                            delta_rms = (cur_f - prev_f).pow(2).mean().sqrt()
+                            cur_rms = cur_f.pow(2).mean().sqrt().clamp_min(1e-6)
+                            rel_deltas.append(float((delta_rms / cur_rms).item()))
+
+        pooled_slots = self._pool_lanes(lanes).view(b, m_cnt, w, d)
+        return pooled_slots, switch_rates, rel_deltas, lanes.view(b, m_cnt, w, k_l, d)
+
+    def _run_front_end(
+        self,
+        input_ids: torch.Tensor,
+        *,
+        cache: Trapdoor24KVCache | None,
+        intra_doc_mask: bool | None,
+        use_flex_mask: bool,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None, int]:
+        m = self.base
+        assert m.prelude is not None and m.sync_core is not None and m.sync_anchor is not None and m.latch is not None
+        b, t = input_ids.shape
+        start_pos = 0 if cache is None else cache.seq_len
+        end_pos = start_pos + t
+
+        cos = m.rope_cos[:, :, start_pos:end_pos, :]
+        sin = m.rope_sin[:, :, start_pos:end_pos, :]
+        rmsnorm_b = self.kernels.backend_for("rmsnorm")
+        swiglu_b = self.kernels.backend_for("swiglu")
+
+        use_intra = self.cfg.intra_doc_mask if intra_doc_mask is None else bool(intra_doc_mask)
+        doc_ids: torch.Tensor | None = None
+        block_mask = None
+        dense_mask = None
+        if cache is None and use_intra:
+            doc_ids = compute_doc_ids(input_ids, eos_id=self.cfg.eos_id)
+            if input_ids.is_cuda and t >= 128 and use_flex_mask:
+                block_mask = self._document_mask(doc_ids)
+            else:
+                dense_mask = build_intra_doc_dense_mask(doc_ids)
+
+        e = m.prelude(
+            m.tok_emb(input_ids),
+            cos,
+            sin,
+            rmsnorm_backend=rmsnorm_b,
+            swiglu_backend=swiglu_b,
+            block_mask=block_mask,
+            dense_mask=dense_mask,
+            cache=cache,
+            bank_idx=0,
+            start_pos=start_pos,
+        )
+        h_sync = e
+        for r in range(self.cfg.r_sync):
+            if r > 0:
+                h_sync, _ = m.sync_anchor(h_sync, e)
+            h_sync = self._sync_block(r)(
+                h_sync,
+                cos,
+                sin,
+                rmsnorm_backend=rmsnorm_b,
+                swiglu_backend=swiglu_b,
+                block_mask=block_mask,
+                dense_mask=dense_mask,
+                cache=cache,
+                bank_idx=1 + r,
+                start_pos=start_pos,
+            )
+
+        k_mem, v_mem = m.latch(h_sync, cos, sin, rmsnorm_backend=rmsnorm_b)
+        if cache is not None:
+            k_mem_full, v_mem_full = cache.update(cache.latch_bank_idx, k_mem, v_mem, start_pos)
+            cache.seq_len = end_pos
+        else:
+            k_mem_full, v_mem_full = k_mem, v_mem
+
+        return h_sync, k_mem_full, v_mem_full, doc_ids, start_pos
+
+    def _coda_exit(
+        self,
+        pooled: torch.Tensor,
+        h_sync: torch.Tensor,
+        *,
+        normalize: bool | None,
+        alpha: float | None,
+        rmsnorm_b: str,
+        swiglu_b: str,
+    ) -> torch.Tensor:
+        m = self.base
+        assert m.coda is not None
+        eff_norm = self.cfg.exit_normalize if normalize is None else bool(normalize)
+        eff_alpha = self.cfg.exit_sync_alpha if alpha is None else float(alpha)
+        x = exit_boundary(pooled, h_sync, normalize=eff_norm, alpha=eff_alpha, eps=self.cfg.rmsnorm_eps)
+        z = m.coda.coda_norm(x, rmsnorm_b)
+        swiglu_fn = get_op("swiglu", swiglu_b)  # type: ignore[arg-type]
+        h_coda = x + m.coda.w_down(swiglu_fn(m.coda.w_gate(z), m.coda.w_up(z)))
+        return m.final_norm(h_coda, rmsnorm_b)
+
+    def forward_canvas_block(
+        self,
+        input_ids: torch.Tensor,
+        *,
+        cycles: int | None = None,
+        cache: Trapdoor24KVCache | None = None,
+        canvas_mode: CanvasMode = "normal",
+        collapse_lanes: bool = False,
+        intra_doc_mask: bool | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Run a full `W=8` future canvas at the last token position and return `(block_logits [B,W,V], accept_probs [B,W])`."""
+        if canvas_mode not in get_args(CanvasMode):
+            raise ValueError(f"Unknown canvas_mode {canvas_mode!r}")
+        b, t = input_ids.shape
+        c_req = self.cfg.default_eval_cycles if cycles is None else int(cycles)
+        h_sync, k_mem_full, v_mem_full, doc_ids, start_pos = self._run_front_end(
+            input_ids, cache=cache, intra_doc_mask=intra_doc_mask, use_flex_mask=False
+        )
+        w = self.cfg.canvas_width
+        last_abs = start_pos + t - 1
+        h_anchor = h_sync[:, -1:, :]  # [B, 1, D]
+        slot_pos = (last_abs + torch.arange(w, device=input_ids.device, dtype=torch.long)).view(1, 1, w).expand(b, 1, w)
+        slot_valid = torch.ones((b, 1, w), dtype=torch.bool, device=input_ids.device)
+
+        latch_mask: torch.Tensor | None = None
+        if doc_ids is not None:
+            same_doc = doc_ids == doc_ids[:, -1:]  # [B, T]
+            latch_mask = same_doc.view(b, 1, 1, t).expand(b, 1, w, t)
+
+        rmsnorm_b = self.kernels.backend_for("rmsnorm")
+        swiglu_b = self.kernels.backend_for("swiglu")
+        pooled_slots, _, _, _ = self._run_canvas_blocks(
+            h_anchor,
+            slot_pos,
+            slot_valid,
+            latch_mask,
+            k_mem_full,
+            v_mem_full,
+            c_req=c_req,
+            canvas_mode=canvas_mode,
+            collapse_lanes=collapse_lanes,
+            freeze_burrow1_routing=False,
+            track_load=False,
+            slot_load_mask=None,
+            return_diagnostics=False,
+            rmsnorm_b=rmsnorm_b,
+            swiglu_b=swiglu_b,
+            sinkhorn_b=self.kernels.backend_for("trapdoor_sinkhorn"),
+            mhc_sc_b=self.kernels.backend_for("trapdoor_mhc_scatter_combine"),
+            mhc_mw_b=self.kernels.backend_for("trapdoor_mhc_mix_writeback"),
+            moe_dec_b=self.kernels.backend_for("trapdoor_moe_decode"),
+        )
+        # Apply Coda exit to all W future slots anchored at h_anchor
+        p_w = pooled_slots[:, 0, :, :]  # [B, W, D]
+        hs_w = h_anchor.expand(b, w, self.cfg.d_model)
+        h_out_w = self._coda_exit(p_w, hs_w, normalize=None, alpha=None, rmsnorm_b=rmsnorm_b, swiglu_b=swiglu_b)
+        block_logits = F.linear(h_out_w, self.tok_emb.weight)  # [B, W, V]
+        with torch.autocast(device_type=input_ids.device.type, enabled=False):
+            accept_probs = torch.sigmoid(
+                F.linear(h_out_w.float(), self.canvas.w_accept.weight.float(), self.canvas.w_accept.bias.float()).squeeze(-1)
+            )  # [B, W]
+        return block_logits, accept_probs
+
+    def forward_hidden(
+        self,
+        input_ids: torch.Tensor,
+        *,
+        cycles: int | None = None,
+        cache: Trapdoor24KVCache | None = None,
+        prefix_only: bool = False,
+        canvas_mode: CanvasMode = "normal",
+        collapse_lanes: bool = False,
+        normalize: bool | None = None,
+        alpha: float | None = None,
+        return_diagnostics: bool = False,
+        freeze_burrow1_routing: bool = False,
+        compare_options: Any = None,
+        track_load: bool = False,
+        active_mask: torch.Tensor | None = None,
+        intra_doc_mask: bool | None = None,
+        use_flex_mask: bool = True,
+        aux_targets: torch.Tensor | None = None,
+        aux_roles: torch.Tensor | None = None,
+        aux_domains: list[str] | None = None,
+    ) -> tuple[torch.Tensor | None, None, dict[str, Any] | None]:
+        """Forward pass returning `(final_hidden, None, diagnostics)` (or `(None, None, None)` if `prefix_only`)."""
+        del aux_domains
+        if canvas_mode not in get_args(CanvasMode):
+            raise ValueError(f"Unknown canvas_mode {canvas_mode!r}")
+        if compare_options is not None:
+            raise ValueError(f"Portia28Transformer does not support compare_options={compare_options!r}")
+
+        self._last_microbatch_aux = None
+        b, t = input_ids.shape
+        diag_mask: torch.Tensor | None = None
+        valid_bool: torch.Tensor | None = None
+        if active_mask is not None:
+            valid_bool = active_mask.to(device=input_ids.device, dtype=torch.bool)
+            if valid_bool.shape != (b, t):
+                raise ValueError(f"Expected active_mask shape {(b, t)}, got {tuple(valid_bool.shape)}")
+            diag_mask = valid_bool if bool(valid_bool.any().item()) else None
+
+        start_pos = 0 if cache is None else cache.seq_len
+        end_pos = start_pos + t
+        c_req = self.cfg.default_eval_cycles if cycles is None else int(cycles)
+
+        if c_req < 0 or end_pos > self.cfg.max_seq_len or (cache is not None and end_pos > cache.max_seq_len):
+            raise ValueError(f"Invalid cycles={c_req} or end_pos={end_pos} (max_seq_len={self.cfg.max_seq_len})")
+        if prefix_only and (cache is None or c_req != 0):
+            raise ValueError("prefix_only=True requires a KV cache and cycles=0")
+        if cache is not None:
+            self._validate_cache(cache, b, c_req)
+
+        h_sync, k_mem_full, v_mem_full, doc_ids, start_pos = self._run_front_end(
+            input_ids, cache=cache, intra_doc_mask=intra_doc_mask, use_flex_mask=use_flex_mask
+        )
+        if prefix_only:
+            return None, None, None
+
+        rmsnorm_b = self.kernels.backend_for("rmsnorm")
+        swiglu_b = self.kernels.backend_for("swiglu")
+        sinkhorn_b = self.kernels.backend_for("trapdoor_sinkhorn")
+        mhc_sc_b = self.kernels.backend_for("trapdoor_mhc_scatter_combine")
+        mhc_mw_b = self.kernels.backend_for("trapdoor_mhc_mix_writeback")
+        moe_dec_b = self.kernels.backend_for("trapdoor_moe_decode")
+
+        w = self.cfg.canvas_width
+        d = self.cfg.d_model
+        k_l = self.cfg.k_lanes
+        k_len = k_mem_full.shape[2]
+        kv_pos = torch.arange(k_len, device=input_ids.device, dtype=torch.long)
+
+        switch_rates: list[float] = []
+        rel_deltas: list[float] = []
+
+        if self.training and cache is None:
+            # 1.0x-memory strided W=8 block partitioning (random phase u on plain streams, pinned role==2 starts on twins)
+            phase_u = int(torch.randint(0, w, (1,)).item())
+            anchor_idx, slot_pos, slot_valid, inv_slot_idx = _build_training_block_plan(
+                b,
+                t,
+                w,
+                doc_ids=doc_ids,
+                aux_roles=aux_roles,
+                phase_u=phase_u,
+                device=input_ids.device,
+            )
+            m_cnt = anchor_idx.shape[1]
+            h_anchor = h_sync.gather(1, anchor_idx.unsqueeze(-1).expand(b, m_cnt, d))  # [B, M, D]
+
+            # Strict block-causal Latch mask: slot (m, w) attends ONLY to j <= a_m within doc_ids[j] == doc_ids[a_m]
+            a_exp = anchor_idx.unsqueeze(-1).expand(b, m_cnt, w).reshape(b, m_cnt * w)  # [B, n_q]
+            allow = kv_pos.view(1, 1, k_len) <= a_exp.unsqueeze(-1)  # [B, n_q, T]
+            if doc_ids is not None:
+                a_doc = doc_ids.gather(1, a_exp)  # [B, n_q]
+                allow = allow & (doc_ids.unsqueeze(1) == a_doc.unsqueeze(-1))
+            latch_mask = allow.unsqueeze(1)  # [B, 1, n_q, T]
+
+            # Map per-token active_mask onto flat valid slots so MoE load tracking excludes padding/dummy slots
+            slot_load_mask = slot_valid.reshape(b, m_cnt * w)
+            if valid_bool is not None:
+                clamped_pos = slot_pos.reshape(b, m_cnt * w).clamp(max=t - 1)
+                slot_load_mask = slot_load_mask & valid_bool.gather(1, clamped_pos)
+
+            pooled_slots, switch_rates, rel_deltas, lanes_slots = self._run_canvas_blocks(
+                h_anchor,
+                slot_pos,
+                slot_valid,
+                latch_mask,
+                k_mem_full,
+                v_mem_full,
+                c_req=c_req,
+                canvas_mode=canvas_mode,
+                collapse_lanes=collapse_lanes,
+                freeze_burrow1_routing=freeze_burrow1_routing,
+                track_load=track_load,
+                slot_load_mask=slot_load_mask,
+                return_diagnostics=return_diagnostics,
+                rmsnorm_b=rmsnorm_b,
+                swiglu_b=swiglu_b,
+                sinkhorn_b=sinkhorn_b,
+                mhc_sc_b=mhc_sc_b,
+                mhc_mw_b=mhc_mw_b,
+                moe_dec_b=moe_dec_b,
+            )
+            pooled = pooled_slots.reshape(b, m_cnt * w, d).gather(
+                1, inv_slot_idx.unsqueeze(-1).expand(b, t, d)
+            )
+            h_exit_sync = (
+                h_anchor.unsqueeze(2)
+                .expand(b, m_cnt, w, d)
+                .reshape(b, m_cnt * w, d)
+                .gather(1, inv_slot_idx.unsqueeze(-1).expand(b, t, d))
+            )
+            lanes_for_diag = lanes_slots.reshape(b, m_cnt * w, k_l, d).gather(
+                1, inv_slot_idx.view(b, t, 1, 1).expand(b, t, k_l, d)
+            )
+        else:
+            # Eval / cached inference: each token position `p` is an anchor opening a full W=8 canvas and reading w=0.
+            # Guarantees bit-exact parity between full-sequence eval and cached incremental decode!
+            chunk = max(1, int(self.cfg.eval_chunk_tokens))
+            pooled_chunks: list[torch.Tensor] = []
+            lanes_chunks: list[torch.Tensor] = []
+            w_arange = torch.arange(w, device=input_ids.device, dtype=torch.long)
+
+            for c0 in range(0, t, chunk):
+                c1 = min(t, c0 + chunk)
+                nc = c1 - c0
+                h_anc = h_sync[:, c0:c1, :]  # [B, nc, D]
+                abs_anchors = start_pos + torch.arange(c0, c1, device=input_ids.device, dtype=torch.long)  # [nc]
+                slot_pos = (abs_anchors.unsqueeze(-1) + w_arange.unsqueeze(0)).unsqueeze(0).expand(b, nc, w)
+                slot_valid = torch.ones((b, nc, w), dtype=torch.bool, device=input_ids.device)
+
+                a_exp = abs_anchors.unsqueeze(-1).expand(nc, w).reshape(1, nc * w)  # [1, nc*W]
+                allow = kv_pos.view(1, 1, k_len) <= a_exp.unsqueeze(-1)  # [1, nc*W, k_len]
+                if doc_ids is not None:
+                    a_doc = doc_ids[:, c0:c1].unsqueeze(-1).expand(b, nc, w).reshape(b, nc * w)
+                    allow = allow.expand(b, nc * w, k_len) & (doc_ids.unsqueeze(1) == a_doc.unsqueeze(-1))
+                elif cache is not None and t == 1:
+                    allow = None
+                latch_mask = allow.unsqueeze(1) if allow is not None else None
+
+                slot_load_mask: torch.Tensor | None = None
+                if (track_load or return_diagnostics) and valid_bool is not None:
+                    # Only record w=0 slot mask for per-token diagnostics / eval load parity
+                    slot_load_mask = torch.zeros((b, nc, w), dtype=torch.bool, device=input_ids.device)
+                    slot_load_mask[:, :, 0] = valid_bool[:, c0:c1]
+                    slot_load_mask = slot_load_mask.reshape(b, nc * w)
+                elif track_load or return_diagnostics:
+                    slot_load_mask = torch.zeros((b, nc, w), dtype=torch.bool, device=input_ids.device)
+                    slot_load_mask[:, :, 0] = True
+                    slot_load_mask = slot_load_mask.reshape(b, nc * w)
+
+                p_sl, sr_c, rd_c, ln_sl = self._run_canvas_blocks(
+                    h_anc,
+                    slot_pos,
+                    slot_valid,
+                    latch_mask,
+                    k_mem_full,
+                    v_mem_full,
+                    c_req=c_req,
+                    canvas_mode=canvas_mode,
+                    collapse_lanes=collapse_lanes,
+                    freeze_burrow1_routing=freeze_burrow1_routing,
+                    track_load=track_load,
+                    slot_load_mask=slot_load_mask,
+                    return_diagnostics=return_diagnostics,
+                    rmsnorm_b=rmsnorm_b,
+                    swiglu_b=swiglu_b,
+                    sinkhorn_b=sinkhorn_b,
+                    mhc_sc_b=mhc_sc_b,
+                    mhc_mw_b=mhc_mw_b,
+                    moe_dec_b=moe_dec_b,
+                )
+                pooled_chunks.append(p_sl[:, :, 0, :])  # exact w=0 output!
+                lanes_chunks.append(ln_sl[:, :, 0, :, :])
+                if sr_c:
+                    switch_rates.extend(sr_c)
+                if rd_c:
+                    rel_deltas.append(rd_c[-1])
+
+            pooled = torch.cat(pooled_chunks, dim=1) if len(pooled_chunks) > 1 else pooled_chunks[0]
+            h_exit_sync = h_sync
+            lanes_for_diag = torch.cat(lanes_chunks, dim=1) if len(lanes_chunks) > 1 else lanes_chunks[0]
+
+        h_out = self._coda_exit(
+            pooled, h_exit_sync, normalize=normalize, alpha=alpha, rmsnorm_b=rmsnorm_b, swiglu_b=swiglu_b
+        )
+
+        # Calibrated Block Acceptance Gate auxiliary BCE supervision during training
+        if (
+            self.training
+            and torch.is_grad_enabled()
+            and aux_targets is not None
+            and self.cfg.accept_loss_coeff > 0.0
+        ):
+            acc_mask = valid_bool if valid_bool is not None else torch.ones((b, t), dtype=torch.bool, device=h_out.device)
+            if bool(acc_mask.any().item()):
+                with torch.no_grad():
+                    pred_ids = F.linear(h_out, self.tok_emb.weight).argmax(dim=-1)
+                    match_tgt = (pred_ids == aux_targets).float()
+                with torch.autocast(device_type=h_out.device.type, enabled=False):
+                    acc_logits = F.linear(
+                        h_out.float(), self.canvas.w_accept.weight.float(), self.canvas.w_accept.bias.float()
+                    ).squeeze(-1)
+                    acc_bce = F.binary_cross_entropy_with_logits(acc_logits[acc_mask], match_tgt[acc_mask])
+                self._last_microbatch_aux = float(self.cfg.accept_loss_coeff) * acc_bce
+
+        diag: dict[str, Any] | None = None
+        if return_diagnostics:
+            with torch.no_grad():
+                lf_full = lanes_for_diag.detach().float()
+                hs_full = h_sync.detach().float()
+                pl_full = pooled.detach().float()
+                acc_prob_full = torch.sigmoid(
+                    F.linear(
+                        h_out.detach().float(),
+                        self.canvas.w_accept.weight.detach().float(),
+                        self.canvas.w_accept.bias.detach().float(),
+                    ).squeeze(-1)
+                )
+                if diag_mask is not None:
+                    lf = lf_full[diag_mask]
+                    hs_act = hs_full[diag_mask]
+                    pl_act = pl_full[diag_mask]
+                    ap_act = acc_prob_full[diag_mask]
+                else:
+                    lf = lf_full.reshape(-1, k_l, d)
+                    hs_act = hs_full.reshape(-1, d)
+                    pl_act = pl_full.reshape(-1, d)
+                    ap_act = acc_prob_full.reshape(-1)
+                lnorm = F.normalize(lf, dim=-1)
+                gram = torch.einsum("nid,njd->nij", lnorm, lnorm).mean(dim=0)
+                off_mask = ~torch.eye(k_l, dtype=torch.bool, device=gram.device)
+                lane_rms = lf.pow(2).mean(dim=-1).sqrt().mean(dim=0)
+                diag = {
+                    "r_sync": self.cfg.r_sync,
+                    "cycles": c_req,
+                    "canvas_mode": canvas_mode,
+                    "canvas_width": w,
+                    "burrow_last_rel_delta": sum(rel_deltas) / max(1, len(rel_deltas)) if rel_deltas else 0.0,
+                    "burrow_mean_switch_rate": sum(switch_rates) / max(1, len(switch_rates)) if switch_rates else 0.0,
+                    "lane_mean_offdiag_cos": float(gram[off_mask].mean().item()) if off_mask.any() else 0.0,
+                    "lane_rms_min": float(lane_rms.min().item()),
+                    "lane_rms_max": float(lane_rms.max().item()),
+                    "canvas_accept_prob_mean": float(ap_act.mean().item()),
+                    "h_sync_rms": float(hs_act.pow(2).mean().sqrt().item()),
+                    "pooled_rms": float(pl_act.pow(2).mean().sqrt().item()),
+                }
+
+        return h_out, None, diag
+
+    def forward(
+        self,
+        input_ids: torch.Tensor,
+        targets: torch.Tensor | None = None,
+        *,
+        cycles: int | None = None,
+        cache: Trapdoor24KVCache | None = None,
+        prefix_only: bool = False,
+        canvas_mode: CanvasMode = "normal",
+        collapse_lanes: bool = False,
+        normalize: bool | None = None,
+        alpha: float | None = None,
+        return_diagnostics: bool = False,
+        freeze_burrow1_routing: bool = False,
+        compare_options: Any = None,
+        track_load: bool = False,
+        active_mask: torch.Tensor | None = None,
+        intra_doc_mask: bool | None = None,
+        use_flex_mask: bool = True,
+        aux_targets: torch.Tensor | None = None,
+        aux_roles: torch.Tensor | None = None,
+        aux_domains: list[str] | None = None,
+    ) -> tuple[torch.Tensor | None, torch.Tensor | None, dict[str, Any] | None]:
+        eff_aux_targets = aux_targets if aux_targets is not None else targets
+        h_out, _, diag = self.forward_hidden(
+            input_ids,
+            cycles=cycles,
+            cache=cache,
+            prefix_only=prefix_only,
+            canvas_mode=canvas_mode,
+            collapse_lanes=collapse_lanes,
+            normalize=normalize,
+            alpha=alpha,
+            return_diagnostics=return_diagnostics,
+            freeze_burrow1_routing=freeze_burrow1_routing,
+            compare_options=compare_options,
+            track_load=track_load,
+            active_mask=active_mask,
+            intra_doc_mask=intra_doc_mask,
+            use_flex_mask=use_flex_mask,
+            aux_targets=eff_aux_targets,
+            aux_roles=aux_roles,
+            aux_domains=aux_domains,
+        )
+        if h_out is None:
+            return None, None, diag
+        logits = F.linear(h_out, self.tok_emb.weight)
+        loss: torch.Tensor | None = None
+        if targets is not None:
+            ce_fn = get_op("cross_entropy", self.kernels.backend_for("cross_entropy"))  # type: ignore[arg-type]
+            loss = ce_fn(h_out, self.tok_emb.weight, targets)
+            aux = self.consume_microbatch_aux_loss()
+            if aux is not None:
+                loss = loss + aux
+        return logits, loss, diag
+
+    @torch.no_grad()
+    def routing_diagnostics(self, ids: torch.Tensor, active_mask: torch.Tensor) -> dict[str, Any]:
+        _, _, stats = self.forward_hidden(
+            ids,
+            cycles=self.cfg.default_eval_cycles,
+            active_mask=active_mask,
+            return_diagnostics=True,
+            use_flex_mask=False,
+        )
+        assert stats is not None
+        return {
+            k: stats[k]
+            for k in (
+                "burrow_mean_switch_rate",
+                "canvas_accept_prob_mean",
+                "lane_mean_offdiag_cos",
+                "burrow_last_rel_delta",
+            )
+            if k in stats
+        }
+
+    @torch.no_grad()
+    def generate_asymmetric(
+        self,
+        prompt_ids: torch.Tensor,
+        max_new_tokens: int,
+        *,
+        cycles_answer: int | None = None,
+        eos_id: int | None = None,
+        canvas_mode: CanvasMode = "normal",
+        collapse_lanes: bool = False,
+        compare_options: Any = None,
+    ) -> torch.Tensor:
+        b, p_len = prompt_ids.shape
+        if not p_len or max_new_tokens < 0:
+            raise ValueError("Expected a nonempty prompt and nonnegative generation length")
+        if compare_options is not None:
+            raise ValueError(f"Portia28Transformer does not support compare_options={compare_options!r}")
+        if max_new_tokens == 0:
+            return prompt_ids[:, :0]
+
+        device = prompt_ids.device
+        param_dtype = next(self.parameters()).dtype
+        use_cuda_bf16 = device.type == "cuda" and param_dtype == torch.float32
+        cache_dtype = torch.bfloat16 if use_cuda_bf16 else param_dtype
+        c_ans = self.cfg.default_eval_cycles if cycles_answer is None else int(cycles_answer)
+        cache = self.make_cache(batch_size=b, max_seq_len=p_len + max_new_tokens + 1, dtype=cache_dtype, device=device)
+
+        step_kw = {"canvas_mode": canvas_mode, "collapse_lanes": collapse_lanes}
+        stop_id = self.cfg.eos_id if eos_id is None else int(eos_id)
+        out_tokens: list[torch.Tensor] = []
+
+        with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_cuda_bf16):
+            if p_len > 1:
+                self.forward(prompt_ids[:, :-1], cycles=0, cache=cache, prefix_only=True)
+            logits, _, _ = self.forward(prompt_ids[:, -1:], cycles=c_ans, cache=cache, **step_kw)
+            assert logits is not None
+            next_tok = logits[:, -1].argmax(dim=-1, keepdim=True)
+            out_tokens.append(next_tok)
+            if not (b == 1 and int(next_tok.item()) == stop_id):
+                for _ in range(max_new_tokens - 1):
+                    logits, _, _ = self.forward(next_tok, cycles=c_ans, cache=cache, **step_kw)
+                    assert logits is not None
+                    next_tok = logits[:, -1].argmax(dim=-1, keepdim=True)
+                    out_tokens.append(next_tok)
+                    if b == 1 and int(next_tok.item()) == stop_id:
+                        break
+        return torch.cat(out_tokens, dim=1)
+
+    @torch.no_grad()
+    def generate_block_speculative(
+        self,
+        prompt_ids: torch.Tensor,
+        max_new_tokens: int,
+        *,
+        cycles_answer: int | None = None,
+        eos_id: int | None = None,
+        accept_threshold: float = 0.5,
+        canvas_mode: CanvasMode = "normal",
+        collapse_lanes: bool = False,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Lossless self-speculative multi-token block decoding (exact greedy match to `generate_asymmetric`)."""
+        b, p_len = prompt_ids.shape
+        if b != 1:
+            raise ValueError("generate_block_speculative currently supports batch_size=1")
+        if not p_len or max_new_tokens <= 0:
+            return prompt_ids[:, :0], {"draft_steps": 0.0, "tokens_per_step": 0.0}
+
+        device = prompt_ids.device
+        param_dtype = next(self.parameters()).dtype
+        use_cuda_bf16 = device.type == "cuda" and param_dtype == torch.float32
+        cache_dtype = torch.bfloat16 if use_cuda_bf16 else param_dtype
+        c_ans = self.cfg.default_eval_cycles if cycles_answer is None else int(cycles_answer)
+        w = self.cfg.canvas_width
+        stop_id = self.cfg.eos_id if eos_id is None else int(eos_id)
+        cache = self.make_cache(
+            batch_size=1, max_seq_len=p_len + max_new_tokens + w + 1, dtype=cache_dtype, device=device
+        )
+
+        emitted: list[int] = []
+        draft_steps = 0
+
+        with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_cuda_bf16):
+            if p_len > 1:
+                self.forward(prompt_ids[:, :-1], cycles=0, cache=cache, prefix_only=True)
+            cur_tok = prompt_ids[:, -1:]
+
+            while len(emitted) < max_new_tokens:
+                draft_steps += 1
+                block_logits, acc_probs = self.forward_canvas_block(
+                    cur_tok,
+                    cycles=c_ans,
+                    cache=cache,
+                    canvas_mode=canvas_mode,
+                    collapse_lanes=collapse_lanes,
+                )
+                preds = block_logits[0].argmax(dim=-1).tolist()  # [W]
+                probs = acc_probs[0].tolist()  # [W]
+
+                # Slot 0 is ALWAYS exact greedy!
+                tok0 = int(preds[0])
+                emitted.append(tok0)
+                if tok0 == stop_id or len(emitted) >= max_new_tokens:
+                    break
+
+                # Collect speculative draft suffix from slots 1..W-1 above accept_threshold
+                draft_rest: list[int] = []
+                for wi in range(1, w):
+                    if len(emitted) + len(draft_rest) >= max_new_tokens:
+                        break
+                    if probs[wi] < accept_threshold:
+                        break
+                    draft_rest.append(int(preds[wi]))
+                    if preds[wi] == stop_id:
+                        break
+
+                if not draft_rest:
+                    cur_tok = torch.tensor([[tok0]], dtype=torch.long, device=device)
+                    continue
+
+                # Verify drafted tokens [tok0, draft_rest[:-1]] in one batched pass!
+                verify_inp = torch.tensor([[tok0, *draft_rest[:-1]]], dtype=torch.long, device=device)
+                base_len = cache.seq_len
+                ver_logits, _, _ = self.forward(
+                    verify_inp,
+                    cycles=c_ans,
+                    cache=cache,
+                    canvas_mode=canvas_mode,
+                    collapse_lanes=collapse_lanes,
+                    intra_doc_mask=False,
+                )
+                assert ver_logits is not None
+                ver_preds = ver_logits[0].argmax(dim=-1).tolist()  # verifies draft_rest[0..]
+
+                accepted = 0
+                next_seed: int | None = None
+                for k_i, drafted_tok in enumerate(draft_rest):
+                    ver_tok = int(ver_preds[k_i])
+                    if ver_tok == drafted_tok:
+                        emitted.append(drafted_tok)
+                        accepted += 1
+                        if drafted_tok == stop_id or len(emitted) >= max_new_tokens:
+                            next_seed = None
+                            break
+                    else:
+                        # First mismatch: emit the exact verified token and rewind KV cache cleanly!
+                        emitted.append(ver_tok)
+                        cache.seq_len = base_len + k_i + 1
+                        next_seed = None if (ver_tok == stop_id or len(emitted) >= max_new_tokens) else ver_tok
+                        break
+                else:
+                    # All drafted tokens accepted! Advance cursor cleanly to the last accepted draft token.
+                    next_seed = draft_rest[-1]
+
+                if len(emitted) >= max_new_tokens or emitted[-1] == stop_id or next_seed is None:
+                    break
+                cur_tok = torch.tensor([[next_seed]], dtype=torch.long, device=device)
+
+        out = torch.tensor([emitted], dtype=torch.long, device=device)
+        return out, {
+            "draft_steps": float(draft_steps),
+            "tokens_per_step": len(emitted) / max(1, draft_steps),
+        }

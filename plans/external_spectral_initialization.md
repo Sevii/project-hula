@@ -1,6 +1,6 @@
 # Experiment A — Can spectral initialization replace part of pretraining?
 
-**Proposed first run** · Nine independent Kestrel-25M pilots on `popos`, seed 1729, 100M training positions each. Budget about three hours including evaluation. The first nine runs are the initial budget. Shorter runs and other recipients are separate follow-ups.
+**Proposed first run** · Nine matched Kestrel-25M pilots on `popos`, seed 1729, 100M training positions each. Budget about three hours including evaluation. Shorter runs and other recipients are separate follow-ups.
 
 The decisive comparison is a **finished shorter run** against a finished scratch run. A useful result would be “90M positions with a graft matched 100M from scratch, and scratch at 90M fell short.” If scratch at 90M also matches, the shorter schedule deserves the credit.
 
@@ -20,7 +20,7 @@ In our [external donor screen](../docs/external_graft_screen.md), all 12 donor�
 
 ## 1. Freeze the nine arms
 
-Construct one seeded Kestrel-25M and clone it before applying any changes. The three external donors enter **separately**. Keep the tied 8,192 × 512 token table and all 25,210,552 trainable parameters. Train every parameter from step one.
+Construct one seeded Kestrel-25M and clone it before applying any changes. The three external donors enter **separately**. Keep the tied 8,192 × 512 token table and 25,210,552 parameters. Leave the whole model trainable.
 
 | ID | Initial weights | Key comparison |
 |---|---|---|
@@ -34,7 +34,7 @@ Construct one seeded Kestrel-25M and clone it before applying any changes. The t
 | I | Thinking Machines Inkling-2-Mini embeddings | I vs S and Is |
 | Is | Inkling rows reassigned to other tokens | Inkling control |
 
-**Raptor.** Reproduce original arm C using the raw 1B Raptor checkpoint. Capture embeddings, Prelude and four Sync passes at 65,536 fit positions, with 8,192 independent check positions. Reduce to 128 principal components, retain 64 directions and match the initial root mean square (RMS) scale. Write all 8,192 rows in columns 0–63 for RE and RF. RF also fits the first 64 output rows of `wo` and `w_down` in Prelude and Sync with ridge multiplier 0.01. Reuse the same table artifact and assert identical hashes for RE and RF.
+**Raptor.** Reproduce original arm C using the raw Raptor-50M checkpoint trained for 1B positions. Capture embeddings, Prelude and four Sync passes at 65,536 fit positions, with 8,192 independent check positions. Reduce to 128 principal components, retain 64 directions and match the initial root mean square (RMS) scale. Write all 8,192 rows in columns 0–63 for RE and RF. RF also fits the first 64 output rows of `wo` and `w_down` in Prelude and Sync with ridge multiplier 0.01. Reuse the same table artifact and assert identical hashes for RE and RF.
 
 **External donors.** Read only the pinned BF16 input tables and tokenizers from the [weight audit](../docs/audits/external_graft_screen_v1.json). Reuse the exact byte-piece map, 13 excluded near-zero rows, 5,480 fit pieces and 1,370 check pieces. Normalize individual rows to unit length. Learn centering, scale and 128 principal components using only the fit pieces. Project all 6,850 usable shared pieces, apply one scalar to match scratch RMS over the fit rows, and write columns 0–127. Keep all other entries, including special tokens, at their seeded values. Do not regress onto a trained Hula table. That would introduce another trained donor.
 
@@ -61,8 +61,8 @@ For the learning curves, record the earliest measured point that stays at or bel
 ### Test shorter finished runs
 
 1. **Select on 1729.** Advance at most one external arm and one Raptor arm. Require lower 100M raw BPB than S and, for external donors, lower than the matching shuffle. Choose the lowest eligible BPB within each group. Report all nine arms even if none qualify. A null screen leaves shorter budgets unproven.
-2. **Try 90M first.** Retrain each finalist, scratch and the matching external shuffle from step zero with the full schedule scaled to 90M. Include RE whenever testing RF. Scale warmup, batch ramp, domain transitions, growth and cooldown together using [the pilot scaler](../models/kestrel25/config.py). Pair loaders and schedules within each budget. A 90M checkpoint midway through the 100M schedule answers a different question.
-3. **Find the smallest passing budget.** On the screening seed, try 80M only if 90M passes, then 50M only if 80M passes. Apply the quality and retention rules below on 1729 using the original cohort. Stop at the first failure. Log actual positions after batch rounding. Lock one budget per finalist before confirmation.
+2. **Try 90M first.** Retrain each finalist, scratch and the matching external shuffle from step zero with the full schedule scaled to 90M. Include RE whenever testing RF. Scale warmup, batch ramp, domain transitions, growth and cooldown together using [the pilot scaler](../models/kestrel25/config.py). Pair loaders and schedules within each budget. An intermediate checkpoint from the 100M schedule has only partially cooled down.
+3. **Find the smallest passing budget.** On the screening seed, try 80M only if 90M passes, then 50M only if 80M passes. Apply the quality and retention rules below on 1729 using the original cohort. Stop when the graft misses full-budget quality or fails a retention guardrail. If shortened scratch also matches, try the next smaller budget to see where they separate. Log actual positions after batch rounding. Lock one budget per finalist before confirmation.
 4. **Confirm on 1730 and 1731.** Repeat the chosen shortened arms and controls, plus a fresh 100M S and 100M finalist for each seed. Use the same seed for each comparison. Report screening and confirmation results separately. Score the reserved documents only after locking the choices. If the effect reverses across seeds, report it as unresolved.
 
 **Proposed pass rule to lock before launch.** On each confirmation seed, the shortened graft must equal or beat 100M S on raw BPB on both cohorts. It must beat same-budget S and its external shuffle where applicable. Only count replacement attributable to the graft when shortened S falls short of 100M S. If it also matches, credit the schedule for that budget reduction. Attribute the front-end benefit only when RF beats equal-budget RE. Flag a trade-off if full weighted validation loss rises by more than 0.5%, any domain BPB rises by more than 1%, or the paired 95% Lua interval is entirely below zero against 100M S. Use 10,000 paired Lua resamples within family. These are proposed guardrails. Report individual seed deltas and paired document or family-stratified pair intervals, keeping seed variation separate.
@@ -71,10 +71,12 @@ For the learning curves, record the earliest measured point that stays at or bel
 |---|---:|---:|---:|
 | 100M | 1,984 | 100,007,936 | — |
 | 90M | 1,786 | 90,046,464 | 9.96% |
-| 80M | 1,588 | 80,019,456 | 19.99% |
+| 80M | 1,588 | 80,052,224 | 19.95% |
 | 50M | 992 | 50,003,968 | 50.00% |
 
-Report **positions saved** as `1 − actual short positions / actual 100M scratch positions`. Report **time saved** using the same ratio for elapsed seconds, charging the graft for donor preparation, projection, fitting, training and equivalent evaluation. Show cold and cached costs, training-only GPU hours, peak memory and wall time separately. Treat donor pretraining as an existing investment. Claim a practical saving only with positive net time saved and no retention flag. If 90M fails, report that we have no demonstrated saving at that budget. A win at 100M warrants a longer replication before extrapolating to 1B.
+The completed 80M recipe has 32,768 more positions than the 80M milestone of a 100M run because the ramp rounds differently. Derive milestones from the active configuration and verify them against the loader log.
+
+Report **positions saved** as `1 − actual short positions / actual 100M scratch positions`. Report **time saved** using the same ratio for elapsed seconds, charging the graft for donor preparation, projection, fitting, training and equivalent evaluation. Show cold and cached costs, training-only GPU hours, peak memory and wall time separately. Treat donor pretraining as an existing investment. Claim a practical saving only with positive net time saved and no retention flag. If 90M fails, report no demonstrated saving at that budget. A win at 100M warrants a longer replication before extrapolating to 1B.
 
 ## 3. Test what compatibility predicts
 
@@ -87,7 +89,7 @@ Report **positions saved** as `1 − actual short positions / actual 100M scratc
 These are [prior measurements](../docs/external_graft_screen.md) averaged across recipients where applicable. Token retrieval measures whether a projected donor vector identifies the correct trained Hula row. Its value as a predictor of training gains is still open.
 
 - **Can the transfer be made?** We need accessible weights, unambiguous byte-piece mapping and enough independent directions for the chosen rank. Donor width, layer count and model size can differ. Never equate numeric token IDs. Preserve unmatched rows and the recipient's tied head.
-- **Does the correspondence help?** Compare retrieval, average cosine, actual token-weighted coverage by training domain and early BPB gains with the final advantage over scratch and shuffle. Check whether Nemotron and Inkling's retrieval lead or Qwen's smaller frozen-edit penalty predicts training benefit. Three donors give a descriptive comparison with limited power to generalize.
+- **Does the correspondence help?** Log donor-specific coverage and coverage after masking by domain. The shared mask holds transferred positions constant. Compare prior retrieval and cosine scores with early and final BPB gains over scratch and shuffle. Check whether Nemotron and Inkling's retrieval lead or Qwen's smaller frozen-edit penalty predicts training benefit. Three donors give a descriptive comparison with limited power to generalize.
 - **Can deeper computation transfer?** External arms test embeddings only. A future front-end fit needs matched causal positions on training documents, aligned feature spaces and a mapping between donor stages and recipient passes. Compare that fit to the same donor's embeddings alone. This experiment cannot establish transfer of Inkling's repeated computation.
 
 ## 4. Test which recipients benefit
@@ -100,7 +102,7 @@ Run a separate crossed comparison even if Kestrel-25M shows no gain. Selecting d
 | [Kestrel-50M](../queues/kestrel50_pilot_100m.yaml) | Same seven | Within-family comparison |
 | [Raptor-50M](../queues/mantis_raptor_pretrain_v2_pilot_100m.yaml) | Same seven | Similar parameter count, different routing architecture |
 
-Use identical external projections, masks and permutations per seed. Scale to each recipient's seeded RMS. Pair the two 50M models on the progressive v2 recipe, token stream, training budget and fixed 12-cycle evaluation. Compare the 25M and 50M Kestrels as whole training recipes because both size and schedule change. Exclude Raptor as a donor in this panel to avoid self-transfer.
+Screen both additional recipients on seed 1729 at 100M positions. Use identical external projections, masks and permutations per seed. Scale to each recipient's seeded RMS. Pair the two 50M models on the progressive v2 recipe, token stream, training budget and fixed 12-cycle evaluation. Compare the 25M and 50M Kestrels as whole training recipes because both size and schedule change. Exclude Raptor as a donor in this panel to avoid self-transfer.
 
 For each cell show `100 × (scratch BPB − graft BPB) / scratch BPB` and the analogous gain over its shuffle. Positive values indicate improvement. Compare the same donor's gains between recipients. A model with the best absolute loss can still have the smallest graft benefit. Require positive gains over both controls and a larger relative scratch gain on at least two of three donors on both confirmation seeds before calling a recipient more receptive. Otherwise report pair-specific results. Repeat all seven arms per compared recipient on those seeds for any ranking claim.
 

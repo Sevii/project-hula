@@ -18,6 +18,7 @@ from shared.model_api import (
     CUTTLEFISH_OP_MODES,
     FIREFLY_PHASE_MODES,
     NAUTILUS_STACK_MODES,
+    PORTIA_CANVAS_MODES,
     SCORPION_SKEPTIC_MODES,
     TERMITE_TORUS_MODES,
     asymmetric_gen_kwargs,
@@ -70,6 +71,7 @@ def score(
     phase_mode=None,
     op_mode=None,
     skeptic_mode=None,
+    canvas_mode=None,
 ):
     ids = tok.encode(item["prompt"], add_special_tokens=False).ids
     eos = tok.token_to_id("<|eos|>")
@@ -82,6 +84,7 @@ def score(
         phase_mode=phase_mode,
         op_mode=op_mode,
         skeptic_mode=skeptic_mode,
+        canvas_mode=canvas_mode,
     )
     tokens = model.generate_asymmetric(
         torch.tensor([ids], device=device),
@@ -148,6 +151,12 @@ def main():
         default=None,
         help="Scorpion-32M causal intervention (normal, off, echo_chamber, always_veto)",
     )
+    p.add_argument(
+        "--canvas-mode",
+        choices=PORTIA_CANVAS_MODES,
+        default=None,
+        help="Portia-28M causal intervention (normal, causal, diagonal_isolated)",
+    )
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     rows = select_pairs(args.pairs, args.per_family)
@@ -174,6 +183,7 @@ def main():
         "phase_mode": args.phase_mode,
         "op_mode": args.op_mode,
         "skeptic_mode": args.skeptic_mode,
+        "canvas_mode": args.canvas_mode,
         "models": [],
     }
     for ckpt in args.checkpoints:
@@ -195,6 +205,8 @@ def main():
             raise ValueError(f"--op-mode requires cuttlefish31, got {getattr(model, 'ARCH', None)!r}")
         if args.skeptic_mode is not None and getattr(model, "ARCH", None) != "scorpion32":
             raise ValueError(f"--skeptic-mode requires scorpion32, got {getattr(model, 'ARCH', None)!r}")
+        if args.canvas_mode is not None and getattr(model, "ARCH", None) != "portia28":
+            raise ValueError(f"--canvas-mode requires portia28, got {getattr(model, 'ARCH', None)!r}")
         hits = defaultdict(list)
         for row in rows:
             hits[row["family"]].append(
@@ -211,6 +223,7 @@ def main():
                         phase_mode=args.phase_mode,
                         op_mode=args.op_mode,
                         skeptic_mode=args.skeptic_mode,
+                        canvas_mode=args.canvas_mode,
                     )
                     for s in ("a", "b")
                 )

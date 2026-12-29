@@ -137,6 +137,10 @@ def load_model_from_ckpt(
                 from models.scorpion32.train import scorpion32_custom_kernels
 
                 kernels = scorpion32_custom_kernels()
+            elif arch == "portia28":
+                from models.portia28.train import portia28_custom_kernels
+
+                kernels = portia28_custom_kernels()
             else:
                 from models.mantis50.cli import custom_kernels
 
@@ -198,6 +202,13 @@ def load_model_from_ckpt(
             )
 
             model = Scorpion32Transformer(Scorpion32ModelConfig(**mcfg_dict), kernels).to(device)
+        elif arch == "portia28":
+            from models.portia28 import (
+                Portia28ModelConfig,
+                Portia28Transformer,
+            )
+
+            model = Portia28Transformer(Portia28ModelConfig(**mcfg_dict), kernels).to(device)
         elif arch == "mantis_prime":
             from models.mantis_prime import (
                 MantisPrimeModelConfig,

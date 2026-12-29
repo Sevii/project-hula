@@ -1,0 +1,20 @@
+batch: portia28_preflight
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 3
+
+jobs:
+  - name: portia28_preflight
+    description: "Portia-28M BF16 preflight (--pretrain-v2 pilot config): W=8 canvas & custom kernel parity, 20x 65K C8 <=12 GiB VRAM gate, isolation & cached decode"
+    est_min: 6
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    artifact: runs/portia28/preflight_v1.json
+    cmd:
+      - python
+      - -m
+      - models.portia28.preflight
+      - --output
+      - runs/portia28/preflight_v1.json

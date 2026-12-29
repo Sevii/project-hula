@@ -1,0 +1,29 @@
+batch: portia28_pilot_100m_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 15
+
+jobs:
+  - name: portia28_pilot_100m_v1
+    description: "100M Portia-28M pretraining pilot on mantis50_v1 (BF16 Muon, pretrain_v2 progressive C4->4/6->4/6/8, mb=4, ckpt-c8-only, custom sm_120 kernels)"
+    est_min: 40
+    run_dir: runs/portia28/portia28_pilot_100m_v1
+    artifact: runs/portia28/portia28_pilot_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.portia28.train
+      - --stage
+      - pilot
+      - --run-name
+      - portia28_pilot_100m_v1
+      - --pretrain-v2
+      - --micro-batch-size
+      - "4"
+      - --no-grad-ckpt
+      - --kernels
+      - custom
