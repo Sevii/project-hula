@@ -127,6 +127,7 @@ def main() -> None:
             assert torch.isfinite(p.grad).all(), f"Nonfinite grad on {name} at step {step_idx}"
             if step_idx == 1 or name.startswith("fsq_gear."):
                 assert p.grad.abs().sum().item() > 0.0, f"Dead zero grad on {name} at step {step_idx}"
+        assert bool((model.fsq_gear.e_step.grad.abs().sum(dim=-1) > 0).all().item()), "Dead e_step row"
         opt.step()
         model.update_load_balance_biases(0.05, zero_center=True)
     assert model.base.burrow_core.moe.load_balance_bias.mean().abs().item() < 1e-6
@@ -150,6 +151,11 @@ def main() -> None:
     with torch.no_grad():
         doc_logits = model(doc_ids, cycles=4, intra_doc_mask=True)[0]
         torch.testing.assert_close(doc_logits[0, 12:], doc_logits[1, 12:], atol=1e-5, rtol=1e-5)
+        kv_doc = model.make_cache(batch_size=2, max_seq_len=32, dtype=torch.float32, device="cpu")
+        model(doc_ids[:, :-1], cycles=0, cache=kv_doc, prefix_only=True, intra_doc_mask=True)
+        cached_doc_last = model(doc_ids[:, -1:], cycles=4, cache=kv_doc, intra_doc_mask=True)[0]
+        torch.testing.assert_close(cached_doc_last[0], cached_doc_last[1], atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(cached_doc_last, doc_logits[:, -1:], atol=1e-5, rtol=1e-5)
 
     # 6. Checkpointed vs. uncheckpointed BPTT gradient & exact MoE load-count parity
     ref_m = Weaver29Transformer(_tiny_cfg(grad_checkpoint_burrow=False)).train()

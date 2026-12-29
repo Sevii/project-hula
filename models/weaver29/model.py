@@ -18,6 +18,7 @@ Architecture:
 
 from __future__ import annotations
 
+import math
 from contextlib import nullcontext
 from typing import Any, Literal, get_args
 
@@ -62,7 +63,16 @@ class FSQOpcodeTapeGear(nn.Module):
         self.fsq_scale = nn.Parameter(torch.ones(fd))
         self.fsq_shift = nn.Parameter(torch.zeros(fd))
         self.w_from_fsq = nn.Linear(fd, d, bias=False)
+        # Continuous sinusoidal basis projection `[max_tape_steps, tape_head_dim]`:
+        # every row receives gradient at any depth C >= 2 and extrapolates smoothly to OOD C=20..28+.
         self.e_step = nn.Parameter(torch.empty(self.max_tape_steps, self.tape_head_dim))
+        n_pairs = self.max_tape_steps // 2
+        if n_pairs > 0:
+            denom = max(1, n_pairs - 1)
+            step_freqs = 1.0 / (64.0 ** (torch.arange(n_pairs, dtype=torch.float32) / float(denom)))
+        else:
+            step_freqs = torch.empty(0, dtype=torch.float32)
+        self.register_buffer("_step_freqs", step_freqs, persistent=False)
 
         # 2. 4-Head Micro-Tape Cross-Reader
         self.tape_norm = RMSNorm(d, eps=self.eps)
@@ -87,7 +97,8 @@ class FSQOpcodeTapeGear(nn.Module):
     def reset_parameters(self, init_std: float, resid_std: float) -> None:
         nn.init.normal_(self.w_to_fsq.weight, mean=0.0, std=init_std)
         nn.init.normal_(self.w_from_fsq.weight, mean=0.0, std=init_std)
-        nn.init.normal_(self.e_step, mean=0.0, std=init_std)
+        # Zero-init continuous step projection so any subspace orthogonal to training depths stays strictly 0 (zero OOD noise).
+        nn.init.zeros_(self.e_step)
         nn.init.normal_(self.w_q_t.weight, mean=0.0, std=init_std)
         nn.init.normal_(self.w_k_t.weight, mean=0.0, std=init_std)
         nn.init.normal_(self.w_v_t.weight, mean=0.0, std=init_std)
@@ -116,6 +127,26 @@ class FSQOpcodeTapeGear(nn.Module):
             codes = codes | (levels[..., m] << (2 * m))
         return codes
 
+    def step_basis(self, step_idx: int) -> torch.Tensor:
+        """Unit-norm continuous Fourier step basis `[max_tape_steps]` in FP32 for any `step_idx >= 0`."""
+        m = self.max_tape_steps
+        n_pairs = m // 2
+        pos = float(step_idx) + 0.5
+        parts: list[torch.Tensor] = []
+        if n_pairs > 0:
+            angles = pos * self._step_freqs.float()
+            parts.extend((angles.sin(), angles.cos()))
+        if m % 2 == 1:
+            parts.append(torch.ones(1, dtype=torch.float32, device=self.e_step.device))
+        return torch.cat(parts, dim=0) / math.sqrt(float(n_pairs + (m % 2)))
+
+    def step_key_for(self, step_idx: int, dtype: torch.dtype) -> torch.Tensor:
+        """Compute continuous, OOD-extrapolable step key `[1, 1, 1, tape_head_dim]`."""
+        with torch.autocast(device_type=self.e_step.device.type, enabled=False):
+            phi = self.step_basis(step_idx)
+            key = torch.matmul(phi, self.e_step.float())
+        return key.to(dtype).view(1, 1, 1, self.tape_head_dim)
+
     def emit_step(
         self,
         p_a: torch.Tensor,
@@ -142,8 +173,7 @@ class FSQOpcodeTapeGear(nn.Module):
                 z_fsq = u_bound + (z_snap - u_bound).detach()
 
         sym_vec = self.w_from_fsq(z_fsq.to(out_dtype))  # [B, T, d_model]
-        pos_idx = min(step_idx, self.max_tape_steps - 1)
-        step_key = self.e_step[pos_idx].to(sym_vec.dtype).view(1, 1, 1, self.tape_head_dim)
+        step_key = self.step_key_for(step_idx, sym_vec.dtype)
         k_c = self.w_k_t(sym_vec).view(b, t, self.n_tape_heads, self.tape_head_dim) + step_key
         v_c = self.w_v_t(sym_vec).view(b, t, self.n_tape_heads, self.tape_head_dim)
         return sym_vec, k_c, v_c, z_snap.detach()
@@ -213,8 +243,24 @@ class Weaver29Transformer(Mantis50Transformer):
         )
         return self.base.burrow_core.moe.grouped_weight_cache(mm_dtype, fuse_gate_up=True)
 
+    def enable_ctc_bridge(self) -> nn.Linear:
+        """Attach Stage-2 `W_ctc_bridge [d_model, d_model]` in place (idempotent) for Loop-Fuel CTC alignment."""
+        if self.fsq_gear.w_ctc_bridge is not None:
+            self.cfg.use_ctc_bridge = True
+            self.fsq_gear.use_ctc_bridge = True
+            return self.fsq_gear.w_ctc_bridge
+        ref_param = self.fsq_gear.w_from_fsq.weight
+        bridge = nn.Linear(self.cfg.d_model, self.cfg.d_model, bias=False).to(
+            device=ref_param.device, dtype=ref_param.dtype
+        )
+        nn.init.normal_(bridge.weight, mean=0.0, std=self.cfg.init_std)
+        self.fsq_gear.w_ctc_bridge = bridge
+        self.fsq_gear.use_ctc_bridge = True
+        self.cfg.use_ctc_bridge = True
+        return bridge
+
     def ctc_logits(self, sym_tape: torch.Tensor) -> torch.Tensor:
-        """Project `[B, T, C, d_model]` symbolic tape vectors to `[B, T, C, vocab_size]` CTC logits."""
+        """Project `[..., C, d_model]` symbolic tape vectors to `[..., C, vocab_size]` CTC logits."""
         if self.fsq_gear.w_ctc_bridge is None:
             raise RuntimeError("ctc_logits() requires Weaver29ModelConfig(use_ctc_bridge=True)")
         proj = self.fsq_gear.w_ctc_bridge(sym_tape)
@@ -282,6 +328,89 @@ class Weaver29Transformer(Mantis50Transformer):
         w_out = F.softmax(scores, dim=-1)
         return (lanes.float() * w_out.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
 
+    def _gear_b_step(
+        self,
+        lanes: torch.Tensor,
+        k_tape_list: list[torch.Tensor],
+        v_tape_list: list[torch.Tensor],
+        *,
+        step_idx: int,
+        fsq_mode: FSQMode,
+        corrupt_step: int,
+        rmsnorm_backend: str,
+        swiglu_backend: str,
+        use_ckpt: bool,
+        return_tape: bool,
+        need_snap: bool,
+    ) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
+        """Run one complete Gear B step (lane pool -> FSQ emit -> K/V append & stack -> tape read & SwiGLU).
+
+        When `use_ckpt=True`, both FSQ emission and tape stacking run inside activation checkpoints so saved
+        tape memory scales linearly `O(C)` instead of quadratically `O(C^2)` across cycles.
+        """
+        sym_out: torch.Tensor | None = None
+        snap_out: torch.Tensor | None = None
+
+        if use_ckpt:
+            if return_tape:
+                def _emit_with_tape(st: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+                    pa = self._pool_lanes(st)
+                    sv, kc, vc, _ = self.fsq_gear.emit_step(
+                        pa, step_idx=step_idx, fsq_mode=fsq_mode, corrupt_step=corrupt_step
+                    )
+                    return sv, kc, vc
+
+                sym_out, k_c, v_c = checkpoint(_emit_with_tape, lanes, use_reentrant=False)
+                if need_snap:
+                    with torch.no_grad():
+                        _, _, _, snap_out = self.fsq_gear.emit_step(
+                            self._pool_lanes(lanes.detach()),
+                            step_idx=step_idx,
+                            fsq_mode=fsq_mode,
+                            corrupt_step=corrupt_step,
+                        )
+            else:
+                def _emit_kv(st: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+                    pa = self._pool_lanes(st)
+                    _, kc, vc, _ = self.fsq_gear.emit_step(
+                        pa, step_idx=step_idx, fsq_mode=fsq_mode, corrupt_step=corrupt_step
+                    )
+                    return kc, vc
+
+                k_c, v_c = checkpoint(_emit_kv, lanes, use_reentrant=False)
+
+            k_tape_list.append(k_c)
+            v_tape_list.append(v_c)
+
+            def _read_stacked(st: torch.Tensor, *kv_items: torch.Tensor) -> torch.Tensor:
+                n_steps = len(kv_items) // 2
+                kt = torch.stack(kv_items[:n_steps], dim=3)
+                vt = torch.stack(kv_items[n_steps:], dim=3)
+                pa = self._pool_lanes(st)
+                return self.fsq_gear.read_and_update(
+                    st, pa, kt, vt, rmsnorm_backend=rmsnorm_backend, swiglu_backend=swiglu_backend
+                )
+
+            lanes_next = checkpoint(_read_stacked, lanes, *k_tape_list, *v_tape_list, use_reentrant=False)
+            return lanes_next, sym_out, snap_out
+
+        p_a = self._pool_lanes(lanes)
+        sym_vec, k_c, v_c, z_snap = self.fsq_gear.emit_step(
+            p_a, step_idx=step_idx, fsq_mode=fsq_mode, corrupt_step=corrupt_step
+        )
+        k_tape_list.append(k_c)
+        v_tape_list.append(v_c)
+        if return_tape:
+            sym_out = sym_vec
+        if need_snap:
+            snap_out = z_snap
+        k_tape = torch.stack(k_tape_list, dim=3)
+        v_tape = torch.stack(v_tape_list, dim=3)
+        lanes_next = self.fsq_gear.read_and_update(
+            lanes, p_a, k_tape, v_tape, rmsnorm_backend=rmsnorm_backend, swiglu_backend=swiglu_backend
+        )
+        return lanes_next, sym_out, snap_out
+
     def forward_hidden(
         self,
         input_ids: torch.Tensor,
@@ -289,6 +418,7 @@ class Weaver29Transformer(Mantis50Transformer):
         cycles: int | None = None,
         cache: Trapdoor24KVCache | None = None,
         prefix_only: bool = False,
+        gear: str = "compare",
         fsq_mode: FSQMode = "fsq",
         corrupt_step: int = 2,
         normalize: bool | None = None,
@@ -304,6 +434,8 @@ class Weaver29Transformer(Mantis50Transformer):
         use_flex_mask: bool = True,
     ) -> tuple[torch.Tensor | None, None, dict[str, Any] | None]:
         """Forward pass returning `(final_hidden, None, diagnostics)` (or `(None, None, None)` if `prefix_only`)."""
+        if gear != "compare":
+            raise ValueError(f"Weaver29Transformer does not support gear={gear!r}")
         if fsq_mode not in get_args(FSQMode):
             raise ValueError(f"Unknown fsq_mode {fsq_mode!r}")
         if compare_options is not None:
@@ -320,6 +452,12 @@ class Weaver29Transformer(Mantis50Transformer):
             raise ValueError("prefix_only=True requires a KV cache and cycles=0")
         if cache is not None:
             self._validate_cache(cache, b, c_req)
+
+        diag_mask: torch.Tensor | None = None
+        if active_mask is not None:
+            diag_mask = active_mask.to(device=input_ids.device, dtype=torch.bool)
+            if diag_mask.shape != (b, t):
+                raise ValueError(f"Expected active_mask shape {(b, t)}, got {tuple(diag_mask.shape)}")
 
         m = self.base
         assert m.prelude is not None and m.sync_core is not None and m.sync_anchor is not None
@@ -338,7 +476,18 @@ class Weaver29Transformer(Mantis50Transformer):
         use_intra = self.cfg.intra_doc_mask if intra_doc_mask is None else bool(intra_doc_mask)
         block_mask = None
         dense_mask = None
-        if cache is None and use_intra:
+        if cache is not None:
+            all_doc_ids = cache.update_doc_ids(input_ids, self.cfg.eos_id, start_pos)
+            if use_intra:
+                q_doc = all_doc_ids[:, start_pos:end_pos]
+                same_doc = q_doc[:, :, None] == all_doc_ids[:, None, :]
+                if t == 1:
+                    dense_mask = same_doc[:, None, :, :]
+                else:
+                    q_pos = torch.arange(start_pos, end_pos, device=input_ids.device).view(t, 1)
+                    k_pos = torch.arange(end_pos, device=input_ids.device).view(1, end_pos)
+                    dense_mask = (same_doc & (k_pos <= q_pos))[:, None, :, :]
+        elif use_intra:
             doc_ids = compute_doc_ids(input_ids, eos_id=self.cfg.eos_id)
             if input_ids.is_cuda and t >= 128 and use_flex_mask:
                 block_mask = self._document_mask(doc_ids)
@@ -451,39 +600,41 @@ class Weaver29Transformer(Mantis50Transformer):
                     prev_idx = idx.detach()
 
                 # --- Gear B: Snap-to-Grid FSQ + Cached-KV Micro-Tape Cross-Reader + SwiGLU ---
-                p_a = self._pool_lanes(lanes)
-                sym_vec, k_c, v_c, z_snap = self.fsq_gear.emit_step(
-                    p_a, step_idx=cyc, fsq_mode=fsq_mode, corrupt_step=corrupt_step
+                lanes, sym_vec, z_snap = self._gear_b_step(
+                    lanes,
+                    k_tape_list,
+                    v_tape_list,
+                    step_idx=cyc,
+                    fsq_mode=fsq_mode,
+                    corrupt_step=corrupt_step,
+                    rmsnorm_backend=rmsnorm_b,
+                    swiglu_backend=swiglu_b,
+                    use_ckpt=use_ckpt_b and not return_diagnostics,
+                    return_tape=return_tape,
+                    need_snap=return_diagnostics or return_tape,
                 )
-                k_tape_list.append(k_c)
-                v_tape_list.append(v_c)
-                if return_tape:
+                if sym_vec is not None:
                     sym_tape_list.append(sym_vec)
-                if return_diagnostics or return_tape:
+                if z_snap is not None:
                     snap_list.append(z_snap)
-
-                k_tape = torch.stack(k_tape_list, dim=3)  # [B, T, H_t, cyc+1, D_t]
-                v_tape = torch.stack(v_tape_list, dim=3)
-
-                if use_ckpt_b and not return_diagnostics:
-
-                    def _run_gear_b(st, pa, kt, vt):
-                        return self.fsq_gear.read_and_update(
-                            st, pa, kt, vt, rmsnorm_backend=rmsnorm_b, swiglu_backend=swiglu_b
-                        )
-
-                    lanes = checkpoint(_run_gear_b, lanes, p_a, k_tape, v_tape, use_reentrant=False)
-                else:
-                    lanes = self.fsq_gear.read_and_update(
-                        lanes, p_a, k_tape, v_tape, rmsnorm_backend=rmsnorm_b, swiglu_backend=swiglu_b
-                    )
 
                 if return_diagnostics and prev_bar is not None:
                     with torch.no_grad():
-                        cur_bar = lanes.mean(dim=-2)
-                        delta_rms = (cur_bar.float() - prev_bar.float()).pow(2).mean().sqrt()
-                        cur_rms = cur_bar.float().pow(2).mean().sqrt().clamp_min(1e-6)
-                        rel_deltas.append(float((delta_rms / cur_rms).item()))
+                        cur_bar = lanes.detach().float().mean(dim=-2)
+                        prev_f = prev_bar.detach().float()
+                        if diag_mask is not None:
+                            if bool(diag_mask.any().item()):
+                                cur_bar = cur_bar[diag_mask]
+                                prev_f = prev_f[diag_mask]
+                                delta_rms = (cur_bar - prev_f).pow(2).mean().sqrt()
+                                cur_rms = cur_bar.pow(2).mean().sqrt().clamp_min(1e-6)
+                                rel_deltas.append(float((delta_rms / cur_rms).item()))
+                            else:
+                                rel_deltas.append(0.0)
+                        else:
+                            delta_rms = (cur_bar - prev_f).pow(2).mean().sqrt()
+                            cur_rms = cur_bar.pow(2).mean().sqrt().clamp_min(1e-6)
+                            rel_deltas.append(float((delta_rms / cur_rms).item()))
 
         # 5. Weighted Lane Collapse + Normalized Exit Boundary + Token-Wise Coda SwiGLU
         coda = m.coda
@@ -510,11 +661,34 @@ class Weaver29Transformer(Mantis50Transformer):
                 )  # [B, T, C, n_fsq_groups]
             if return_diagnostics:
                 with torch.no_grad():
-                    lf = lanes.detach().float()
-                    lnorm = F.normalize(lf, dim=-1)
-                    gram = torch.einsum("btid,btjd->btij", lnorm, lnorm).mean(dim=(0, 1))
-                    off_mask = ~torch.eye(self.cfg.k_lanes, dtype=torch.bool, device=gram.device)
-                    lane_rms_per = lf.pow(2).mean(dim=-1).sqrt().mean(dim=(0, 1))
+                    has_active = diag_mask is None or bool(diag_mask.any().item())
+                    lf_full = lanes.detach().float()
+                    hs_full = h_sync.detach().float()
+                    pl_full = pooled.detach().float()
+                    if has_active:
+                        if diag_mask is not None:
+                            lf = lf_full[diag_mask]  # [N_act, K, D]
+                            hs_act = hs_full[diag_mask]
+                            pl_act = pl_full[diag_mask]
+                        else:
+                            lf = lf_full.reshape(-1, self.cfg.k_lanes, self.cfg.d_model)
+                            hs_act = hs_full.reshape(-1, self.cfg.d_model)
+                            pl_act = pl_full.reshape(-1, self.cfg.d_model)
+                        lnorm = F.normalize(lf, dim=-1)
+                        gram = torch.einsum("nid,njd->nij", lnorm, lnorm).mean(dim=0)
+                        off_mask = ~torch.eye(self.cfg.k_lanes, dtype=torch.bool, device=gram.device)
+                        lane_rms_per = lf.pow(2).mean(dim=-1).sqrt().mean(dim=0)
+                        lane_cos = float(gram[off_mask].mean().item())
+                        lane_rms_min = float(lane_rms_per.min().item())
+                        lane_rms_max = float(lane_rms_per.max().item())
+                        h_sync_rms = float(hs_act.pow(2).mean().sqrt().item())
+                        pooled_rms = float(pl_act.pow(2).mean().sqrt().item())
+                    else:
+                        lane_cos = 0.0
+                        lane_rms_min = 0.0
+                        lane_rms_max = 0.0
+                        h_sync_rms = 0.0
+                        pooled_rms = 0.0
                     diag.update(
                         {
                             "r_sync": self.cfg.r_sync,
@@ -524,29 +698,37 @@ class Weaver29Transformer(Mantis50Transformer):
                             "burrow_mean_switch_rate": sum(switch_rates) / max(1, len(switch_rates))
                             if switch_rates
                             else 0.0,
-                            "lane_mean_offdiag_cos": float(gram[off_mask].mean().item()),
-                            "lane_rms_min": float(lane_rms_per.min().item()),
-                            "lane_rms_max": float(lane_rms_per.max().item()),
-                            "h_sync_rms": float(h_sync.detach().float().pow(2).mean().sqrt().item()),
-                            "pooled_rms": float(pooled.detach().float().pow(2).mean().sqrt().item()),
+                            "lane_mean_offdiag_cos": lane_cos,
+                            "lane_rms_min": lane_rms_min,
+                            "lane_rms_max": lane_rms_max,
+                            "h_sync_rms": h_sync_rms,
+                            "pooled_rms": pooled_rms,
                         }
                     )
                     if snap_list:
-                        snaps = torch.stack(snap_list, dim=0)  # [C, B, T, fsq_dim]
-                        outer_frac = float((snaps.abs() > 1.0).float().mean().item())
-                        step_change = (
-                            float((snaps[1:] != snaps[:-1]).float().mean().item()) if len(snap_list) > 1 else 0.0
-                        )
-                        codes_all = torch.stack(
-                            [
-                                FSQOpcodeTapeGear.pack_opcodes(zs, self.cfg.n_fsq_groups, self.cfg.fsq_group_dim)
-                                for zs in snap_list
-                            ],
-                            dim=0,
-                        )  # [C, B, T, G]
-                        uniq_per_group = sum(
-                            int(torch.unique(codes_all[..., g]).numel()) for g in range(self.cfg.n_fsq_groups)
-                        ) / float(self.cfg.n_fsq_groups)
+                        if has_active:
+                            snaps = torch.stack(snap_list, dim=0)  # [C, B, T, fsq_dim]
+                            codes_all = torch.stack(
+                                [
+                                    FSQOpcodeTapeGear.pack_opcodes(zs, self.cfg.n_fsq_groups, self.cfg.fsq_group_dim)
+                                    for zs in snap_list
+                                ],
+                                dim=0,
+                            )  # [C, B, T, G]
+                            if diag_mask is not None:
+                                snaps = snaps[:, diag_mask, :]  # [C, N_act, fsq_dim]
+                                codes_all = codes_all[:, diag_mask, :]  # [C, N_act, G]
+                            outer_frac = float((snaps.abs() > 1.0).float().mean().item())
+                            step_change = (
+                                float((snaps[1:] != snaps[:-1]).float().mean().item()) if len(snap_list) > 1 else 0.0
+                            )
+                            uniq_per_group = sum(
+                                int(torch.unique(codes_all[..., g]).numel()) for g in range(self.cfg.n_fsq_groups)
+                            ) / float(self.cfg.n_fsq_groups)
+                        else:
+                            outer_frac = 0.0
+                            step_change = 0.0
+                            uniq_per_group = 0.0
                         diag["fsq_outer_bin_frac"] = outer_frac
                         diag["fsq_step_change_rate"] = step_change
                         diag["fsq_unique_codes_per_group"] = uniq_per_group
@@ -561,6 +743,7 @@ class Weaver29Transformer(Mantis50Transformer):
         cycles: int | None = None,
         cache: Trapdoor24KVCache | None = None,
         prefix_only: bool = False,
+        gear: str = "compare",
         fsq_mode: FSQMode = "fsq",
         corrupt_step: int = 2,
         normalize: bool | None = None,
@@ -580,6 +763,7 @@ class Weaver29Transformer(Mantis50Transformer):
             cycles=cycles,
             cache=cache,
             prefix_only=prefix_only,
+            gear=gear,
             fsq_mode=fsq_mode,
             corrupt_step=corrupt_step,
             normalize=normalize,
@@ -599,8 +783,12 @@ class Weaver29Transformer(Mantis50Transformer):
         logits = F.linear(h_out, self.tok_emb.weight)
         loss: torch.Tensor | None = None
         if targets is not None:
-            ce_fn = get_op("cross_entropy", self.kernels.backend_for("cross_entropy"))  # type: ignore[arg-type]
-            loss = ce_fn(h_out, self.tok_emb.weight, targets)
+            ce_backend = self.kernels.backend_for("cross_entropy")
+            ce_fn = get_op("cross_entropy", ce_backend)  # type: ignore[arg-type]
+            if ce_backend == "ref":
+                loss = ce_fn(logits, targets)
+            else:
+                loss = ce_fn(h_out, self.tok_emb.weight, targets)
         return logits, loss, diag
 
     @torch.no_grad()
@@ -634,6 +822,7 @@ class Weaver29Transformer(Mantis50Transformer):
         *,
         cycles_answer: int | None = None,
         eos_id: int | None = None,
+        gear: str = "compare",
         fsq_mode: FSQMode = "fsq",
         corrupt_step: int = 2,
         compare_options: Any = None,
@@ -641,6 +830,8 @@ class Weaver29Transformer(Mantis50Transformer):
         b, p_len = prompt_ids.shape
         if not p_len or max_new_tokens < 0:
             raise ValueError("Expected a nonempty prompt and nonnegative generation length")
+        if gear != "compare":
+            raise ValueError(f"Weaver29Transformer does not support gear={gear!r}")
         if compare_options is not None:
             raise ValueError(f"Weaver29Transformer does not support compare_options={compare_options!r}")
         if max_new_tokens == 0:

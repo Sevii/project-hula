@@ -9,6 +9,19 @@ from models.weaver29.config import WEAVER29_EXACT_PARAMS
 from models.weaver29.model import Weaver29Transformer
 from models.weaver29.train import parse_args
 
+# Exact training flags used by queues/weaver29_pilot_100m.yaml (minus --stage/--run-name).
+PILOT_TRAIN_ARGS = (
+    "--pretrain-v2",
+    "--micro-batch-size",
+    "4",
+    "--no-grad-ckpt",
+    "--kernels",
+    "custom",
+)
+PREFLIGHT_MAX_DEPTH_UPDATES = 20
+PREFLIGHT_MAX_DEPTH_CYCLES = 12
+PREFLIGHT_MAX_RESERVED_GIB = 12.0
+
 
 def check_gradients(model: Weaver29Transformer) -> None:
     """Confirm every FSQ Opcode Tape Gear parameter receives finite non-zero gradients."""
@@ -32,6 +45,10 @@ def check_gradients(model: Weaver29Transformer) -> None:
     ):
         if p.grad is None or not torch.isfinite(p.grad).all() or not p.grad.norm().item() > 0:
             raise RuntimeError(f"Missing or nonfinite gradient in Weaver-29M parameter {name}")
+    e_row_norms = fg.e_step.grad.abs().sum(dim=-1)
+    if not bool((e_row_norms > 0).all().item()):
+        dead = (e_row_norms == 0).nonzero(as_tuple=False).flatten().tolist()
+        raise RuntimeError(f"Dead zero-gradient step-basis rows {dead} in Weaver-29M e_step")
 
 
 def check_kernels(cfg) -> dict:
@@ -69,26 +86,26 @@ def check_kernels(cfg) -> dict:
 
 @torch.no_grad()
 def measure(model: Weaver29Transformer, ids: torch.Tensor, valid: torch.Tensor) -> dict:
-    """Measure per-cycle FSQ tape emission/read timing and discrete opcode richness."""
+    """Measure full per-cycle Gear B timing (pool, FSQ emit, K/V proj, tape stack, read & update) and opcode richness."""
     events = []
-    orig_read = model.fsq_gear.read_and_update
+    orig_gear_b = model._gear_b_step
 
-    def wrapped_read(*args, **kwargs):
+    def wrapped_gear_b(*args, **kwargs):
         start = torch.cuda.Event(enable_timing=True)
         stop = torch.cuda.Event(enable_timing=True)
         start.record()
-        out = orig_read(*args, **kwargs)
+        out = orig_gear_b(*args, **kwargs)
         stop.record()
         events.append((start, stop))
         return out
 
-    model.fsq_gear.read_and_update = wrapped_read
+    model._gear_b_step = wrapped_gear_b
     try:
         for _ in range(3):
             model.forward_hidden(ids, cycles=9, use_flex_mask=False)
         torch.cuda.synchronize()
     finally:
-        model.fsq_gear.read_and_update = orig_read
+        model._gear_b_step = orig_gear_b
 
     return {
         "fsq_gear_ms_per_cycle": sum(a.elapsed_time(b) for a, b in events) / max(1, len(events)),
@@ -105,6 +122,10 @@ def main() -> None:
         check_gradients,
         check_kernels=check_kernels,
         measure=measure,
+        train_args=PILOT_TRAIN_ARGS,
+        max_depth_updates=PREFLIGHT_MAX_DEPTH_UPDATES,
+        max_depth_cycles=PREFLIGHT_MAX_DEPTH_CYCLES,
+        max_reserved_gib=PREFLIGHT_MAX_RESERVED_GIB,
     )
 
 

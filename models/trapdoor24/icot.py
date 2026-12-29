@@ -44,7 +44,7 @@ from models.mantis_turbo.eval import eval_lua_exec as eval_lua_exec_mantis
 from models.mantis_turbo.model import MantisTurboTransformer
 from models.trapdoor24.eval import eval_lua_exec
 from models.trapdoor24.model import Trapdoor24Transformer
-from shared.model_api import MANTIS_ARCHES, RAPTOR_ARCHES
+from shared.model_api import MANTIS_ARCHES, RAPTOR_ARCHES, supports_kwarg
 
 ICoTModel = Trapdoor24Transformer | MantisTurboTransformer | Kestrel25Transformer
 
@@ -149,6 +149,7 @@ class Trapdoor24ICoTConfig:
     kl_coeff: float = 0.5  # Frozen Phase-2A teacher KL distillation in Phase 2C (0.0 = off)
     kl_temp: float = 1.5
     teacher_r_burrow: int = 8
+    ctc_coeff: float = 0.0  # Optional Weaver-29M Stage-2 CTC opcode alignment weight (e.g. 0.05)
 
     # Optimizer (MuonAdamW with gentle post-training LR!)
     optimizer: str = "muon"  # "muon" or "adamw"
@@ -1237,7 +1238,131 @@ def _lf_slices(xs: torch.Tensor, token_limit: int | None):
         yield slice(start, start + rows)
 
 
+def _compress_dropped_trace_for_ctc(
+    tok: Tokenizer,
+    trace: list[str],
+    drop_steps: int,
+    c_len: int,
+    pad_id: int,
+) -> list[int]:
+    """Compress dropped trace steps `trace[:drop_steps]` into a valid CTC target sequence fitting `c_len` cycles."""
+    d = max(0, min(int(drop_steps), len(trace)))
+    if d <= 0 or c_len <= 0:
+        return []
+    per_step: list[list[int]] = []
+    for st in trace[:d]:
+        ids = [tid for tid in tok.encode(st, add_special_tokens=False).ids if tid != pad_id]
+        if ids:
+            per_step.append(ids)
+    if not per_step:
+        return []
+
+    def _ctc_min_len(seq: list[int]) -> int:
+        if not seq:
+            return 0
+        return len(seq) + sum(1 for a, b in zip(seq, seq[1:]) if a == b)
+
+    flat = [tid for st in per_step for tid in st]
+    if _ctc_min_len(flat) <= c_len:
+        return flat
+
+    key_toks = [st[-1] for st in per_step]
+    if _ctc_min_len(key_toks) <= c_len:
+        return key_toks
+
+    dedup: list[int] = []
+    for tid in key_toks:
+        if not dedup or dedup[-1] != tid:
+            dedup.append(tid)
+    if len(dedup) <= c_len:
+        return dedup
+
+    idxs = [round(j * (len(dedup) - 1) / max(1, c_len - 1)) for j in range(c_len)]
+    out: list[int] = []
+    for idx in idxs:
+        tid = dedup[idx]
+        if not out or out[-1] != tid:
+            out.append(tid)
+    return out
+
+
+def _build_ctc_entries(
+    tok: Tokenizer,
+    items: list[tuple[str, list[str], str, int]],
+    valid_mask: torch.Tensor,
+    c_len: int,
+    pad_id: int,
+) -> list[tuple[int, list[int]] | None]:
+    """Pair each row with `(trigger_pos, dropped_trace_ctc_ids)` when trace steps were dropped."""
+    entries: list[tuple[int, list[int]] | None] = []
+    vm_cpu = valid_mask.detach().to("cpu")
+    for row_idx, (_prompt, trace, _ans, drop_steps) in enumerate(items):
+        if row_idx >= vm_cpu.shape[0]:
+            entries.append(None)
+            continue
+        row_valid = vm_cpu[row_idx].nonzero(as_tuple=False)
+        if row_valid.numel() == 0:
+            entries.append(None)
+            continue
+        trig_pos = int(row_valid[0].item())
+        target_ids = _compress_dropped_trace_for_ctc(tok, trace, drop_steps, c_len, pad_id)
+        entries.append((trig_pos, target_ids) if target_ids else None)
+    return entries
+
+
+def _compute_weaver_ctc_loss(
+    raw_model: Any,
+    sym_tape: torch.Tensor,
+    entries: list[tuple[int, list[int]] | None],
+    *,
+    pad_id: int,
+    mb_ctc_count: int,
+) -> torch.Tensor | None:
+    """Compute Weaver-29M Stage-2 CTC alignment loss over dropped-trace trigger positions."""
+    b, t_len, c_len, _ = sym_tape.shape
+    row_idxs: list[int] = []
+    pos_idxs: list[int] = []
+    flat_targets: list[int] = []
+    target_lens: list[int] = []
+    for i, entry in enumerate(entries):
+        if entry is None or i >= b:
+            continue
+        trig_pos, target_ids = entry
+        if not target_ids or trig_pos < 0 or trig_pos >= t_len:
+            continue
+        row_idxs.append(i)
+        pos_idxs.append(trig_pos)
+        flat_targets.extend(target_ids)
+        target_lens.append(len(target_ids))
+    if not row_idxs:
+        return None
+
+    device = sym_tape.device
+    row_t = torch.tensor(row_idxs, dtype=torch.long, device=device)
+    pos_t = torch.tensor(pos_idxs, dtype=torch.long, device=device)
+    sym_trig = sym_tape[row_t, pos_t]  # [N_trig, C, d_model]
+    ctc_logits = raw_model.ctc_logits(sym_trig)  # [N_trig, C, V]
+    with torch.amp.autocast(device_type=device.type, enabled=False):
+        log_probs = F.log_softmax(ctc_logits.float(), dim=-1).transpose(0, 1)  # [C, N_trig, V]
+        input_lengths = torch.full((len(row_idxs),), c_len, dtype=torch.long, device=device)
+        targets_t = torch.tensor(flat_targets, dtype=torch.long, device=device)
+        target_lengths = torch.tensor(target_lens, dtype=torch.long, device=device)
+        per_item = F.ctc_loss(
+            log_probs,
+            targets_t,
+            input_lengths,
+            target_lengths,
+            blank=pad_id,
+            reduction="none",
+            zero_infinity=True,
+        )
+        per_item = per_item / target_lengths.clamp_min(1).to(torch.float32)
+        return per_item.sum() / float(max(1, mb_ctc_count))
+
+
 def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
+    if cfg.ctc_coeff < 0.0:
+        raise ValueError(f"ctc_coeff must be >= 0, got {cfg.ctc_coeff}")
     if cfg.lf_microbatch_tokens is not None:
         if cfg.kl_coeff:
             raise ValueError("Loop Fuel row splitting requires teacher KL to be disabled")
@@ -1288,6 +1413,12 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
         parent_state=_init_ckpt,
     )
     del _init_ckpt
+    use_weaver_ctc = cfg.ctc_coeff > 0.0
+    if use_weaver_ctc:
+        if arch_name != "weaver29":
+            raise ValueError(f"ctc_coeff={cfg.ctc_coeff} is only supported for weaver29, got {arch_name!r}")
+        raw_model.enable_ctc_bridge()
+    mask_router = supports_kwarg(raw_model.forward, "active_mask")
     is_mantis = _is_mantis(raw_model)
     if cfg.kernels == "custom":
         raw_model.kernels.overrides.update({
@@ -1296,7 +1427,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             "trapdoor_mhc_mix_writeback": "custom",
             "trapdoor_moe_decode": "custom",
         })
-        if is_mantis:
+        if is_mantis and arch_name not in ("weaver29", "termite35", "nautilus24"):
             raw_model.kernels.overrides.update({
                 "mantis_compare_prep": "custom",
                 "mantis_compare_writeback": "custom",
@@ -1628,8 +1759,8 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             use_kl_now = (step >= p2b_end) and (cfg.kl_coeff > 0.0) and (teacher_model is not None)
 
             # Build all microbatches for this step so global-step weight denominator is exact!
-            # Structure: (xs, ys, ws, vm, use_intra, s_starts, s_lens, teacher_pack_or_None)
-            mbs: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, bool, list[int], list[int], Any]] = []
+            # Structure: (xs, ys, ws, vm, use_intra, s_starts, s_lens, teacher_pack_or_None, ctc_entries_or_None)
+            mbs: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, bool, list[int], list[int], Any, Any]] = []
             drop_fracs: list[float] = []
             lf_nonpad_toks = 0
             lf_total_toks = 0
@@ -1660,7 +1791,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                         eos_id=eos_id,
                         pad_id=pad_id,
                         device=device,
-                        pack=bool(cfg.pack_lf_batches and not use_kl_now),
+                        pack=bool(cfg.pack_lf_batches and not use_kl_now and not use_weaver_ctc),
                     )
                     lf_nonpad_toks += mb_nonpad
                     lf_total_toks += int(xs.numel())
@@ -1682,7 +1813,12 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                             w_trace=cfg.w_trace, w_answer=cfg.w_answer, w_eos=cfg.w_eos, device=device,
                         )
                         t_pack = (txs, ts, tl)
-                    mbs.append((xs, ys, ws, vm, mb_intra, ss, sl, t_pack))
+                    ctc_entries = (
+                        _build_ctc_entries(tok, lf_items, vm, r_burrow, pad_id)
+                        if (use_weaver_ctc and not mb_intra)
+                        else None
+                    )
+                    mbs.append((xs, ys, ws, vm, mb_intra, ss, sl, t_pack, ctc_entries))
             else:
                 for _ in range(cfg.pq_mbs_per_step):
                     pairs = _next_pq_pairs(cfg.pq_pairs_per_mb)
@@ -1711,7 +1847,10 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                             w_trace=cfg.w_trace, w_answer=cfg.w_answer, w_eos=cfg.w_eos, device=device,
                         )
                         t_pack = (txs, ts, tl)
-                    mbs.append((xs, ys, ws, vm, False, ss, sl, t_pack))
+                    ctc_entries = (
+                        _build_ctc_entries(tok, stu_items, vm, r_burrow, pad_id) if use_weaver_ctc else None
+                    )
+                    mbs.append((xs, ys, ws, vm, False, ss, sl, t_pack, ctc_entries))
 
                 ptr_rows = _next_ptr_rows(cfg.ptr_batch_size)
                 ptr_items: list[tuple[str, list[str], str, int]] = []
@@ -1725,45 +1864,55 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                     tok, ptr_items, max_len=cfg.ptr_max_len, eos_id=eos_id, pad_id=pad_id,
                     w_trace=cfg.w_trace, w_answer=cfg.w_answer, w_eos=cfg.w_eos, device=device,
                 )
-                mbs.append((pxs, pys, pws, pvm, False, pss, psl, None))
+                ptr_ctc = _build_ctc_entries(tok, ptr_items, pvm, r_burrow, pad_id) if use_weaver_ctc else None
+                mbs.append((pxs, pys, pws, pvm, False, pss, psl, None, ptr_ctc))
 
             if replay is not None:
                 rxs, rys, rws, rvm, r_intra, _ = replay.next_microbatch(device)
-                mbs.append((rxs, rys, rws, rvm, r_intra, [], [], None))
+                mbs.append((rxs, rys, rws, rvm, r_intra, [], [], None, None))
 
             # Equalize step contribution across microbatches cleanly:
             # Each microbatch normalizes its own weighted CE by its own active weight sum,
             # averaged across the `len(mbs)` microbatches (so 2048-tok replay doesn't drown short 10-tok answers!).
             n_mbs = len(mbs)
             n_kl_mbs = max(1, sum(1 for item in mbs if item[7] is not None))
+            n_ctc_mbs = max(
+                1,
+                sum(1 for item in mbs if item[8] is not None and any(e is not None for e in item[8])),
+            )
             t0 = time.perf_counter()
             optimizer.zero_grad(set_to_none=True)
             raw_model.reset_load_stats()
 
             step_ce_t = torch.zeros((), dtype=torch.float32, device=device)
             step_kl_t = torch.zeros((), dtype=torch.float32, device=device)
+            step_ctc_t = torch.zeros((), dtype=torch.float32, device=device)
             lf_mb_ce_tensors: list[tuple[str, torch.Tensor]] = []
             step_toks = 0
             step_flops = 0.0
-            for mb_index, (inputs, targets, weights, valid, use_intra, ss, sl, t_pack) in enumerate(mbs):
+            for mb_index, (inputs, targets, weights, valid, use_intra, ss, sl, t_pack, ctc_entries) in enumerate(mbs):
                 w_sum = weights.sum().clamp_min(1e-6)
                 v_cnt = valid.sum().to(torch.float32).clamp_min(1.0)
+                mb_ctc_count = (
+                    sum(1 for e in ctc_entries if e is not None) if ctc_entries is not None else 0
+                )
                 # Normalize each chunk by the full logical batch, including the z-loss.
                 limit = cfg.lf_microbatch_tokens if mb_index < len(lf_mb_families) else None
                 mb_ce_t = torch.zeros((), dtype=torch.float32, device=device)
                 for rows in _lf_slices(inputs, limit):
                     xs, ys, ws, vm = inputs[rows], targets[rows], weights[rows], valid[rows]
-                    # Count real prompt and target inputs, excluding right padding from router stats.
-                    mask_router = arch_name in (
-                        "kestrel25",
-                        *RAPTOR_ARCHES,
-                        "mantis_prime",
-                        "mantis_hive",
-                        "kestrel50",
+                    slice_ctc = ctc_entries[rows] if ctc_entries is not None else None
+                    need_tape = (
+                        use_weaver_ctc
+                        and slice_ctc is not None
+                        and any(e is not None for e in slice_ctc)
+                        and r_burrow > 0
                     )
+                    # Count real prompt and target inputs, excluding right padding from router stats.
                     load_kw = {"active_mask": xs.ne(pad_id)} if mask_router else {}
+                    tape_kw = {"return_tape": True} if need_tape else {}
                     with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
-                        logits, _, _ = compiled_model(
+                        logits, _, diag = compiled_model(
                             xs,
                             targets=None,
                             **_depth_kw(raw_model, r_burrow),
@@ -1771,11 +1920,24 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                             use_flex_mask=use_intra,
                             track_load=True,
                             **load_kw,
+                            **tape_kw,
                         )
                     ce_sum, unwt_sum, _, z_sum = weighted_cross_entropy_sum_and_z_loss(
                         logits, ys, ws, valid_mask=vm, z_loss_coeff=cfg.z_loss_coeff
                     )
                     mb_loss = (ce_sum / w_sum + z_sum / v_cnt) / float(n_mbs)
+                    if need_tape and diag is not None and "sym_tape" in diag:
+                        assert slice_ctc is not None
+                        ctc_chunk = _compute_weaver_ctc_loss(
+                            raw_model,
+                            diag["sym_tape"],
+                            slice_ctc,
+                            pad_id=pad_id,
+                            mb_ctc_count=mb_ctc_count,
+                        )
+                        if ctc_chunk is not None:
+                            mb_loss = mb_loss + (cfg.ctc_coeff / float(n_ctc_mbs)) * ctc_chunk
+                            step_ctc_t = step_ctc_t + ctc_chunk.detach() / float(n_ctc_mbs)
                     if t_pack is not None and teacher_model is not None:
                         txs, ts, tl = t_pack
                         kl_val = _compute_teacher_kl(
@@ -1806,6 +1968,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
 
             step_ce = float(step_ce_t.item())
             step_kl = float(step_kl_t.item())
+            step_ctc = float(step_ctc_t.item())
             for fam_name, ce_t in lf_mb_ce_tensors:
                 lf_family_losses.setdefault(fam_name, []).append(float(ce_t.item()))
 
@@ -1836,6 +1999,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                     "train_loss": step_ce,
                     "train_loss_ema": train_loss_ema,
                     "kl_loss": step_kl,
+                    "ctc_loss": step_ctc,
                     "lr": adam_lr,
                     "muon_lr": muon_lr if cfg.optimizer == "muon" else 0.0,
                     "r_burrow": r_burrow,
@@ -1915,6 +2079,7 @@ def main() -> None:
     parser.add_argument("--core-lr-mult", type=float, default=0.7)
     parser.add_argument("--kl-coeff", type=float, default=0.5)
     parser.add_argument("--kl-temp", type=float, default=1.5)
+    parser.add_argument("--ctc-coeff", type=float, default=0.0, help="Weaver-29M Stage-2 CTC opcode alignment weight")
     parser.add_argument("--paraphrase-train", action="store_true")
     parser.add_argument("--pq-max-len", type=int, default=288)
     parser.add_argument("--phase2c-anchor-prob", type=float, default=0.0)
@@ -1953,6 +2118,7 @@ def main() -> None:
         core_lr_mult=args.core_lr_mult,
         kl_coeff=args.kl_coeff,
         kl_temp=args.kl_temp,
+        ctc_coeff=args.ctc_coeff,
         paraphrase_train=args.paraphrase_train,
         pq_max_len=args.pq_max_len,
         phase2c_anchor_prob=args.phase2c_anchor_prob,

@@ -39,11 +39,14 @@ def asymmetric_gen_kwargs(
     gear: str = "compare",
     compare_options: Any = None,
     torus_mode: str | None = None,
+    fsq_mode: str | None = None,
 ) -> dict[str, Any]:
     """Build architecture-aware kwargs for `model.generate_asymmetric`."""
     arch = getattr(model, "ARCH", type(model).__name__)
     gen_fn = model.generate_asymmetric
     kw: dict[str, Any] = {"cycles_answer": cycles}
+    if arch == "weaver29" and gear != "compare":
+        raise ValueError(f"{arch} does not support gear={gear!r}")
     if supports_kwarg(gen_fn, "gear"):
         kw["gear"] = gear
     elif gear != "compare":
@@ -52,6 +55,10 @@ def asymmetric_gen_kwargs(
         if not supports_kwarg(gen_fn, "torus_mode"):
             raise ValueError(f"{arch} does not support torus_mode={torus_mode!r}")
         kw["torus_mode"] = torus_mode
+    if fsq_mode is not None:
+        if not supports_kwarg(gen_fn, "fsq_mode"):
+            raise ValueError(f"{arch} does not support fsq_mode={fsq_mode!r}")
+        kw["fsq_mode"] = fsq_mode
     if compare_options is not None or supports_kwarg(gen_fn, "compare_options"):
         kw["compare_options"] = compare_options
     return kw
@@ -64,6 +71,7 @@ def hidden_eval_kwargs(
     gear: str = "compare",
     collapse_lanes: bool = False,
     torus_mode: str | None = None,
+    fsq_mode: str | None = None,
     compare_options: Any = None,
     intra_doc_mask: bool = False,
 ) -> dict[str, Any]:
@@ -71,10 +79,18 @@ def hidden_eval_kwargs(
     arch = getattr(model, "ARCH", "")
     fwd_fn = model.forward_hidden
     if arch not in MANTIS_ARCHES:
-        if gear != "compare" or collapse_lanes or torus_mode is not None or compare_options is not None:
+        if (
+            gear != "compare"
+            or collapse_lanes
+            or torus_mode is not None
+            or fsq_mode is not None
+            or compare_options is not None
+        ):
             raise ValueError(f"{arch or type(model).__name__} does not support Mantis/Termite causal overrides")
         return {"r_burrow": cycles, "intra_doc_mask": intra_doc_mask}
     kw: dict[str, Any] = {"cycles": cycles, "intra_doc_mask": intra_doc_mask}
+    if arch == "weaver29" and gear != "compare":
+        raise ValueError(f"{arch} does not support gear={gear!r}")
     if supports_kwarg(fwd_fn, "gear"):
         kw["gear"] = gear
     elif gear != "compare":
@@ -87,6 +103,10 @@ def hidden_eval_kwargs(
         if not supports_kwarg(fwd_fn, "torus_mode"):
             raise ValueError(f"{arch} does not support torus_mode={torus_mode!r}")
         kw["torus_mode"] = torus_mode
+    if fsq_mode is not None:
+        if not supports_kwarg(fwd_fn, "fsq_mode"):
+            raise ValueError(f"{arch} does not support fsq_mode={fsq_mode!r}")
+        kw["fsq_mode"] = fsq_mode
     if compare_options is not None:
         if not supports_kwarg(fwd_fn, "compare_options"):
             raise ValueError(f"{arch} does not support compare_options={compare_options!r}")

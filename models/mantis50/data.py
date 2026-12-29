@@ -17,8 +17,15 @@ from models.kestrel25.data import (
     training_loader,
     verify_manifest,
 )
+from models.mantis50.nextgen_data import (
+    NEXTGEN_MIX_PERCENT,
+    NEXTGEN_RECIPE,
+    NEXTGEN_ROOT,
+    build_role_weights_for_cfg,
+    easy_domains_for_cfg,
+    is_nextgen_recipe,
+)
 from models.mantis_turbo.config import MantisTurboDepthSchedule
-from models.mantis_turbo.train import _build_role_weights
 
 VARIANTS = ("prime", "raptor", "hive")
 HORIZONS = {"pilot": 100_000_000, "1b": 1_000_000_000, "full": 2_000_000_000}
@@ -57,10 +64,10 @@ class Mantis50DataConfig:
     not come from the historical 1B Kestrel training configuration.
     """
 
-    recipe: ClassVar[str] = "mantis50_v1"
     data_mix: ClassVar[str] = "v3_1b"
     model: ClassVar[TokenSpec] = TokenSpec()
     horizons: ClassVar[dict[str, int]] = HORIZONS
+    data_recipe: str = "mantis50_v1"
     stage: str = "pilot"
     data_dir: str = V3_ROOT
     micro_batch_size: int = 4
@@ -83,7 +90,13 @@ class Mantis50DataConfig:
     domain_weights: dict[str, float] = field(init=False)
     cooldown_domain_weights: dict[str, float] = field(init=False)
 
+    @property
+    def recipe(self) -> str:
+        return self.data_recipe
+
     def __post_init__(self):
+        if self.data_recipe not in ("mantis50_v1", NEXTGEN_RECIPE):
+            raise ValueError(f"Unknown data_recipe {self.data_recipe!r}")
         if self.stage not in self.horizons:
             raise ValueError(f"Unknown stage {self.stage!r}")
         if self.seq_len != 2048 or self.batch_tokens != 2 * self.initial_batch_tokens:
@@ -92,9 +105,10 @@ class Mantis50DataConfig:
             raise ValueError(
                 "Use microbatch 2 or 4 to keep both sides of each pair together"
             )
+        mix_table = NEXTGEN_MIX_PERCENT if is_nextgen_recipe(self) else MIX_PERCENT
         for i, key in enumerate(("domain_weights", "cooldown_domain_weights")):
-            weights = {d: p[i] / 100 for d, p in MIX_PERCENT.items()}
-            if math.fsum(weights.values()) != 1 or any(w < 0 for w in weights.values()):
+            weights = {d: p[i] / 100 for d, p in mix_table.items()}
+            if abs(math.fsum(weights.values()) - 1.0) > 1e-9 or any(w < 0 for w in weights.values()):
                 raise ValueError(f"Invalid {key} in {self.recipe}")
             object.__setattr__(self, key, weights)
 
@@ -165,16 +179,22 @@ class Mantis50DataConfig:
         )
 
 
-def check_manifest(cfg):
-    if verify_manifest(cfg) != MANIFEST_SHA256:
+def check_manifest(cfg) -> str:
+    digest = verify_manifest(cfg)
+    if is_nextgen_recipe(cfg):
+        if not digest:
+            raise ValueError("nextgen_1b_v1 requires an audited MANIFEST.json")
+        return digest
+    if digest != MANIFEST_SHA256:
         raise ValueError("Mantis-50M requires the audited v3 manifest")
+    return digest
 
 
 def open_training_stream(cfg, checkpoint=None):
     """Preflight all physical splits, including those first used after the easy phase."""
     check_manifest(cfg)
     budget_plan(cfg, checkpoint)
-    loader = training_loader(cfg, _build_role_weights(cfg))
+    loader = training_loader(cfg, build_role_weights_for_cfg(cfg))
     if checkpoint is not None:
         loader.load_state_dict(checkpoint["loader_state"])
     return loader
@@ -185,8 +205,8 @@ def next_batch(cfg, loader, seen, device):
     if seen >= cfg.total_tokens:
         raise StopIteration
     if seen >= cfg.easy_split_end_tokens:
-        for domain in EASY_DOMAINS:
-            if loader.active_splits[domain] != "train":
+        for domain in easy_domains_for_cfg(cfg):
+            if domain in loader.active_splits and loader.active_splits[domain] != "train":
                 loader.switch_domain_split(domain, "train")
     rows = cfg.current_batch_tokens(seen) // cfg.seq_len
     if rows != loader.global_batch_seqs:
@@ -200,7 +220,7 @@ def next_batch(cfg, loader, seen, device):
 def audit(cfg):
     from scripts.audit_kestrel_pretrain import replay
 
-    check_manifest(cfg)
+    manifest_sha = check_manifest(cfg)
     report = replay(cfg)
     for domain, stats in report["domains"].items():
         if (
@@ -220,7 +240,7 @@ def audit(cfg):
         recipe=cfg.recipe,
         variants=VARIANTS,
         config=asdict(cfg),
-        manifest_sha256=MANIFEST_SHA256,
+        manifest_sha256=manifest_sha,
         loader_sha256=file_sha(Path("shared/data.py")),
         recipe_sha256=file_sha(Path(__file__)),
     )
@@ -230,10 +250,12 @@ def audit(cfg):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", choices=HORIZONS, required=True)
-    parser.add_argument("--data-dir", default=V3_ROOT)
+    parser.add_argument("--data-recipe", choices=("mantis50_v1", NEXTGEN_RECIPE), default="mantis50_v1")
+    parser.add_argument("--data-dir", default=None)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    cfg = Mantis50DataConfig(stage=args.stage, data_dir=args.data_dir)
+    data_dir = args.data_dir or (NEXTGEN_ROOT if args.data_recipe == NEXTGEN_RECIPE else V3_ROOT)
+    cfg = Mantis50DataConfig(stage=args.stage, data_recipe=args.data_recipe, data_dir=data_dir)
     result = json.dumps(audit(cfg), indent=2, allow_nan=False)
     if args.output:
         args.output.parent.mkdir(exist_ok=True, parents=True)

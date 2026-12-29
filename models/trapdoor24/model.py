@@ -139,7 +139,7 @@ class DensePartialRoPEBlock(nn.Module):
 
         if cache is not None:
             k_full, v_full = cache.update(bank_idx, k, v, start_pos)
-            attn_out = _cached_causal_sdpa(q, k_full, v_full, start_pos)
+            attn_out = _cached_causal_sdpa(q, k_full, v_full, start_pos, dense_mask=dense_mask)
         else:
             attn_out = intra_doc_sdpa(q, k, v, block_mask=block_mask, dense_mask=dense_mask, is_causal=True)
 
@@ -708,7 +708,7 @@ class BurrowMoECore(nn.Module):
         q = self.wq(z_a).view(b, t, self.n_q_heads, self.head_dim).transpose(1, 2)
         q = apply_partial_rope_single(self.q_norm(q), cos, sin, self.rotary_dim)
         if is_cached:
-            attn_out = _cached_causal_sdpa(q, k_mem, v_mem, start_pos)
+            attn_out = _cached_causal_sdpa(q, k_mem, v_mem, start_pos, dense_mask=dense_mask)
         else:
             attn_out = intra_doc_sdpa(q, k_mem, v_mem, block_mask=block_mask, dense_mask=dense_mask, is_causal=True)
         out = self.wo(attn_out.transpose(1, 2).contiguous().view(b, t, self.n_q_heads * self.head_dim))
@@ -908,9 +908,31 @@ class Trapdoor24KVCache:
         shape = (batch_size, cfg.n_kv_heads, self.max_seq_len, cfg.head_dim)
         self.k_banks = [torch.empty(shape, dtype=dtype, device=device) for _ in range(self.n_banks)]
         self.v_banks = [torch.empty(shape, dtype=dtype, device=device) for _ in range(self.n_banks)]
+        self._doc_ids: torch.Tensor | None = None
+        self._eos_cumsum: torch.Tensor | None = None
 
     def persistent_bytes(self) -> int:
         return sum(t.numel() * t.element_size() for t in (*self.k_banks, *self.v_banks))
+
+    def update_doc_ids(self, input_ids: torch.Tensor, eos_id: int, start_pos: int) -> torch.Tensor:
+        """Track per-position document IDs across cached chunks and return `[B, start_pos + T]`."""
+        b, t = input_ids.shape
+        end_pos = start_pos + t
+        if self._doc_ids is None or self._eos_cumsum is None or self._doc_ids.device != input_ids.device:
+            self._doc_ids = torch.zeros((self.batch_size, self.max_seq_len), dtype=torch.int32, device=input_ids.device)
+            self._eos_cumsum = torch.zeros(
+                (self.batch_size, self.max_seq_len), dtype=torch.int32, device=input_ids.device
+            )
+        is_eos = (input_ids == int(eos_id)).to(torch.int32)
+        prev_eos = (
+            torch.zeros((b, 1), dtype=torch.int32, device=input_ids.device)
+            if start_pos == 0
+            else self._eos_cumsum[:, start_pos - 1 : start_pos]
+        )
+        cs = prev_eos + is_eos.cumsum(dim=-1, dtype=torch.int32)
+        self._eos_cumsum[:, start_pos:end_pos] = cs
+        self._doc_ids[:, start_pos:end_pos] = cs - is_eos
+        return self._doc_ids[:, :end_pos]
 
     def update(
         self,
@@ -933,10 +955,13 @@ def _cached_causal_sdpa(
     k: torch.Tensor,
     v: torch.Tensor,
     start_pos: int,
+    dense_mask: torch.Tensor | None = None,
 ) -> torch.Tensor:
     t_q = q.shape[2]
     t_k = k.shape[2]
     enable_gqa = q.shape[1] != k.shape[1]
+    if dense_mask is not None:
+        return F.scaled_dot_product_attention(q, k, v, attn_mask=dense_mask, is_causal=False, enable_gqa=enable_gqa)
     if t_q == 1:
         return F.scaled_dot_product_attention(q, k, v, is_causal=False, enable_gqa=enable_gqa)
     if start_pos == 0 and t_q == t_k:

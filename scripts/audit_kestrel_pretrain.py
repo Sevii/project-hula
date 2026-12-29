@@ -21,7 +21,10 @@ from models.kestrel25.data import (
     validation_kind,
     verify_manifest,
 )
-from models.kestrel25.train import _build_role_weights
+from models.mantis50.nextgen_data import (
+    build_role_weights_for_cfg,
+    easy_domains_for_cfg,
+)
 from shared.data import (
     ROLE_ANSWER,
     DomainShardStream,
@@ -246,7 +249,7 @@ def replay(cfg):
     if any(x % (micro * t) for x in (cfg.initial_batch_tokens, cfg.batch_tokens)):
         raise ValueError("Batch sizes must be divisible by a microbatch")
     easy = cfg.easy_split_end_tokens > 0
-    loader = training_loader(cfg, _build_role_weights(cfg))
+    loader = training_loader(cfg, build_role_weights_for_cfg(cfg))
     plan = budget_plan(cfg)
     validation_steps = {}
     schedule = cfg.build_depth_schedule()
@@ -270,7 +273,7 @@ def replay(cfg):
     max_target = 0
     for update in range(1, len(schedule) + 1):
         if easy and seen >= cfg.easy_split_end_tokens:
-            for d in ("prontoqa", "lua_exec", "lua_exec_pairs"):
+            for d in easy_domains_for_cfg(cfg):
                 if d in loader.streams:
                     loader.switch_domain_split(d, "train")
             easy = False
@@ -431,7 +434,7 @@ def main():
     result = json.dumps(report, indent=2, allow_nan=False)
     if args.output:
         if (
-            cfg.data_mix == "v3_1b"
+            cfg.data_mix in ("v3_1b", "nextgen_1b_v1")
             and args.all_pools
             and report["pool_overlap"]["matches"]
         ):

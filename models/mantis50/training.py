@@ -29,7 +29,7 @@ from models.mantis50.data import (
     next_batch,
 )
 from models.mantis50.model import Mantis50ModelConfig
-from models.mantis_turbo.train import _build_role_weights
+from models.mantis50.nextgen_data import build_role_weights_for_cfg
 from shared.kernels.registry import KernelConfig
 from shared.muon import MuonAdamW
 from shared.optim import (
@@ -114,8 +114,9 @@ class Mantis50TrainConfig(Mantis50DataConfig):
         return cls(**kwargs)
 
     def restore_checkpoint(self, state, model, opt, loader, schedule, device):
+        expected_manifest = check_manifest(self)
         return restore(
-            self, state, MANIFEST_SHA256, model, opt, loader, schedule, device
+            self, state, expected_manifest, model, opt, loader, schedule, device
         )
 
     def learning_rates(self, seen):
@@ -355,7 +356,7 @@ def validate(model, validation, kind, device, *, depth_triple=None):
         # Probe the primary domain plus Lua and rule cohorts when present.
         primary = next(iter(batches))
         probe_domains = [primary]
-        for extra in ("lua_exec", "prontoqa"):
+        for extra in ("lua_exec", "prontoqa", "reading_twins"):
             if extra in batches and extra not in probe_domains:
                 probe_domains.append(extra)
         was_training = model.training
@@ -397,10 +398,13 @@ def _train(cfg, model_cls, directory, *, retry_nonfinite=False):
         not torch.cuda.is_available() or not torch.cuda.is_bf16_supported()
     ):
         raise RuntimeError("CUDA BF16 is required for the GPU recipe")
-    check_manifest(cfg)
+    manifest_sha = check_manifest(cfg)
+    manifest_obj = json.loads((Path(cfg.data_dir) / "MANIFEST.json").read_text())
     identity = {
-        "manifest_sha256": MANIFEST_SHA256,
-        "tokenizer_sha256": file_sha(Path("data/lua_sft/tokenizer.json")),
+        "manifest_sha256": manifest_sha,
+        "tokenizer_sha256": manifest_obj.get(
+            "tokenizer_sha256", file_sha(Path("data/lua_sft/tokenizer.json"))
+        ),
     }
     state = (
         load_checkpoint(cfg.resume_from, arch=model_cls.ARCH)
@@ -408,7 +412,7 @@ def _train(cfg, model_cls, directory, *, retry_nonfinite=False):
         else None
     )
     plan = budget_plan(cfg, state)
-    loader = training_loader(cfg, _build_role_weights(cfg))
+    loader = training_loader(cfg, build_role_weights_for_cfg(cfg))
     schedule = cfg.build_depth_schedule()
     torch.manual_seed(cfg.seed)
     model = model_cls(cfg.model, cfg.kernels).to(device)

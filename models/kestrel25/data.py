@@ -16,6 +16,18 @@ from shared.data import (
 EASY_DOMAINS = ("prontoqa", "lua_exec", "lua_exec_pairs")
 
 
+def _easy_domains(cfg):
+    if getattr(cfg, "data_recipe", getattr(cfg, "recipe", None)) == "nextgen_1b_v1":
+        return ("prontoqa", "lua_exec", "lua_exec_pairs", "reading_twins")
+    return EASY_DOMAINS
+
+
+def _expected_manifest_recipe(cfg):
+    if getattr(cfg, "data_recipe", getattr(cfg, "recipe", None)) == "nextgen_1b_v1":
+        return "nextgen_1b_v1"
+    return "kestrel_v3"
+
+
 def file_sha(path):
     with path.open("rb") as fh:
         return hashlib.file_digest(fh, "sha256").hexdigest()
@@ -27,15 +39,18 @@ def verify_manifest(cfg, tokenizer=Path("data/lua_sft/tokenizer.json")):
     root = Path(cfg.data_dir)
     path = root / "MANIFEST.json"
     manifest = json.loads(path.read_text())
+    expected_recipe = _expected_manifest_recipe(cfg)
+    tok_path = Path(manifest["tokenizer_path"]) if "tokenizer_path" in manifest and Path(manifest["tokenizer_path"]).is_file() else tokenizer
     if (
-        manifest["recipe"] != "kestrel_v3"
-        or file_sha(tokenizer) != manifest["tokenizer_sha256"]
+        manifest["recipe"] != expected_recipe
+        or file_sha(tok_path) != manifest["tokenizer_sha256"]
     ):
         raise ValueError("Wrong v3 dataset or tokenizer")
+    easy_domains = _easy_domains(cfg)
     for d in cfg.domain_weights:
         directory = resolve_domain_dir(root, d, cfg.seq_len, prefer_binpack=True)
         required = ["train"]
-        if d in EASY_DOMAINS and cfg.easy_split_end_tokens:
+        if d in easy_domains and cfg.easy_split_end_tokens:
             required.append("train_easy")
         if d != "lua_exec_pairs":
             required.append("val")
@@ -91,10 +106,11 @@ def budget_plan(cfg, checkpoint=None):
     plan, debt = {}, {}
     seen = 0
     easy = bool(cfg.easy_split_end_tokens)
+    easy_domains = _easy_domains(cfg)
     active = {}
     for step in range(1, len(cfg.build_depth_schedule()) + 1):
         if easy and seen >= cfg.easy_split_end_tokens:
-            for d in EASY_DOMAINS:
+            for d in easy_domains:
                 if d in loader.streams:
                     loader.switch_domain_split(d, "train")
             easy = False
@@ -104,11 +120,11 @@ def budget_plan(cfg, checkpoint=None):
                 paired = isinstance(stream, PairedDomainShardStream)
                 directory = stream.paired_dir if paired else stream.domain_dir
                 key = directory.relative_to(loader.root).as_posix()
-                if name in EASY_DOMAINS and directory.name != (
+                if name in easy_domains and directory.name != (
                     "train_easy" if easy else "train"
                 ):
                     raise ValueError(f"Missing required curriculum split for {name}")
-                if name not in EASY_DOMAINS and directory.name != "train":
+                if name not in easy_domains and directory.name != "train":
                     raise ValueError(f"Unexpected training split for {name}")
                 active[name] = plan.setdefault(
                     key,

@@ -37,6 +37,7 @@ def eval_prontoqa_pairs(
     gear: GearMode = "compare",
     compare_options: Any = None,
     torus_mode: str | None = None,
+    fsq_mode: str | None = None,
     max_pairs: int = 200,
     device: torch.device,
 ) -> dict[str, Any]:
@@ -48,6 +49,7 @@ def eval_prontoqa_pairs(
         gear=gear,
         compare_options=compare_options,
         torus_mode=torus_mode,
+        fsq_mode=fsq_mode,
     )
     rows = [json.loads(l) for l in pairs_jsonl.open("r", encoding="utf-8") if l.strip()][:max_pairs]
     n_pairs = 0
@@ -100,6 +102,7 @@ def eval_lua_exec(
     gear: GearMode = "compare",
     compare_options: Any = None,
     torus_mode: str | None = None,
+    fsq_mode: str | None = None,
     max_items: int = 200,
     device: torch.device,
 ) -> dict[str, Any]:
@@ -113,6 +116,7 @@ def eval_lua_exec(
         gear=gear,
         compare_options=compare_options,
         torus_mode=torus_mode,
+        fsq_mode=fsq_mode,
     )
     all_rows = [json.loads(l) for l in eval_jsonl.open("r", encoding="utf-8") if l.strip()]
     if max_items > 0 and len(all_rows) > max_items:

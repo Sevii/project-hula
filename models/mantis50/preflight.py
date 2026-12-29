@@ -11,8 +11,8 @@ import torch
 
 from models.kestrel25.data import budget_plan, training_loader, validation_data
 from models.mantis50.data import MANIFEST_SHA256, check_manifest, next_batch
+from models.mantis50.nextgen_data import build_role_weights_for_cfg as _build_role_weights
 from models.mantis50.training import build_optimizer, train_step
-from models.mantis_turbo.train import _build_role_weights
 from shared.optim import ModelEMA, evaluate_val_losses
 
 # Absolute logit errors for the BF16 first-token comparison. The fused v1
@@ -301,11 +301,18 @@ def run_preflight(
     parser.add_argument("--max-depth-updates", type=int, default=max_depth_updates)
     parser.add_argument("--max-depth-cycles", type=int, default=max_depth_cycles)
     parser.add_argument("--max-reserved-gib", type=float, default=max_reserved_gib)
+    parser.add_argument("--data-recipe", choices=("mantis50_v1", "nextgen_1b_v1"), default=None)
+    parser.add_argument("--data-dir", default=None)
     args = parser.parse_args()
     if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
         raise RuntimeError("Preflight requires CUDA BF16")
-    cfg = parse_args(["--stage", "pilot", "--run-name", "preflight", *train_args])
-    check_manifest(cfg)
+    extra_args = list(train_args)
+    if args.data_recipe is not None:
+        extra_args.extend(["--data-recipe", args.data_recipe])
+    if args.data_dir is not None:
+        extra_args.extend(["--data-dir", args.data_dir])
+    cfg = parse_args(["--stage", "pilot", "--run-name", "preflight", *extra_args])
+    manifest_sha = check_manifest(cfg)
     eff_max_depth_cycles = (
         args.max_depth_cycles
         if args.max_depth_cycles is not None
@@ -316,7 +323,7 @@ def run_preflight(
         "attention": "compiled FlexAttention",
         "gpu": torch.cuda.get_device_name(),
         "torch": str(torch.__version__),
-        "manifest_sha256": MANIFEST_SHA256,
+        "manifest_sha256": manifest_sha,
         "parameters": parameters,
         "recipe": cfg.recipe,
         "train_args": list(train_args),

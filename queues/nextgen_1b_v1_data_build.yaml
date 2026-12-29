@@ -1,0 +1,39 @@
+batch: nextgen_1b_v1_data_build
+defaults:
+  group: cpu
+  snapshot: true
+  min_free_disk_gb: 25
+
+jobs:
+  - name: nextgen_1b_v1_pack
+    description: "Generate decontaminated reading_twins, schema_tables_logs, state_transitions, WASM-verified lua_func_tests and pack pinned shards_8k_nextgen_v1"
+    est_min: 25
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+      - "~/Projects/hula/data/lua_sft/lua.wasm"
+    artifact: "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+    cmd:
+      - python
+      - -m
+      - scripts.prepare_nextgen_data
+      - --source-v3
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3"
+      - --output
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1"
+
+  - name: nextgen_1b_v1_audit_1b
+    description: "Full CPU single-pass replay & val-overlap audit of shards_8k_nextgen_v1 at 1B horizon"
+    depends_on: [nextgen_1b_v1_pack]
+    est_min: 5
+    artifact: runs/audits/nextgen_1b_v1_audit_1b.json
+    cmd:
+      - python
+      - -m
+      - models.mantis50.data
+      - --stage
+      - 1b
+      - --data-recipe
+      - nextgen_1b_v1
+      - --output
+      - runs/audits/nextgen_1b_v1_audit_1b.json

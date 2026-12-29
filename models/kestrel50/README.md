@@ -1,8 +1,23 @@
 # Kestrel-50M (`kestrel50`)
 
-> **The short version:** Kestrel-50M is a **50,461,840-parameter** (`96.25 MiB` BF16) successor to [Kestrel-25M](../kestrel25/README.md) that pairs the untied 4-Sync [Mantis-50M](../mantis50/) front end with **two post-fetch once-per-token FiLM specialist banks** (Gear A + Gear B), keeping the entire recurrent loop 100% dense and L2-resident (**`4.17 MiB`** loop weights vs. Mantis-Raptor's `51.54 MiB`) with **`12.0 MiB`** fixed KV cache at `T = 2,048`.
+Kestrel-50M combines [Kestrel-25M](../kestrel25/README.md)’s dense recurrent loop with the four independent Sync blocks of [Mantis-50M](../mantis50/). It asks how much reasoning a model can retain when it selects specialists just once per token.
 
-Full architecture & motivation: **[docs/model_concepts/kestrel50_concept.md](../../docs/model_concepts/kestrel50_concept.md)**
+On the first cycle, one bank of specialists processes retrieved context and a second processes differences between the four lanes. Later cycles reuse their outputs to modulate the dense layers. This keeps the recurrent weights small enough to fit in the RTX 5070 Ti’s L2 cache, at **4.17 MiB** in BF16 compared with **51.54 MiB** for [Mantis-Raptor](../mantis_raptor/README.md).
+
+[Architecture and motivation](../../docs/model_concepts/kestrel50_concept.md) · [1B results and checkpoint guide](RESULTS.md) · [Modal training guide](MODAL.md)
+
+## 1B results
+
+**Hold the 2B extension.** At nine cycles, Kestrel Path A decoded at **154 tokens/s** on the RTX 5070 Ti, about 24% faster than Raptor. It solved **14/200** long rule pairs against Raptor’s **81/200**. Prime top-4 led Kestrel on paired Lua execution, **287/600** to **245/600**.
+
+| Nine-cycle evaluation | 1B base | Loop Fuel Path A | M5 SFT | M5 + Lua RLOO |
+| --- | ---: | ---: | ---: | ---: |
+| PrOntoQA 1–3 hops /200 | 0 | 114 | 165 | 167 |
+| PrOntoQA 4–5 hops /200 | 0 | 14 | 24 | 21 |
+| Lua execution pairs /600 | 209 | 245 | 223 | 222 |
+| Math/Lua pilot | 1.78% | 8.56% | 17.00% | 17.22% |
+
+For fast inference, **M5 at six cycles** reached 194 tokens/s and solved just one fewer pair on each rule split than at nine cycles. For Lua execution, keep **Path A**. A separate guided maze run solved **23/36** fresh games by selecting settings in a supplied Lua program. Direct navigation solved **0/36**.
 
 ---
 

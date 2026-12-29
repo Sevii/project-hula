@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 from dataclasses import replace
 
 from models.mantis50.cli import parse_pretrain_args
@@ -37,10 +36,6 @@ def parse_args(argv=None) -> Weaver29TrainConfig:
             "d_ff_sym": {
                 "type": int,
                 "help": "Symbolic-continuous SwiGLU width in Gear B (default: 1920)",
-            },
-            "use_ctc_bridge": {
-                "action": argparse.BooleanOptionalAction,
-                "help": "Attach Stage-2 X-Ray CTC alignment bridge W_ctc_bridge (default: False in pretraining)",
             },
         },
         dense_decode=False,

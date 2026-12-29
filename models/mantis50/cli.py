@@ -3,6 +3,7 @@
 import argparse
 
 from models.mantis50.data import HORIZONS
+from models.mantis50.nextgen_data import NEXTGEN_RECIPE, NEXTGEN_ROOT
 from shared.kernels.registry import KernelConfig
 
 
@@ -68,6 +69,7 @@ def parse_pretrain_args(
     p.add_argument("--horizon-scaled-ema", action=argparse.BooleanOptionalAction)
     p.add_argument("--save-pre-growth-ckpt", action=argparse.BooleanOptionalAction)
     p.add_argument("--mask-all-eos-transitions", action=argparse.BooleanOptionalAction)
+    p.add_argument("--data-recipe", choices=("mantis50_v1", NEXTGEN_RECIPE), default=None)
     p.add_argument("--data-dir")
     args = p.parse_args(argv)
     if args.stage is None:
@@ -131,6 +133,14 @@ def parse_pretrain_args(
         extra["retry_nonfinite"] = (
             True if args.retry_nonfinite is None else bool(args.retry_nonfinite)
         )
+
+    if args.data_recipe is not None:
+        extra["data_recipe"] = args.data_recipe
+        if args.data_recipe == NEXTGEN_RECIPE:
+            if args.data_dir is None:
+                extra["data_dir"] = NEXTGEN_ROOT
+            if args.mask_all_eos_transitions is None:
+                extra["mask_all_eos_transitions"] = True
 
     return train_config(
         run_name=args.run_name,

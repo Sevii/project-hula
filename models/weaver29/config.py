@@ -133,6 +133,14 @@ class Weaver29TrainConfig(Mantis50ContinuationConfig):
     runs_dir: str = "runs/weaver29"
     zero_center_balance_bias: bool = True
 
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.model.use_ctc_bridge:
+            raise ValueError(
+                "use_ctc_bridge=True is trained only in Stage-2 iCoT (--ctc-coeff > 0); "
+                "keep use_ctc_bridge=False during pretraining to avoid untrained parameters"
+            )
+
     @classmethod
     def resume(cls, path, name):
         return cls._resume(path, name, WEAVER29_ARCH, Weaver29ModelConfig)

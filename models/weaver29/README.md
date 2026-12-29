@@ -30,7 +30,7 @@ Full design & plan: **[docs/model_concepts/next_gen_20_40m_looping_concepts.md](
 # 2. Unit & training recovery test suite (CPU-safe)
 .venv/bin/pytest -v models/weaver29/tests/
 
-# 3. GPU preflight gate (BF16 custom kernel parity, FSQ kill-switches, VRAM, isolation & decode)
+# 3. GPU preflight gate (pilot --pretrain-v2 flags, FSQ STE & custom kernel parity, 20x C12 <=12 GiB VRAM, isolation & decode)
 uv run hula-q submit queues/weaver29_preflight.yaml
 
 # 4. 100M Weaver-29M pretraining pilot (BF16 Muon, pretrain_v2 progressive depth, custom sm_120 kernels)
