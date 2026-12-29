@@ -96,6 +96,7 @@ mlruns/
 !models/*/assets/*.jpg
 !models/*/assets/*.png
 !posters/*.png
+!docs/figures/*.png
 
 # Secrets & credentials
 secrets.env

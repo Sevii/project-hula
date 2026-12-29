@@ -212,3 +212,31 @@ def test_saved_control_config(recipe):
     model, _ = load_model_from_ckpt(path, "cpu")
     assert model.cfg == control.model
     assert len(model.base.sync_core) == 1 and model.base.burrow_core.moe.top_k == 4
+
+
+def test_continue_from_legacy_pilot_missing_new_default_fields(recipe, monkeypatch):
+    cls = type(recipe)
+    monkeypatch.setitem(cls.horizons, "pilot", 630)
+    monkeypatch.setitem(cls.horizons, "continue_1b", 1000)
+    pilot = replace(recipe, stage="pilot", model=tiny(top_k=4))
+    path = run_training(pilot) / "ckpt_final.pt"
+    state = torch.load(path, weights_only=False)
+    for key in (
+        "mask_all_eos_transitions",
+        "depth_schedule_mode",
+        "zero_center_balance_bias",
+        "horizon_scaled_ema",
+        "ckpt_c12_only",
+        "save_pre_growth_ckpt",
+        "retry_nonfinite",
+    ):
+        state["train_config"].pop(key, None)
+    torch.save(state, path)
+
+    cfg = cls.continue_from_pilot(path, "legacy_top4_cont")
+    out = run_training(cfg)
+    assert (out / "summary.json").exists()
+
+    bad = replace(cfg, mask_all_eos_transitions=True, run_name="legacy_top4_bad")
+    with pytest.raises(ValueError, match="mask_all_eos_transitions"):
+        run_training(bad)

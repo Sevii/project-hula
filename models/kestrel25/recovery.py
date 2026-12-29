@@ -6,6 +6,7 @@ import os
 import shutil
 import tempfile
 from contextlib import contextmanager
+from dataclasses import MISSING, fields, is_dataclass
 from pathlib import Path
 
 import torch
@@ -64,8 +65,20 @@ def restore(cfg, state, manifest_sha, model, optimizer, loader, schedule, device
     ignore = {"run_name", "runs_dir", "resume_from", "log_every", "ckpt_every"}
     current = cfg.to_dict()
     saved = state["train_config"]
+    defaults = (
+        {f.name: f.default for f in fields(cfg) if f.default is not MISSING}
+        if is_dataclass(cfg)
+        else {}
+    )
     changed = [
-        key for key in current if key not in ignore and current[key] != saved.get(key)
+        key
+        for key in current
+        if key not in ignore
+        and (
+            current[key] != saved[key]
+            if key in saved
+            else (key not in defaults or current[key] != defaults[key])
+        )
     ]
     if changed or state.get("manifest_sha256") != manifest_sha:
         raise ValueError(f"Checkpoint settings or dataset changed: {changed}")

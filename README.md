@@ -121,7 +121,27 @@ Design concepts for future directions (such as [Kestrel-Mantis](docs/model_conce
 
 ---
 
-## Key Technical Reports & Scorecards
+## Benchmark Charts & Key Technical Reports
+
+All four benchmark figures below are generated reproducibly from audited repository scores via [`scripts/make_benchmark_charts.py`](scripts/make_benchmark_charts.py) (both PNG and SVG saved under [`docs/figures/`](docs/figures/)).
+
+### 1. External Reasoning & Code (`math_lua_v1` Pilot Across All 10 Architectures)
+
+![math_lua_v1 Pilot Leaderboard Across All 10 Architectures](docs/figures/benchmark_math_lua_leaderboard.png)
+
+### 2. Controlled 50M Scaling Study (`Mantis-Prime` vs. `Mantis-Hive` vs. `Mantis-Raptor`)
+
+![Mantis-50M Progression and Causal Interventions](docs/figures/benchmark_mantis50_comparison.png)
+
+### 3. Spatial Memory, Latent Loop Depth & Causal Maze Ablations
+
+![Unassisted Maze Solving, Latent Loop Scaling and Causal Circuit Ablations](docs/figures/benchmark_maze_navigation.png)
+
+### 4. Single-GPU Engineering (`RTX 5070 Ti` · Blackwell `sm_120`)
+
+![Custom CUDA Kernel Speedups, Decode Throughput and 1B Pretraining Budget](docs/figures/benchmark_speed_efficiency.png)
+
+### Full Technical Reports & Scorecards
 
 - **[Mantis-Turbo Technical Report](docs/mantis_turbo_technical_report.md)** — Full architecture, Blackwell `sm_120` kernels, post-training pipeline, and causal ablations
 - **[What We Learned from the Three Mantis-50M Models](docs/mantis50_1b_design_comparison.md)** — Head-to-head 1B + Path A + M5 comparison of Prime, Hive, and Raptor with Holm-adjusted McNemar tests and inference interventions
@@ -201,6 +221,19 @@ hula/
 
 ---
 
+## Custom Training, RL, Mazes & Arcade
+
+Project Hula includes a complete custom training and environment stack built for tiny looped transformers — read the full walkthrough in **[docs/custom_training.md](docs/custom_training.md)**:
+
+- **[Rust Data Synthesis & Packing (`crates/`)](crates/README.md)** — `hula-synth` (deterministic algorithmic, pointer-grid & Lua 5.4 VM traces) and `hula-pack` (parallel `uint16` binpacking, 4-role loss sidecars & lockstep counterfactual twin shards)
+- **[Shared Post-Training (`shared/posttrain/`)](shared/posttrain/README.md)** — Model-agnostic PyTorch SFT, verifiable Lua 5.4 WASM RLOO (zero Docker), and strict manifest/tokenizer contracts ([v2 spec](docs/posttrain_v2.md))
+- **[Loop-Fuel Progressive Trace-Dropping (`iCoT`)](docs/loop_fuel_release_v1_exp6a_results.md)** — 10-family `1.2M`-row audited reasoning curriculum that gradually drops explicit trace steps into silent recurrent loops
+- **[Maze Loop-Fuel, Rollouts & Maze RL (`maze_loop_fuel/`)](maze_loop_fuel/README.md)** — Dihedral-deduplicated counterfactual twins, DFS rollouts (`34/36` & `33/36` unseen solves), targeted recovery, 7-way [Maze Reuse](maze_loop_fuel/reuse/README.md), and [online Maze RL](maze_loop_fuel/rl/README.md) (`direct`, `guided`, and unrestricted `lua` policies)
+- **[Hula Arcade (`arcade/`)](arcade/README.md)** — 13 deterministic offline/CLI/RL games ([5 twin puzzles](arcade/index.html), [6 games of chance](arcade/chance/README.md), [Expedition](arcade/expedition/README.md), and Maze) with [Arcade Benchmark v1](arcade/benchmark/README.md) and unified [Arcade RL](arcade/rl/README.md)
+- **[Targeted Diagnostic Curricula](docs/training_curriculum_v1.md)** — Balanced choice permutations, Two Orchards paired exploration, and Podman-sandboxed tool demonstrations
+
+---
+
 ## Hardware, Data & Infrastructure Guides
 
 Lower-level workstation details, dataset inventories, and operational runbooks live in dedicated docs:
@@ -209,5 +242,4 @@ Lower-level workstation details, dataset inventories, and operational runbooks l
 - **[Training Data Inventory & Formats](docs/trainingdata.md)** — Token counts, shard manifests, tokenizers, and packing formats
 - **[Custom Kernel Authoring Guide](docs/kernel_authoring.md)** — Blackwell `sm_120` CUDA 13.2 conventions, `torch.library.custom_op` patterns, and 5-stage gatekeeper
 - **[Job Queue Runbook (`hula-q`)](docs/queue.md)** — Snapshot-isolated `pueue` execution for local/remote GPU runs
-- **[Post-Training Guide](docs/posttrain_v2.md)** — SFT, Loop-Fuel iCoT, and verifiable Lua 5.4 WASM RLOO rules and defaults
 - **[Model X-Ray & Research Dashboard](docs/research.md)** — Activation heatmaps, sparse autoencoder features, and mechanistic diagnostics
