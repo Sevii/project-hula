@@ -792,6 +792,7 @@ class Kestrel50Transformer(Mantis50Transformer):
         freeze_p_b: bool = False,
         uniform_p_a: bool = False,
         uniform_p_b: bool = False,
+        compare_options: Any = None,
         track_load: bool = False,
         active_mask: torch.Tensor | None = None,
         intra_doc_mask: bool | None = None,
@@ -800,6 +801,10 @@ class Kestrel50Transformer(Mantis50Transformer):
         """Forward pass returning `(final_hidden, None, diagnostics)` (or `(None, None, None)` if `prefix_only`)."""
         if gear not in get_args(GearMode):
             raise ValueError(f"Unknown gear mode {gear!r}")
+        if compare_options is not None:
+            raise ValueError(
+                f"Kestrel50Transformer does not support compare_options={compare_options!r}"
+            )
 
         b, t = input_ids.shape
         start_pos = 0 if cache is None else cache.seq_len
@@ -1163,6 +1168,7 @@ class Kestrel50Transformer(Mantis50Transformer):
         freeze_p_b: bool = False,
         uniform_p_a: bool = False,
         uniform_p_b: bool = False,
+        compare_options: Any = None,
         track_load: bool = False,
         active_mask: torch.Tensor | None = None,
         intra_doc_mask: bool | None = None,
@@ -1184,6 +1190,7 @@ class Kestrel50Transformer(Mantis50Transformer):
             freeze_p_b=freeze_p_b,
             uniform_p_a=uniform_p_a,
             uniform_p_b=uniform_p_b,
+            compare_options=compare_options,
             track_load=track_load,
             active_mask=active_mask,
             intra_doc_mask=intra_doc_mask,
@@ -1245,10 +1252,15 @@ class Kestrel50Transformer(Mantis50Transformer):
         freeze_p_b: bool = False,
         uniform_p_a: bool = False,
         uniform_p_b: bool = False,
+        compare_options: Any = None,
     ) -> torch.Tensor:
         b, p_len = prompt_ids.shape
         if not p_len or max_new_tokens < 0:
             raise ValueError("Expected a nonempty prompt and nonnegative generation length")
+        if compare_options is not None:
+            raise ValueError(
+                f"Kestrel50Transformer does not support compare_options={compare_options!r}"
+            )
         if max_new_tokens == 0:
             return prompt_ids[:, :0]
         device = prompt_ids.device

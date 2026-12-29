@@ -28,6 +28,7 @@ def training_image(model, arch):
         "shared/data.py",
         "shared/muon.py",
         "shared/optim.py",
+        "shared/provenance.py",
         "shared/telemetry.py",
         "data/lua_sft/tokenizer.json",
     ):
@@ -105,6 +106,10 @@ def train_worker(
     expected_gpu,
     runs,
     pilot=None,
+    pre_growth=None,
+    stable_1b=None,
+    stage=None,
+    extra_args=None,
     check_model=None,
 ):
     import shutil
@@ -115,7 +120,16 @@ def train_worker(
     from models.mantis50.training import run_training
     from models.trapdoor24.kernels.verify import verify_sinkhorn_extremes
 
-    stage = "continue_1b" if pilot is not None else "pilot"
+    sources = sum(x is not None for x in (pilot, pre_growth, stable_1b))
+    if sources > 1:
+        raise ValueError("Choose at most one continuation source (pilot, pre_growth, or stable_1b)")
+    if stage is None:
+        if stable_1b is not None:
+            stage = "continue_2b"
+        elif pilot is not None or pre_growth is not None:
+            stage = "continue_1b"
+        else:
+            stage = "pilot"
     gpu = torch.cuda.get_device_name()
     print(
         f"{gpu} | torch {torch.__version__} | {modal.current_function_call_id()}",
@@ -136,14 +150,20 @@ def train_worker(
     if summary.exists():
         return str(summary)
     args = ["--run-name", run_name]
-    if pilot is not None:
+    if stable_1b is not None:
+        cfg = parse_args([*args, "--continue-from-1b-stable", str(stable_1b)])
+    elif pre_growth is not None:
+        cfg = parse_args(
+            [*args, "--continue-from-pre-growth", str(pre_growth), "--target-stage", stage]
+        )
+    elif pilot is not None:
         cfg = parse_args([*args, "--continue-from-pilot", str(pilot)])
     else:
         cfg = parse_args(
             [
                 *args,
                 "--stage",
-                "pilot",
+                stage,
                 "--data-dir",
                 local,
                 "--micro-batch-size",
@@ -151,6 +171,7 @@ def train_worker(
                 "--no-grad-ckpt",
                 "--kernels",
                 "custom",
+                *(list(extra_args) if extra_args else []),
             ]
         )
     raw = latest_raw(directory, cfg.build_depth_schedule().cooldown_step)

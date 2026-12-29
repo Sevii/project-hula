@@ -173,8 +173,11 @@ def test_asymmetric_prefill_cached_decode_and_document_isolation():
             last = model(ids[:, -1:], cycles=cyc, cache=kv)[0]
             torch.testing.assert_close(last, full[:, -1:], atol=1e-5, rtol=1e-5)
 
-        gen = model.generate_asymmetric(ids[:, :8], max_new_tokens=4, cycles_answer=4)
+        gen = model.generate_asymmetric(ids[:, :8], max_new_tokens=4, cycles_answer=4, compare_options=None)
         assert gen.shape[0] == 1 and 1 <= gen.shape[1] <= 4
+        assert model(ids[:, :8], cycles=4, compare_options=None)[0] is not None
+        with pytest.raises(ValueError, match="compare_options"):
+            model.generate_asymmetric(ids[:, :8], max_new_tokens=1, cycles_answer=4, compare_options={"unsupported": True})
 
     # Packed-document isolation
     model = Kestrel50Transformer(tiny()).eval()

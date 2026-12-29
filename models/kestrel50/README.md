@@ -34,4 +34,8 @@ uv run hula-q submit queues/kestrel50_preflight.yaml
 
 # 4. 100M Kestrel-50M pretraining smoke test / pilot (mantis50_v1, BF16 Muon, pretrain_v2 defaults)
 uv run hula-q submit queues/kestrel50_pilot_100m.yaml
+
+# 5. Or train on Modal H100s (see models/kestrel50/MODAL.md)
+.venv/bin/modal run scripts/modal_kestrel50.py --check-image-only
+.venv/bin/modal run --detach scripts/modal_kestrel50.py
 ```

@@ -21,7 +21,7 @@ from models.mantis_turbo.config import MantisTurboDepthSchedule
 from models.mantis_turbo.train import _build_role_weights
 
 VARIANTS = ("prime", "raptor", "hive")
-HORIZONS = {"pilot": 100_000_000, "full": 2_000_000_000}
+HORIZONS = {"pilot": 100_000_000, "1b": 1_000_000_000, "full": 2_000_000_000}
 MANIFEST_SHA256 = "2f623c4b590c17b8656b3f6cccf2d336e96b12e90d7a77c3a6449ac9d0a8832d"
 
 # Percent of scheduled positions during the first 80% and final 20%.

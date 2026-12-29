@@ -1301,9 +1301,13 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                 "mantis_compare_prep": "custom",
                 "mantis_compare_writeback": "custom",
                 "mantis_compare_decode": (
-                    "torch" if arch_name in RAPTOR_ARCHES else "custom"
+                    "torch"
+                    if (arch_name in RAPTOR_ARCHES or arch_name == "kestrel50")
+                    else "custom"
                 ),
             })
+            if arch_name == "kestrel50":
+                raw_model.kernels.overrides["kestrel_film_swiglu"] = "custom"
     raw_model.train()
 
     # Load iCoT datasets (either Loop-Fuel multi-family JSONL or legacy PrOntoQA + pointer dir)
@@ -1754,6 +1758,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                         *RAPTOR_ARCHES,
                         "mantis_prime",
                         "mantis_hive",
+                        "kestrel50",
                     )
                     load_kw = {"active_mask": xs.ne(pad_id)} if mask_router else {}
                     with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):

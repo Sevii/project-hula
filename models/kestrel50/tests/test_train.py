@@ -89,6 +89,72 @@ def test_continue_pilot_and_recover_both_film_banks(recipe, monkeypatch):
     assert expected["schedule_state"] == actual["schedule_state"]
 
 
+def test_continue_from_1b_stable_to_2b_and_exact_resume(recipe, monkeypatch):
+    cls = type(recipe)
+    monkeypatch.setitem(cls.horizons, "pilot", 630)
+    monkeypatch.setitem(cls.horizons, "1b", 630)
+    monkeypatch.setitem(cls.horizons, "continue_2b", 1000)
+
+    # Fresh 1B run saves ckpt_stable.pt right before cooldown and finishes 1B
+    run_1b = run_training(replace(recipe, stage="1b", depth_schedule_mode="progressive"))
+    stable_path = run_1b / "ckpt_stable.pt"
+    assert stable_path.is_file()
+    stable_state = torch.load(stable_path, weights_only=False)
+    assert stable_state["step"] == 11  # cooldown_step for 630-token fixture
+
+    # Reject non-stable step (e.g. ckpt_final.pt) and non-1b stage (e.g. pilot)
+    with pytest.raises(ValueError, match="800M ckpt_stable.pt"):
+        run_training(cls.continue_from_1b_stable(run_1b / "ckpt_final.pt", "bad_final"))
+    pilot = run_training(replace(recipe, stage="pilot", run_name="pilot_not_1b"))
+    with pytest.raises(ValueError, match="stage='1b'"):
+        cls.continue_from_1b_stable(pilot / "ckpt_stable.pt", "bad_pilot")
+
+    # Branch from 800M ckpt_stable.pt to 2B with zero LR dip and exact mid-run resume
+    cfg_2b = cls.continue_from_1b_stable(stable_path, "ext_2b")
+    assert cfg_2b.stage == "continue_2b"
+    assert cfg_2b.learning_rates(stable_state["tokens_seen"]) == (cfg_2b.peak_lr, cfg_2b.muon_lr)
+    run_2b = run_training(replace(cfg_2b, ckpt_every=2))
+    summary = json.loads((run_2b / "summary.json").read_text())
+    assert (summary["resumed_at"], summary["tokens_seen"]) == (11, 1024)
+    assert summary["provenance"]["parent"]["stage"] == "1b"
+
+    mid = run_2b / "ckpt_step_12.pt"
+    branch = run_training(cls.resume(mid, "ext_2b_resumed"))
+    expected = torch.load(run_2b / "ckpt_final.pt", weights_only=False)
+    actual = torch.load(branch / "ckpt_final.pt", weights_only=False)
+    for key in ("model_state_dict", "optimizer_state_dict", "ema_state"):
+        torch.testing.assert_close(expected[key], actual[key], rtol=0, atol=0)
+    assert expected["loader_state"] == actual["loader_state"]
+    assert expected["schedule_state"] == actual["schedule_state"]
+
+
+def test_real_scale_1b_to_2b_schedule_and_lr_continuity(monkeypatch):
+    from models.kestrel50.config import Kestrel50TrainConfig
+
+    base = parse_args(["--stage", "1b", "--run-name", "k50_1b", "--pretrain-v2", "--kernels", "custom"])
+    assert base.total_tokens == 1_000_000_000
+    assert base.easy_split_end_tokens == 200_000_000
+    assert base.stable_end_tokens == 800_000_000
+    monkeypatch.setattr(
+        "models.mantis50.training.load_checkpoint",
+        lambda path, arch: {"train_config": base.to_dict()},
+    )
+    ext = parse_args(["--continue-from-1b-stable", "runs/kestrel50/k50_1b/ckpt_stable.pt", "--run-name", "k50_2b"])
+    assert isinstance(ext, Kestrel50TrainConfig)
+    assert ext.stage == "continue_2b" and ext.total_tokens == 2_000_000_000
+    assert ext.easy_split_end_tokens == 200_000_000
+    assert ext.batch_ramp_tokens == base.batch_ramp_tokens
+    assert ext.warmup_tokens == base.warmup_tokens
+    assert ext.stable_end_tokens == 1_600_000_000
+    # Smooth peak LR right across the 800M branch point
+    assert ext.learning_rates(800_000_000) == (ext.peak_lr, ext.muon_lr)
+    assert ext.learning_rates(1_599_000_000) == (ext.peak_lr, ext.muon_lr)
+    assert ext.learning_rates(1_900_000_000)[0] < ext.peak_lr
+    sched = ext.build_depth_schedule()
+    base_sched = base.build_depth_schedule()
+    assert sched.depths[: base_sched.cooldown_step] == base_sched.depths[: base_sched.cooldown_step]
+
+
 def test_exact_resume_registry_and_sft_probe(recipe):
     run = run_training(recipe)
     ref = torch.load(run / "ckpt_final.pt", weights_only=False)

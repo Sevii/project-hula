@@ -43,6 +43,11 @@ def parse_pretrain_args(
             "--continue-from-pre-growth",
             help="Branch a 1B or 2B continuation from a pilot's ckpt_pre_growth.pt",
         )
+        if hasattr(train_config, "continue_from_1b_stable"):
+            source.add_argument(
+                "--continue-from-1b-stable",
+                help="Branch a 2B continuation from a fresh 1B run's 800M ckpt_stable.pt",
+            )
     p.add_argument(
         "--target-stage",
         choices=("continue_1b", "full"),
@@ -70,6 +75,7 @@ def parse_pretrain_args(
             "resume_from",
             "continue_from_pilot",
             "continue_from_pre_growth",
+            "continue_from_1b_stable",
             "target_stage",
             "run_name",
         )
@@ -81,6 +87,10 @@ def parse_pretrain_args(
             p.error("Resume inherits stage, model, kernels and data settings")
         if args.resume_from is not None:
             return train_config.resume(args.resume_from, args.run_name)
+        if getattr(args, "continue_from_1b_stable", None) is not None:
+            return train_config.continue_from_1b_stable(
+                args.continue_from_1b_stable, args.run_name
+            )
         if getattr(args, "continue_from_pre_growth", None) is not None:
             return train_config.continue_from_pre_growth(
                 args.continue_from_pre_growth,
@@ -134,7 +144,7 @@ def parse_pretrain_args(
             },
         ),
         micro_batch_size=args.micro_batch_size or 4,
-        ckpt_every=250 if args.stage == "pilot" else 2000,
+        ckpt_every=250 if args.stage == "pilot" else (1000 if args.stage == "1b" else 2000),
         kernels=KernelConfig()
         if args.kernels == "torch"
         else custom_kernels(dense_decode=dense_decode),
