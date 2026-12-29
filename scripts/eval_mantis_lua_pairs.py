@@ -16,6 +16,7 @@ from shared.evaluation.manifest import digest, fingerprint
 from shared.evaluation.runner import check_tokenizer
 from shared.model_api import (
     ARCHERFISH_SMC_MODES,
+    BOMBARDIER_GRAD_MODES,
     CUTTLEFISH_OP_MODES,
     FIREFLY_PHASE_MODES,
     NAUTILUS_STACK_MODES,
@@ -78,6 +79,7 @@ def score(
     decode_mode=None,
     piston_mode=None,
     smc_mode=None,
+    grad_mode=None,
 ):
     ids = tok.encode(item["prompt"], add_special_tokens=False).ids
     eos = tok.token_to_id("<|eos|>")
@@ -94,6 +96,7 @@ def score(
         decode_mode=decode_mode,
         piston_mode=piston_mode,
         smc_mode=smc_mode,
+        grad_mode=grad_mode,
     )
     tokens = model.generate_asymmetric(
         torch.tensor([ids], device=device),
@@ -184,6 +187,12 @@ def main():
         default=None,
         help="Archerfish-33M causal intervention (normal, no_prune_uniform, single_particle)",
     )
+    p.add_argument(
+        "--grad-mode",
+        choices=BOMBARDIER_GRAD_MODES,
+        default=None,
+        help="Bombardier-30M causal intervention (normal, flip_sign, random_direction)",
+    )
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     rows = select_pairs(args.pairs, args.per_family)
@@ -214,6 +223,7 @@ def main():
         "decode_mode": args.decode_mode,
         "piston_mode": args.piston_mode,
         "smc_mode": args.smc_mode,
+        "grad_mode": args.grad_mode,
         "models": [],
     }
     for ckpt in args.checkpoints:
@@ -243,6 +253,8 @@ def main():
             raise ValueError(f"--piston-mode requires pistolshrimp26, got {getattr(model, 'ARCH', None)!r}")
         if args.smc_mode is not None and getattr(model, "ARCH", None) != "archerfish33":
             raise ValueError(f"--smc-mode requires archerfish33, got {getattr(model, 'ARCH', None)!r}")
+        if args.grad_mode is not None and getattr(model, "ARCH", None) != "bombardier30":
+            raise ValueError(f"--grad-mode requires bombardier30, got {getattr(model, 'ARCH', None)!r}")
         hits = defaultdict(list)
         for row in rows:
             hits[row["family"]].append(
@@ -263,6 +275,7 @@ def main():
                         decode_mode=args.decode_mode,
                         piston_mode=args.piston_mode,
                         smc_mode=args.smc_mode,
+                        grad_mode=args.grad_mode,
                     )
                     for s in ("a", "b")
                 )

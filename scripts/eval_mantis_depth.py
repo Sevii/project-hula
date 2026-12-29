@@ -22,6 +22,7 @@ from shared.evaluation.maze.runner import model_policy
 from shared.evaluation.runner import check_tokenizer
 from shared.model_api import (
     ARCHERFISH_SMC_MODES,
+    BOMBARDIER_GRAD_MODES,
     CUTTLEFISH_OP_MODES,
     FIREFLY_PHASE_MODES,
     MANTIS_ARCHES,
@@ -106,6 +107,14 @@ def validate_smc_mode(model, smc_mode: str | None) -> str | None:
     return smc_mode
 
 
+def validate_grad_mode(model, grad_mode: str | None) -> str | None:
+    if grad_mode is None:
+        return None
+    if getattr(model, "ARCH", None) != "bombardier30":
+        raise ValueError(f"--grad-mode requires bombardier30, got {getattr(model, 'ARCH', None)!r}")
+    return grad_mode
+
+
 def build_compare_options(model, *, tie_writes: bool = False, disable_expert_offsets: bool = False):
     if not (tie_writes or disable_expert_offsets):
         return None
@@ -139,6 +148,7 @@ def navigation(
     decode_mode=None,
     piston_mode=None,
     smc_mode=None,
+    grad_mode=None,
 ):
     settings = resolve_depth_kwargs(model, depth)
     if compare_options is not None:
@@ -161,6 +171,8 @@ def navigation(
         settings["piston_mode"] = piston_mode
     if smc_mode is not None:
         settings["smc_mode"] = smc_mode
+    if grad_mode is not None:
+        settings["grad_mode"] = grad_mode
     policy = model_policy(model, tok, device, settings=settings)
     decisions = []
 
@@ -264,6 +276,12 @@ def main():
         default=None,
         help="Archerfish-33M causal intervention (normal, no_prune_uniform, single_particle)",
     )
+    p.add_argument(
+        "--grad-mode",
+        choices=BOMBARDIER_GRAD_MODES,
+        default=None,
+        help="Bombardier-30M causal intervention (normal, flip_sign, random_direction)",
+    )
     args = p.parse_args()
     args.pilot = args.pilot.expanduser()
     if args.limit < 1 or min(args.cycles) < 0 or len(set(args.cycles)) != len(args.cycles):
@@ -309,6 +327,7 @@ def main():
         "decode_mode": args.decode_mode,
         "piston_mode": args.piston_mode,
         "smc_mode": args.smc_mode,
+        "grad_mode": args.grad_mode,
         "models": [],
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -331,6 +350,7 @@ def main():
         decode_mode = validate_decode_mode(model, args.decode_mode)
         piston_mode = validate_piston_mode(model, args.piston_mode)
         smc_mode = validate_smc_mode(model, args.smc_mode)
+        grad_mode = validate_grad_mode(model, args.grad_mode)
         row = {
             "arch": model.ARCH,
             "ckpt": str(ckpt),
@@ -364,6 +384,7 @@ def main():
                     decode_mode=decode_mode,
                     piston_mode=piston_mode,
                     smc_mode=smc_mode,
+                    grad_mode=grad_mode,
                 )
             reasoning = {
                 k: eval_prontoqa_pairs(
@@ -381,6 +402,7 @@ def main():
                     decode_mode=decode_mode,
                     piston_mode=piston_mode,
                     smc_mode=smc_mode,
+                    grad_mode=grad_mode,
                     max_pairs=args.limit,
                     device=device,
                 )
@@ -402,6 +424,7 @@ def main():
                     decode_mode=decode_mode,
                     piston_mode=piston_mode,
                     smc_mode=smc_mode,
+                    grad_mode=grad_mode,
                     max_items=args.limit,
                     device=device,
                 )

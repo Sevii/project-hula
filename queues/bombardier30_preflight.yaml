@@ -1,0 +1,20 @@
+batch: bombardier30_preflight
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 3
+
+jobs:
+  - name: bombardier30_preflight
+    description: "Bombardier-30M BF16 preflight (--pretrain-v2 pilot config): double-backward MATH SDPA, flip_sign/random_direction kill-switches, 20x 65K R8 <=12 GiB VRAM gate, isolation & R=0 prefill"
+    est_min: 8
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    artifact: runs/bombardier30/preflight_v1.json
+    cmd:
+      - python
+      - -m
+      - models.bombardier30.preflight
+      - --output
+      - runs/bombardier30/preflight_v1.json

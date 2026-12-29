@@ -29,6 +29,7 @@ ZERO_PREFIX_MANTIS_ARCHES = (
     "scorpion32",
     "portia28",
     "archerfish33",
+    "bombardier30",
 )
 MANTIS_ARCHES = (*ZERO_PREFIX_MANTIS_ARCHES, "mantis_hive", "sidewinder36", "pistolshrimp26")
 TERMITE_TORUS_MODES = ("normal", "sever_channels", "mean_field_collapse", "zero_dark_cells")
@@ -49,6 +50,8 @@ PISTOLSHRIMP_PISTON_MODES = ("normal", "zero_loops", "mask_pistons")
 PISTOLSHRIMP_PISTON_INTERVENTIONS = ("zero_loops", "mask_pistons")
 ARCHERFISH_SMC_MODES = ("normal", "no_prune_uniform", "single_particle")
 ARCHERFISH_SMC_INTERVENTIONS = ("no_prune_uniform", "single_particle")
+BOMBARDIER_GRAD_MODES = ("normal", "flip_sign", "random_direction")
+BOMBARDIER_GRAD_INTERVENTIONS = ("flip_sign", "random_direction")
 
 
 def supports_kwarg(fn: Any, name: str) -> bool:
@@ -79,6 +82,7 @@ def asymmetric_gen_kwargs(
     decode_mode: str | None = None,
     piston_mode: str | None = None,
     smc_mode: str | None = None,
+    grad_mode: str | None = None,
 ) -> dict[str, Any]:
     """Build architecture-aware kwargs for `model.generate_asymmetric`."""
     arch = getattr(model, "ARCH", type(model).__name__)
@@ -134,6 +138,10 @@ def asymmetric_gen_kwargs(
         if not supports_kwarg(gen_fn, "smc_mode"):
             raise ValueError(f"{arch} does not support smc_mode={smc_mode!r}")
         kw["smc_mode"] = smc_mode
+    if grad_mode is not None:
+        if not supports_kwarg(gen_fn, "grad_mode"):
+            raise ValueError(f"{arch} does not support grad_mode={grad_mode!r}")
+        kw["grad_mode"] = grad_mode
     if compare_options is not None or supports_kwarg(gen_fn, "compare_options"):
         kw["compare_options"] = compare_options
     return kw
@@ -156,6 +164,7 @@ def hidden_eval_kwargs(
     decode_mode: str | None = None,
     piston_mode: str | None = None,
     smc_mode: str | None = None,
+    grad_mode: str | None = None,
     compare_options: Any = None,
     intra_doc_mask: bool = False,
 ) -> dict[str, Any]:
@@ -177,6 +186,7 @@ def hidden_eval_kwargs(
             or decode_mode is not None
             or piston_mode is not None
             or smc_mode is not None
+            or grad_mode is not None
             or compare_options is not None
         ):
             raise ValueError(f"{arch or type(model).__name__} does not support Mantis/next-gen causal overrides")
@@ -236,6 +246,10 @@ def hidden_eval_kwargs(
         if not supports_kwarg(fwd_fn, "smc_mode"):
             raise ValueError(f"{arch} does not support smc_mode={smc_mode!r}")
         kw["smc_mode"] = smc_mode
+    if grad_mode is not None:
+        if not supports_kwarg(fwd_fn, "grad_mode"):
+            raise ValueError(f"{arch} does not support grad_mode={grad_mode!r}")
+        kw["grad_mode"] = grad_mode
     if compare_options is not None:
         if not supports_kwarg(fwd_fn, "compare_options"):
             raise ValueError(f"{arch} does not support compare_options={compare_options!r}")
@@ -278,6 +292,9 @@ def causal_interventions(
     if arch == "archerfish33":
         c = int(model.cfg.default_eval_cycles if cycles is None else cycles)
         return c, [(mode, {"smc_mode": mode}) for mode in ARCHERFISH_SMC_INTERVENTIONS]
+    if arch == "bombardier30":
+        c = int(model.cfg.default_eval_cycles if cycles is None else cycles)
+        return c, [(mode, {"grad_mode": mode}) for mode in BOMBARDIER_GRAD_INTERVENTIONS]
     if arch == "weaver29":
         c = int(model.cfg.default_eval_cycles if cycles is None else cycles)
         return c, [

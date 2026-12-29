@@ -45,6 +45,7 @@ def make_policy(
     decode_mode: str | None = None,
     piston_mode: str | None = None,
     smc_mode: str | None = None,
+    grad_mode: str | None = None,
     **extra_kwargs: Any,
 ):
     tokenizer.no_padding()
@@ -64,6 +65,7 @@ def make_policy(
         decode_mode=decode_mode,
         piston_mode=piston_mode,
         smc_mode=smc_mode,
+        grad_mode=grad_mode,
         intra_doc_mask=False,
     )
     fwd_kwargs.update(extra_kwargs)

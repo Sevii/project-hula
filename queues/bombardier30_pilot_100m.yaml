@@ -1,0 +1,29 @@
+batch: bombardier30_pilot_100m_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 15
+
+jobs:
+  - name: bombardier30_pilot_100m_v1
+    description: "100M Bombardier-30M pretraining pilot on mantis50_v1 (BF16 Muon, pretrain_v2 progressive R_grad=4->4/6->4/6/8, max_forward_batch_size=1, N_sup<=512, truncated 2-step double-backprop, contrastive+monotone loss)"
+    est_min: 55
+    run_dir: runs/bombardier30/bombardier30_pilot_100m_v1
+    artifact: runs/bombardier30/bombardier30_pilot_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.bombardier30.train
+      - --stage
+      - pilot
+      - --run-name
+      - bombardier30_pilot_100m_v1
+      - --pretrain-v2
+      - --micro-batch-size
+      - "2"
+      - --no-grad-ckpt
+      - --kernels
+      - custom
