@@ -25,6 +25,7 @@ ZERO_PREFIX_MANTIS_ARCHES = (
     "weaver29",
     "nautilus24",
     "firefly27",
+    "cuttlefish31",
 )
 MANTIS_ARCHES = (*ZERO_PREFIX_MANTIS_ARCHES, "mantis_hive")
 TERMITE_TORUS_MODES = ("normal", "sever_channels", "mean_field_collapse", "zero_dark_cells")
@@ -33,6 +34,8 @@ NAUTILUS_STACK_MODES = ("normal", "flat_register", "fifo_corrupt", "max_depth_2"
 NAUTILUS_STACK_INTERVENTIONS = ("flat_register", "fifo_corrupt", "max_depth_2")
 FIREFLY_PHASE_MODES = ("normal", "zero_nope_phase", "uncoupled", "scramble_theta")
 FIREFLY_PHASE_INTERVENTIONS = ("zero_nope_phase", "uncoupled", "scramble_theta")
+CUTTLEFISH_OP_MODES = ("normal", "diagonal", "freeze_c1", "no_square")
+CUTTLEFISH_OP_INTERVENTIONS = ("diagonal", "freeze_c1", "no_square")
 
 
 def supports_kwarg(fn: Any, name: str) -> bool:
@@ -57,6 +60,7 @@ def asymmetric_gen_kwargs(
     stack_mode: str | None = None,
     ste_ops: bool | None = None,
     phase_mode: str | None = None,
+    op_mode: str | None = None,
 ) -> dict[str, Any]:
     """Build architecture-aware kwargs for `model.generate_asymmetric`."""
     arch = getattr(model, "ARCH", type(model).__name__)
@@ -88,6 +92,10 @@ def asymmetric_gen_kwargs(
         if not supports_kwarg(gen_fn, "phase_mode"):
             raise ValueError(f"{arch} does not support phase_mode={phase_mode!r}")
         kw["phase_mode"] = phase_mode
+    if op_mode is not None:
+        if not supports_kwarg(gen_fn, "op_mode"):
+            raise ValueError(f"{arch} does not support op_mode={op_mode!r}")
+        kw["op_mode"] = op_mode
     if compare_options is not None or supports_kwarg(gen_fn, "compare_options"):
         kw["compare_options"] = compare_options
     return kw
@@ -104,6 +112,7 @@ def hidden_eval_kwargs(
     stack_mode: str | None = None,
     ste_ops: bool | None = None,
     phase_mode: str | None = None,
+    op_mode: str | None = None,
     compare_options: Any = None,
     intra_doc_mask: bool = False,
 ) -> dict[str, Any]:
@@ -119,6 +128,7 @@ def hidden_eval_kwargs(
             or stack_mode is not None
             or ste_ops is not None
             or phase_mode is not None
+            or op_mode is not None
             or compare_options is not None
         ):
             raise ValueError(f"{arch or type(model).__name__} does not support Mantis/next-gen causal overrides")
@@ -154,6 +164,10 @@ def hidden_eval_kwargs(
         if not supports_kwarg(fwd_fn, "phase_mode"):
             raise ValueError(f"{arch} does not support phase_mode={phase_mode!r}")
         kw["phase_mode"] = phase_mode
+    if op_mode is not None:
+        if not supports_kwarg(fwd_fn, "op_mode"):
+            raise ValueError(f"{arch} does not support op_mode={op_mode!r}")
+        kw["op_mode"] = op_mode
     if compare_options is not None:
         if not supports_kwarg(fwd_fn, "compare_options"):
             raise ValueError(f"{arch} does not support compare_options={compare_options!r}")
@@ -178,6 +192,9 @@ def causal_interventions(
     if arch == "firefly27":
         c = int(model.cfg.default_eval_cycles if cycles is None else cycles)
         return c, [(mode, {"phase_mode": mode}) for mode in FIREFLY_PHASE_INTERVENTIONS]
+    if arch == "cuttlefish31":
+        c = int(model.cfg.default_eval_cycles if cycles is None else cycles)
+        return c, [(mode, {"op_mode": mode}) for mode in CUTTLEFISH_OP_INTERVENTIONS]
     if arch == "weaver29":
         c = int(model.cfg.default_eval_cycles if cycles is None else cycles)
         return c, [

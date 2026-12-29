@@ -59,8 +59,8 @@ jobs:
       - custom
 
   - name: termite35_nextgen1b_pilot_100m_v1
-    description: "100M Termite-35M pilot on nextgen_1b_v1 (4x4 toroidal CA + 8 dark cells, pretrain_v2, mb=2)"
-    est_min: 45
+    description: "100M Termite-35M pilot on nextgen_1b_v1 (4x4 toroidal CA + 8 dark cells, pretrain_v2, mb=2, custom sm_120 kernels)"
+    est_min: 30
     run_dir: runs/termite35/termite35_nextgen1b_pilot_100m_v1
     artifact: runs/termite35/termite35_nextgen1b_pilot_100m_v1/summary.json
     requires_paths:
@@ -81,7 +81,7 @@ jobs:
       - "2"
       - --no-grad-ckpt
       - --kernels
-      - torch
+      - custom
 
   - name: weaver29_nextgen1b_pilot_100m_v1
     description: "100M Weaver-29M pilot on nextgen_1b_v1 (8-group FSQ discrete micro-opcode tape, pretrain_v2)"

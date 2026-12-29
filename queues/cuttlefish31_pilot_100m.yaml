@@ -1,0 +1,29 @@
+batch: cuttlefish31_pilot_100m_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 15
+
+jobs:
+  - name: cuttlefish31_pilot_100m_v1
+    description: "100M Cuttlefish-31M pretraining pilot on mantis50_v1 (BF16 Muon, pretrain_v2 progressive C6->6/9->6/9/12, mb=2 + Gear B ckpt, custom sm_120 kernels)"
+    est_min: 45
+    run_dir: runs/cuttlefish31/cuttlefish31_pilot_100m_v1
+    artifact: runs/cuttlefish31/cuttlefish31_pilot_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.cuttlefish31.train
+      - --stage
+      - pilot
+      - --run-name
+      - cuttlefish31_pilot_100m_v1
+      - --pretrain-v2
+      - --micro-batch-size
+      - "2"
+      - --no-grad-ckpt
+      - --kernels
+      - custom

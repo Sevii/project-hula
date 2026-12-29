@@ -39,6 +39,7 @@ def make_policy(
     torus_mode: str | None = None,
     stack_mode: str | None = None,
     phase_mode: str | None = None,
+    op_mode: str | None = None,
     **extra_kwargs: Any,
 ):
     tokenizer.no_padding()
@@ -52,6 +53,7 @@ def make_policy(
         torus_mode=torus_mode,
         stack_mode=stack_mode,
         phase_mode=phase_mode,
+        op_mode=op_mode,
         intra_doc_mask=False,
     )
     fwd_kwargs.update(extra_kwargs)

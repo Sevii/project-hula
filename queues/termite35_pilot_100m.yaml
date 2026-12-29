@@ -6,8 +6,8 @@ defaults:
 
 jobs:
   - name: termite35_pilot_100m_v1
-    description: "100M Termite-35M pretraining pilot on mantis50_v1 (BF16 Muon, pretrain_v2 progressive depth, mb=2)"
-    est_min: 40
+    description: "100M Termite-35M pretraining pilot on mantis50_v1 (BF16 Muon, pretrain_v2 progressive depth, mb=2, custom sm_120 kernels)"
+    est_min: 30
     run_dir: runs/termite35/termite35_pilot_100m_v1
     artifact: runs/termite35/termite35_pilot_100m_v1/summary.json
     requires_paths:
@@ -26,4 +26,4 @@ jobs:
       - "2"
       - --no-grad-ckpt
       - --kernels
-      - torch
+      - custom

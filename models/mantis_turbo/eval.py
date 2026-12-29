@@ -20,6 +20,7 @@ from models.mantis_turbo.model import GearMode, MantisTurboTransformer
 from shared.data import MultiDomainDataLoader
 from shared.evaluation.lua_exec import check_lua_exec
 from shared.model_api import (
+    CUTTLEFISH_OP_MODES,
     FIREFLY_PHASE_MODES,
     NAUTILUS_STACK_MODES,
     TERMITE_TORUS_MODES,
@@ -42,6 +43,7 @@ def eval_prontoqa_pairs(
     fsq_mode: str | None = None,
     stack_mode: str | None = None,
     phase_mode: str | None = None,
+    op_mode: str | None = None,
     max_pairs: int = 200,
     device: torch.device,
 ) -> dict[str, Any]:
@@ -56,6 +58,7 @@ def eval_prontoqa_pairs(
         fsq_mode=fsq_mode,
         stack_mode=stack_mode,
         phase_mode=phase_mode,
+        op_mode=op_mode,
     )
     rows = [json.loads(l) for l in pairs_jsonl.open("r", encoding="utf-8") if l.strip()][:max_pairs]
     n_pairs = 0
@@ -111,6 +114,7 @@ def eval_lua_exec(
     fsq_mode: str | None = None,
     stack_mode: str | None = None,
     phase_mode: str | None = None,
+    op_mode: str | None = None,
     max_items: int = 200,
     device: torch.device,
 ) -> dict[str, Any]:
@@ -127,6 +131,7 @@ def eval_lua_exec(
         fsq_mode=fsq_mode,
         stack_mode=stack_mode,
         phase_mode=phase_mode,
+        op_mode=op_mode,
     )
     all_rows = [json.loads(l) for l in eval_jsonl.open("r", encoding="utf-8") if l.strip()]
     if max_items > 0 and len(all_rows) > max_items:
@@ -201,6 +206,7 @@ def main() -> None:
     parser.add_argument("--torus-mode", choices=TERMITE_TORUS_MODES, default=None)
     parser.add_argument("--stack-mode", choices=NAUTILUS_STACK_MODES, default=None)
     parser.add_argument("--phase-mode", choices=FIREFLY_PHASE_MODES, default=None)
+    parser.add_argument("--op-mode", choices=CUTTLEFISH_OP_MODES, default=None)
     parser.add_argument("--max-em", type=int, default=200)
     parser.add_argument("--val-batches", type=int, default=12)
     parser.add_argument("--kernels", choices=["torch", "custom"], default="custom")
@@ -230,6 +236,7 @@ def main() -> None:
         "torus_mode": args.torus_mode,
         "stack_mode": args.stack_mode,
         "phase_mode": args.phase_mode,
+        "op_mode": args.op_mode,
         "cycle_sweep": {},
         "interventions": {},
     }
@@ -256,6 +263,8 @@ def main() -> None:
                 fwd_kw["stack_mode"] = args.stack_mode
             if args.phase_mode is not None:
                 fwd_kw["phase_mode"] = args.phase_mode
+            if args.op_mode is not None:
+                fwd_kw["op_mode"] = args.op_mode
             v = evaluate_val_losses(
                 model, val_batches, present, device.type == "cuda", device.type, fwd_kw
             )
@@ -283,6 +292,7 @@ def main() -> None:
                 torus_mode=args.torus_mode,
                 stack_mode=args.stack_mode,
                 phase_mode=args.phase_mode,
+                op_mode=args.op_mode,
                 max_pairs=args.max_em,
                 device=device,
             )
@@ -295,6 +305,7 @@ def main() -> None:
                 torus_mode=args.torus_mode,
                 stack_mode=args.stack_mode,
                 phase_mode=args.phase_mode,
+                op_mode=args.op_mode,
                 max_items=args.max_em,
                 device=device,
             )
@@ -307,6 +318,7 @@ def main() -> None:
                 torus_mode=args.torus_mode,
                 stack_mode=args.stack_mode,
                 phase_mode=args.phase_mode,
+                op_mode=args.op_mode,
                 max_items=args.max_em,
                 device=device,
             )

@@ -1,0 +1,128 @@
+"""Bounded Cuttlefish-31M GPU preflight: Householder contraction, kill-switches, VRAM, isolation & cached decode."""
+
+from __future__ import annotations
+
+import torch
+
+from models.cuttlefish31.config import CUTTLEFISH31_EXACT_PARAMS
+from models.cuttlefish31.model import Cuttlefish31Transformer
+from models.cuttlefish31.train import parse_args
+from models.mantis50.preflight import run_preflight
+
+# Exact training flags used by queues/cuttlefish31_pilot_100m.yaml (minus --stage/--run-name).
+PILOT_TRAIN_ARGS = (
+    "--pretrain-v2",
+    "--micro-batch-size",
+    "2",
+    "--no-grad-ckpt",
+    "--kernels",
+    "custom",
+)
+PREFLIGHT_MAX_DEPTH_UPDATES = 20
+PREFLIGHT_MAX_DEPTH_CYCLES = 12
+PREFLIGHT_MAX_RESERVED_GIB = 12.0
+
+
+def check_gradients(model: Cuttlefish31Transformer) -> None:
+    """Confirm every Fast-Weight Operator parameter receives finite non-zero gradients."""
+    fo = model.fast_op
+    for name, p in (
+        ("op_in_norm", fo.op_in_norm.weight),
+        ("w_sub_in", fo.w_sub_in.weight),
+        ("w_sub_out", fo.w_sub_out.weight),
+        ("w_comp_down", fo.w_comp_down.weight),
+        ("w_comp_up.weight", fo.w_comp_up.weight),
+        ("w_comp_up.bias", fo.w_comp_up.bias),
+        ("w_gate", fo.w_gate.weight),
+        ("w_up", fo.w_up.weight),
+        ("w_down", fo.w_down.weight),
+        ("w_lane_write.weight", fo.w_lane_write.weight),
+        ("w_lane_write.bias", fo.w_lane_write.bias),
+    ):
+        if p.grad is None or not torch.isfinite(p.grad).all() or not p.grad.norm().item() > 0:
+            raise RuntimeError(f"Missing or nonfinite gradient in Cuttlefish-31M parameter {name}")
+
+
+def check_kernels(cfg) -> dict:
+    """Verify BF16 stability, custom vs torch backend parity, and all three operator kill-switches on CUDA."""
+    torch.manual_seed(cfg.seed)
+    model = Cuttlefish31Transformer(cfg.model, cfg.kernels).cuda().eval()
+    ids = torch.randint(2, cfg.model.vocab_size, (1, 32), device="cuda")
+    cycles = cfg.model.default_eval_cycles
+
+    with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+        base = model(ids, cycles=cycles, intra_doc_mask=False)[0]
+        diag_m = model(ids, cycles=cycles, intra_doc_mask=False, op_mode="diagonal")[0]
+        frz = model(ids, cycles=cycles, intra_doc_mask=False, op_mode="freeze_c1")[0]
+        nosq = model(ids, cycles=cycles, intra_doc_mask=False, op_mode="no_square")[0]
+
+    for name, out in (("normal", base), ("diagonal", diag_m), ("freeze_c1", frz), ("no_square", nosq)):
+        if not torch.isfinite(out).all():
+            raise RuntimeError(f"Nonfinite BF16 output in Cuttlefish-31M mode {name}")
+    if torch.equal(base, diag_m) or torch.equal(base, frz) or torch.equal(base, nosq):
+        raise RuntimeError("Cuttlefish-31M fast-operator kill-switches had no effect")
+
+    ref_model = Cuttlefish31Transformer(cfg.model).cuda().eval()
+    ref_model.load_state_dict(model.state_dict())
+    with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+        ref_out = ref_model(ids, cycles=cycles, intra_doc_mask=False)[0]
+    backend_err = (base.float() - ref_out.float()).abs().max().item()
+    if backend_err > 5e-2:
+        raise RuntimeError(f"Torch vs custom backend BF16 mismatch: max_err={backend_err}")
+
+    return {
+        "custom_vs_torch_bf16_max_err": backend_err,
+        "diagonal_max_diff": (base.float() - diag_m.float()).abs().max().item(),
+        "freeze_c1_max_diff": (base.float() - frz.float()).abs().max().item(),
+        "no_square_max_diff": (base.float() - nosq.float()).abs().max().item(),
+        "kill_switches_active": True,
+    }
+
+
+@torch.no_grad()
+def measure(model: Cuttlefish31Transformer, ids: torch.Tensor, valid: torch.Tensor) -> dict:
+    """Measure per-cycle Gear B fast-operator timing and operator contraction telemetry."""
+    events = []
+    orig_gear_b = model._gear_b_step
+
+    def wrapped_gear_b(*args, **kwargs):
+        start = torch.cuda.Event(enable_timing=True)
+        stop = torch.cuda.Event(enable_timing=True)
+        start.record()
+        out = orig_gear_b(*args, **kwargs)
+        stop.record()
+        events.append((start, stop))
+        return out
+
+    model._gear_b_step = wrapped_gear_b
+    try:
+        for _ in range(3):
+            model.forward_hidden(ids, cycles=model.cfg.default_eval_cycles, use_flex_mask=False)
+        torch.cuda.synchronize()
+    finally:
+        model._gear_b_step = orig_gear_b
+
+    return {
+        "fast_op_ms_per_cycle": sum(a.elapsed_time(b) for a, b in events) / max(1, len(events)),
+        "timing_positions": ids.numel(),
+        "routing": model.routing_diagnostics(ids, valid),
+    }
+
+
+def main() -> None:
+    run_preflight(
+        parse_args,
+        Cuttlefish31Transformer,
+        CUTTLEFISH31_EXACT_PARAMS,
+        check_gradients,
+        check_kernels=check_kernels,
+        measure=measure,
+        train_args=PILOT_TRAIN_ARGS,
+        max_depth_updates=PREFLIGHT_MAX_DEPTH_UPDATES,
+        max_depth_cycles=PREFLIGHT_MAX_DEPTH_CYCLES,
+        max_reserved_gib=PREFLIGHT_MAX_RESERVED_GIB,
+    )
+
+
+if __name__ == "__main__":
+    main()

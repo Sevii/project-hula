@@ -8,6 +8,7 @@ cleanly for the active GPU's compute capability.
 from __future__ import annotations
 
 import os
+import sys
 from functools import lru_cache
 from pathlib import Path
 
@@ -15,7 +16,12 @@ import torch
 
 
 def _configure_cuda_env() -> str:
-    """Ensure CUDA_HOME and PATH point to CUDA 13.x rather than legacy /usr/bin/nvcc."""
+    """Ensure CUDA_HOME and PATH point to CUDA 13.x and venv ninja rather than legacy /usr/bin/nvcc."""
+    venv_bin = str(Path(sys.executable).resolve().parent)
+    if (Path(venv_bin) / "ninja").exists():
+        cur_path = os.environ.get("PATH", "")
+        if venv_bin not in cur_path.split(":"):
+            os.environ["PATH"] = f"{venv_bin}:{cur_path}" if cur_path else venv_bin
     for candidate in ("/usr/local/cuda-13.2", "/usr/local/cuda"):
         nvcc = Path(candidate) / "bin" / "nvcc"
         if nvcc.exists():

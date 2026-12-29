@@ -129,6 +129,10 @@ def load_model_from_ckpt(
                 from models.firefly27.train import firefly27_custom_kernels
 
                 kernels = firefly27_custom_kernels()
+            elif arch == "cuttlefish31":
+                from models.cuttlefish31.train import cuttlefish31_custom_kernels
+
+                kernels = cuttlefish31_custom_kernels()
             else:
                 from models.mantis50.cli import custom_kernels
 
@@ -176,6 +180,13 @@ def load_model_from_ckpt(
             )
 
             model = Firefly27Transformer(Firefly27ModelConfig(**mcfg_dict), kernels).to(device)
+        elif arch == "cuttlefish31":
+            from models.cuttlefish31 import (
+                Cuttlefish31ModelConfig,
+                Cuttlefish31Transformer,
+            )
+
+            model = Cuttlefish31Transformer(Cuttlefish31ModelConfig(**mcfg_dict), kernels).to(device)
         elif arch == "mantis_prime":
             from models.mantis_prime import (
                 MantisPrimeModelConfig,

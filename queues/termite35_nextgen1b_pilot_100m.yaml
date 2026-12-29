@@ -1,0 +1,32 @@
+# 100M Termite-35M pretraining pilot on nextgen_1b_v1 with custom Blackwell (sm_120) CUDA kernels.
+batch: termite35_nextgen1b_pilot_100m_v1
+defaults:
+  group: gpu
+  snapshot: false
+  min_free_disk_gb: 20
+
+jobs:
+  - name: termite35_nextgen1b_pilot_100m_v1
+    description: "100M Termite-35M pilot on nextgen_1b_v1 (4x4 toroidal CA + 8 dark cells, pretrain_v2 progressive R6->6/8->6/8/10, mb=2, custom sm_120 CUDA kernels)"
+    est_min: 35
+    run_dir: runs/termite35/termite35_nextgen1b_pilot_100m_v1
+    artifact: runs/termite35/termite35_nextgen1b_pilot_100m_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.termite35.train
+      - --stage
+      - pilot
+      - --data-recipe
+      - nextgen_1b_v1
+      - --run-name
+      - termite35_nextgen1b_pilot_100m_v1
+      - --pretrain-v2
+      - --micro-batch-size
+      - "2"
+      - --no-grad-ckpt
+      - --kernels
+      - custom

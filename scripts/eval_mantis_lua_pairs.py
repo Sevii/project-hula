@@ -14,7 +14,13 @@ from models import load_model_from_ckpt
 from shared.evaluation.lua_exec import check_lua_exec
 from shared.evaluation.manifest import digest, fingerprint
 from shared.evaluation.runner import check_tokenizer
-from shared.model_api import FIREFLY_PHASE_MODES, NAUTILUS_STACK_MODES, TERMITE_TORUS_MODES, asymmetric_gen_kwargs
+from shared.model_api import (
+    CUTTLEFISH_OP_MODES,
+    FIREFLY_PHASE_MODES,
+    NAUTILUS_STACK_MODES,
+    TERMITE_TORUS_MODES,
+    asymmetric_gen_kwargs,
+)
 
 
 def select_pairs(path, per_family):
@@ -50,7 +56,9 @@ def build_compare_options(model, *, tie_writes: bool = False, disable_expert_off
     )
 
 
-def score(model, tok, device, cycles, item, *, compare_options=None, torus_mode=None, stack_mode=None, phase_mode=None):
+def score(
+    model, tok, device, cycles, item, *, compare_options=None, torus_mode=None, stack_mode=None, phase_mode=None, op_mode=None
+):
     ids = tok.encode(item["prompt"], add_special_tokens=False).ids
     eos = tok.token_to_id("<|eos|>")
     gen_kw = asymmetric_gen_kwargs(
@@ -60,6 +68,7 @@ def score(model, tok, device, cycles, item, *, compare_options=None, torus_mode=
         torus_mode=torus_mode,
         stack_mode=stack_mode,
         phase_mode=phase_mode,
+        op_mode=op_mode,
     )
     tokens = model.generate_asymmetric(
         torch.tensor([ids], device=device),
@@ -114,6 +123,12 @@ def main():
         default=None,
         help="Firefly-27M causal intervention (normal, zero_nope_phase, uncoupled, scramble_theta)",
     )
+    p.add_argument(
+        "--op-mode",
+        choices=CUTTLEFISH_OP_MODES,
+        default=None,
+        help="Cuttlefish-31M causal intervention (normal, diagonal, freeze_c1, no_square)",
+    )
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     rows = select_pairs(args.pairs, args.per_family)
@@ -138,6 +153,7 @@ def main():
         "torus_mode": args.torus_mode,
         "stack_mode": args.stack_mode,
         "phase_mode": args.phase_mode,
+        "op_mode": args.op_mode,
         "models": [],
     }
     for ckpt in args.checkpoints:
@@ -155,6 +171,8 @@ def main():
             raise ValueError(f"--stack-mode requires nautilus24, got {getattr(model, 'ARCH', None)!r}")
         if args.phase_mode is not None and getattr(model, "ARCH", None) != "firefly27":
             raise ValueError(f"--phase-mode requires firefly27, got {getattr(model, 'ARCH', None)!r}")
+        if args.op_mode is not None and getattr(model, "ARCH", None) != "cuttlefish31":
+            raise ValueError(f"--op-mode requires cuttlefish31, got {getattr(model, 'ARCH', None)!r}")
         hits = defaultdict(list)
         for row in rows:
             hits[row["family"]].append(
@@ -169,6 +187,7 @@ def main():
                         torus_mode=args.torus_mode,
                         stack_mode=args.stack_mode,
                         phase_mode=args.phase_mode,
+                        op_mode=args.op_mode,
                     )
                     for s in ("a", "b")
                 )

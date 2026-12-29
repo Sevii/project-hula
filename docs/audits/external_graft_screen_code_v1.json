@@ -1,0 +1,716 @@
+{
+  "protocol": {
+    "hula_pieces": 8184,
+    "hula_tokenizer": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+    "lua_prompts": 1200,
+    "lua_sample": "591952ded6c7e2ce10b44535a217c12c7d4eacb6773d86e743fe87017190f195",
+    "lua_hula_tokens": 90922,
+    "donors": {
+      "qwen": {
+        "repo": "Qwen/Qwen3.5-4B",
+        "revision": "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a",
+        "file": "model.safetensors-00001-of-00002.safetensors",
+        "tensor": "model.language_model.embed_tokens.weight",
+        "shape": [
+          248320,
+          2560
+        ],
+        "tokenizer_sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
+        "shared_vocab": 7811,
+        "same_id": 7,
+        "lua_tokens": 86410,
+        "shared_ends": 85902,
+        "identical_spans": 81129,
+        "bf16_sha256": "2a68153b498532801ab605bb03fe617c57b3e6a3ba019301fb70ada0c864a2f7"
+      },
+      "nano": {
+        "repo": "nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16",
+        "revision": "dfaf35de3e30f1867dd8dbc38a7fc9fb52d3914f",
+        "file": "model.safetensors",
+        "tensor": "backbone.embeddings.weight",
+        "shape": [
+          131072,
+          3136
+        ],
+        "tokenizer_sha256": "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7",
+        "shared_vocab": 7614,
+        "same_id": 0,
+        "lua_tokens": 84720,
+        "shared_ends": 84078,
+        "identical_spans": 77661,
+        "bf16_sha256": "61037c8bddc418f73bce3794aaf0ae7d5a3364c8219641e0cc517b67d0c8c896"
+      },
+      "ink": {
+        "repo": "thinkingmachines/Inkling-2-Mini",
+        "revision": "5703cc202c340ac1bfcaa761345d5fd4cfc1d21c",
+        "file": "model-00001-of-00001.safetensors",
+        "tensor": "model.llm.embed.weight",
+        "shape": [
+          201024,
+          2304
+        ],
+        "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+        "shared_vocab": 7044,
+        "same_id": 2,
+        "lua_tokens": 87183,
+        "shared_ends": 86567,
+        "identical_spans": 82099,
+        "bf16_sha256": "86afe04b91893883cf823392f1c954bbf0881988e0b6c5f34ed7b2f938fe0a30"
+      }
+    },
+    "common": 6863,
+    "ordered_ids_sha256": "7e434e41c1e7a0add308c178ed98ab7aab9f17511d3e0ae4fbdb25fea3411606",
+    "excluded_by_donor": {
+      "qwen": 0,
+      "nano": 13,
+      "ink": 0
+    },
+    "usable": 6850,
+    "usable_ids_sha256": "214433a60b1109c1fc548f4076b7835ef059071a0f952364f4dcca6d30447e97",
+    "seed": 1729,
+    "rank": 128,
+    "ridge": 0.01,
+    "angle_radians": 0.02,
+    "cycles": 9,
+    "torch": "2.16.0",
+    "fit": 5480,
+    "held": 1370,
+    "manifest_sha256": "6493756dbe402d0b5815422fc57f8d660f5e479e1e7f48d9fed67e0e8e57b819",
+    "groups": [
+      "code/Python",
+      "code/Java"
+    ],
+    "prefixes": 28,
+    "targets": 1792,
+    "held_targets": 295,
+    "distinct_held_targets": 101,
+    "bootstrap_draws": 5000,
+    "targets_sha256": "a074d5d6464a0bc1ab7eba760f24364cdf0e0e4497f08fd6b0bdb2bbed939cd0"
+  },
+  "recipients": {
+    "raptor": {
+      "path": "runs/mantis_raptor/mantis_raptor_continue_1b_l40s_v1/ckpt_final.pt",
+      "sha256": "5306e9ee54197e49b86374f1c13c5d0ddd7e2fe861f490e97e05ac754d99ed87",
+      "nll": 2.4632012274170103,
+      "held_nll": 2.49496866573404,
+      "arms": {
+        "qwen": {
+          "aligned": {
+            "centered_cosine": 0.42003077268600464,
+            "top1_hits": 975,
+            "top1": 0.7116788029670715
+          },
+          "shuffled": {
+            "centered_cosine": 0.03832040727138519,
+            "top1_hits": 0,
+            "top1": 0.0
+          },
+          "nll": 2.4625214058608966,
+          "shuffled_nll": 2.463526069835872,
+          "delta_original": {
+            "mean": -0.0006798215561139338,
+            "ci95": [
+              -0.004588654755669503,
+              0.0032913733686517044
+            ],
+            "by_group": {
+              "code/Python": 0.000972586497255179,
+              "code/Java": -0.0023322296094830464
+            }
+          },
+          "delta_shuffled": {
+            "mean": -0.0010046639749755773,
+            "ci95": [
+              -0.004029224576733879,
+              0.0015184258415686705
+            ],
+            "by_group": {
+              "code/Python": -0.0014797052671318462,
+              "code/Java": -0.0005296226828193085
+            }
+          },
+          "held_delta_original": 0.08267858458744062
+        },
+        "nano": {
+          "aligned": {
+            "centered_cosine": 0.4395114481449127,
+            "top1_hits": 1146,
+            "top1": 0.8364963531494141
+          },
+          "shuffled": {
+            "centered_cosine": 0.03521795570850372,
+            "top1_hits": 1,
+            "top1": 0.000729926978237927
+          },
+          "nll": 2.462712509049584,
+          "shuffled_nll": 2.462915029447715,
+          "delta_original": {
+            "mean": -0.0004887183674264455,
+            "ci95": [
+              -0.004544358244781016,
+              0.0036197409647223387
+            ],
+            "by_group": {
+              "code/Python": 0.0005492763308114133,
+              "code/Java": -0.0015267130656643044
+            }
+          },
+          "delta_shuffled": {
+            "mean": -0.0002025203981312578,
+            "ci95": [
+              -0.002742980981063933,
+              0.0022281735773516075
+            ],
+            "by_group": {
+              "code/Python": -0.0012920827357447706,
+              "code/Java": 0.000887041939482255
+            }
+          },
+          "held_delta_original": 0.08033827765858574
+        },
+        "ink": {
+          "aligned": {
+            "centered_cosine": 0.43298661708831787,
+            "top1_hits": 1156,
+            "top1": 0.8437955975532532
+          },
+          "shuffled": {
+            "centered_cosine": 0.03593391552567482,
+            "top1_hits": 0,
+            "top1": 0.0
+          },
+          "nll": 2.4625246018140823,
+          "shuffled_nll": 2.463534157254086,
+          "delta_original": {
+            "mean": -0.0006766256029280271,
+            "ci95": [
+              -0.004545173634346611,
+              0.0031482186845900465
+            ],
+            "by_group": {
+              "code/Python": 9.155863694689157e-05,
+              "code/Java": -0.0014448098428029457
+            }
+          },
+          "delta_shuffled": {
+            "mean": -0.001009555440003648,
+            "ci95": [
+              -0.0037661675098955476,
+              0.0015098641607017458
+            ],
+            "by_group": {
+              "code/Python": -0.0038637790736564576,
+              "code/Java": 0.0018446681936491619
+            }
+          },
+          "held_delta_original": 0.08805609044551818
+        },
+        "spelling": {
+          "aligned": {
+            "centered_cosine": 0.2594700753688812,
+            "top1_hits": 424,
+            "top1": 0.30948904156684875
+          },
+          "shuffled": {
+            "centered_cosine": 0.04007482901215553,
+            "top1_hits": 3,
+            "top1": 0.0021897810511291027
+          },
+          "nll": 2.4622426663116457,
+          "shuffled_nll": 2.463539763812475,
+          "delta_original": {
+            "mean": -0.0009585611053647572,
+            "ci95": [
+              -0.005277395812803804,
+              0.0034627862362633516
+            ],
+            "by_group": {
+              "code/Python": 0.0018075930946354543,
+              "code/Java": -0.003724715305364969
+            }
+          },
+          "delta_shuffled": {
+            "mean": -0.0012970975008294821,
+            "ci95": [
+              -0.0027859984914219435,
+              1.7235282192956953e-05
+            ],
+            "by_group": {
+              "code/Python": -0.0012175628935600408,
+              "code/Java": -0.0013766321080989233
+            }
+          },
+          "held_delta_original": 0.10071542206845814
+        }
+      }
+    },
+    "prime": {
+      "path": "runs/mantis_prime/mantis_prime_continue_1b_v1/ckpt_final.pt",
+      "sha256": "7c4a0047b4cb9f9fb96324ae00cf38ccc962ff32574c6e01d506c8f0fc0b3883",
+      "nll": 2.500400681729551,
+      "held_nll": 2.5508534639088687,
+      "arms": {
+        "qwen": {
+          "aligned": {
+            "centered_cosine": 0.41575169563293457,
+            "top1_hits": 987,
+            "top1": 0.7204379439353943
+          },
+          "shuffled": {
+            "centered_cosine": 0.03474390506744385,
+            "top1_hits": 0,
+            "top1": 0.0
+          },
+          "nll": 2.5010198173008535,
+          "shuffled_nll": 2.5031816610353417,
+          "delta_original": {
+            "mean": 0.0006191355713026171,
+            "ci95": [
+              -0.0031949331500778196,
+              0.004571898041996994
+            ],
+            "by_group": {
+              "code/Python": 0.0016833577518257567,
+              "code/Java": -0.00044508660922052253
+            }
+          },
+          "delta_shuffled": {
+            "mean": -0.002161843734488197,
+            "ci95": [
+              -0.0035256908528225497,
+              -0.0007741041947488122
+            ],
+            "by_group": {
+              "code/Python": -0.0034448402266532086,
+              "code/Java": -0.0008788472423231854
+            }
+          },
+          "held_delta_original": 0.09512015304541002
+        },
+        "nano": {
+          "aligned": {
+            "centered_cosine": 0.433293879032135,
+            "top1_hits": 1129,
+            "top1": 0.8240876197814941
+          },
+          "shuffled": {
+            "centered_cosine": 0.03168935328722,
+            "top1_hits": 0,
+            "top1": 0.0
+          },
+          "nll": 2.500678992937066,
+          "shuffled_nll": 2.50281681113017,
+          "delta_original": {
+            "mean": 0.00027831120751540894,
+            "ci95": [
+              -0.0035228579258429703,
+              0.0043323237091479
+            ],
+            "by_group": {
+              "code/Python": 0.0014314364789405382,
+              "code/Java": -0.0008748140639097203
+            }
+          },
+          "delta_shuffled": {
+            "mean": -0.002137818193103515,
+            "ci95": [
+              -0.00367308304006804,
+              -0.0006111256661307207
+            ],
+            "by_group": {
+              "code/Python": -0.003019195347405912,
+              "code/Java": -0.001256441038801118
+            }
+          },
+          "held_delta_original": 0.09306500451624496
+        },
+        "ink": {
+          "aligned": {
+            "centered_cosine": 0.4254138767719269,
+            "top1_hits": 1151,
+            "top1": 0.840146005153656
+          },
+          "shuffled": {
+            "centered_cosine": 0.032613687217235565,
+            "top1_hits": 1,
+            "top1": 0.000729926978237927
+          },
+          "nll": 2.500758378068594,
+          "shuffled_nll": 2.5036326630434678,
+          "delta_original": {
+            "mean": 0.0003576963390433515,
+            "ci95": [
+              -0.0037314787826582168,
+              0.004725184444193883
+            ],
+            "by_group": {
+              "code/Python": 0.002073404193993156,
+              "code/Java": -0.0013580115159064527
+            }
+          },
+          "delta_shuffled": {
+            "mean": -0.002874284974873425,
+            "ci95": [
+              -0.004278077913753822,
+              -0.0014238339522329117
+            ],
+            "by_group": {
+              "code/Python": -0.0035459560066491186,
+              "code/Java": -0.002202613943097731
+            }
+          },
+          "held_delta_original": 0.10016589044900098
+        },
+        "spelling": {
+          "aligned": {
+            "centered_cosine": 0.25359541177749634,
+            "top1_hits": 404,
+            "top1": 0.29489052295684814
+          },
+          "shuffled": {
+            "centered_cosine": 0.03552831709384918,
+            "top1_hits": 4,
+            "top1": 0.002919707912951708
+          },
+          "nll": 2.501978832334036,
+          "shuffled_nll": 2.503089319747342,
+          "delta_original": {
+            "mean": 0.001578150604485375,
+            "ci95": [
+              -0.0022573392046344866,
+              0.005682139955298026
+            ],
+            "by_group": {
+              "code/Python": 0.0036366909100869244,
+              "code/Java": -0.00048038970111617473
+            }
+          },
+          "delta_shuffled": {
+            "mean": -0.001110487413305756,
+            "ci95": [
+              -0.002318900756361586,
+              0.00011633258026912627
+            ],
+            "by_group": {
+              "code/Python": -0.0015216256979004225,
+              "code/Java": -0.0006993491287110894
+            }
+          },
+          "held_delta_original": 0.1144520680365346
+        }
+      }
+    },
+    "hive": {
+      "path": "runs/mantis_hive/mantis_hive_continue_1b_h100_v1/ckpt_final.pt",
+      "sha256": "60499a7783c787843fbdac47693a39572a2e924ea12c439df64d77494ef414f1",
+      "nll": 2.464627219274677,
+      "held_nll": 2.4887593800022705,
+      "arms": {
+        "qwen": {
+          "aligned": {
+            "centered_cosine": 0.4135860800743103,
+            "top1_hits": 981,
+            "top1": 0.7160583734512329
+          },
+          "shuffled": {
+            "centered_cosine": 0.0357515811920166,
+            "top1_hits": 1,
+            "top1": 0.000729926978237927
+          },
+          "nll": 2.4638766545768687,
+          "shuffled_nll": 2.466058485543832,
+          "delta_original": {
+            "mean": -0.0007505646978082885,
+            "ci95": [
+              -0.004511293530969494,
+              0.00317263311091267
+            ],
+            "by_group": {
+              "code/Python": -9.87039237299671e-05,
+              "code/Java": -0.00140242547188661
+            }
+          },
+          "delta_shuffled": {
+            "mean": -0.002181830966963259,
+            "ci95": [
+              -0.004114324422866795,
+              -0.00028837210512132837
+            ],
+            "by_group": {
+              "code/Python": -0.0038809059380387873,
+              "code/Java": -0.0004827559958877308
+            }
+          },
+          "held_delta_original": 0.09079809704722967
+        },
+        "nano": {
+          "aligned": {
+            "centered_cosine": 0.4304981231689453,
+            "top1_hits": 1158,
+            "top1": 0.8452554941177368
+          },
+          "shuffled": {
+            "centered_cosine": 0.03297943249344826,
+            "top1_hits": 0,
+            "top1": 0.0
+          },
+          "nll": 2.464284901927564,
+          "shuffled_nll": 2.4655017662275855,
+          "delta_original": {
+            "mean": -0.0003423173471130018,
+            "ci95": [
+              -0.0042493252540060054,
+              0.0037172959145621563
+            ],
+            "by_group": {
+              "code/Python": 0.0006183726532315502,
+              "code/Java": -0.0013030073474575537
+            }
+          },
+          "delta_shuffled": {
+            "mean": -0.001216864300021468,
+            "ci95": [
+              -0.002877527701245189,
+              0.0006539329886627282
+            ],
+            "by_group": {
+              "code/Python": -0.002699553823772151,
+              "code/Java": 0.00026582522372921503
+            }
+          },
+          "held_delta_original": 0.09003719434295525
+        },
+        "ink": {
+          "aligned": {
+            "centered_cosine": 0.421957790851593,
+            "top1_hits": 1148,
+            "top1": 0.8379561901092529
+          },
+          "shuffled": {
+            "centered_cosine": 0.03377505764365196,
+            "top1_hits": 0,
+            "top1": 0.0
+          },
+          "nll": 2.4642309024705873,
+          "shuffled_nll": 2.465740325740837,
+          "delta_original": {
+            "mean": -0.00039631680408953277,
+            "ci95": [
+              -0.004398565710786479,
+              0.0038523722518945635
+            ],
+            "by_group": {
+              "code/Python": 0.0006985858739767536,
+              "code/Java": -0.0014912194821558192
+            }
+          },
+          "delta_shuffled": {
+            "mean": -0.0015094232702494992,
+            "ci95": [
+              -0.0030243470090405415,
+              0.00011407155015612193
+            ],
+            "by_group": {
+              "code/Python": -0.002961786372614889,
+              "code/Java": -5.7060167884109046e-05
+            }
+          },
+          "held_delta_original": 0.09777930806614399
+        },
+        "spelling": {
+          "aligned": {
+            "centered_cosine": 0.25429314374923706,
+            "top1_hits": 411,
+            "top1": 0.30000001192092896
+          },
+          "shuffled": {
+            "centered_cosine": 0.03780438378453255,
+            "top1_hits": 4,
+            "top1": 0.002919707912951708
+          },
+          "nll": 2.46471394396454,
+          "shuffled_nll": 2.4658883061717143,
+          "delta_original": {
+            "mean": 8.672468986300632e-05,
+            "ci95": [
+              -0.0036911134775081678,
+              0.004028717550947442
+            ],
+            "by_group": {
+              "code/Python": 0.0017993569931442316,
+              "code/Java": -0.0016259076134182188
+            }
+          },
+          "delta_shuffled": {
+            "mean": -0.001174362207174389,
+            "ci95": [
+              -0.0022847232310456073,
+              -0.0001629697091540763
+            ],
+            "by_group": {
+              "code/Python": -0.0007120136016932779,
+              "code/Java": -0.0016367108126555
+            }
+          },
+          "held_delta_original": 0.11190446735023307
+        }
+      }
+    },
+    "kestrel50": {
+      "path": "runs/kestrel50/kestrel50_1b_h100_v1/ckpt_final.pt",
+      "sha256": "7af6b410b342dc29064ab5cc1ad5498035947d08851f2f806ee5654ed765e86e",
+      "nll": 2.4184515332336503,
+      "held_nll": 2.4095768658454397,
+      "arms": {
+        "qwen": {
+          "aligned": {
+            "centered_cosine": 0.40022873878479004,
+            "top1_hits": 944,
+            "top1": 0.68905109167099
+          },
+          "shuffled": {
+            "centered_cosine": 0.028454916551709175,
+            "top1_hits": 0,
+            "top1": 0.0
+          },
+          "nll": 2.419894844740764,
+          "shuffled_nll": 2.420917046011136,
+          "delta_original": {
+            "mean": 0.0014433115071140281,
+            "ci95": [
+              -0.002707120514406317,
+              0.005596676835769466
+            ],
+            "by_group": {
+              "code/Python": 0.0009047227272195155,
+              "code/Java": 0.0019819002870085406
+            }
+          },
+          "delta_shuffled": {
+            "mean": -0.0010222012703715272,
+            "ci95": [
+              -0.0026923031314286814,
+              0.0006550352034002397
+            ],
+            "by_group": {
+              "code/Python": -0.0016412356642376835,
+              "code/Java": -0.0004031668765053707
+            }
+          },
+          "held_delta_original": 0.08973281760549595
+        },
+        "nano": {
+          "aligned": {
+            "centered_cosine": 0.4189770817756653,
+            "top1_hits": 1140,
+            "top1": 0.8321167826652527
+          },
+          "shuffled": {
+            "centered_cosine": 0.026648782193660736,
+            "top1_hits": 1,
+            "top1": 0.000729926978237927
+          },
+          "nll": 2.4193522991258334,
+          "shuffled_nll": 2.4212937537340053,
+          "delta_original": {
+            "mean": 0.0009007658921831307,
+            "ci95": [
+              -0.0028940784173689693,
+              0.0048296476568811635
+            ],
+            "by_group": {
+              "code/Python": 6.896309712699024e-05,
+              "code/Java": 0.0017325686872392712
+            }
+          },
+          "delta_shuffled": {
+            "mean": -0.0019414546081719664,
+            "ci95": [
+              -0.0036343269440095582,
+              -0.0004135733473471968
+            ],
+            "by_group": {
+              "code/Python": -0.0027154121965915173,
+              "code/Java": -0.0011674970197524154
+            }
+          },
+          "held_delta_original": 0.091181768593773
+        },
+        "ink": {
+          "aligned": {
+            "centered_cosine": 0.41220176219940186,
+            "top1_hits": 1121,
+            "top1": 0.8182481527328491
+          },
+          "shuffled": {
+            "centered_cosine": 0.028052208945155144,
+            "top1_hits": 1,
+            "top1": 0.000729926978237927
+          },
+          "nll": 2.420096495893695,
+          "shuffled_nll": 2.421397007552318,
+          "delta_original": {
+            "mean": 0.0016449626600447687,
+            "ci95": [
+              -0.002577210260942613,
+              0.005934626395402352
+            ],
+            "by_group": {
+              "code/Python": 0.0017222366104517408,
+              "code/Java": 0.0015676887096377965
+            }
+          },
+          "delta_shuffled": {
+            "mean": -0.0013005116586230412,
+            "ci95": [
+              -0.0027129901159024627,
+              0.00011117660800700814
+            ],
+            "by_group": {
+              "code/Python": -0.0014655192317962115,
+              "code/Java": -0.0011355040854498708
+            }
+          },
+          "held_delta_original": 0.09974947066968248
+        },
+        "spelling": {
+          "aligned": {
+            "centered_cosine": 0.24444863200187683,
+            "top1_hits": 388,
+            "top1": 0.28321167826652527
+          },
+          "shuffled": {
+            "centered_cosine": 0.02876586653292179,
+            "top1_hits": 3,
+            "top1": 0.0021897810511291027
+          },
+          "nll": 2.42061258914377,
+          "shuffled_nll": 2.4212733509944004,
+          "delta_original": {
+            "mean": 0.002161055910119915,
+            "ci95": [
+              -0.0022239973175548554,
+              0.006757073875909569
+            ],
+            "by_group": {
+              "code/Python": 0.0023925920740940194,
+              "code/Java": 0.0019295197461458105
+            }
+          },
+          "delta_shuffled": {
+            "mean": -0.0006607618506302109,
+            "ci95": [
+              -0.00152355069102299,
+              0.00015682858946072044
+            ],
+            "by_group": {
+              "code/Python": -0.0005309699112591001,
+              "code/Java": -0.0007905537900013217
+            }
+          },
+          "held_delta_original": 0.11506894018411759
+        }
+      }
+    }
+  }
+}

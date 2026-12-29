@@ -241,17 +241,73 @@ __global__ void wave_gate_anchor_norm2_fwd_kernel(
 }
 
 // ============================================================================
-// Kernel 1D: Single-CTA Ultra-Fast Decode Mega-Kernel (`N <= 8`, `C == 16`, `D == 128`,
+// Kernel 1D: Multi-SM Ultra-Fast Decode Kernels (`N <= 8`, `C == 16`, `D == 128`,
 // `R == 32`, `mode_id == MODE_NORMAL`, inference only).
-// 16 warps (512 threads) per token: warp c owns cell c; 100% shared-memory wave exchange!
+// Launches grid=(16, 4, N) = 64 CTAs per token so 64 of 70 Blackwell SMs read
+// w_send and w_recv in parallel at full L2/HBM bandwidth!
 // ============================================================================
 
 template <typename T>
-__global__ __launch_bounds__(512, 1) void torus_wave_decode_c16_d128_kernel(
+__global__ void torus_wave_decode_stage1_kernel(
     const T* __restrict__ c_state,        // [N, 16, 128]
     const T* __restrict__ sense_upd,      // [N, S, 128]
-    const T* __restrict__ c_seed,         // [N, 16, 128]
     const float* __restrict__ w_send,     // [16, 128, 128]
+    T* __restrict__ c_sensed,             // [N, 16, 128]
+    float* __restrict__ msgs_out_T,       // [16, N, 128]
+    int N, int S, float eps
+) {
+    // grid=(16, 4, N), block=(128, 1) -> 4 warps/CTA, each warp computes 8 output rows (32 rows/CTA)
+    const int c = blockIdx.x;
+    const int tile = blockIdx.y; // 0..3 -> rows [tile*32 .. tile*32+31]
+    const int n = blockIdx.z;
+    const int tid = threadIdx.x; // 0..127
+    const int warp = tid >> 5;   // 0..3
+    const int lane = tid & 31;   // 0..31
+
+    __shared__ float s_unit[128];
+
+    const size_t base_ncd = ((size_t)n * 16 + c) * 128;
+    const size_t base_nsd = ((size_t)n * S + c) * 128;
+
+    // Load 128 elements (1 per thread), compute RMS via 4-warp reduction
+    float v = load_val(c_state, base_ncd + tid);
+    if (c < S) {
+        v = round_to_dtype(v + load_val(sense_upd, base_nsd + tid), T{});
+    }
+    if (tile == 0) {
+        store_val(c_sensed, base_ncd + tid, v);
+    }
+    float wsum = warp_allreduce_sum(v * v);
+    __shared__ float s_wsum[4];
+    if (lane == 0) s_wsum[warp] = wsum;
+    __syncthreads();
+    const float total_sq = s_wsum[0] + s_wsum[1] + s_wsum[2] + s_wsum[3];
+    const float inv1 = rsqrtf(total_sq * (1.0f / 128.0f) + eps);
+    s_unit[tid] = v * inv1;
+    __syncthreads();
+
+    // 4 warps compute 32 rows (8 rows/warp) using float4 (32 lanes x 4 = 128 elements in 1 warp step!)
+    const float* w_send_c = w_send + (size_t)c * 128 * 128;
+    float* out_ptr = msgs_out_T + ((size_t)c * N + n) * 128;
+    const int row_start = tile * 32 + warp * 8;
+    const float4 u4 = *reinterpret_cast<const float4*>(s_unit + lane * 4);
+    #pragma unroll
+    for (int r = 0; r < 8; ++r) {
+        const int m = row_start + r;
+        const float4 w4 = *reinterpret_cast<const float4*>(w_send_c + (size_t)m * 128 + lane * 4);
+        float acc = u4.x * w4.x + u4.y * w4.y + u4.z * w4.z + u4.w * w4.w;
+        acc = warp_allreduce_sum(acc);
+        if (lane == 0) {
+            out_ptr[m] = acc;
+        }
+    }
+}
+
+template <typename T>
+__global__ void torus_wave_decode_stage2_kernel(
+    const T* __restrict__ c_sensed,       // [N, 16, 128]
+    const T* __restrict__ c_seed,         // [N, 16, 128]
+    const float* __restrict__ msgs_out_T, // [16, N, 128]
     const float* __restrict__ w_recv,     // [16, 128, 128]
     const float* __restrict__ g_self,     // [16, 128]
     const float* __restrict__ g_seed,     // [16, 128]
@@ -260,107 +316,71 @@ __global__ __launch_bounds__(512, 1) void torus_wave_decode_c16_d128_kernel(
     const int64_t* __restrict__ opp_dir,  // [4]
     T* __restrict__ c_mid,                // [N, 16, 128]
     T* __restrict__ z_ffn,                // [16, N, 128]
-    int N, int S, float eps
+    int N, float eps
 ) {
-    const int n = blockIdx.x;
-    if (n >= N) return;
+    // grid=(16, 1, N), block=(256, 1) -> 8 warps/CTA, each warp computes 16 rows (all 128 dims -> single-pass norm2!)
+    // Actually 16 CTAs x 8 warps = 128 warps across 16 SMs, OR even better: 4 warps/CTA on 64 CTAs?
+    // Wait: we need all 128 dims of c_mid for rstd2! With block=(256,1), 8 warps compute 128 rows in 16 steps = 1 CTA/cell
+    // AND each warp uses float4 (128-bit) so all 16 SMs read w_recv in ~8 us!
+    const int c = blockIdx.x;
+    const int n = blockIdx.z;
+    const int tid = threadIdx.x; // 0..255
+    const int warp = tid >> 5;   // 0..7
+    const int lane = tid & 31;   // 0..31
 
-    const int c = threadIdx.x >> 5;   // 0..15 (cell id)
-    const int lane = threadIdx.x & 31; // 0..31 (4 dims per lane: lane, lane+32, lane+64, lane+96)
+    __shared__ float s_in[128];
+    __shared__ float s_cm[128];
+    __shared__ float s_wsum[8];
 
-    __shared__ float s_buf_a[16][128]; // holds unit_c then msgs_in (8 KiB)
-    __shared__ float s_buf_b[16][128]; // holds msgs_out (8 KiB)
-
-    const size_t base_ncd = ((size_t)n * 16 + c) * 128;
-    const size_t base_nsd = ((size_t)n * S + c) * 128;
-    const size_t base_cnd = ((size_t)c * N + n) * 128;
-    const size_t base_cd = (size_t)c * 128;
-
-    float cs[4];
-    float sq_sum = 0.0f;
-    #pragma unroll
-    for (int i = 0; i < 4; ++i) {
-        const int d = lane + i * 32;
-        float v = load_val(c_state, base_ncd + d);
-        if (c < S) {
-            v = round_to_dtype(v + load_val(sense_upd, base_nsd + d), T{});
-        }
-        cs[i] = v;
-        sq_sum += v * v;
-    }
-    sq_sum = warp_allreduce_sum(sq_sum);
-    const float inv1 = rsqrtf(sq_sum * (1.0f / 128.0f) + eps);
-
-    #pragma unroll
-    for (int i = 0; i < 4; ++i) {
-        s_buf_a[c][lane + i * 32] = cs[i] * inv1;
-    }
-    __syncwarp();
-
-    // Compute msgs_out[c, m] = dot(unit_c[c], w_send[c, m]) — 4 outputs per lane
-    const float* w_send_c = w_send + (size_t)c * 128 * 128;
-    for (int i = 0; i < 4; ++i) {
-        const int m = lane + i * 32;
-        const float* row = w_send_c + (size_t)m * 128;
-        float acc = 0.0f;
-        #pragma unroll 4
-        for (int k = 0; k < 128; k += 4) {
-            const float4 wv = *reinterpret_cast<const float4*>(row + k);
-            acc = fmaf(s_buf_a[c][k + 0], wv.x, acc);
-            acc = fmaf(s_buf_a[c][k + 1], wv.y, acc);
-            acc = fmaf(s_buf_a[c][k + 2], wv.z, acc);
-            acc = fmaf(s_buf_a[c][k + 3], wv.w, acc);
-        }
-        s_buf_b[c][m] = acc;
+    // Gather 4 torus neighbors directly into s_in[0..127] (first 128 threads)
+    if (tid < 128) {
+        const int k = tid >> 5;
+        const int r = tid & 31;
+        const int src_c = (int)nbr_idx[c * 4 + k];
+        const int src_k = (int)opp_dir[k];
+        s_in[tid] = msgs_out_T[((size_t)src_c * N + n) * 128 + src_k * 32 + r];
     }
     __syncthreads();
 
-    // Gather 4 torus neighbors in shared memory -> s_buf_a[c]
-    #pragma unroll
-    for (int k = 0; k < 4; ++k) {
-        const int src_c = (int)nbr_idx[c * 4 + k];
-        const int src_k = (int)opp_dir[k];
-        s_buf_a[c][k * 32 + lane] = s_buf_b[src_c][src_k * 32 + lane];
-    }
-    __syncwarp();
+    const size_t base_ncd = ((size_t)n * 16 + c) * 128;
+    const size_t base_cnd = ((size_t)c * N + n) * 128;
+    const size_t base_cd = (size_t)c * 128;
 
-    // Compute wave[c, d] = dot(msgs_in[c], w_recv[c, d]), gate, anchor, cell_norm2
     const float* w_recv_c = w_recv + (size_t)c * 128 * 128;
-    float cm_q[4];
-    float sq_sum2 = 0.0f;
-    for (int i = 0; i < 4; ++i) {
-        const int d = lane + i * 32;
-        const float* row = w_recv_c + (size_t)d * 128;
-        float acc = 0.0f;
-        #pragma unroll 4
-        for (int k = 0; k < 128; k += 4) {
-            const float4 wv = *reinterpret_cast<const float4*>(row + k);
-            acc = fmaf(s_buf_a[c][k + 0], wv.x, acc);
-            acc = fmaf(s_buf_a[c][k + 1], wv.y, acc);
-            acc = fmaf(s_buf_a[c][k + 2], wv.z, acc);
-            acc = fmaf(s_buf_a[c][k + 3], wv.w, acc);
-        }
-        const float a_self = sigmoidf_exact(g_self[base_cd + d]);
-        const float a_seed = sigmoidf_exact(g_seed[base_cd + d]);
-        const float sd = load_val(c_seed, base_ncd + d);
-        const float c_after = cs[i] + (1.0f - a_self) * acc;
-        const float v_mid = round_to_dtype((1.0f - a_seed) * c_after + a_seed * sd, T{});
-        cm_q[i] = v_mid;
-        store_val(c_mid, base_ncd + d, v_mid);
-        sq_sum2 += v_mid * v_mid;
-    }
-    sq_sum2 = warp_allreduce_sum(sq_sum2);
-    const float inv2 = rsqrtf(sq_sum2 * (1.0f / 128.0f) + eps);
+    const float4 in4 = *reinterpret_cast<const float4*>(s_in + lane * 4);
+    float sq_local = 0.0f;
 
     #pragma unroll
-    for (int i = 0; i < 4; ++i) {
-        const int d = lane + i * 32;
-        store_val(z_ffn, base_cnd + d, cm_q[i] * inv2 * cell_norm2[base_cd + d]);
+    for (int i = 0; i < 16; ++i) {
+        const int d = warp * 16 + i;
+        const float4 w4 = *reinterpret_cast<const float4*>(w_recv_c + (size_t)d * 128 + lane * 4);
+        float acc = in4.x * w4.x + in4.y * w4.y + in4.z * w4.z + in4.w * w4.w;
+        acc = warp_allreduce_sum(acc);
+        if (lane == 0) {
+            const float cs = load_val(c_sensed, base_ncd + d);
+            const float a_self = sigmoidf_exact(g_self[base_cd + d]);
+            const float a_seed = sigmoidf_exact(g_seed[base_cd + d]);
+            const float sd = load_val(c_seed, base_ncd + d);
+            const float c_after = cs + (1.0f - a_self) * acc;
+            const float cm_q = round_to_dtype((1.0f - a_seed) * c_after + a_seed * sd, T{});
+            s_cm[d] = cm_q;
+            store_val(c_mid, base_ncd + d, cm_q);
+            sq_local += cm_q * cm_q;
+        }
+    }
+    if (lane == 0) s_wsum[warp] = sq_local;
+    __syncthreads();
+
+    if (tid < 128) {
+        const float total_sq = s_wsum[0] + s_wsum[1] + s_wsum[2] + s_wsum[3]
+                             + s_wsum[4] + s_wsum[5] + s_wsum[6] + s_wsum[7];
+        const float inv2 = rsqrtf(total_sq * (1.0f / 128.0f) + eps);
+        store_val(z_ffn, base_cnd + tid, s_cm[tid] * inv2 * cell_norm2[base_cd + tid]);
     }
 }
 
 // ============================================================================
-// Kernel 1E: Backward — Persistent Zero-Atomic Wave Gate + Anchor + cell_norm2 Bwd
+// Kernel 1E: Backward — Persistent Zero-Atomic 4-Warp/CTA Wave Gate + Anchor + norm2 Bwd
 // ============================================================================
 
 template <typename T>
@@ -382,16 +402,15 @@ __global__ void wave_gate_anchor_norm2_bwd_kernel(
     int N, int C, int D,
     int mode_id
 ) {
-    // Grid: (grid_n, C), Block: 32 threads (1 warp per cell slice!).
-    // Each CTA handles a fixed cell `c` and strides across tokens `n = blockIdx.x, blockIdx.x + gridDim.x, ...`
-    // accumulating dg_self, dg_seed, dcell_norm2 in registers with ZERO atomics!
+    // Grid: (grid_n, C), Block: 128 threads (4 warps/CTA -> 4x occupancy on sm_120!).
+    // Each warp handles tokens n = (b_idx * 4 + warp), stepping by (grid_n * 4).
     const int c = blockIdx.y;
-    const int lane = threadIdx.x;
     const int b_idx = blockIdx.x;
     const int grid_n = gridDim.x;
+    const int warp = threadIdx.x >> 5;  // 0..3
+    const int lane = threadIdx.x & 31;  // 0..31
     const size_t base_cd = (size_t)c * D;
 
-    // Support arbitrary D up to 512 (D=128 uses 4 regs/lane -> 12 total accum regs, 0 spills!)
     constexpr int MAX_ITERS = 16; // up to D=512
     float acc_gs[MAX_ITERS];
     float acc_gd[MAX_ITERS];
@@ -414,12 +433,12 @@ __global__ void wave_gate_anchor_norm2_bwd_kernel(
     }
 
     const float inv_D = 1.0f / (float)D;
-    for (int n = b_idx; n < N; n += grid_n) {
+    const int stride_n = grid_n * 4;
+    for (int n = b_idx * 4 + warp; n < N; n += stride_n) {
         const size_t base_ncd = ((size_t)n * C + c) * D;
         const size_t base_cnd = ((size_t)c * N + n) * D;
         const float r2 = rstd2[(size_t)n * C + c];
 
-        // 1. RMSNorm2 dot = mean_d(dz * w2 * x2)
         float dot2 = 0.0f;
         for (int i = 0; i < n_iters; ++i) {
             const int d = lane + i * 32;
@@ -432,7 +451,6 @@ __global__ void wave_gate_anchor_norm2_bwd_kernel(
         dot2 = warp_allreduce_sum(dot2) * inv_D;
         const float r2_sq = r2 * r2;
 
-        // 2. Full backward through norm2 -> anchor -> wave gate
         for (int i = 0; i < n_iters; ++i) {
             const int d = lane + i * 32;
             if (d < D) {
@@ -464,16 +482,22 @@ __global__ void wave_gate_anchor_norm2_bwd_kernel(
         }
     }
 
-    // Write per-CTA partial reductions contiguously: partials[p, b_idx, c, d]
+    // Reduce the 4 warps in shared memory per iteration (zero dynamic smem, 3*4*32 = 384 floats!)
+    __shared__ float s_red[3][4][32];
     const size_t plane = (size_t)grid_n * C * D;
     const size_t offset = ((size_t)b_idx * C + c) * D;
     for (int i = 0; i < n_iters; ++i) {
         const int d = lane + i * 32;
-        if (d < D) {
-            partials[0 * plane + offset + d] = acc_gs[i];
-            partials[1 * plane + offset + d] = acc_gd[i];
-            partials[2 * plane + offset + d] = acc_n2[i];
+        s_red[0][warp][lane] = acc_gs[i];
+        s_red[1][warp][lane] = acc_gd[i];
+        s_red[2][warp][lane] = acc_n2[i];
+        __syncthreads();
+        if (warp == 0 && d < D) {
+            partials[0 * plane + offset + d] = s_red[0][0][lane] + s_red[0][1][lane] + s_red[0][2][lane] + s_red[0][3][lane];
+            partials[1 * plane + offset + d] = s_red[1][0][lane] + s_red[1][1][lane] + s_red[1][2][lane] + s_red[1][3][lane];
+            partials[2 * plane + offset + d] = s_red[2][0][lane] + s_red[2][1][lane] + s_red[2][2][lane] + s_red[2][3][lane];
         }
+        __syncthreads();
     }
 }
 
@@ -729,47 +753,46 @@ __global__ void transpose_ncd_to_cnd_kernel(
 }
 
 // ============================================================================
-// Kernel 2C: Single-Launch Decode FFN Kernel (`N == 1`, BF16, `D == 128`, `F % 8 == 0`)
-// 1 CTA per cell (16 CTAs x 256 threads = 8 warps/cell), streams L2-resident weights,
-// keeps intermediate `act[F]` in shared memory (zero HBM round-trips!).
+// Kernel 2C: Multi-SM 64-CTA Decode FFN Kernels (`N == 1`, BF16, `D == 128`, `F % 8 == 0`)
+// Uses grid=(C, 4) = 64 CTAs on Blackwell RTX 5070 Ti (70 SMs!) so all 64 CTAs stream
+// L2-resident w_gate, w_up, and w_down in parallel!
 // ============================================================================
 
-__global__ void cell_ffn_decode_bf16_d128_kernel(
+__global__ void cell_ffn_decode_up_bf16_d128_kernel(
     const __nv_bfloat16* __restrict__ z_ffn,   // [C, 1, 128]
-    const __nv_bfloat16* __restrict__ c_mid,   // [1, C, 128]
     const __nv_bfloat16* __restrict__ w_gate,  // [C, F, 128]
     const __nv_bfloat16* __restrict__ w_up,    // [C, F, 128]
-    const __nv_bfloat16* __restrict__ w_down,  // [C, 128, F]
-    __nv_bfloat16* __restrict__ c_out,         // [1, C, 128]
+    __nv_bfloat16* __restrict__ act_out,       // [C, F]
     int F_dim
 ) {
+    // grid=(C, 4), block=(256, 1) -> 8 warps/CTA = 16 rows/step across 1/4 of F_dim
     const int c = blockIdx.x;
-    const int tid = threadIdx.x; // 0..255
+    const int tile = blockIdx.y; // 0..3
+    const int tid = threadIdx.x;
     const int warp = tid >> 5;   // 0..7
     const int lane = tid & 31;   // 0..31
+    const int half_lane = lane & 15;
+    const int sub_row = lane >> 4;
 
-    extern __shared__ float smem[];
-    float* s_z = smem;          // [128]
-    float* s_act = smem + 128;  // [F_dim]
-
-    const __nv_bfloat16* z_c = z_ffn + (size_t)c * 128;
+    __shared__ float s_z[128];
     if (tid < 128) {
-        s_z[tid] = __bfloat162float(z_c[tid]);
+        s_z[tid] = __bfloat162float(z_ffn[(size_t)c * 128 + tid]);
     }
     __syncthreads();
 
-    // Stage 1: Compute act[f] = silu(dot(z, w_gate[f])) * dot(z, w_up[f])
-    // Each warp processes rows f = warp, warp + 8, ... using 128-bit uint4 loads (8 BF16/lane = 16 lanes cover 128!)
+    const int f_chunk = (F_dim + 3) / 4;
+    const int f_start = tile * f_chunk;
+    const int f_end = min(F_dim, f_start + f_chunk);
+
     const __nv_bfloat16* wg_c = w_gate + (size_t)c * F_dim * 128;
     const __nv_bfloat16* wu_c = w_up + (size_t)c * F_dim * 128;
-    const int half_lane = lane & 15;   // 0..15 -> 8 elements each = 128!
-    const int sub_row = lane >> 4;     // 0 or 1 -> 2 rows per warp simultaneously!
+    __nv_bfloat16* ao_c = act_out + (size_t)c * F_dim;
 
-    for (int f_base = warp * 2; f_base < F_dim; f_base += 16) {
+    for (int f_base = f_start + warp * 2; f_base < f_end; f_base += 16) {
         const int f = f_base + sub_row;
         float g_acc = 0.0f;
         float u_acc = 0.0f;
-        if (f < F_dim) {
+        if (f < f_end) {
             const uint4 gv = reinterpret_cast<const uint4*>(wg_c + (size_t)f * 128)[half_lane];
             const uint4 uv = reinterpret_cast<const uint4*>(wu_c + (size_t)f * 128)[half_lane];
             const __nv_bfloat162* g2 = reinterpret_cast<const __nv_bfloat162*>(&gv);
@@ -785,27 +808,47 @@ __global__ void cell_ffn_decode_bf16_d128_kernel(
                 u_acc = fmaf(uf.x, z0, fmaf(uf.y, z1, u_acc));
             }
         }
-        // Reduce across 16 half_lanes
         #pragma unroll
         for (int off = 8; off > 0; off >>= 1) {
             g_acc += __shfl_xor_sync(0xffffffff, g_acc, off);
             u_acc += __shfl_xor_sync(0xffffffff, u_acc, off);
         }
-        if (half_lane == 0 && f < F_dim) {
-            const float act_val = (g_acc * sigmoidf_exact(g_acc)) * u_acc;
-            s_act[f] = __bfloat162float(__float2bfloat16(act_val));
+        if (half_lane == 0 && f < f_end) {
+            ao_c[f] = __float2bfloat16((g_acc * sigmoidf_exact(g_acc)) * u_acc);
         }
+    }
+}
+
+__global__ void cell_ffn_decode_down_bf16_d128_kernel(
+    const __nv_bfloat16* __restrict__ act_in,  // [C, F]
+    const __nv_bfloat16* __restrict__ c_mid,   // [1, C, 128]
+    const __nv_bfloat16* __restrict__ w_down,  // [C, 128, F]
+    __nv_bfloat16* __restrict__ c_out,         // [1, C, 128]
+    int F_dim
+) {
+    // grid=(C, 4), block=(256, 1) -> 8 warps/CTA compute 32 rows of d (4 rows/warp) across 64 SMs!
+    const int c = blockIdx.x;
+    const int tile = blockIdx.y; // 0..3 -> d in [tile*32 .. tile*32+31]
+    const int tid = threadIdx.x;
+    const int warp = tid >> 5;   // 0..7
+    const int lane = tid & 31;   // 0..31
+
+    extern __shared__ float s_act[]; // [F_dim]
+    const __nv_bfloat16* act_c = act_in + (size_t)c * F_dim;
+    for (int f = tid; f < F_dim; f += 256) {
+        s_act[f] = __bfloat162float(act_c[f]);
     }
     __syncthreads();
 
-    // Stage 2: Compute upd[d] = dot(s_act, w_down[c, d]) + c_mid[0, c, d]
-    // 128 output dims across 8 warps = 16 rows/warp (1 warp per row using 32 lanes * 8 BF16 = 256 per iter!)
     const __nv_bfloat16* wd_c = w_down + (size_t)c * 128 * F_dim;
     const __nv_bfloat16* cm_c = c_mid + (size_t)c * 128;
     __nv_bfloat16* co_c = c_out + (size_t)c * 128;
-    const int F_vec = F_dim >> 3; // F_dim / 8
+    const int F_vec = F_dim >> 3;
 
-    for (int d = warp; d < 128; d += 8) {
+    const int d_base = tile * 32 + warp * 4;
+    #pragma unroll
+    for (int r = 0; r < 4; ++r) {
+        const int d = d_base + r;
         const uint4* row_vec = reinterpret_cast<const uint4*>(wd_c + (size_t)d * F_dim);
         float acc = 0.0f;
         for (int fv = lane; fv < F_vec; fv += 32) {
@@ -875,15 +918,27 @@ std::vector<torch::Tensor> termite_torus_wave_fwd(
 
     cudaStream_t stream = at::cuda::getCurrentCUDAStream();
 
-    // Ultra-fast single-CTA shared-memory decode path (inference, small N, C=16, D=128, normal mode)
+    // Multi-SM 64-CTA decode path (inference, small N, C=16, D=128, normal mode)
     if (!need_saved && mode_id == MODE_NORMAL && N > 0 && N <= 8 && C == 16 && D == 128 && R == 32) {
         auto w_send_flat = w_send.view({16, 128, 128});
+        auto c_sensed_dec = torch::empty({N, 16, 128}, opts_t);
+        auto msgs_out_dec = torch::empty({16, N, 128}, opts_f);
+        dim3 g1(16, 4, N);
+        dim3 g2(16, 1, N);
         if (c_state.scalar_type() == torch::kBFloat16) {
-            torus_wave_decode_c16_d128_kernel<__nv_bfloat16><<<N, 512, 0, stream>>>(
+            torus_wave_decode_stage1_kernel<__nv_bfloat16><<<g1, 128, 0, stream>>>(
                 reinterpret_cast<const __nv_bfloat16*>(c_state.data_ptr<at::BFloat16>()),
                 reinterpret_cast<const __nv_bfloat16*>(sense_upd.data_ptr<at::BFloat16>()),
-                reinterpret_cast<const __nv_bfloat16*>(c_seed.data_ptr<at::BFloat16>()),
                 w_send_flat.data_ptr<float>(),
+                reinterpret_cast<__nv_bfloat16*>(c_sensed_dec.data_ptr<at::BFloat16>()),
+                msgs_out_dec.data_ptr<float>(),
+                N, S, (float)eps
+            );
+            C10_CUDA_KERNEL_LAUNCH_CHECK();
+            torus_wave_decode_stage2_kernel<__nv_bfloat16><<<g2, 256, 0, stream>>>(
+                reinterpret_cast<const __nv_bfloat16*>(c_sensed_dec.data_ptr<at::BFloat16>()),
+                reinterpret_cast<const __nv_bfloat16*>(c_seed.data_ptr<at::BFloat16>()),
+                msgs_out_dec.data_ptr<float>(),
                 w_recv.data_ptr<float>(),
                 g_self.data_ptr<float>(),
                 g_seed.data_ptr<float>(),
@@ -892,14 +947,22 @@ std::vector<torch::Tensor> termite_torus_wave_fwd(
                 opp_dir.data_ptr<int64_t>(),
                 reinterpret_cast<__nv_bfloat16*>(c_mid.data_ptr<at::BFloat16>()),
                 reinterpret_cast<__nv_bfloat16*>(z_ffn.data_ptr<at::BFloat16>()),
-                N, S, (float)eps
+                N, (float)eps
             );
         } else {
-            torus_wave_decode_c16_d128_kernel<float><<<N, 512, 0, stream>>>(
+            torus_wave_decode_stage1_kernel<float><<<g1, 128, 0, stream>>>(
                 c_state.data_ptr<float>(),
                 sense_upd.data_ptr<float>(),
-                c_seed.data_ptr<float>(),
                 w_send_flat.data_ptr<float>(),
+                c_sensed_dec.data_ptr<float>(),
+                msgs_out_dec.data_ptr<float>(),
+                N, S, (float)eps
+            );
+            C10_CUDA_KERNEL_LAUNCH_CHECK();
+            torus_wave_decode_stage2_kernel<float><<<g2, 256, 0, stream>>>(
+                c_sensed_dec.data_ptr<float>(),
+                c_seed.data_ptr<float>(),
+                msgs_out_dec.data_ptr<float>(),
                 w_recv.data_ptr<float>(),
                 g_self.data_ptr<float>(),
                 g_seed.data_ptr<float>(),
@@ -908,7 +971,7 @@ std::vector<torch::Tensor> termite_torus_wave_fwd(
                 opp_dir.data_ptr<int64_t>(),
                 c_mid.data_ptr<float>(),
                 z_ffn.data_ptr<float>(),
-                N, S, (float)eps
+                N, (float)eps
             );
         }
         C10_CUDA_KERNEL_LAUNCH_CHECK();
@@ -1084,13 +1147,13 @@ std::vector<torch::Tensor> termite_torus_wave_bwd(
     auto d_c_sensed_gate = torch::empty({N, C, D}, opts_f);
     auto d_wave_T = do_wave ? torch::empty({C, N, D}, opts_f) : torch::empty({0}, opts_f);
 
-    // Persistent grid-stride blocks along N (target ~256-288 total CTAs across C=16 -> grid_n <= 32)
-    const int grid_n = std::min(N, 32);
+    // Persistent 4-warp/CTA grid-stride blocks along N (~256-512 CTAs across C=16 -> high sm_120 occupancy!)
+    const int grid_n = std::max(1, std::min((N + 3) / 4, 32));
     auto partials = torch::empty({3, grid_n, C, D}, opts_f);
 
     dim3 grid_bwd(grid_n, C);
     if (c_sensed.scalar_type() == torch::kBFloat16) {
-        wave_gate_anchor_norm2_bwd_kernel<__nv_bfloat16><<<grid_bwd, 32, 0, stream>>>(
+        wave_gate_anchor_norm2_bwd_kernel<__nv_bfloat16><<<grid_bwd, 128, 0, stream>>>(
             reinterpret_cast<const __nv_bfloat16*>(c_sensed.data_ptr<at::BFloat16>()),
             do_wave ? wave_T.data_ptr<float>() : nullptr,
             reinterpret_cast<const __nv_bfloat16*>(c_seed.data_ptr<at::BFloat16>()),
@@ -1108,7 +1171,7 @@ std::vector<torch::Tensor> termite_torus_wave_bwd(
             N, C, D, (int)mode_id
         );
     } else {
-        wave_gate_anchor_norm2_bwd_kernel<float><<<grid_bwd, 32, 0, stream>>>(
+        wave_gate_anchor_norm2_bwd_kernel<float><<<grid_bwd, 128, 0, stream>>>(
             c_sensed.data_ptr<float>(),
             do_wave ? wave_T.data_ptr<float>() : nullptr,
             c_seed.data_ptr<float>(),
@@ -1229,15 +1292,23 @@ std::vector<torch::Tensor> termite_cell_ffn_fwd(
 
     auto c_out = torch::empty({N, C, D}, z_ffn.options());
 
-    // Ultra-fast single-launch B=1 BF16 decode kernel (zero intermediate HBM traffic!)
+    // Multi-SM 64-CTA B=1 BF16 decode path (64 of 70 Blackwell SMs active in parallel!)
     if (!need_saved && N == 1 && D == 128 && (F_dim % 8 == 0) && F_dim <= 4096 &&
         z_ffn.scalar_type() == torch::kBFloat16) {
-        const size_t smem_bytes = (size_t)(128 + F_dim) * sizeof(float);
-        cell_ffn_decode_bf16_d128_kernel<<<C, 256, smem_bytes, stream>>>(
+        auto act_buf = torch::empty({C, F_dim}, z_ffn.options());
+        dim3 g_dec(C, 4);
+        cell_ffn_decode_up_bf16_d128_kernel<<<g_dec, 256, 0, stream>>>(
             reinterpret_cast<const __nv_bfloat16*>(z_ffn.data_ptr<at::BFloat16>()),
-            reinterpret_cast<const __nv_bfloat16*>(c_mid.data_ptr<at::BFloat16>()),
             reinterpret_cast<const __nv_bfloat16*>(w_gate.data_ptr<at::BFloat16>()),
             reinterpret_cast<const __nv_bfloat16*>(w_up.data_ptr<at::BFloat16>()),
+            reinterpret_cast<__nv_bfloat16*>(act_buf.data_ptr<at::BFloat16>()),
+            F_dim
+        );
+        C10_CUDA_KERNEL_LAUNCH_CHECK();
+        const size_t smem_bytes = (size_t)F_dim * sizeof(float);
+        cell_ffn_decode_down_bf16_d128_kernel<<<g_dec, 256, smem_bytes, stream>>>(
+            reinterpret_cast<const __nv_bfloat16*>(act_buf.data_ptr<at::BFloat16>()),
+            reinterpret_cast<const __nv_bfloat16*>(c_mid.data_ptr<at::BFloat16>()),
             reinterpret_cast<const __nv_bfloat16*>(w_down.data_ptr<at::BFloat16>()),
             reinterpret_cast<__nv_bfloat16*>(c_out.data_ptr<at::BFloat16>()),
             F_dim
@@ -1397,7 +1468,7 @@ std::vector<torch::Tensor> termite_cell_ffn_bwd(
     }
 
     auto d_z = at::bmm(d_gate, w_gate);
-    d_z.add_(at::bmm(d_up, w_up));
+    d_z.baddbmm_(d_up, w_up);
     auto d_w_gate = at::bmm(d_gate.transpose(1, 2), z_ffn);
     auto d_w_up = at::bmm(d_up.transpose(1, 2), z_ffn);
 
