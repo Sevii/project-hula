@@ -305,3 +305,24 @@ def test_v2_1b_mix_and_packing_helpers():
     )
     assert row == {"prompt": "User\n2+2?\nAssistant\n", "answer": "Add 2 and 2.\n\n4"}
     assert _format_openfrontier_row({"prompt": "x", "solution": "y", "verified": False}) is None
+
+    # Cumulative sampling preserves small domains (e.g. lua_oss=1.5% / 1.0%) across batch sizes & cooldown
+    from shared.data import cumulative_counts
+
+    paired = {"prontoqa", "lua_exec_pairs"}
+    for weights, global_seqs in (
+        (MANTIS_V2_1B_DOMAIN_WEIGHTS, 16),
+        (MANTIS_V2_1B_DOMAIN_WEIGHTS, 32),
+        (MANTIS_V2_1B_COOLDOWN_WEIGHTS, 32),
+    ):
+        debt: dict[str, float] = {}
+        totals: Counter[str] = Counter()
+        n_steps = 200
+        for _ in range(n_steps):
+            counts = cumulative_counts(weights, paired, global_seqs, debt)
+            assert sum(counts.values()) == global_seqs
+            assert all(counts[d] % 2 == 0 for d in paired)
+            totals.update(counts)
+        lua_share = totals["lua_oss"] / (n_steps * global_seqs)
+        assert totals["lua_oss"] > 0
+        assert lua_share == pytest.approx(weights["lua_oss"], abs=2.0 / (n_steps * global_seqs))

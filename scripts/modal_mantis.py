@@ -66,7 +66,7 @@ def gpu_options(image, gpu, data, runs):
     }
 
 
-def latest_raw(directory, cooldown_step):
+def latest_raw(directory, cooldown_step, pre_growth_step=None):
     """Order checkpoints by training step. EMA checkpoints cannot be resumed."""
     final = directory / "ckpt_final.pt"
     if final.exists():
@@ -75,6 +75,9 @@ def latest_raw(directory, cooldown_step):
         int(path.stem.removeprefix("ckpt_step_")): path
         for path in directory.glob("ckpt_step_*.pt")
     }
+    pre_growth = directory / "ckpt_pre_growth.pt"
+    if pre_growth_step is not None and pre_growth.exists():
+        candidates[pre_growth_step] = pre_growth
     stable = directory / "ckpt_stable.pt"
     if stable.exists():
         candidates[cooldown_step] = stable
@@ -174,7 +177,12 @@ def train_worker(
                 *(list(extra_args) if extra_args else []),
             ]
         )
-    raw = latest_raw(directory, cfg.build_depth_schedule().cooldown_step)
+    schedule = cfg.build_depth_schedule()
+    raw = latest_raw(
+        directory,
+        schedule.cooldown_step,
+        pre_growth_step=getattr(schedule, "pre_growth_step", None),
+    )
     if raw:
         print(f"Resuming {raw}", flush=True)
         cfg = parse_args([*args, "--resume-from", str(raw)])

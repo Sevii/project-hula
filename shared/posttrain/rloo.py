@@ -718,12 +718,36 @@ def _grade_lua_code_batch(
             preamble
             + r"""
 const runner = `
-local env = {}
+local function copy_table(t)
+  local out = {}
+  for k, v in pairs(t) do
+    out[k] = type(v) == "table" and copy_table(v) or v
+  end
+  return out
+end
+local base_env = {}
+local lib_snapshots = {}
 for name in ("_VERSION assert error ipairs pairs next pcall xpcall select math table string tostring tonumber type"):gmatch("%S+") do
-  env[name] = _G[name]
+  local v = _G[name]
+  if type(v) == "table" then
+    lib_snapshots[name] = copy_table(v)
+  else
+    base_env[name] = v
+  end
+end
+local function make_env()
+  local env = {}
+  for k, v in pairs(base_env) do
+    env[k] = v
+  end
+  for name, snap in pairs(lib_snapshots) do
+    env[name] = copy_table(snap)
+  end
+  return env
 end
 local sethook = debug and debug.sethook or nil
 return function(src)
+  local env = make_env()
   local fn, err = load(src, "@cand", "t", env)
   if not fn then return "syntax", tostring(err) end
   if sethook then sethook(function() error("step_limit") end, "", 50000) end
@@ -1306,7 +1330,7 @@ def run_rloo(cfg: RLOOConfig) -> dict[str, Any]:
                     if pr_metrics:
                         logger.log_eval({"step": step, **pr_metrics})
 
-                if cfg.save_every > 0 and step % cfg.save_every == 0 and step < cfg.steps:
+                if cfg.save_every > 0 and step % cfg.save_every == 0 and step < cfg.steps and total_updates > 0:
                     snap_stats = {"total_updates": total_updates, "total_skipped": total_skipped}
                     _save_rloo_ckpt(run_dir / f"ckpt_step_{step:04d}.pt", step, snap_stats)
                     _save_rloo_ckpt(run_dir / "ckpt_latest.pt", step, snap_stats)
@@ -1317,8 +1341,13 @@ def run_rloo(cfg: RLOOConfig) -> dict[str, Any]:
                 "total_rollouts": total_rollouts,
                 "total_gen_tokens": total_gen_tokens,
             }
-            _save_rloo_ckpt(run_dir / "ckpt_final.pt", cfg.steps, final_stats)
-            _save_rloo_ckpt(run_dir / "ckpt_latest.pt", cfg.steps, final_stats)
+            final_ckpt_path: Path | None = None
+            final_ckpt_sha: str | None = None
+            if total_updates > 0:
+                final_ckpt_path = run_dir / "ckpt_final.pt"
+                _save_rloo_ckpt(final_ckpt_path, cfg.steps, final_stats)
+                _save_rloo_ckpt(run_dir / "ckpt_latest.pt", cfg.steps, final_stats)
+                final_ckpt_sha = sha256_file(final_ckpt_path)
         finally:
             logger.close()
 
@@ -1329,9 +1358,9 @@ def run_rloo(cfg: RLOOConfig) -> dict[str, Any]:
             "task": cfg.task,
             "parent_ckpt": str(cfg.parent_ckpt),
             "parent_ckpt_sha256": parent_sha,
-            "status": "completed" if total_updates else "no_updates",
-            "final_ckpt": str(run_dir / "ckpt_final.pt"),
-            "final_ckpt_sha256": sha256_file(run_dir / "ckpt_final.pt"),
+            "status": "completed" if total_updates > 0 else "no_updates",
+            "final_ckpt": str(final_ckpt_path) if final_ckpt_path is not None else None,
+            "final_ckpt_sha256": final_ckpt_sha,
             "steps": cfg.steps,
             "total_updates": total_updates,
             "total_skipped": total_skipped,

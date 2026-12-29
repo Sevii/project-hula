@@ -213,7 +213,17 @@ def run_m5_sft(
             pg["lr"] = lr
 
         batch_idx = order[step * batch_size : (step + 1) * batch_size]
-        accum = math.ceil(len(batch_idx) / micro_batch_size)
+        batch_examples = [encoded[k] for k in batch_idx]
+        global_weight_sum = sum(
+            float(w_pos)
+            for _, _, w, v in batch_examples
+            for w_pos, flag in zip(w, v, strict=True)
+            if flag
+        )
+        global_valid_tokens = sum(1 for _, _, _, v in batch_examples for flag in v if flag)
+        if global_weight_sum <= 0.0 or global_valid_tokens <= 0:
+            raise ValueError(f"Empty supervised M5 SFT batch at step {step}")
+        accum = math.ceil(len(batch_examples) / micro_batch_size)
         if is_mantis:
             depth = 9 if rng.random() < 0.7 else 12
             depth_kw = {"cycles": depth}
@@ -223,7 +233,7 @@ def run_m5_sft(
         optimizer.zero_grad(set_to_none=True)
         step_loss = 0.0
         for mb_i in range(accum):
-            sub = [encoded[k] for k in batch_idx[mb_i * micro_batch_size : (mb_i + 1) * micro_batch_size]]
+            sub = batch_examples[mb_i * micro_batch_size : (mb_i + 1) * micro_batch_size]
             if not sub:
                 continue
             xs, ys, ws, vm = _collate(sub, pad_id, device)
@@ -231,14 +241,12 @@ def run_m5_sft(
                 logits, _, _ = model(
                     xs, targets=None, **depth_kw, intra_doc_mask=False, use_flex_mask=False, track_load=False
                 )
-            ce_sum, unwt_sum, v_cnt, z_sum = weighted_cross_entropy_sum_and_z_loss(
+            ce_sum, unwt_sum, _, z_sum = weighted_cross_entropy_sum_and_z_loss(
                 logits, ys, ws, valid_mask=vm, z_loss_coeff=1e-4
             )
-            w_sum = max(float(ws.sum().item()), 1e-6)
-            vc = max(1, int(v_cnt))
-            loss = (ce_sum / w_sum + z_sum / vc) / float(accum)
+            loss = ce_sum / global_weight_sum + z_sum / global_valid_tokens
             loss.backward()
-            step_loss += float((unwt_sum.detach() / vc).item()) / float(accum)
+            step_loss += float(unwt_sum.detach().item()) / float(global_valid_tokens)
             tokens_seen += int(xs.numel())
 
         grad_norm = float(torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0).item())

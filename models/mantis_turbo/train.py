@@ -201,6 +201,14 @@ def run_training(cfg: MantisTurboTrainConfig) -> Path:
     role_weights = _build_role_weights(cfg)
     init_global_seqs = cfg.current_batch_tokens(0) // cfg.seq_len
     init_split = "train_easy" if cfg.easy_split_end_tokens > 0 else "train"
+    resume_ckpt = (
+        torch.load(cfg.resume_from, map_location="cpu", weights_only=False)
+        if cfg.resume_from is not None
+        else None
+    )
+    use_cumulative = True
+    if resume_ckpt is not None and resume_ckpt.get("loader_state") is not None:
+        use_cumulative = bool(resume_ckpt["loader_state"].get("cumulative", False))
 
     train_loader = MultiDomainDataLoader(
         data_root,
@@ -213,6 +221,7 @@ def run_training(cfg: MantisTurboTrainConfig) -> Path:
         role_weights=role_weights,
         mask_eos_transitions=cfg.mask_eos_transitions,
         prefer_binpack=True,
+        cumulative=use_cumulative,
     )
     val_mix_src = {d: w for d, w in cfg.domain_weights.items() if w > 0.0}
     val_weights = _resolve_val_weights(data_root, val_mix_src, seq_len=cfg.seq_len, prefer_binpack=True)
@@ -270,8 +279,8 @@ def run_training(cfg: MantisTurboTrainConfig) -> Path:
         "saved_stable_ckpt": False,
     }
 
-    if cfg.resume_from is not None:
-        ckpt = torch.load(cfg.resume_from, map_location="cpu", weights_only=False)
+    if resume_ckpt is not None:
+        ckpt = resume_ckpt
         raw_model.load_state_dict(ckpt["model_state_dict"], strict=True)
         optimizer.load_state_dict(ckpt["optimizer_state_dict"])
         step = int(ckpt["step"])

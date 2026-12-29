@@ -1735,6 +1735,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             # Each microbatch normalizes its own weighted CE by its own active weight sum,
             # averaged across the `len(mbs)` microbatches (so 2048-tok replay doesn't drown short 10-tok answers!).
             n_mbs = len(mbs)
+            n_kl_mbs = max(1, sum(1 for item in mbs if item[7] is not None))
             t0 = time.perf_counter()
             optimizer.zero_grad(set_to_none=True)
             raw_model.reset_load_stats()
@@ -1784,8 +1785,8 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                             use_bf16=use_bf16,
                             device_type=device.type,
                         )
-                        mb_loss = mb_loss + (cfg.kl_coeff / float(cfg.pq_mbs_per_step)) * kl_val
-                        step_kl_t = step_kl_t + kl_val.detach() / float(cfg.pq_mbs_per_step)
+                        mb_loss = mb_loss + (cfg.kl_coeff / float(n_kl_mbs)) * kl_val
+                        step_kl_t = step_kl_t + kl_val.detach() / float(n_kl_mbs)
                     mb_loss.backward()
                     mb_ce_t = mb_ce_t + unwt_sum.detach() / v_cnt
                 step_ce_t = step_ce_t + mb_ce_t / float(n_mbs)

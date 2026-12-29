@@ -1,5 +1,6 @@
 """Exercise the Loop Fuel to M5 EMA handoff on CPU with a tiny Kestrel."""
 
+from dataclasses import replace
 import json
 
 import torch
@@ -23,7 +24,7 @@ def test_loop_fuel_then_sft(tmp_path, monkeypatch):
     tok.pre_tokenizer = pre_tokenizers.Whitespace()
     tok.save(str(tokenizer_path))
 
-    base = Kestrel25Transformer(_tiny_cfg())
+    base = Kestrel25Transformer(replace(_tiny_cfg(), vocab_size=len(vocab)))
     init = tmp_path / "base.pt"
     torch.save(
         {

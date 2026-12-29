@@ -254,3 +254,72 @@ def test_zero_centered_load_balance_and_causal_interventions():
         normal = model(x, cycles=4)[0]
         disabled = model(x, cycles=4, disable_conditioning_b=True)[0]
         torch.testing.assert_close(normal, disabled, atol=1e-5, rtol=1e-5)
+
+
+def test_kestrel50_routing_bias_snapshot_and_fp32_recovery_experts():
+    from shared.posttrain.sft import (
+        _assert_load_balance_unchanged,
+        _snapshot_load_balance_buffers,
+    )
+
+    torch.manual_seed(123)
+    model = Kestrel50Transformer(tiny()).train()
+
+    # Frozen-routing verification must capture BOTH Kestrel-50M specialist banks
+    snap = _snapshot_load_balance_buffers(model)
+    assert set(snap) == {"gear_a_film.balance_bias", "compare.film.balance_bias"}
+    _assert_load_balance_unchanged(model, snap)
+
+    for bank_name, bank in (
+        ("gear_a_film.balance_bias", model.gear_a_film),
+        ("compare.film.balance_bias", model.compare.film),
+    ):
+        with torch.no_grad():
+            bank.balance_bias[0] += 0.25
+        with pytest.raises(RuntimeError, match=bank_name):
+            _assert_load_balance_unchanged(model, snap)
+        with torch.no_grad():
+            bank.balance_bias.copy_(snap[bank_name])
+
+    # Sorted FP32 dense expert fallback matches explicit gather in FP32 (outputs + grads)
+    for bank in (model.gear_a_film, model.compare.film):
+        b, t, d = 2, 6, bank.d_model
+        g = torch.randn(b, t, d, requires_grad=True)
+        u = g if not bank.dual_input else torch.randn(b, t, d, requires_grad=True)
+        r = torch.randn(b, t, 2 * d)
+
+        codes_ref, _, idx = bank.prepare(g, u, r)
+        loss_ref = codes_ref.square().mean()
+        grad_inputs = (g, bank.expert_w_gate, bank.expert_w_up, bank.expert_w_down) + (
+            (u,) if bank.dual_input else ()
+        )
+        grads_ref = torch.autograd.grad(loss_ref, grad_inputs, retain_graph=False)
+
+        n_tok = b * t
+        k = bank.top_k
+        g_flat = g.reshape(n_tok, d)
+        u_flat = g_flat if not bank.dual_input else u.reshape(n_tok, d)
+        flat_idx = idx.reshape(-1)
+        flat_tok = torch.arange(n_tok).repeat_interleave(k)
+        order = torch.argsort(flat_idx)
+        sorted_exp = flat_idx[order]
+        sorted_tok = flat_tok[order]
+        counts = torch.bincount(sorted_exp, minlength=bank.n_experts)
+        sorted_g = g_flat.index_select(0, sorted_tok).contiguous()
+        sorted_u = sorted_g if not bank.dual_input else u_flat.index_select(0, sorted_tok).contiguous()
+        sorted_raw = bank._run_sorted_experts_dense(
+            sorted_g, sorted_u, counts, torch.float32, lambda a, b_: F.silu(a) * b_
+        )
+        assert sorted_raw.dtype == torch.float32
+        raw_flat = torch.empty_like(sorted_raw)
+        raw_flat.index_copy_(0, order, sorted_raw)
+        raw = raw_flat.view(n_tok, k, bank.d_ff)
+        from models.trapdoor24.model import parameter_free_rms
+
+        codes_fp32 = torch.tanh(parameter_free_rms(raw, bank.rmsnorm_eps)).reshape(
+            n_tok, k, bank.n_groups, bank.group_size
+        )
+        torch.testing.assert_close(codes_fp32, codes_ref, atol=1e-5, rtol=1e-5)
+        grads_fp32 = torch.autograd.grad(codes_fp32.square().mean(), grad_inputs)
+        for gr, gf in zip(grads_ref, grads_fp32, strict=True):
+            torch.testing.assert_close(gf, gr, atol=1e-5, rtol=1e-4)

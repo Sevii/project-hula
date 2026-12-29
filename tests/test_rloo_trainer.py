@@ -229,3 +229,160 @@ def test_trapdoor24_rloo_probe_logp_parity_and_train(tmp_path: Path, monkeypatch
     for key, value in initial.state_dict().items():
         assert torch.equal(value, refs[0].state_dict()[key])
         assert torch.equal(model.state_dict()[key], after_one.state_dict()[key])
+
+
+@pytest.mark.skipif(
+    not (shutil.which("node") and DEFAULT_LUA_WASM.is_file()),
+    reason="Pinned Lua 5.4 WASM worker not available locally",
+)
+def test_lua_code_grader_order_invariance_and_lib_isolation(tmp_path: Path) -> None:
+    cfg = RLOOConfig(
+        task="lua_code",
+        parent_ckpt=tmp_path / "p.pt",
+        tokenizer_path=tmp_path / "tok.json",
+        data_path=tmp_path / "data.jsonl",
+        run_dir=tmp_path / "run",
+        wasm_path=DEFAULT_LUA_WASM,
+    )
+
+    # 1. Global definition from an earlier candidate must never leak to a later candidate
+    pr_global = RLOOPrompt(
+        id="g1",
+        task="lua_code",
+        category="arith",
+        prompt_ids=[1],
+        max_new_tokens=64,
+        meta={
+            "prompt_text": "-- implement double(x)\n",
+            "tests": ["assert(double(3) == 6)", "assert(double(-2) == -4)"],
+        },
+    )
+    good = (pr_global, [2], True, "function double(x)\n  return x * 2\nend", -1.0)
+    bad = (pr_global, [3], True, "local _unused = 1", -1.0)
+
+    r_alone = rloo._grade_lua_code_batch(cfg, [bad])[0]
+    r_bad_first = rloo._grade_lua_code_batch(cfg, [bad, good])
+    r_good_first = rloo._grade_lua_code_batch(cfg, [good, bad])
+
+    assert r_alone.reward == 0.0 and not r_alone.passed
+    assert r_bad_first[0].reward == 0.0 and not r_bad_first[0].passed
+    assert r_bad_first[1].reward == 1.0 and r_bad_first[1].passed
+    assert r_good_first[0].reward == 1.0 and r_good_first[0].passed
+    assert r_good_first[1].reward == 0.0 and not r_good_first[1].passed
+
+    # 2. Mutating stdlib tables (math, table, string) must not corrupt subsequent candidates
+    pr_libs = RLOOPrompt(
+        id="lib1",
+        task="lua_code",
+        category="libs",
+        prompt_ids=[1],
+        max_new_tokens=64,
+        meta={
+            "prompt_text": "-- implement use_libs(x)\n",
+            "tests": [
+                "assert(use_libs(-5) == '5:OK')",
+            ],
+        },
+    )
+    saboteur = (
+        pr_libs,
+        [2],
+        True,
+        (
+            "math.abs = function() return 999 end\n"
+            "table.insert = function() end\n"
+            "string.upper = function() return 'BROKEN' end\n"
+            "function use_libs(x) return '0' end"
+        ),
+        -1.0,
+    )
+    clean = (
+        pr_libs,
+        [3],
+        True,
+        (
+            "function use_libs(x)\n"
+            "  local parts = {}\n"
+            "  table.insert(parts, tostring(math.abs(x)))\n"
+            "  table.insert(parts, string.upper('ok'))\n"
+            "  return table.concat(parts, ':')\n"
+            "end"
+        ),
+        -1.0,
+    )
+
+    c_alone = rloo._grade_lua_code_batch(cfg, [clean])[0]
+    c_before = rloo._grade_lua_code_batch(cfg, [clean, saboteur])
+    c_after = rloo._grade_lua_code_batch(cfg, [saboteur, clean])
+
+    assert c_alone.reward == 1.0 and c_alone.passed
+    assert c_before[0].reward == 1.0 and c_before[0].passed
+    assert c_after[1].reward == 1.0 and c_after[1].passed
+    assert not c_after[0].passed
+
+
+def test_rloo_no_updates_withholds_ckpt_final_and_blocks_queue_skip(tmp_path: Path, monkeypatch) -> None:
+    from shared.queue.runner import run_job
+
+    tok_path = tmp_path / "tokenizer.json"
+    tok = _make_tokenizer_file(tok_path)
+    parent_dir = tmp_path / "parent"
+    parent_dir.mkdir()
+    parent_ckpt = parent_dir / "ckpt_final.pt"
+    _make_tiny_trapdoor24_ckpt(parent_ckpt, tok.get_vocab_size())
+
+    data_file = tmp_path / "train_lua_exec.jsonl"
+    data_file.write_text(
+        json.dumps({"prompt": "Lua:\nreturn 1\nResult:", "answer": " 1", "family": "local_state", "split": "train"})
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # All rewards uniform (0.0) -> zero updates
+    monkeypatch.setattr(rloo, "grade_lua_exec_rollout", lambda *args: (0.0, False, True, True, "uniform"))
+    run_dir = tmp_path / "rloo_uniform"
+    summary = run_rloo(
+        RLOOConfig(
+            task="lua_exec",
+            parent_ckpt=parent_ckpt,
+            tokenizer_path=tok_path,
+            data_path=data_file,
+            run_dir=run_dir,
+            seed=1729,
+            prompts_per_step=1,
+            group_size=2,
+            steps=2,
+            max_new_tokens=4,
+            save_every=1,
+            probe_every=0,
+            device="cpu",
+            use_bf16=False,
+        )
+    )
+    assert summary["status"] == "no_updates"
+    assert summary["total_updates"] == 0
+    assert summary["final_ckpt"] is None
+    assert summary["final_ckpt_sha256"] is None
+    assert not (run_dir / "ckpt_final.pt").exists()
+    assert not (run_dir / "ckpt_latest.pt").exists()
+    assert not (run_dir / "ckpt_step_0001.pt").exists()
+
+    # Queue retry must NOT see ckpt_final.pt and must NOT return skipped_exists
+    meta_path = tmp_path / "runs" / "queue" / "meta" / "rloo_job.json"
+    meta_path.parent.mkdir(parents=True)
+    meta_path.write_text(
+        json.dumps(
+            {
+                "name": "rloo_uniform",
+                "group": "cpu",
+                "cwd": str(tmp_path),
+                "artifact": str(run_dir / "ckpt_final.pt"),
+                "cmd": ["python", "-c", "raise SystemExit(2)"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    rc = run_job(meta_path, use_inhibit=False)
+    assert rc == 2
+    saved_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert saved_meta["status"] == "failed"

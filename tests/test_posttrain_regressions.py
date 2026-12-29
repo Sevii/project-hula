@@ -312,6 +312,51 @@ def test_cli_reports_wholly_uniform_run(tmp_path, monkeypatch):
     summary = json.loads((run_dir / "run_summary.json").read_text())
     assert summary["status"] == "no_updates"
     assert summary["total_updates"] == 0 and summary["total_skipped"] == 1
+    assert summary["final_ckpt"] is None and summary["final_ckpt_sha256"] is None
+    assert not (run_dir / "ckpt_final.pt").exists()
+
+
+def test_m5_sft_step_invariant_to_microbatch_size(tmp_path: Path, monkeypatch) -> None:
+    from models import load_model_from_ckpt
+    from scripts.run_m5_alignment_sft import run_m5_sft
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    tok_path = tmp_path / "tok.json"
+    tok = _make_tokenizer_file(tok_path)
+    parent_ckpt = tmp_path / "parent.pt"
+    _make_tiny_trapdoor24_ckpt(parent_ckpt, tok.get_vocab_size())
+
+    # Strongly unequal completion lengths inside the same global batch of 4
+    sft_jsonl = tmp_path / "sft.jsonl"
+    rows = [
+        {"prompt": "Lua:\nreturn 1\nResult:", "completion": " 1"},
+        {"prompt": "Lua:\nreturn 2\nResult:", "completion": " " + " ".join(["2"] * 18)},
+        {"prompt": "Lua:\nreturn 3\nResult:", "completion": " 3"},
+        {"prompt": "Lua:\nreturn 4\nResult:", "completion": " " + " ".join(["4"] * 14)},
+    ]
+    sft_jsonl.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+    outputs = []
+    for mbs in (4, 2, 1):
+        ema_path = run_m5_sft(
+            parent_ckpt,
+            sft_jsonl,
+            tok_path,
+            tmp_path / f"run_mbs_{mbs}",
+            epochs=1,
+            batch_size=4,
+            micro_batch_size=mbs,
+            peak_lr=1e-3,
+            warmup_steps=0,
+            seed=20261226,
+            kernels="torch",
+        )
+        raw_model, _ = load_model_from_ckpt(ema_path.with_name("ckpt_final.pt"), "cpu")
+        outputs.append(raw_model.state_dict())
+
+    for alt in outputs[1:]:
+        for k, v_ref in outputs[0].items():
+            torch.testing.assert_close(alt[k], v_ref, atol=1e-5, rtol=1e-4)
 
 
 @requires_wasm

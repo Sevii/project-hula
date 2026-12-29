@@ -270,3 +270,17 @@ def test_build_single_job_manifest():
     )
     assert m.jobs[0].name == "bench_c12"
     assert m.jobs[0].depends_on == ["pueue:4"]
+
+
+def test_kestrel50_posttrain_queues_expect_probe_summary_json():
+    repo_root = Path(__file__).resolve().parents[1]
+    for name in ("kestrel50_1b_overnight_posttrain_v1.yaml", "kestrel50_1b_posttrain_v2.yaml"):
+        manifest = load_manifest(repo_root / "queues" / name)
+        probe_jobs = [
+            j
+            for j in manifest.jobs
+            if "shared.posttrain" in j.cmd and "rloo" in j.cmd and "--probe-only" in j.cmd
+        ]
+        assert probe_jobs, f"Expected an RLOO probe job in {name}"
+        for job in probe_jobs:
+            assert job.artifact is not None and job.artifact.endswith("/probe_summary.json")

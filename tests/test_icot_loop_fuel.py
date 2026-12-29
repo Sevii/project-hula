@@ -297,3 +297,99 @@ def test_path_a_release_schedule_1024_bucket_halving_and_r20():
     r_draws = [_sample_r_burrow(8000, 2500, 7500, random.Random(i), allow_r20=True) for i in range(200)]
     assert set(r_draws) == {8, 12, 16, 20}
 
+
+def test_loop_fuel_teacher_kl_scales_by_lf_microbatches(tmp_path: Path, monkeypatch) -> None:
+    from dataclasses import replace
+
+    from tokenizers import models as tok_models
+    from tokenizers import pre_tokenizers
+
+    from models.kestrel25.model import Kestrel25Transformer
+    from models.kestrel25.tests.test_kestrel25 import _tiny_cfg
+    from models.trapdoor24 import icot
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    vocab = ["<|pad|>", "<|eos|>", "<unk>", "add", "one", "two", "three", "four", "|"]
+    tok_path = tmp_path / "tok.json"
+    tok = Tokenizer(tok_models.WordLevel({t: i for i, t in enumerate(vocab)}, unk_token="<unk>"))
+    tok.pre_tokenizer = pre_tokenizers.Whitespace()
+    tok.save(str(tok_path))
+
+    base = Kestrel25Transformer(replace(_tiny_cfg(), vocab_size=len(vocab)))
+    init = tmp_path / "base.pt"
+    torch.save(
+        {
+            "arch": base.ARCH,
+            "model_config": base.cfg.to_dict(),
+            "model_state_dict": base.state_dict(),
+        },
+        init,
+    )
+
+    def math_row(prompt, answer):
+        return (
+            json.dumps(
+                {
+                    "family": "word_math_steps",
+                    "prompt": prompt,
+                    "trace": ["add"],
+                    "answer": answer,
+                }
+            )
+            + "\n"
+        )
+
+    examples = [
+        ("add one one", "two"),
+        ("add one two", "three"),
+        ("add two two", "four"),
+        ("add one three", "four"),
+    ]
+    fuel = tmp_path / "fuel.jsonl"
+    fuel.write_text("".join(math_row(p, a) for p, a in examples), encoding="utf-8")
+    val = tmp_path / "val.jsonl"
+    val.write_text(math_row("add two one", "three"), encoding="utf-8")
+
+    # Constant KL = 1.0 per KL microbatch so logged kl_loss must equal 1.0 (not 3/2 = 1.5)
+    kl_calls = 0
+
+    def fake_kl(logits, *args, **kwargs):
+        nonlocal kl_calls
+        kl_calls += 1
+        return logits.sum() * 0.0 + 1.0
+
+    monkeypatch.setattr(icot, "_compute_teacher_kl", fake_kl)
+    icot.run_icot(
+        icot.Trapdoor24ICoTConfig(
+            init_from=str(init),
+            tokenizer_path=str(tok_path),
+            runs_dir=str(tmp_path),
+            run_name="kl_scale",
+            loop_fuel_jsonl=str(fuel),
+            loop_fuel_val_jsonl=str(val),
+            device="cpu",
+            compile_model=False,
+            total_steps=4,
+            warmup_steps=1,
+            phase2a_frac=0.25,
+            phase2b_frac=0.50,
+            pq_mbs_per_step=2,
+            lf_mbs_per_step=3,
+            lf_batch_size=2,
+            lf_max_len=16,
+            kl_coeff=0.5,
+            log_every=1,
+            eval_every=100,
+        )
+    )
+    metrics = [
+        json.loads(line)
+        for line in (tmp_path / "kl_scale" / "metrics.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    # Steps 3 and 4 (0-indexed 2 and 3) are in Phase 2C (2 steps * 3 lf_mbs = 6 calls)
+    assert kl_calls == 6
+    p2c_rows = [m for m in metrics if m["phase"] == "2C"]
+    assert len(p2c_rows) == 2
+    for row in p2c_rows:
+        assert row["kl_loss"] == pytest.approx(1.0, abs=1e-6)
+

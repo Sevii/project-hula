@@ -72,11 +72,35 @@ function result(idx) {
 }
 
 const runner = `
-local env = {}
+local function copy_table(t)
+  local out = {}
+  for k, v in pairs(t) do
+    out[k] = type(v) == "table" and copy_table(v) or v
+  end
+  return out
+end
+local base_env = {}
+local lib_snapshots = {}
 for name in ("_VERSION assert error ipairs pairs next pcall xpcall select math table string tostring tonumber type"):gmatch("%S+") do
-  env[name] = _G[name]
+  local v = _G[name]
+  if type(v) == "table" then
+    lib_snapshots[name] = copy_table(v)
+  else
+    base_env[name] = v
+  end
+end
+local function make_env()
+  local env = {}
+  for k, v in pairs(base_env) do
+    env[k] = v
+  end
+  for name, snap in pairs(lib_snapshots) do
+    env[name] = copy_table(snap)
+  end
+  return env
 end
 return function(src)
+  local env = make_env()
   local fn, err = load(src, "@cand", "t", env)
   if not fn then return "syntax", tostring(err) end
   local ok, val = pcall(fn)

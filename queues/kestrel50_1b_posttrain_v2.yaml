@@ -267,7 +267,7 @@ jobs:
     est_min: 3
     description: "Kestrel-50M 1B M5 Lua WASM RLOO reward-spread and logp-parity probe (64x8)"
     run_dir: runs/kestrel50/kestrel50_1b_m5_rloo_lua_probe_v2
-    artifact: runs/kestrel50/kestrel50_1b_m5_rloo_lua_probe_v2/summary.json
+    artifact: runs/kestrel50/kestrel50_1b_m5_rloo_lua_probe_v2/probe_summary.json
     requires_paths:
       - data/loop_fuel/m5_sft_v1/rloo_lua_code.jsonl
       - data/lua_sft/lua.wasm

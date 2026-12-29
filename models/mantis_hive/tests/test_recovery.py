@@ -17,6 +17,7 @@ from shared.optim import ModelEMA
 class Probe(torch.nn.Module):
     def __init__(self, fail):
         super().__init__()
+        self.cfg = SimpleNamespace(grad_checkpoint_burrow=False)
         self.kernels = KernelConfig(default="custom")
         self.head = torch.nn.Embedding(5, 5)
         self.fail = fail

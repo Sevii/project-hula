@@ -62,16 +62,20 @@ def test_checkpoint_order(tmp_path):
         return path
 
     add("ckpt_final_ema.pt")
-    assert latest_raw(tmp_path, 1679) is None
-    add("ckpt_step_750.pt")
+    assert latest_raw(tmp_path, 1679, pre_growth_step=1000) is None
+    step750 = add("ckpt_step_750.pt")
+    assert latest_raw(tmp_path, 1679, pre_growth_step=1000) == step750
+    pre_growth = add("ckpt_pre_growth.pt")
+    assert latest_raw(tmp_path, 1679, pre_growth_step=1000) == pre_growth
+    assert latest_raw(tmp_path, 1679, pre_growth_step=500) == step750
     newer = add("ckpt_step_1500.pt")
-    assert latest_raw(tmp_path, 1679) == newer
+    assert latest_raw(tmp_path, 1679, pre_growth_step=1000) == newer
     stable = add("ckpt_stable.pt")
-    assert latest_raw(tmp_path, 1679) == stable
+    assert latest_raw(tmp_path, 1679, pre_growth_step=1000) == stable
     after = add("ckpt_step_1750.pt")
-    assert latest_raw(tmp_path, 1679) == after
+    assert latest_raw(tmp_path, 1679, pre_growth_step=1000) == after
     final = add("ckpt_final.pt")
-    assert latest_raw(tmp_path, 1679) == final
+    assert latest_raw(tmp_path, 1679, pre_growth_step=1000) == final
 
 
 @pytest.mark.parametrize("model", ["mantis_hive", "mantis_raptor", "kestrel50"])

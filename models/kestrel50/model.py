@@ -181,6 +181,26 @@ class Kestrel50SpecialistBank(nn.Module):
         self.reset_load_stats()
         return stats
 
+    def _run_sorted_experts_dense(
+        self,
+        sorted_g: torch.Tensor,
+        sorted_u: torch.Tensor,
+        counts: torch.Tensor,
+        mm_dtype: torch.dtype,
+        swiglu_fn: Any,
+    ) -> torch.Tensor:
+        raw_chunks: list[torch.Tensor] = []
+        offset = 0
+        for e_id, cnt in enumerate(counts.tolist()):
+            if cnt == 0:
+                continue
+            g_c = F.linear(sorted_g[offset : offset + cnt], self.expert_w_gate[e_id].to(mm_dtype))
+            u_c = F.linear(sorted_u[offset : offset + cnt], self.expert_w_up[e_id].to(mm_dtype))
+            act_c = swiglu_fn(g_c, u_c)
+            raw_chunks.append(F.linear(act_c, self.expert_w_down[e_id].to(mm_dtype)))
+            offset += cnt
+        return torch.cat(raw_chunks, dim=0)
+
     def prepare(
         self,
         gate_in: torch.Tensor,
@@ -219,7 +239,7 @@ class Kestrel50SpecialistBank(nn.Module):
             u_e = torch.bmm(self.expert_w_up[sel].to(out_dtype), u_k).squeeze(-1)
             act_e = swiglu_fn(g_e, u_e)
             raw = torch.bmm(self.expert_w_down[sel].to(out_dtype), act_e.unsqueeze(-1)).squeeze(-1).unsqueeze(0)
-        elif gate_in.is_cuda and hasattr(F, "grouped_mm"):
+        elif gate_in.is_cuda:
             k = self.top_k
             flat_idx = idx.reshape(-1)
             flat_tok = torch.arange(n_tok, device=gate_in.device).repeat_interleave(k)
@@ -227,24 +247,31 @@ class Kestrel50SpecialistBank(nn.Module):
             sorted_exp = flat_idx[order]
             sorted_tok = flat_tok[order]
             counts = torch.bincount(sorted_exp, minlength=self.n_experts)
-            offs = torch.cumsum(counts, dim=0, dtype=torch.int32)
 
             mm_dtype = torch.get_autocast_dtype("cuda") if torch.is_autocast_enabled("cuda") else out_dtype
-            if mm_dtype not in (torch.bfloat16, torch.float16):
-                mm_dtype = torch.bfloat16
-
             sorted_g = g_flat.index_select(0, sorted_tok).to(mm_dtype).contiguous()
-            if not self.dual_input:
-                w_gu_t = torch.cat((self.expert_w_gate, self.expert_w_up), dim=1).to(mm_dtype).transpose(-2, -1)
-                gu_all = F.grouped_mm(sorted_g, w_gu_t, offs=offs)
-                g_all, u_all = gu_all.chunk(2, dim=-1)
+            if hasattr(F, "grouped_mm") and mm_dtype in (torch.bfloat16, torch.float16):
+                offs = torch.cumsum(counts, dim=0, dtype=torch.int32)
+                if not self.dual_input:
+                    w_gu_t = torch.cat((self.expert_w_gate, self.expert_w_up), dim=1).to(mm_dtype).transpose(-2, -1)
+                    gu_all = F.grouped_mm(sorted_g, w_gu_t, offs=offs)
+                    g_all, u_all = gu_all.chunk(2, dim=-1)
+                else:
+                    sorted_u = u_flat.index_select(0, sorted_tok).to(mm_dtype).contiguous()
+                    g_all = F.grouped_mm(sorted_g, self.expert_w_gate.to(mm_dtype).transpose(-2, -1), offs=offs)
+                    u_all = F.grouped_mm(sorted_u, self.expert_w_up.to(mm_dtype).transpose(-2, -1), offs=offs)
+                act_all = swiglu_fn(g_all, u_all).to(mm_dtype).contiguous()
+                w_d_t = self.expert_w_down.to(mm_dtype).transpose(-2, -1)
+                sorted_raw = F.grouped_mm(act_all, w_d_t, offs=offs)
             else:
-                sorted_u = u_flat.index_select(0, sorted_tok).to(mm_dtype).contiguous()
-                g_all = F.grouped_mm(sorted_g, self.expert_w_gate.to(mm_dtype).transpose(-2, -1), offs=offs)
-                u_all = F.grouped_mm(sorted_u, self.expert_w_up.to(mm_dtype).transpose(-2, -1), offs=offs)
-            act_all = swiglu_fn(g_all, u_all).to(mm_dtype).contiguous()
-            w_d_t = self.expert_w_down.to(mm_dtype).transpose(-2, -1)
-            sorted_raw = F.grouped_mm(act_all, w_d_t, offs=offs)
+                sorted_u = (
+                    sorted_g
+                    if not self.dual_input
+                    else u_flat.index_select(0, sorted_tok).to(mm_dtype).contiguous()
+                )
+                sorted_raw = self._run_sorted_experts_dense(
+                    sorted_g, sorted_u, counts, mm_dtype, swiglu_fn
+                )
 
             raw_flat = torch.empty_like(sorted_raw)
             raw_flat.index_copy_(0, order, sorted_raw)

@@ -154,7 +154,7 @@ class Kestrel25FFN(nn.Module):
             u_e = torch.bmm(self.expert_w_up[sel].to(h.dtype), h_k).squeeze(-1)
             act_e = swiglu_fn(g_e, u_e)
             raw = torch.bmm(self.expert_w_down[sel].to(h.dtype), act_e.unsqueeze(-1)).squeeze(-1).unsqueeze(0)
-        elif h.is_cuda and hasattr(F, "grouped_mm"):
+        elif h.is_cuda:
             k = self.top_k
             flat_idx = idx.reshape(-1)
             flat_tok = torch.arange(n_tok, device=h.device).repeat_interleave(k)
@@ -163,18 +163,31 @@ class Kestrel25FFN(nn.Module):
             sorted_tok = flat_tok[order]
             sorted_h = h.index_select(0, sorted_tok).contiguous()
             counts = torch.bincount(sorted_exp, minlength=self.n_experts)
-            offs = torch.cumsum(counts, dim=0, dtype=torch.int32)
 
             mm_dtype = torch.get_autocast_dtype("cuda") if torch.is_autocast_enabled("cuda") else sorted_h.dtype
-            if mm_dtype not in (torch.bfloat16, torch.float16):
-                mm_dtype = torch.bfloat16
-            h_mm = sorted_h.to(mm_dtype).contiguous()
-            w_gu_t = torch.cat((self.expert_w_gate, self.expert_w_up), dim=1).to(mm_dtype).transpose(-2, -1)
-            w_d_t = self.expert_w_down.to(mm_dtype).transpose(-2, -1)
-            gu_all = F.grouped_mm(h_mm, w_gu_t, offs=offs)
-            g_all, u_all = gu_all.chunk(2, dim=-1)
-            act_all = swiglu_fn(g_all, u_all).to(mm_dtype).contiguous()
-            sorted_raw = F.grouped_mm(act_all, w_d_t, offs=offs)
+            if hasattr(F, "grouped_mm") and mm_dtype in (torch.bfloat16, torch.float16):
+                offs = torch.cumsum(counts, dim=0, dtype=torch.int32)
+                h_mm = sorted_h.to(mm_dtype).contiguous()
+                w_gu_t = torch.cat((self.expert_w_gate, self.expert_w_up), dim=1).to(mm_dtype).transpose(-2, -1)
+                w_d_t = self.expert_w_down.to(mm_dtype).transpose(-2, -1)
+                gu_all = F.grouped_mm(h_mm, w_gu_t, offs=offs)
+                g_all, u_all = gu_all.chunk(2, dim=-1)
+                act_all = swiglu_fn(g_all, u_all).to(mm_dtype).contiguous()
+                sorted_raw = F.grouped_mm(act_all, w_d_t, offs=offs)
+            else:
+                h_mm = sorted_h.to(mm_dtype).contiguous()
+                raw_chunks: list[torch.Tensor] = []
+                offset = 0
+                for e_id, cnt in enumerate(counts.tolist()):
+                    if cnt == 0:
+                        continue
+                    h_c = h_mm[offset : offset + cnt]
+                    g_c = F.linear(h_c, self.expert_w_gate[e_id].to(mm_dtype))
+                    u_c = F.linear(h_c, self.expert_w_up[e_id].to(mm_dtype))
+                    act_c = swiglu_fn(g_c, u_c)
+                    raw_chunks.append(F.linear(act_c, self.expert_w_down[e_id].to(mm_dtype)))
+                    offset += cnt
+                sorted_raw = torch.cat(raw_chunks, dim=0)
 
             raw_flat = torch.empty_like(sorted_raw)
             raw_flat.index_copy_(0, order, sorted_raw)
