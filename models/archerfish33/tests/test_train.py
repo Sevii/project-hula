@@ -87,6 +87,11 @@ def test_preflight_cli_parser_manifest_digest_and_custom_decode_dispatch(tmp_pat
     cfg = af_preflight.build_preflight_config(args)
     assert cfg.data_recipe == "mantis50_v1" and cfg.recipe == "mantis50_v1"
     assert cfg.micro_batch_size == 2 and cfg.model.grad_checkpoint_burrow
+    assert cfg.kernels.backend_for("archerfish_qnorm_partial_rope_pack") == "custom"
+    assert cfg.kernels.backend_for("archerfish_rms_free") == "custom"
+    assert cfg.kernels.backend_for("archerfish_convex_anchor_blend") == "custom"
+    assert cfg.kernels.backend_for("archerfish_smc_tournament_fork") == "custom"
+    assert cfg.kernels.backend_for("archerfish_particle_repel_attn") == "custom"
     assert cfg.kernels.backend_for("trapdoor_moe_decode") == "custom"
 
     # nextgen_1b_v1 is accepted; legacy physical id v3_1b is rejected

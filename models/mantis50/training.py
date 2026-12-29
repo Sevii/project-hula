@@ -180,6 +180,7 @@ def _gradients(cfg, model, opt, batch, cycles, *, fp32=False, diagnose=False):
     weighted_loss = loss = 0.0
     uses_mb_aux = bool(getattr(model, "uses_microbatch_aux", False))
     uses_aux_weights = bool(getattr(model, "uses_aux_token_weights", False))
+    uses_tok_mult = bool(getattr(model, "uses_token_weight_multipliers", False))
     primary_ce_w = float(getattr(model, "primary_ce_weight", 1.0))
     max_fb = getattr(model, "max_forward_batch_size", None)
     sub_slices: list[tuple[int, object, slice]] = []
@@ -217,10 +218,23 @@ def _gradients(cfg, model, opt, batch, cycles, *, fp32=False, diagnose=False):
                 active_mask=vm & (tw > 0),
                 **extra_fwd,
             )
+        eff_tw = tw
+        if uses_tok_mult:
+            tok_mult = model.consume_token_weight_multipliers()
+            if tok_mult is not None:
+                tw_f = tw.float()
+                vm_f = vm.float()
+                base_sum = (tw_f * vm_f).sum()
+                scaled_tw = tw_f * tok_mult.to(device=tw.device, dtype=torch.float32)
+                scaled_sum = (scaled_tw * vm_f).sum()
+                if float(scaled_sum.item()) > 0.0 and float(base_sum.item()) > 0.0:
+                    eff_tw = scaled_tw * (base_sum / scaled_sum)
+                else:
+                    eff_tw = scaled_tw
         ce, raw, _, z = weighted_cross_entropy_sum_and_z_loss(
             logits,
             tgt,
-            tw,
+            eff_tw,
             valid_mask=vm,
             z_loss_coeff=cfg.z_loss_coeff,
         )

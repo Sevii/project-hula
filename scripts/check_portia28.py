@@ -17,8 +17,10 @@ Run from repo root:
 from __future__ import annotations
 
 import math
+from unittest.mock import patch
 
 import torch
+import torch.nn.functional as F
 
 from models.portia28 import (
     PORTIA28_EXACT_PARAMS,
@@ -26,6 +28,7 @@ from models.portia28 import (
     Portia28Transformer,
 )
 from models.portia28.model import _build_training_block_plan
+from shared.blocks import compute_doc_ids
 from shared.data import ROLE_ANSWER, ROLE_PROMPT
 from shared.model_api import causal_interventions
 from shared.muon import MuonAdamW
@@ -116,12 +119,32 @@ def main() -> None:
     x_pin = torch.randint(2, 128, (1, 20))
     roles_pin = torch.full((1, 20), ROLE_PROMPT, dtype=torch.uint8)
     roles_pin[:, 5:13] = ROLE_ANSWER  # exact 8-token answer span starting at pos 5!
-    anc, _, sv, inv = _build_training_block_plan(
+    anc, pos, sv, inv = _build_training_block_plan(
         1, 20, 8, doc_ids=None, aux_roles=roles_pin, phase_u=3, device=torch.device("cpu")
     )
     assert 5 in anc[0].tolist()
     assert inv[0, 5].item() % 8 == 0  # pinned to exact slot w=0!
-    assert int(sv.sum().item()) == 20
+    assert pos.numel() <= 20
+    assert bool((inv[0, roles_pin[0] == ROLE_ANSWER] >= 0).all().item())
+    assert int(sv.sum().item()) == int((inv >= 0).sum().item())
+
+    # Future EOS invariance: inserting <|eos|> at pos 3 cannot change pos 0..3 logits
+    x_eos_a = torch.randint(2, 128, (1, 16))
+    x_eos_b = x_eos_a.clone()
+    x_eos_b[0, 3] = 1
+    with torch.no_grad(), patch("models.portia28.model.torch.randint", return_value=torch.tensor([0])):
+        le1, _, _ = model(x_eos_a, cycles=4, intra_doc_mask=True)
+        le2, _, _ = model(x_eos_b, cycles=4, intra_doc_mask=True)
+        torch.testing.assert_close(le1[:, :4], le2[:, :4], atol=1e-6, rtol=0)
+
+    # Horizon discount check: direct loss matches gamma**w weighted CE
+    m_hz = Portia28Transformer(_tiny_cfg(accept_loss_coeff=0.0)).train()
+    xh = torch.randint(2, 128, (1, 16))
+    yh = torch.randint(2, 128, (1, 16))
+    lh, lossh, _ = m_hz(xh, yh, cycles=4, aux_roles=torch.full_like(xh, ROLE_ANSWER))
+    hw_exp = m_hz.cfg.horizon_gamma ** (torch.arange(16) % 8)
+    ce_exp = F.cross_entropy(lh[0], yh[0], reduction="none")
+    torch.testing.assert_close(lossh, (ce_exp * hw_exp).sum() / hw_exp.sum())
 
     # Zero target leakage test: mutating tokens 6..12 INSIDE answer block [5..12] leaves logits[:, 5:13] bit-exact!
     x_pin_alt = x_pin.clone()
@@ -203,6 +226,12 @@ def main() -> None:
     with torch.no_grad():
         doc_logits = model(doc_ids, cycles=4, intra_doc_mask=True)[0]
         torch.testing.assert_close(doc_logits[0, 12:], doc_logits[1, 12:], atol=1e-5, rtol=1e-5)
+        # Cached packed-doc isolation matches full-sequence eval
+        kv_doc = model.make_cache(batch_size=2, max_seq_len=32, dtype=torch.float32, device="cpu")
+        model(doc_ids[:, :-1], cycles=0, cache=kv_doc, prefix_only=True, intra_doc_mask=True)
+        c_doc = model(doc_ids[:, -1:], cycles=4, cache=kv_doc, intra_doc_mask=True)[0][:, 0]
+        torch.testing.assert_close(c_doc[0], c_doc[1], atol=1e-6, rtol=0)
+        torch.testing.assert_close(c_doc, doc_logits[:, -1], atol=1e-5, rtol=1e-5)
 
         mask = torch.zeros(1, 16, dtype=torch.bool)
         mask[:, :8] = True
@@ -221,12 +250,12 @@ def main() -> None:
     ref_m = Portia28Transformer(_tiny_cfg(grad_checkpoint_burrow=False)).train()
     ckpt_m = Portia28Transformer(_tiny_cfg(grad_checkpoint_burrow=True)).train()
     ckpt_m.load_state_dict(ref_m.state_dict())
-    for m_cur in (ref_m, ckpt_m):
-        torch.manual_seed(42)  # match random phase u
-        m_cur.reset_load_stats()
-        _, loss_c, _ = m_cur(x, targets=y, cycles=4, track_load=True)
-        assert loss_c is not None
-        loss_c.backward()
+    with patch("models.portia28.model.torch.randint", return_value=torch.tensor([0])):
+        for m_cur in (ref_m, ckpt_m):
+            m_cur.reset_load_stats()
+            _, loss_c, _ = m_cur(x, targets=y, cycles=4, track_load=True)
+            assert loss_c is not None
+            loss_c.backward()
     for (n1, p1), (n2, p2) in zip(ref_m.named_parameters(), ckpt_m.named_parameters(), strict=True):
         assert n1 == n2 and p1.grad is not None and p2.grad is not None
         torch.testing.assert_close(p1.grad, p2.grad, atol=1e-5, rtol=1e-4)

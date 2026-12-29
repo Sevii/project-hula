@@ -33,6 +33,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
+import models.archerfish33.kernels  # noqa: F401
 from models.archerfish33.config import ARCHERFISH33_ARCH, Archerfish33ModelConfig
 from models.mantis_turbo.model import exit_boundary
 from models.trapdoor24.model import (
@@ -45,6 +46,7 @@ from models.trapdoor24.model import (
     parameter_free_rms,
 )
 from shared.blocks import (
+    CompiledFlexAttention,
     RMSNorm,
     apply_partial_rope_single,
     build_intra_doc_block_mask,
@@ -71,6 +73,72 @@ def _qr_orthogonal_offsets(n_particles: int, d_model: int, target_rms: float) ->
     q, _ = torch.linalg.qr(g, mode="reduced")  # [D, P], orthonormal columns (norm=1)
     rows = q.T.contiguous()  # [P, D], each row has L2 norm 1 -> RMS = 1/sqrt(D)
     return rows * (float(target_rms) * math.sqrt(float(d_model)))
+
+
+def _particle_latch_sdpa_bp(
+    q_bp: torch.Tensor,
+    k_mem_full: torch.Tensor,
+    v_mem_full: torch.Tensor,
+    *,
+    b: int,
+    t: int,
+    p: int,
+    start_pos: int,
+    doc_ids: torch.Tensor | None,
+    particle_block_mask: Any = None,
+    dense_mask: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Fast `B*P`-batched causal (+ intra-doc) SDPA over Latch `(K_mem, V_mem)` using CompiledFlexAttention / GQA.
+
+    Args:
+        q_bp: `[B * P, H_q, T, hd]` (already QK-normed & Partial-RoPE rotated)
+        k_mem_full, v_mem_full: `[B, H_kv, k_len, hd]`
+    Returns:
+        `[B, T, P, H_q * hd]`
+    """
+    h_q = q_bp.shape[1]
+    hd = q_bp.shape[3]
+    h_kv = k_mem_full.shape[1]
+    k_len = k_mem_full.shape[2]
+    enable_gqa = h_q != h_kv
+
+    # Fast single-token decode path (`t == 1`): all `k_len` cached keys are strictly `<= start_pos`.
+    if t == 1:
+        q_flat = q_bp.view(b, p, h_q, hd).transpose(1, 2).contiguous()  # [B, H_q, P, hd]
+        if doc_ids is None:
+            out = F.scaled_dot_product_attention(q_flat, k_mem_full, v_mem_full, is_causal=False, enable_gqa=enable_gqa)
+        else:
+            same_doc = doc_ids == doc_ids[:, start_pos : start_pos + 1]  # [B, k_len]
+            mask_1 = same_doc[:, None, None, :].expand(b, 1, p, k_len)
+            out = F.scaled_dot_product_attention(
+                q_flat, k_mem_full, v_mem_full, attn_mask=mask_1, is_causal=False, enable_gqa=enable_gqa
+            )
+        return out.transpose(1, 2).contiguous().view(b, 1, p, h_q * hd)
+
+    k_bp = k_mem_full.unsqueeze(1).expand(b, p, h_kv, k_len, hd).reshape(b * p, h_kv, k_len, hd)
+    v_bp = v_mem_full.unsqueeze(1).expand(b, p, h_kv, k_len, hd).reshape(b * p, h_kv, k_len, hd)
+
+    if particle_block_mask is not None:
+        out_bp = CompiledFlexAttention.kernel()(
+            q_bp, k_bp, v_bp, block_mask=particle_block_mask, enable_gqa=enable_gqa
+        )
+    elif doc_ids is None and start_pos == 0 and t == k_len:
+        out_bp = F.scaled_dot_product_attention(q_bp, k_bp, v_bp, is_causal=True, enable_gqa=enable_gqa)
+    else:
+        if dense_mask is not None:
+            mask_bp = dense_mask.unsqueeze(1).expand(b, p, 1, t, k_len).reshape(b * p, 1, t, k_len)
+        else:
+            q_pos = torch.arange(start_pos, start_pos + t, device=q_bp.device).view(1, t, 1)
+            k_pos = torch.arange(k_len, device=q_bp.device).view(1, 1, k_len)
+            allow = k_pos <= q_pos  # [1, t, k_len]
+            if doc_ids is not None:
+                q_doc = doc_ids[:, start_pos : start_pos + t]
+                allow = allow & (doc_ids.unsqueeze(1) == q_doc.unsqueeze(-1))
+            mask_bp = allow.unsqueeze(1).expand(b, p, t, k_len).reshape(b * p, 1, t, k_len)
+        out_bp = F.scaled_dot_product_attention(
+            q_bp, k_bp, v_bp, attn_mask=mask_bp, is_causal=False, enable_gqa=enable_gqa
+        )
+    return out_bp.view(b, p, h_q, t, hd).permute(0, 3, 1, 2, 4).contiguous().view(b, t, p, h_q * hd)
 
 
 def _particle_latch_sdpa(
@@ -169,9 +237,41 @@ class ParticleFitnessScorer(nn.Module):
         *,
         start_pos: int,
         doc_ids: torch.Tensor | None,
+        particle_block_mask: Any = None,
+        dense_mask: torch.Tensor | None = None,
+        rms_backend: str = "torch",
+        qnorm_rope_backend: str = "torch",
     ) -> torch.Tensor:
         """Return bounded FP32 log-fitness `f_logits [B, T, P]`."""
         b, t, p, d = h_particles.shape
+        use_fast = h_particles.is_cuda and (rms_backend == "custom" or qnorm_rope_backend == "custom")
+        if use_fast:
+            rms_fn = get_op("archerfish_rms_free", rms_backend)  # type: ignore[arg-type]
+            h_rms = rms_fn(h_particles, self.eps)
+            q_raw = self.w_q_fit(h_rms).view(b, t, p, self.n_q_heads, self.head_dim)
+            q_bp = get_op("archerfish_qnorm_partial_rope_pack", qnorm_rope_backend)(  # type: ignore[arg-type]
+                q_raw, self.q_fit_norm.weight, cos, sin, self.rotary_dim, self.eps
+            )
+            e_fit = _particle_latch_sdpa_bp(
+                q_bp,
+                k_mem_full,
+                v_mem_full,
+                b=b,
+                t=t,
+                p=p,
+                start_pos=start_pos,
+                doc_ids=doc_ids,
+                particle_block_mask=particle_block_mask,
+                dense_mask=dense_mask,
+            )
+            ue = rms_fn(e_fit, self.eps)
+            w1_a, w1_b = self.w_fit1.weight.chunk(2, dim=-1)
+            hid = F.silu(F.linear(h_rms, w1_a) + F.linear(ue, w1_b))
+            with torch.autocast(device_type=h_particles.device.type, enabled=False):
+                raw = F.linear(hid.float(), self.w_fit2.weight.float(), self.w_fit2.bias.float()).squeeze(-1)
+                bound = self.fitness_bound
+                return bound * torch.tanh(raw / bound)
+
         h_rms = parameter_free_rms(h_particles, self.eps)
         q = self.w_q_fit(h_rms).view(b, t, p, self.n_q_heads, self.head_dim)
         # Apply PerHeadRMSNorm + exact 50% Partial RoPE at each token position (shared across P particles)
@@ -242,12 +342,23 @@ class ParticleForkAndRepel(nn.Module):
         nn.init.normal_(self.w_fork2.weight, mean=0.0, std=fork_out_std)
         nn.init.ones_(self.exit_norm.weight)
 
-    def repel(self, h_particles: torch.Tensor, *, rmsnorm_backend: str) -> torch.Tensor:
+    def repel(
+        self,
+        h_particles: torch.Tensor,
+        *,
+        rmsnorm_backend: str,
+        repel_backend: str = "torch",
+    ) -> torch.Tensor:
         """Subtract peer overlap across `P` siblings (`p' != p`) so forked children diverge."""
         b, t, p, d = h_particles.shape
         z = self.repel_norm(h_particles, rmsnorm_backend)  # [B, T, P, D]
         q_r, k_r = self.w_qk_repel(z).chunk(2, dim=-1)  # each [B, T, P, R]
         v_r = self.w_v_repel(z)  # [B, T, P, D]
+
+        if repel_backend == "custom" and h_particles.is_cuda:
+            return get_op("archerfish_particle_repel_attn", repel_backend)(  # type: ignore[arg-type]
+                h_particles, q_r, k_r, v_r, float(self.repel_rank**-0.5)
+            )
 
         with torch.autocast(device_type=h_particles.device.type, enabled=False):
             scores = torch.matmul(q_r.float(), k_r.float().transpose(-2, -1)) * (self.repel_rank**-0.5)
@@ -264,6 +375,8 @@ class ParticleForkAndRepel(nn.Module):
         *,
         smc_mode: SMCMode,
         rmsnorm_backend: str,
+        fork_backend: str = "torch",
+        repel_backend: str = "torch",
         return_parent_indices: bool = False,
     ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         """Sequential soft-masking STE top-(P/2) fork-and-prune tournament + repulsive diversity."""
@@ -276,7 +389,7 @@ class ParticleForkAndRepel(nn.Module):
             return h_particles
         if smc_mode == "no_prune_uniform":
             # Disables top-4 pruning & forking; particles evolve as flat unpruned ensemble
-            out = self.repel(h_particles, rmsnorm_backend=rmsnorm_backend)
+            out = self.repel(h_particles, rmsnorm_backend=rmsnorm_backend, repel_backend=repel_backend)
             if return_parent_indices:
                 ident = torch.arange(p, device=h_particles.device).view(1, 1, p).expand(b, t, p)
                 return out, ident
@@ -285,36 +398,41 @@ class ParticleForkAndRepel(nn.Module):
         k_keep = p // 2
         delta_fork = self.fork_scale * self.w_fork2(F.silu(self.w_fork1(self.fork_norm(h_particles, rmsnorm_backend))))
 
-        with torch.autocast(device_type=h_particles.device.type, enabled=False):
-            h_f = h_particles.float()
-            df_f = delta_fork.float()
-            if self.training:
-                # Sequential soft-masking STE top-(P/2) without replacement (fixes static rank_bias_4x8!)
-                rem = f_logits.float()
-                t_rows: list[torch.Tensor] = []
-                idx_rows: list[torch.Tensor] = []
-                tau = self.tau_resample
-                for _ in range(k_keep):
-                    p_soft = F.softmax(rem / tau, dim=-1)
-                    idx_k = rem.argmax(dim=-1)
-                    idx_rows.append(idx_k)
-                    p_hard = F.one_hot(idx_k, num_classes=p).to(p_soft.dtype)
-                    t_rows.append(p_hard + (p_soft - p_soft.detach()))
-                    rem = rem.masked_fill(p_hard.bool(), float("-inf"))
-                topk_idx = torch.stack(idx_rows, dim=-1)  # [B, T, P/2]
-                t_parent = torch.stack(t_rows, dim=-2)  # [B, T, P/2, P]
-                parents = torch.einsum("btkp,btpd->btkd", t_parent, h_f)
-                splits = torch.einsum("btkp,btpd->btkd", t_parent, df_f)
-            else:
-                # Exact hard SMC tournament at inference: kill bottom P/2, clone top P/2 into (+delta, -delta)!
-                topk_idx = f_logits.float().topk(k_keep, dim=-1).indices  # [B, T, P/2]
-                idx_exp = topk_idx.unsqueeze(-1).expand(b, t, k_keep, d)
-                parents = h_f.gather(2, idx_exp)
-                splits = df_f.gather(2, idx_exp)
+        if fork_backend == "custom" and h_particles.is_cuda:
+            h_next, topk_idx = get_op("archerfish_smc_tournament_fork", fork_backend)(  # type: ignore[arg-type]
+                h_particles, delta_fork, f_logits, self.tau_resample, self.training
+            )
+        else:
+            with torch.autocast(device_type=h_particles.device.type, enabled=False):
+                h_f = h_particles.float()
+                df_f = delta_fork.float()
+                if self.training:
+                    # Sequential soft-masking STE top-(P/2) without replacement (fixes static rank_bias_4x8!)
+                    rem = f_logits.float()
+                    t_rows: list[torch.Tensor] = []
+                    idx_rows: list[torch.Tensor] = []
+                    tau = self.tau_resample
+                    for _ in range(k_keep):
+                        p_soft = F.softmax(rem / tau, dim=-1)
+                        idx_k = rem.argmax(dim=-1)
+                        idx_rows.append(idx_k)
+                        p_hard = F.one_hot(idx_k, num_classes=p).to(p_soft.dtype)
+                        t_rows.append(p_hard + (p_soft - p_soft.detach()))
+                        rem = rem.masked_fill(p_hard.bool(), float("-inf"))
+                    topk_idx = torch.stack(idx_rows, dim=-1)  # [B, T, P/2]
+                    t_parent = torch.stack(t_rows, dim=-2)  # [B, T, P/2, P]
+                    parents = torch.einsum("btkp,btpd->btkd", t_parent, h_f)
+                    splits = torch.einsum("btkp,btpd->btkd", t_parent, df_f)
+                else:
+                    # Exact hard SMC tournament at inference: kill bottom P/2, clone top P/2 into (+delta, -delta)!
+                    topk_idx = f_logits.float().topk(k_keep, dim=-1).indices  # [B, T, P/2]
+                    idx_exp = topk_idx.unsqueeze(-1).expand(b, t, k_keep, d)
+                    parents = h_f.gather(2, idx_exp)
+                    splits = df_f.gather(2, idx_exp)
 
-            h_next = torch.cat((parents + splits, parents - splits), dim=2).to(h_particles.dtype)
+                h_next = torch.cat((parents + splits, parents - splits), dim=2).to(h_particles.dtype)
 
-        out = self.repel(h_next, rmsnorm_backend=rmsnorm_backend)
+        out = self.repel(h_next, rmsnorm_backend=rmsnorm_backend, repel_backend=repel_backend)
         if return_parent_indices:
             parent_slots = torch.cat((topk_idx, topk_idx), dim=-1)  # [B, T, P]
             return out, parent_slots
@@ -442,7 +560,14 @@ class Archerfish33Transformer(nn.Module):
     def _document_mask(self, doc_ids: torch.Tensor):
         if self._block_mask_fn is None:
             self._block_mask_fn = torch.compile(build_intra_doc_block_mask)
-        return self._block_mask_fn(doc_ids)
+        return CompiledFlexAttention(self._block_mask_fn(doc_ids))
+
+    def _particle_block_mask(self, doc_ids: torch.Tensor, p: int):
+        if self._block_mask_fn is None:
+            self._block_mask_fn = torch.compile(build_intra_doc_block_mask)
+        b, t = doc_ids.shape
+        doc_bp = doc_ids.unsqueeze(1).expand(b, p, t).reshape(b * p, t).contiguous()
+        return self._block_mask_fn(doc_bp)
 
     def _moe_weight_cache(self, device: torch.device, *, n_tokens: int, cycles: int):
         moe_dec_b = self.kernels.backend_for("trapdoor_moe_decode")
@@ -576,7 +701,7 @@ class Archerfish33Transformer(nn.Module):
         cache: Trapdoor24KVCache | None,
         intra_doc_mask: bool | None,
         use_flex_mask: bool,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None, int]:
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor | None, int]:
         b, t = input_ids.shape
         start_pos = 0 if cache is None else cache.seq_len
         end_pos = start_pos + t
@@ -644,7 +769,7 @@ class Archerfish33Transformer(nn.Module):
         else:
             k_mem_full, v_mem_full = k_mem, v_mem
 
-        return h_sync, k_mem_full, v_mem_full, doc_ids, start_pos
+        return h_sync, k_mem_full, v_mem_full, doc_ids, dense_mask, start_pos
 
     def _coda_exit(
         self,
@@ -675,37 +800,69 @@ class Archerfish33Transformer(nn.Module):
         *,
         start_pos: int,
         doc_ids: torch.Tensor | None,
+        particle_block_mask: Any,
+        dense_mask: torch.Tensor | None,
         rmsnorm_b: str,
         swiglu_b: str,
         moe_dec_b: str,
+        rms_free_b: str,
+        anchor_blend_b: str,
+        qnorm_rope_b: str,
         frozen_idx: torch.Tensor | None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Execute one SMC particle evolution step: SyncAnchor -> Latch Cross-Attn -> 48+1 Micro-MoE."""
         b, t, p, d = h_particles.shape
         hs_exp = h_sync.unsqueeze(2).expand(b, t, p, d)
-        h_p, _ = self.particle_anchor(h_particles, hs_exp)
 
-        # 1. Particle Latch Cross-Attention (`P*T x k_len`, chunked along T for bounded VRAM)
+        if anchor_blend_b == "custom" and h_particles.is_cuda:
+            rms_fn = get_op("archerfish_rms_free", rms_free_b)  # type: ignore[arg-type]
+            uh = rms_fn(h_particles, self.particle_anchor.rmsnorm_eps)
+            ua_sync = rms_fn(h_sync, self.particle_anchor.rmsnorm_eps)
+            w_d1, w_d2 = self.particle_anchor.w_down.weight.chunk(2, dim=-1)
+            gate_hid = F.silu(F.linear(uh, w_d1) + F.linear(ua_sync, w_d2).unsqueeze(2))
+            gate_logits = self.particle_anchor.w_up(gate_hid)
+            h_p = get_op("archerfish_convex_anchor_blend", anchor_blend_b)(h_particles, h_sync, gate_logits)  # type: ignore[arg-type]
+        else:
+            h_p, _ = self.particle_anchor(h_particles, hs_exp)
+
+        # 1. Particle Latch Cross-Attention (`P*T x k_len`)
         za = self.burrow_attn_norm(h_p, rmsnorm_b)
-        q = self.burrow_wq(za).view(b, t, p, self.cfg.n_q_heads, self.cfg.head_dim)
-        q = q.permute(0, 3, 1, 2, 4).contiguous()  # [B, H_q, T, P, hd]
-        q = self.burrow_q_norm(q)
-        q_rot = apply_partial_rope_single(
-            q.permute(0, 1, 3, 2, 4).reshape(b * p, self.cfg.n_q_heads, t, self.cfg.head_dim),
-            cos,
-            sin,
-            self.cfg.rotary_dim,
-        ).view(b, self.cfg.n_q_heads, p, t, self.cfg.head_dim).permute(0, 1, 3, 2, 4).contiguous()
+        q_raw = self.burrow_wq(za).view(b, t, p, self.cfg.n_q_heads, self.cfg.head_dim)
+        if qnorm_rope_b == "custom" and q_raw.is_cuda:
+            q_bp = get_op("archerfish_qnorm_partial_rope_pack", qnorm_rope_b)(  # type: ignore[arg-type]
+                q_raw, self.burrow_q_norm.weight, cos, sin, self.cfg.rotary_dim, self.burrow_q_norm.eps
+            )
+            attn_out = _particle_latch_sdpa_bp(
+                q_bp,
+                k_mem_full,
+                v_mem_full,
+                b=b,
+                t=t,
+                p=p,
+                start_pos=start_pos,
+                doc_ids=doc_ids,
+                particle_block_mask=particle_block_mask,
+                dense_mask=dense_mask,
+            )
+        else:
+            q = q_raw.permute(0, 3, 1, 2, 4).contiguous()  # [B, H_q, T, P, hd]
+            q = self.burrow_q_norm(q)
+            q_rot = apply_partial_rope_single(
+                q.permute(0, 1, 3, 2, 4).reshape(b * p, self.cfg.n_q_heads, t, self.cfg.head_dim),
+                cos,
+                sin,
+                self.cfg.rotary_dim,
+            ).view(b, self.cfg.n_q_heads, p, t, self.cfg.head_dim).permute(0, 1, 3, 2, 4).contiguous()
 
-        attn_out = _particle_latch_sdpa(
-            q_rot,
-            k_mem_full,
-            v_mem_full,
-            n_particles=p,
-            start_pos=start_pos,
-            doc_ids=doc_ids,
-            q_chunk_tokens=self.cfg.q_chunk_tokens,
-        )
+            attn_out = _particle_latch_sdpa(
+                q_rot,
+                k_mem_full,
+                v_mem_full,
+                n_particles=p,
+                start_pos=start_pos,
+                doc_ids=doc_ids,
+                q_chunk_tokens=self.cfg.q_chunk_tokens,
+            )
         h_p = h_p + self.burrow_wo(attn_out)
 
         # 2. Shared 48+1 top-2 Micro-MoE across all `B * T * P` particle rows
@@ -948,7 +1105,7 @@ class Archerfish33Transformer(nn.Module):
         if cache is not None and (cache.batch_size != b or cache.latch_bank_idx != 1 + self.cfg.r_sync):
             raise ValueError("Incompatible Trapdoor24KVCache shape")
 
-        h_sync, k_mem_full, v_mem_full, doc_ids, start_pos = self._run_front_end(
+        h_sync, k_mem_full, v_mem_full, doc_ids, dense_mask, start_pos = self._run_front_end(
             input_ids, cache=cache, intra_doc_mask=intra_doc_mask, use_flex_mask=use_flex_mask
         )
         if prefix_only:
@@ -957,11 +1114,29 @@ class Archerfish33Transformer(nn.Module):
         rmsnorm_b = self.kernels.backend_for("rmsnorm")
         swiglu_b = self.kernels.backend_for("swiglu")
         moe_dec_b = self.kernels.backend_for("trapdoor_moe_decode")
+        rms_free_b = self.kernels.backend_for("archerfish_rms_free")
+        anchor_blend_b = self.kernels.backend_for("archerfish_convex_anchor_blend")
+        qnorm_rope_b = self.kernels.backend_for("archerfish_qnorm_partial_rope_pack")
+        fork_b = self.kernels.backend_for("archerfish_smc_tournament_fork")
+        repel_b = self.kernels.backend_for("archerfish_particle_repel_attn")
         cos = self.rope_cos[:, :, start_pos:end_pos, :]
         sin = self.rope_sin[:, :, start_pos:end_pos, :]
 
         p = self.cfg.n_particles
         d = self.cfg.d_model
+        particle_block_mask = (
+            self._particle_block_mask(doc_ids, p)
+            if (
+                r_req > 0
+                and qnorm_rope_b == "custom"
+                and cache is None
+                and doc_ids is not None
+                and input_ids.is_cuda
+                and t >= 128
+                and use_flex_mask
+            )
+            else None
+        )
 
         if r_req == 0:
             pooled = self.tournament.exit_norm(h_sync, rmsnorm_b)
@@ -1008,7 +1183,12 @@ class Archerfish33Transformer(nn.Module):
         if smc_mode == "single_particle":
             h_particles = h_sync.unsqueeze(2).expand(b, t, p, d).clone()
         else:
-            seed_gain = 1.0 + torch.tanh(self.w_seed_gain(parameter_free_rms(h_sync, self.cfg.rmsnorm_eps)))  # [B, T, P]
+            hs_rms = (
+                get_op("archerfish_rms_free", rms_free_b)(h_sync, self.cfg.rmsnorm_eps)  # type: ignore[arg-type]
+                if (rms_free_b == "custom" and h_sync.is_cuda)
+                else parameter_free_rms(h_sync, self.cfg.rmsnorm_eps)
+            )
+            seed_gain = 1.0 + torch.tanh(self.w_seed_gain(hs_rms))  # [B, T, P]
             h_particles = h_sync.unsqueeze(2) + seed_gain.unsqueeze(-1) * self.p_offsets.to(h_sync.dtype).view(1, 1, p, d)
 
         # 2. Execute R SMC steps with fork-and-prune tournaments every `tournament_every` steps (`r = 2, 4, ... < R`)
@@ -1041,15 +1221,37 @@ class Archerfish33Transformer(nn.Module):
                         s_r,
                         start_pos=start_pos,
                         doc_ids=doc_ids,
+                        particle_block_mask=particle_block_mask,
+                        dense_mask=dense_mask,
                         rmsnorm_b=rmsnorm_b,
                         swiglu_b=swiglu_b,
                         moe_dec_b=moe_dec_b,
+                        rms_free_b=rms_free_b,
+                        anchor_blend_b=anchor_blend_b,
+                        qnorm_rope_b=qnorm_rope_b,
                         frozen_idx=frz,
                     )
                     if run_tourn:
-                        f_t = self.fitness(hp_next, km, vm, c_r, s_r, start_pos=start_pos, doc_ids=doc_ids)
+                        f_t = self.fitness(
+                            hp_next,
+                            km,
+                            vm,
+                            c_r,
+                            s_r,
+                            start_pos=start_pos,
+                            doc_ids=doc_ids,
+                            particle_block_mask=particle_block_mask,
+                            dense_mask=dense_mask,
+                            rms_backend=rms_free_b,
+                            qnorm_rope_backend=qnorm_rope_b,
+                        )
                         hp_next = self.tournament.tournament_fork_and_prune(
-                            hp_next, f_t, smc_mode=smc_mode, rmsnorm_backend=rmsnorm_b
+                            hp_next,
+                            f_t,
+                            smc_mode=smc_mode,
+                            rmsnorm_backend=rmsnorm_b,
+                            fork_backend=fork_b,
+                            repel_backend=repel_b,
                         )
                     return hp_next, ix
 
@@ -1068,20 +1270,37 @@ class Archerfish33Transformer(nn.Module):
                         sin,
                         start_pos=start_pos,
                         doc_ids=doc_ids,
+                        particle_block_mask=particle_block_mask,
+                        dense_mask=dense_mask,
                         rmsnorm_b=rmsnorm_b,
                         swiglu_b=swiglu_b,
                         moe_dec_b=moe_dec_b,
+                        rms_free_b=rms_free_b,
+                        anchor_blend_b=anchor_blend_b,
+                        qnorm_rope_b=qnorm_rope_b,
                         frozen_idx=frozen,
                     )
                     if do_tournament:
                         f_t = self.fitness(
-                            h_particles, k_mem_full, v_mem_full, cos, sin, start_pos=start_pos, doc_ids=doc_ids
+                            h_particles,
+                            k_mem_full,
+                            v_mem_full,
+                            cos,
+                            sin,
+                            start_pos=start_pos,
+                            doc_ids=doc_ids,
+                            particle_block_mask=particle_block_mask,
+                            dense_mask=dense_mask,
+                            rms_backend=rms_free_b,
+                            qnorm_rope_backend=qnorm_rope_b,
                         )
                         h_particles, cur_parent_slots = self.tournament.tournament_fork_and_prune(
                             h_particles,
                             f_t,
                             smc_mode=smc_mode,
                             rmsnorm_backend=rmsnorm_b,
+                            fork_backend=fork_b,
+                            repel_backend=repel_b,
                             return_parent_indices=True,
                         )
                 else:
@@ -1130,7 +1349,17 @@ class Archerfish33Transformer(nn.Module):
 
         # 3. Final Fitness-Weighted Readout Collapse -> Exit Norm -> Coda
         f_final = self.fitness(
-            h_particles, k_mem_full, v_mem_full, cos, sin, start_pos=start_pos, doc_ids=doc_ids
+            h_particles,
+            k_mem_full,
+            v_mem_full,
+            cos,
+            sin,
+            start_pos=start_pos,
+            doc_ids=doc_ids,
+            particle_block_mask=particle_block_mask,
+            dense_mask=dense_mask,
+            rms_backend=rms_free_b,
+            qnorm_rope_backend=qnorm_rope_b,
         )  # [B, T, P] FP32
         with torch.autocast(device_type=device.type, enabled=False):
             if smc_mode == "no_prune_uniform":

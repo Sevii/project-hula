@@ -3,19 +3,26 @@
 from __future__ import annotations
 
 import math
+from unittest.mock import patch
 
 import pytest
 import torch
+import torch.nn.functional as F
 
+from models.mantis50.training import _gradients, build_optimizer
 from models.portia28 import (
     PORTIA28_EXACT_PARAMS,
     Portia28ModelConfig,
+    Portia28TrainConfig,
     Portia28Transformer,
 )
 from models.portia28.model import _build_training_block_plan
+from models.trapdoor24.icot import _icot_aux_roles
 from shared.blocks import compute_doc_ids
-from shared.data import ROLE_ANSWER, ROLE_PROMPT
+from shared.data import Microbatch, ROLE_ANSWER, ROLE_PROMPT, StepBatch
+from shared.model_api import final_hidden
 from shared.muon import MuonAdamW
+from shared.posttrain.sft import _microbatch_forward_kwargs, _train_forward_kwargs
 
 
 def tiny(**overrides) -> Portia28ModelConfig:
@@ -75,7 +82,9 @@ def test_block_causal_zero_leakage_role2_pinning_and_doc_boundary_cuts():
     )
     assert 5 in anc[0].tolist() and 18 in anc[0].tolist()
     assert inv[0, 5].item() % 8 == 0 and inv[0, 18].item() % 8 == 0
-    assert int(sv.sum().item()) == 22
+    assert pos.numel() <= 22
+    assert bool((inv[0, roles[0] == ROLE_ANSWER] >= 0).all().item())
+    assert int(sv.sum().item()) == int((inv >= 0).sum().item())
 
     # Mutating future tokens 6..12 inside answer block [5..12] MUST NOT leak into logits[:, 5:13]
     x_alt = x.clone()
@@ -269,12 +278,12 @@ def test_checkpointing_gradient_load_parity_and_kill_switches():
 
     x = torch.randint(2, 64, (2, 16))
     y = torch.randint(2, 64, (2, 16))
-    for m in (ref, ckp):
-        torch.manual_seed(99)  # match random phase u
-        m.reset_load_stats()
-        _, loss, _ = m(x, targets=y, cycles=4, track_load=True)
-        assert loss is not None
-        loss.backward()
+    with patch("models.portia28.model.torch.randint", return_value=torch.tensor([0])):
+        for m in (ref, ckp):
+            m.reset_load_stats()
+            _, loss, _ = m(x, targets=y, cycles=4, track_load=True)
+            assert loss is not None
+            loss.backward()
 
     for (_, p1), (_, p2) in zip(ref.named_parameters(), ckp.named_parameters(), strict=True):
         assert p1.grad is not None and p2.grad is not None
@@ -302,3 +311,162 @@ def test_checkpointing_gradient_load_parity_and_kill_switches():
         blk_c, _ = ref.forward_canvas_block(x[:1], cycles=4, canvas_mode="causal", intra_doc_mask=False)
         blk_d, _ = ref.forward_canvas_block(x[:1], cycles=4, canvas_mode="diagonal_isolated", intra_doc_mask=False)
         assert not torch.equal(blk_c, blk_d)
+
+
+@torch.no_grad()
+def test_future_eos_cannot_change_anchor_prediction():
+    torch.manual_seed(1729)
+    model = Portia28Transformer(tiny()).train()
+    x = torch.randint(2, 64, (1, 16))
+    y = x.clone()
+    y[0, 3] = 1
+    for phase in (0, 1, 2, 3, 5):
+        with patch("models.portia28.model.torch.randint", return_value=torch.tensor([phase])):
+            a = model(x, cycles=4, intra_doc_mask=True, active_mask=x != 1)[0]
+            b = model(y, cycles=4, intra_doc_mask=True, active_mask=y != 1)[0]
+        torch.testing.assert_close(a[:, :3], b[:, :3], atol=1e-6, rtol=0)
+        if phase < 3:
+            torch.testing.assert_close(a[:, :4], b[:, :4], atol=1e-6, rtol=0)
+
+
+def test_horizon_discount_reaches_pretraining_gradients_and_direct_loss():
+    torch.manual_seed(1729)
+    model = Portia28Transformer(tiny()).train()
+    cfg = Portia28TrainConfig(device="cpu")
+    opt = build_optimizer(cfg, model)
+    x = torch.randint(2, 64, (1, 16))
+    y = torch.randint(2, 64, (1, 16))
+    roles = torch.full_like(x, ROLE_ANSWER)
+    mb = Microbatch(x, y, torch.ones_like(x).float(), roles, ["synth"], x != 1)
+    batch = StepBatch([mb], 16.0, 16, {ROLE_ANSWER: 16.0})
+    gradients = []
+    for gamma in (1.0, 0.92):
+        model.cfg.horizon_gamma = gamma
+        torch.manual_seed(11)
+        _gradients(cfg, model, opt, batch, 4)
+        gradients.append(torch.cat([p.grad.flatten() for p in model.parameters()]))
+    assert not torch.equal(*gradients), "Changing gamma left every gradient identical"
+
+    # Direct forward(x, targets=y) matches exact horizon-weighted CE
+    model_ce = Portia28Transformer(tiny(accept_loss_coeff=0.0)).train()
+    logits, loss, _ = model_ce(x, y, cycles=4, aux_roles=roles)
+    assert logits is not None and loss is not None
+    weights = model_ce.cfg.horizon_gamma ** (torch.arange(16) % 8)
+    ce = F.cross_entropy(logits[0], y[0], reduction="none")
+    torch.testing.assert_close(loss, (ce * weights).sum() / weights.sum())
+
+
+@pytest.mark.parametrize("method", ["forward", "forward_canvas_block"])
+@torch.no_grad()
+def test_cached_packed_documents_are_isolated(method):
+    torch.manual_seed(1729)
+    model = Portia28Transformer(tiny()).eval()
+    x = torch.randint(2, 64, (1, 16)).repeat(2, 1)
+    x[:, 3] = 1
+    x[1, :3] = torch.tensor([8, 12, 19])
+    full = model(x, cycles=4, intra_doc_mask=True)[0][:, -1]
+    torch.testing.assert_close(full[0], full[1], atol=1e-6, rtol=0)
+    cache = model.make_cache(batch_size=2, dtype=torch.float32, device="cpu")
+    model(x[:, :-1], cache=cache, cycles=0, prefix_only=True, intra_doc_mask=True)
+    cached = getattr(model, method)(x[:, -1:], cache=cache, cycles=4, intra_doc_mask=True)[0][:, 0]
+    torch.testing.assert_close(cached[0], cached[1], atol=1e-6, rtol=0)
+    torch.testing.assert_close(cached, full, atol=1e-5, rtol=1e-5)
+
+
+@torch.no_grad()
+def test_sft_and_icot_first_answer_label_sees_full_prompt():
+    torch.manual_seed(1729)
+    model = Portia28Transformer(tiny()).train()
+    x = torch.randint(2, 64, (1, 24))
+    y = x.clone()
+    y[:, 9:15] = torch.randint(2, 64, (1, 6))
+
+    # 1. Shared SFT/RLOO forward kwargs keep exact full prompt context & eval parity
+    with patch("models.portia28.model.torch.randint", return_value=torch.tensor([0])):
+        a = final_hidden(model, x, **_train_forward_kwargs(model))[0]
+        b = final_hidden(model, y, **_train_forward_kwargs(model))[0]
+    model.eval()
+    a_eval = final_hidden(model, x, **_train_forward_kwargs(model))[0]
+    b_eval = final_hidden(model, y, **_train_forward_kwargs(model))[0]
+    torch.testing.assert_close(a, a_eval, atol=1e-6, rtol=0)
+    eval_delta = (a_eval[:, 14] - b_eval[:, 14]).abs().max().item()
+    train_delta = (a[:, 14] - b[:, 14]).abs().max().item()
+    assert eval_delta > 1e-5 and train_delta > 1e-5
+
+    # 2. SFT microbatch kwargs and iCoT helper both pin index 14 as ROLE_ANSWER in strided mode
+    labels = torch.full((1, 24), -100, dtype=torch.long)
+    labels[:, 14:] = torch.randint(2, 64, (1, 10))
+    mb_kw = _microbatch_forward_kwargs(model, {}, labels)
+    assert "aux_roles" in mb_kw and int(mb_kw["aux_roles"][0, 14].item()) == ROLE_ANSWER
+    icot_roles = _icot_aux_roles(x, labels != -100, pad_id=0)
+    assert icot_roles is not None and int(icot_roles[0, 14].item()) == ROLE_ANSWER
+
+    model.train()
+    with patch("models.portia28.model.torch.randint", return_value=torch.tensor([0])):
+        a_strided = model(x, cycles=4, aux_roles=icot_roles, intra_doc_mask=False)[0]
+        b_strided = model(y, cycles=4, aux_roles=icot_roles, intra_doc_mask=False)[0]
+    assert (a_strided[:, 14] - b_strided[:, 14]).abs().max().item() > 1e-5
+
+
+@torch.no_grad()
+def test_speculative_first_token_matches_greedy_near_tie():
+    torch.manual_seed(7)
+    model = Portia28Transformer(tiny()).eval()
+    prompt = torch.randint(2, 64, (1, 8))
+    top_id = int(model.generate_asymmetric(prompt, 1).item())
+    alt_id = next(tid for tid in range(2, 64) if tid != top_id and tid not in prompt.tolist())
+    # Give an unused token an almost identical output row to the greedy top token.
+    weight = model.tok_emb.weight
+    weight[alt_id].copy_(weight[top_id])
+    weight[alt_id, 0] -= 2e-9
+    greedy = model.generate_asymmetric(prompt, 1)
+    speculative, _ = model.generate_block_speculative(prompt, 1)
+    assert torch.equal(greedy, speculative), (greedy.tolist(), speculative.tolist())
+
+    # Slot 0 of forward_canvas_block is bit-exact identical to forward(t=1)
+    kv_a = model.make_cache(batch_size=1, dtype=torch.float32, device="cpu")
+    kv_b = model.make_cache(batch_size=1, dtype=torch.float32, device="cpu")
+    model(prompt[:, :-1], cycles=0, cache=kv_a, prefix_only=True)
+    model(prompt[:, :-1], cycles=0, cache=kv_b, prefix_only=True)
+    l_fwd = model(prompt[:, -1:], cycles=4, cache=kv_a)[0][:, 0]
+    l_blk, _ = model.forward_canvas_block(prompt[:, -1:], cycles=4, cache=kv_b)
+    torch.testing.assert_close(l_blk[:, 0], l_fwd, atol=0, rtol=0)
+
+
+def test_all_phases_reach_second_plain_document():
+    x = torch.full((1, 24), 2)
+    x[0, 3] = 1
+    docs = compute_doc_ids(x, 1)
+    horizons = set()
+    for phase in range(8):
+        _, _, _, inv = _build_training_block_plan(
+            1, 24, 8, doc_ids=docs, aux_roles=None, phase_u=phase, device=torch.device("cpu")
+        )
+        assert inv[0, 12].item() >= 0
+        horizons.add(int(inv[0, 12]) % 8)
+    assert horizons == set(range(8))
+
+
+def test_canvas_row_budget_under_uneven_packing():
+    for divisor in (9, 1):
+        docs = torch.zeros(4, 2048, dtype=torch.long)
+        docs[0] = torch.arange(2048) // divisor
+        for phase in (0, 3):
+            _, positions, valid, _ = _build_training_block_plan(
+                4, 2048, 8, doc_ids=docs, aux_roles=None, phase_u=phase, device=torch.device("cpu")
+            )
+            assert positions.numel() <= docs.numel(), (positions.numel(), valid.sum().item())
+
+
+@torch.no_grad()
+def test_masked_diagnostics_are_chunk_invariant():
+    torch.manual_seed(7)
+    model = Portia28Transformer(tiny(eval_chunk_tokens=8)).eval()
+    x = torch.randint(2, 64, (1, 24))
+    for active in (torch.arange(24)[None] < 8, torch.arange(24)[None] < 11):
+        model.cfg.eval_chunk_tokens = 24
+        full = model.routing_diagnostics(x, active)
+        for chunk in (5, 8):
+            model.cfg.eval_chunk_tokens = chunk
+            chunked = model.routing_diagnostics(x, active)
+            assert chunked == pytest.approx(full, abs=1e-6)

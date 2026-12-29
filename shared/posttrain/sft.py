@@ -19,12 +19,14 @@ import torch
 from tokenizers import Tokenizer
 
 from models import detect_arch, load_model_from_ckpt
+from shared.data import ROLE_ANSWER, ROLE_PROMPT
 from shared.evaluation.runner import check_tokenizer
 from shared.model_api import (
     RAPTOR_ARCHES,
     ZERO_PREFIX_MANTIS_ARCHES,
     evaluation_kwargs,
     final_hidden,
+    supports_kwarg,
 )
 from shared.optim import cosine_lr_at_step, save_checkpoint
 from shared.posttrain.contracts import prepare_run_dir, sha256_file
@@ -138,14 +140,33 @@ def _train_forward_kwargs(model: torch.nn.Module) -> dict[str, Any]:
             "use_flex_mask": False,
         }
     if arch in ZERO_PREFIX_MANTIS_ARCHES:
-        return {
+        kw: dict[str, Any] = {
             "cycles": model.cfg.default_eval_cycles,
             "cache": None,
             "track_load": False,
             "intra_doc_mask": False,
             "use_flex_mask": False,
         }
+        if arch == "portia28":
+            kw["use_strided_canvas"] = False
+        return kw
     return {}
+
+
+def _microbatch_forward_kwargs(
+    model: torch.nn.Module,
+    base_kwargs: dict[str, Any],
+    labels: torch.Tensor,
+) -> dict[str, Any]:
+    """Attach answer-role annotations for role-aware architectures during SFT updates."""
+    kw = dict(base_kwargs)
+    if supports_kwarg(model.forward_hidden, "aux_roles"):
+        kw["aux_roles"] = torch.where(
+            labels != -100,
+            torch.full_like(labels, ROLE_ANSWER, dtype=torch.uint8),
+            torch.full_like(labels, ROLE_PROMPT, dtype=torch.uint8),
+        )
+    return kw
 
 
 def _capture_rng_state(device: torch.device) -> dict[str, Any]:
@@ -424,8 +445,9 @@ def _step_once(
     for mb in step_batch.microbatches:
         inp = mb.input_ids.to(device, non_blocking=(device.type == "cuda"))
         lbl = mb.labels.to(device, non_blocking=(device.type == "cuda"))
+        mb_fwd_kwargs = _microbatch_forward_kwargs(model, fwd_kwargs, lbl)
         with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
-            hidden, _ = final_hidden(model, inp, **fwd_kwargs)
+            hidden, _ = final_hidden(model, inp, **mb_fwd_kwargs)
         loss_sum, valid_c = supervised_cross_entropy_sum(
             hidden, model.tok_emb.weight, lbl, chunk_tokens=ce_chunk_tokens
         )

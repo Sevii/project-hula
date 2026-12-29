@@ -12,8 +12,16 @@ from shared.kernels.registry import KernelConfig
 
 
 def archerfish33_custom_kernels() -> KernelConfig:
-    """Blackwell sm_120 custom op reused by Archerfish-33M (fused `M <= 8` Micro-MoE decode for B=1 P=8!)."""
-    return KernelConfig(overrides={"trapdoor_moe_decode": "custom"})
+    """Blackwell sm_120 custom ops for Archerfish-33M (SMC tournament/repel/anchor/Q-RoPE + Micro-MoE decode)."""
+    ops = (
+        "archerfish_qnorm_partial_rope_pack",
+        "archerfish_rms_free",
+        "archerfish_convex_anchor_blend",
+        "archerfish_smc_tournament_fork",
+        "archerfish_particle_repel_attn",
+        "trapdoor_moe_decode",
+    )
+    return KernelConfig(overrides={op: "custom" for op in ops})
 
 
 def parse_args(argv=None) -> Archerfish33TrainConfig:

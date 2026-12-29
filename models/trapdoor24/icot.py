@@ -53,6 +53,21 @@ def _is_mantis(model: Any) -> bool:
     return getattr(model, "ARCH", "") in MANTIS_ARCHES
 
 
+def _icot_aux_roles(
+    xs: torch.Tensor,
+    vm: torch.Tensor,
+    *,
+    pad_id: int,
+    roles_override: torch.Tensor | None = None,
+) -> torch.Tensor | None:
+    """Build uint8 role annotations pinning supervised trace/answer starts for role-aware models."""
+    if roles_override is not None:
+        return roles_override
+    roles = torch.full_like(xs, ROLE_PROMPT, dtype=torch.uint8)
+    roles = torch.where(xs.eq(pad_id), torch.full_like(roles, ROLE_PAD), roles)
+    return torch.where(vm, torch.full_like(roles, ROLE_ANSWER), roles)
+
+
 def _depth_kw(model: Any, depth: int) -> dict[str, int]:
     return {"cycles": int(depth)} if _is_mantis(model) else {"r_burrow": int(depth)}
 
@@ -80,6 +95,9 @@ from shared.data import (
     DEFAULT_UNIFORM_WEIGHTS,
     DomainShardStream,
     PairedDomainShardStream,
+    ROLE_ANSWER,
+    ROLE_PAD,
+    ROLE_PROMPT,
     RoleWeights,
     _compute_row_weights,
     _open_stream,
@@ -592,6 +610,7 @@ class ReplayMixer:
             except FileNotFoundError:
                 continue
         self.cursor = 0
+        self.last_roles: torch.Tensor | None = None
 
     def available(self) -> bool:
         return len(self.streams) > 0
@@ -601,19 +620,24 @@ class ReplayMixer:
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, bool, str]:
         dom, st, rw, use_intra = self.streams[self.cursor % len(self.streams)]
         self.cursor += 1
-        xs, ys, ws, vms = [], [], [], []
+        xs, ys, ws, vms, rs = [], [], [], [], []
         if isinstance(st, PairedDomainShardStream):
             n_pairs = max(1, self.batch_size // 2)
             for _ in range(n_pairs):
                 (xa, ya, ra), (xb, yb, rb) = st.next_pair_with_roles()
                 for x, y, r in ((xa, ya, ra), (xb, yb, rb)):
                     w, _, v = _compute_row_weights(x, y, r, rw, st.eos_id, st.pad_id, mask_eos_transitions=True)
-                    xs.append(x); ys.append(y); ws.append(w); vms.append(v)
+                    xs.append(x); ys.append(y); ws.append(w); vms.append(v); rs.append(r)
         else:
             for _ in range(self.batch_size):
                 x, y, r = st.next_sequence_with_roles()
                 w, _, v = _compute_row_weights(x, y, r, rw, st.eos_id, st.pad_id, mask_eos_transitions=True)
-                xs.append(x); ys.append(y); ws.append(w); vms.append(v)
+                xs.append(x); ys.append(y); ws.append(w); vms.append(v); rs.append(r)
+
+        if all(r is not None for r in rs[: self.batch_size]):
+            self.last_roles = _to_device(torch.from_numpy(np.stack(rs[: self.batch_size])), device)
+        else:
+            self.last_roles = None
 
         return (
             _to_device(torch.from_numpy(np.stack(xs[: self.batch_size])), device),
@@ -1867,8 +1891,10 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                 ptr_ctc = _build_ctc_entries(tok, ptr_items, pvm, r_burrow, pad_id) if use_weaver_ctc else None
                 mbs.append((pxs, pys, pws, pvm, False, pss, psl, None, ptr_ctc))
 
+            replay_mb_index = -1
             if replay is not None:
                 rxs, rys, rws, rvm, r_intra, _ = replay.next_microbatch(device)
+                replay_mb_index = len(mbs)
                 mbs.append((rxs, rys, rws, rvm, r_intra, [], [], None, None))
 
             # Equalize step contribution across microbatches cleanly:
@@ -1879,6 +1905,12 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             n_ctc_mbs = max(
                 1,
                 sum(1 for item in mbs if item[8] is not None and any(e is not None for e in item[8])),
+            )
+            supports_aux_roles = supports_kwarg(raw_model.forward_hidden, "aux_roles")
+            uses_tok_mult = bool(getattr(raw_model, "uses_token_weight_multipliers", False))
+            uses_portia_aux = (
+                getattr(raw_model, "ARCH", "") == "portia28"
+                and bool(getattr(raw_model, "uses_microbatch_aux", False))
             )
             t0 = time.perf_counter()
             optimizer.zero_grad(set_to_none=True)
@@ -1899,7 +1931,11 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                 # Normalize each chunk by the full logical batch, including the z-loss.
                 limit = cfg.lf_microbatch_tokens if mb_index < len(lf_mb_families) else None
                 mb_ce_t = torch.zeros((), dtype=torch.float32, device=device)
-                for rows in _lf_slices(inputs, limit):
+                is_replay_mb = mb_index == replay_mb_index
+                replay_roles = replay.last_roles if (is_replay_mb and replay is not None) else None
+                row_slices = list(_lf_slices(inputs, limit))
+                n_row_chunks = max(1, len(row_slices))
+                for rows in row_slices:
                     xs, ys, ws, vm = inputs[rows], targets[rows], weights[rows], valid[rows]
                     slice_ctc = ctc_entries[rows] if ctc_entries is not None else None
                     need_tape = (
@@ -1911,6 +1947,15 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                     # Count real prompt and target inputs, excluding right padding from router stats.
                     load_kw = {"active_mask": xs.ne(pad_id)} if mask_router else {}
                     tape_kw = {"return_tape": True} if need_tape else {}
+                    extra_kw: dict[str, Any] = {}
+                    if supports_aux_roles:
+                        if is_replay_mb:
+                            if replay_roles is not None:
+                                extra_kw["aux_roles"] = replay_roles[rows]
+                        else:
+                            extra_kw["aux_roles"] = _icot_aux_roles(xs, vm, pad_id=pad_id)
+                    if uses_portia_aux:
+                        extra_kw["aux_targets"] = ys
                     with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
                         logits, _, diag = compiled_model(
                             xs,
@@ -1921,11 +1966,29 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                             track_load=True,
                             **load_kw,
                             **tape_kw,
+                            **extra_kw,
                         )
+                    eff_ws = ws
+                    if uses_tok_mult:
+                        tok_mult = raw_model.consume_token_weight_multipliers()
+                        if tok_mult is not None:
+                            ws_f = ws.float()
+                            vm_f = vm.float()
+                            base_s = (ws_f * vm_f).sum()
+                            scaled_ws = ws_f * tok_mult.to(device=ws.device, dtype=torch.float32)
+                            scaled_s = (scaled_ws * vm_f).sum()
+                            if float(scaled_s.item()) > 0.0 and float(base_s.item()) > 0.0:
+                                eff_ws = scaled_ws * (base_s / scaled_s)
+                            else:
+                                eff_ws = scaled_ws
                     ce_sum, unwt_sum, _, z_sum = weighted_cross_entropy_sum_and_z_loss(
-                        logits, ys, ws, valid_mask=vm, z_loss_coeff=cfg.z_loss_coeff
+                        logits, ys, eff_ws, valid_mask=vm, z_loss_coeff=cfg.z_loss_coeff
                     )
                     mb_loss = (ce_sum / w_sum + z_sum / v_cnt) / float(n_mbs)
+                    if uses_portia_aux:
+                        mb_aux = raw_model.consume_microbatch_aux_loss()
+                        if mb_aux is not None:
+                            mb_loss = mb_loss + mb_aux / float(n_mbs * n_row_chunks)
                     if need_tape and diag is not None and "sym_tape" in diag:
                         assert slice_ctc is not None
                         ctc_chunk = _compute_weaver_ctc_loss(
