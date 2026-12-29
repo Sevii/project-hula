@@ -1,0 +1,20 @@
+batch: scorpion32_preflight
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 3
+
+jobs:
+  - name: scorpion32_preflight
+    description: "Scorpion-32M BF16 preflight (--pretrain-v2 pilot config): Thesis/Skeptic & custom kernel parity, 20x 65K C12 <=12 GiB VRAM gate, isolation & cached decode"
+    est_min: 6
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    artifact: runs/scorpion32/preflight_v1.json
+    cmd:
+      - python
+      - -m
+      - models.scorpion32.preflight
+      - --output
+      - runs/scorpion32/preflight_v1.json

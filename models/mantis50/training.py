@@ -178,8 +178,15 @@ def _gradients(cfg, model, opt, batch, cycles, *, fp32=False, diagnose=False):
     if weights <= 0 or valid <= 0:
         raise ValueError("Empty pretraining batch")
     weighted_loss = loss = 0.0
+    n_mbs = max(1, len(batch.microbatches))
+    uses_mb_aux = bool(getattr(model, "uses_microbatch_aux", False))
     for index, mb in enumerate(batch.microbatches):
         device = mb.input_ids.device.type
+        extra_fwd = (
+            {"aux_targets": mb.targets, "aux_roles": mb.roles, "aux_domains": mb.domains}
+            if uses_mb_aux
+            else {}
+        )
         with torch.autocast(
             device, dtype=torch.bfloat16, enabled=device == "cuda" and not fp32
         ):
@@ -189,6 +196,7 @@ def _gradients(cfg, model, opt, batch, cycles, *, fp32=False, diagnose=False):
                 use_flex_mask=not fp32,
                 track_load=True,
                 active_mask=mb.valid_mask & (mb.token_weights > 0),
+                **extra_fwd,
             )
         ce, raw, _, z = weighted_cross_entropy_sum_and_z_loss(
             logits,
@@ -198,6 +206,10 @@ def _gradients(cfg, model, opt, batch, cycles, *, fp32=False, diagnose=False):
             z_loss_coeff=cfg.z_loss_coeff,
         )
         objective = ce / weights + z / valid
+        if uses_mb_aux:
+            mb_aux = model.consume_microbatch_aux_loss()
+            if mb_aux is not None:
+                objective = objective + mb_aux / n_mbs
         if diagnose:
             print(f"Diagnostic microbatch {index} | {mb.domains}", flush=True)
             with torch.autograd.set_detect_anomaly(True):

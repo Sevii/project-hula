@@ -25,6 +25,7 @@ from shared.model_api import (
     FIREFLY_PHASE_MODES,
     MANTIS_ARCHES,
     NAUTILUS_STACK_MODES,
+    SCORPION_SKEPTIC_MODES,
     TERMITE_TORUS_MODES,
 )
 
@@ -61,6 +62,14 @@ def validate_op_mode(model, op_mode: str | None) -> str | None:
     return op_mode
 
 
+def validate_skeptic_mode(model, skeptic_mode: str | None) -> str | None:
+    if skeptic_mode is None:
+        return None
+    if getattr(model, "ARCH", None) != "scorpion32":
+        raise ValueError(f"--skeptic-mode requires scorpion32, got {getattr(model, 'ARCH', None)!r}")
+    return skeptic_mode
+
+
 def build_compare_options(model, *, tie_writes: bool = False, disable_expert_offsets: bool = False):
     if not (tie_writes or disable_expert_offsets):
         return None
@@ -77,7 +86,19 @@ def build_compare_options(model, *, tie_writes: bool = False, disable_expert_off
 
 
 def navigation(
-    model, tok, device, depth, boards, extra, *, compare_options=None, torus_mode=None, stack_mode=None, phase_mode=None, op_mode=None
+    model,
+    tok,
+    device,
+    depth,
+    boards,
+    extra,
+    *,
+    compare_options=None,
+    torus_mode=None,
+    stack_mode=None,
+    phase_mode=None,
+    op_mode=None,
+    skeptic_mode=None,
 ):
     settings = resolve_depth_kwargs(model, depth)
     if compare_options is not None:
@@ -90,6 +111,8 @@ def navigation(
         settings["phase_mode"] = phase_mode
     if op_mode is not None:
         settings["op_mode"] = op_mode
+    if skeptic_mode is not None:
+        settings["skeptic_mode"] = skeptic_mode
     policy = model_policy(model, tok, device, settings=settings)
     decisions = []
 
@@ -163,6 +186,12 @@ def main():
         default=None,
         help="Cuttlefish-31M causal intervention (normal, diagonal, freeze_c1, no_square)",
     )
+    p.add_argument(
+        "--skeptic-mode",
+        choices=SCORPION_SKEPTIC_MODES,
+        default=None,
+        help="Scorpion-32M causal intervention (normal, off, echo_chamber, always_veto)",
+    )
     args = p.parse_args()
     args.pilot = args.pilot.expanduser()
     if args.limit < 1 or min(args.cycles) < 0 or len(set(args.cycles)) != len(args.cycles):
@@ -203,6 +232,7 @@ def main():
         "stack_mode": args.stack_mode,
         "phase_mode": args.phase_mode,
         "op_mode": args.op_mode,
+        "skeptic_mode": args.skeptic_mode,
         "models": [],
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -220,6 +250,7 @@ def main():
         stack_mode = validate_stack_mode(model, args.stack_mode)
         phase_mode = validate_phase_mode(model, args.phase_mode)
         op_mode = validate_op_mode(model, args.op_mode)
+        skeptic_mode = validate_skeptic_mode(model, args.skeptic_mode)
         row = {
             "arch": model.ARCH,
             "ckpt": str(ckpt),
@@ -248,6 +279,7 @@ def main():
                     stack_mode=stack_mode,
                     phase_mode=phase_mode,
                     op_mode=op_mode,
+                    skeptic_mode=skeptic_mode,
                 )
             reasoning = {
                 k: eval_prontoqa_pairs(
@@ -260,6 +292,7 @@ def main():
                     stack_mode=stack_mode,
                     phase_mode=phase_mode,
                     op_mode=op_mode,
+                    skeptic_mode=skeptic_mode,
                     max_pairs=args.limit,
                     device=device,
                 )
@@ -276,6 +309,7 @@ def main():
                     stack_mode=stack_mode,
                     phase_mode=phase_mode,
                     op_mode=op_mode,
+                    skeptic_mode=skeptic_mode,
                     max_items=args.limit,
                     device=device,
                 )

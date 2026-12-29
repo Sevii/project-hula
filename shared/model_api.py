@@ -26,6 +26,7 @@ ZERO_PREFIX_MANTIS_ARCHES = (
     "nautilus24",
     "firefly27",
     "cuttlefish31",
+    "scorpion32",
 )
 MANTIS_ARCHES = (*ZERO_PREFIX_MANTIS_ARCHES, "mantis_hive")
 TERMITE_TORUS_MODES = ("normal", "sever_channels", "mean_field_collapse", "zero_dark_cells")
@@ -36,6 +37,8 @@ FIREFLY_PHASE_MODES = ("normal", "zero_nope_phase", "uncoupled", "scramble_theta
 FIREFLY_PHASE_INTERVENTIONS = ("zero_nope_phase", "uncoupled", "scramble_theta")
 CUTTLEFISH_OP_MODES = ("normal", "diagonal", "freeze_c1", "no_square")
 CUTTLEFISH_OP_INTERVENTIONS = ("diagonal", "freeze_c1", "no_square")
+SCORPION_SKEPTIC_MODES = ("normal", "off", "echo_chamber", "always_veto")
+SCORPION_SKEPTIC_INTERVENTIONS = ("off", "echo_chamber", "always_veto")
 
 
 def supports_kwarg(fn: Any, name: str) -> bool:
@@ -61,6 +64,7 @@ def asymmetric_gen_kwargs(
     ste_ops: bool | None = None,
     phase_mode: str | None = None,
     op_mode: str | None = None,
+    skeptic_mode: str | None = None,
 ) -> dict[str, Any]:
     """Build architecture-aware kwargs for `model.generate_asymmetric`."""
     arch = getattr(model, "ARCH", type(model).__name__)
@@ -96,6 +100,10 @@ def asymmetric_gen_kwargs(
         if not supports_kwarg(gen_fn, "op_mode"):
             raise ValueError(f"{arch} does not support op_mode={op_mode!r}")
         kw["op_mode"] = op_mode
+    if skeptic_mode is not None:
+        if not supports_kwarg(gen_fn, "skeptic_mode"):
+            raise ValueError(f"{arch} does not support skeptic_mode={skeptic_mode!r}")
+        kw["skeptic_mode"] = skeptic_mode
     if compare_options is not None or supports_kwarg(gen_fn, "compare_options"):
         kw["compare_options"] = compare_options
     return kw
@@ -113,6 +121,7 @@ def hidden_eval_kwargs(
     ste_ops: bool | None = None,
     phase_mode: str | None = None,
     op_mode: str | None = None,
+    skeptic_mode: str | None = None,
     compare_options: Any = None,
     intra_doc_mask: bool = False,
 ) -> dict[str, Any]:
@@ -129,6 +138,7 @@ def hidden_eval_kwargs(
             or ste_ops is not None
             or phase_mode is not None
             or op_mode is not None
+            or skeptic_mode is not None
             or compare_options is not None
         ):
             raise ValueError(f"{arch or type(model).__name__} does not support Mantis/next-gen causal overrides")
@@ -168,6 +178,10 @@ def hidden_eval_kwargs(
         if not supports_kwarg(fwd_fn, "op_mode"):
             raise ValueError(f"{arch} does not support op_mode={op_mode!r}")
         kw["op_mode"] = op_mode
+    if skeptic_mode is not None:
+        if not supports_kwarg(fwd_fn, "skeptic_mode"):
+            raise ValueError(f"{arch} does not support skeptic_mode={skeptic_mode!r}")
+        kw["skeptic_mode"] = skeptic_mode
     if compare_options is not None:
         if not supports_kwarg(fwd_fn, "compare_options"):
             raise ValueError(f"{arch} does not support compare_options={compare_options!r}")
@@ -195,6 +209,9 @@ def causal_interventions(
     if arch == "cuttlefish31":
         c = int(model.cfg.default_eval_cycles if cycles is None else cycles)
         return c, [(mode, {"op_mode": mode}) for mode in CUTTLEFISH_OP_INTERVENTIONS]
+    if arch == "scorpion32":
+        c = int(model.cfg.default_eval_cycles if cycles is None else cycles)
+        return c, [(mode, {"skeptic_mode": mode}) for mode in SCORPION_SKEPTIC_INTERVENTIONS]
     if arch == "weaver29":
         c = int(model.cfg.default_eval_cycles if cycles is None else cycles)
         return c, [

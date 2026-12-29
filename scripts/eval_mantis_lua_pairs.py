@@ -18,6 +18,7 @@ from shared.model_api import (
     CUTTLEFISH_OP_MODES,
     FIREFLY_PHASE_MODES,
     NAUTILUS_STACK_MODES,
+    SCORPION_SKEPTIC_MODES,
     TERMITE_TORUS_MODES,
     asymmetric_gen_kwargs,
 )
@@ -57,7 +58,18 @@ def build_compare_options(model, *, tie_writes: bool = False, disable_expert_off
 
 
 def score(
-    model, tok, device, cycles, item, *, compare_options=None, torus_mode=None, stack_mode=None, phase_mode=None, op_mode=None
+    model,
+    tok,
+    device,
+    cycles,
+    item,
+    *,
+    compare_options=None,
+    torus_mode=None,
+    stack_mode=None,
+    phase_mode=None,
+    op_mode=None,
+    skeptic_mode=None,
 ):
     ids = tok.encode(item["prompt"], add_special_tokens=False).ids
     eos = tok.token_to_id("<|eos|>")
@@ -69,6 +81,7 @@ def score(
         stack_mode=stack_mode,
         phase_mode=phase_mode,
         op_mode=op_mode,
+        skeptic_mode=skeptic_mode,
     )
     tokens = model.generate_asymmetric(
         torch.tensor([ids], device=device),
@@ -129,6 +142,12 @@ def main():
         default=None,
         help="Cuttlefish-31M causal intervention (normal, diagonal, freeze_c1, no_square)",
     )
+    p.add_argument(
+        "--skeptic-mode",
+        choices=SCORPION_SKEPTIC_MODES,
+        default=None,
+        help="Scorpion-32M causal intervention (normal, off, echo_chamber, always_veto)",
+    )
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     rows = select_pairs(args.pairs, args.per_family)
@@ -154,6 +173,7 @@ def main():
         "stack_mode": args.stack_mode,
         "phase_mode": args.phase_mode,
         "op_mode": args.op_mode,
+        "skeptic_mode": args.skeptic_mode,
         "models": [],
     }
     for ckpt in args.checkpoints:
@@ -173,6 +193,8 @@ def main():
             raise ValueError(f"--phase-mode requires firefly27, got {getattr(model, 'ARCH', None)!r}")
         if args.op_mode is not None and getattr(model, "ARCH", None) != "cuttlefish31":
             raise ValueError(f"--op-mode requires cuttlefish31, got {getattr(model, 'ARCH', None)!r}")
+        if args.skeptic_mode is not None and getattr(model, "ARCH", None) != "scorpion32":
+            raise ValueError(f"--skeptic-mode requires scorpion32, got {getattr(model, 'ARCH', None)!r}")
         hits = defaultdict(list)
         for row in rows:
             hits[row["family"]].append(
@@ -188,6 +210,7 @@ def main():
                         stack_mode=args.stack_mode,
                         phase_mode=args.phase_mode,
                         op_mode=args.op_mode,
+                        skeptic_mode=args.skeptic_mode,
                     )
                     for s in ("a", "b")
                 )

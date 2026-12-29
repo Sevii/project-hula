@@ -133,6 +133,10 @@ def load_model_from_ckpt(
                 from models.cuttlefish31.train import cuttlefish31_custom_kernels
 
                 kernels = cuttlefish31_custom_kernels()
+            elif arch == "scorpion32":
+                from models.scorpion32.train import scorpion32_custom_kernels
+
+                kernels = scorpion32_custom_kernels()
             else:
                 from models.mantis50.cli import custom_kernels
 
@@ -187,6 +191,13 @@ def load_model_from_ckpt(
             )
 
             model = Cuttlefish31Transformer(Cuttlefish31ModelConfig(**mcfg_dict), kernels).to(device)
+        elif arch == "scorpion32":
+            from models.scorpion32 import (
+                Scorpion32ModelConfig,
+                Scorpion32Transformer,
+            )
+
+            model = Scorpion32Transformer(Scorpion32ModelConfig(**mcfg_dict), kernels).to(device)
         elif arch == "mantis_prime":
             from models.mantis_prime import (
                 MantisPrimeModelConfig,
