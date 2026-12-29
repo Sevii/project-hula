@@ -21,6 +21,12 @@ jobs:
       - "~/Projects/hula_shards/shards_8k_kestrel_v3"
       - --output
       - "~/Projects/hula_shards/shards_8k_nextgen_v1"
+      - --starcoder-lua-dir
+      - "~/Projects/trainingdata/starcoderdata/lua"
+      - --lua-corpus-dir
+      - "~/Projects/trainingdata/lua_corpus"
+      - --stage2-loop-fuel-dir
+      - "~/Projects/hula/data/loop_fuel/release_v1"
 
   - name: nextgen_1b_v1_audit_1b
     description: "Full CPU single-pass replay & val-overlap audit of shards_8k_nextgen_v1 at 1B horizon"

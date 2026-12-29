@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import random
 import shutil
 import subprocess
@@ -37,7 +38,12 @@ from scripts.nextgen_data import (
     generate_schema_tables_logs,
     generate_state_transitions,
 )
-from scripts.prepare_pretrain_v2_data import audit_lua_54_jsonl, verify_loop_fuel_disjointness
+from scripts.prepare_mantis_1b_data import _bucket, _lua_passes_quality
+from scripts.prepare_pretrain_v2_data import (
+    audit_lua_54_jsonl,
+    classify_lua_source,
+    verify_loop_fuel_disjointness,
+)
 from shared.data import ROLE_ANSWER, ROLE_EOS, ROLE_PAD, ROLE_PROMPT
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -331,15 +337,328 @@ def write_pinned_manifest(
     return manifest
 
 
+def _hardlink_or_copy_tree(src_dir: Path, dst_dir: Path, *, copy: bool = False) -> None:
+    """Replicate `src_dir` to `dst_dir` using regular file hardlinks (0 extra bytes, 0 symlinks)."""
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    for src_path in sorted(src_dir.rglob("*")):
+        rel = src_path.relative_to(src_dir)
+        dst_path = dst_dir / rel
+        if src_path.is_dir():
+            dst_path.mkdir(parents=True, exist_ok=True)
+        elif src_path.is_file():
+            dst_path.parent.mkdir(parents=True, exist_ok=True)
+            if copy:
+                shutil.copy2(src_path, dst_path)
+            else:
+                try:
+                    os.link(src_path, dst_path)
+                except OSError:
+                    shutil.copy2(src_path, dst_path)
+
+
 def _copy_or_link_pool(src_dir: Path, dst_dir: Path, *, copy: bool = False) -> None:
-    if copy:
-        shutil.copytree(src_dir, dst_dir)
-    else:
-        dst_dir.mkdir(parents=True, exist_ok=True)
-        for sub in ("train", "train_easy", "val"):
-            s = src_dir / sub
-            if s.is_dir():
-                (dst_dir / sub).symlink_to(s.resolve(strict=True), target_is_directory=True)
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    for sub in ("train", "train_easy", "val"):
+        s = src_dir / sub
+        if s.is_dir():
+            _hardlink_or_copy_tree(s, dst_dir / sub, copy=copy)
+
+
+def _pack_stream_hula(
+    inputs: list[Path],
+    out_dir: Path,
+    domain_name: str,
+    tokenizer_path: Path,
+    *,
+    max_tokens: int,
+) -> dict[str, Any]:
+    if not DEFAULT_HULA_PACK.is_file():
+        raise FileNotFoundError(f"Expected Rust hula-pack binary at {DEFAULT_HULA_PACK}")
+    cmd = [
+        str(DEFAULT_HULA_PACK),
+        "--tokenizer",
+        str(tokenizer_path),
+        "--out-dir",
+        str(out_dir),
+        "--domain",
+        domain_name,
+        "--pack-mode",
+        "stream",
+        "--max-tokens",
+        str(max_tokens),
+    ]
+    for inp in inputs:
+        cmd.extend(["--inputs", str(inp)])
+    subprocess.run(cmd, check=True)
+    return json.loads((out_dir / "manifest.json").read_text())
+
+
+def _pack_clean_lua_from_parquets(
+    starcoder_lua_dir: Path,
+    lua_corpus_dir: Path | None,
+    source_v3_dir: Path | None,
+    out_root: Path,
+    stage: Path,
+    tokenizer_path: Path,
+    *,
+    lua_oss_train_tokens: int = 60_000_000,
+    lua_sc_train_tokens: int = 160_000_000,
+    lua_sc_val_tokens: int = 5_000_000,
+    oss_min_stars: int = 50,
+) -> dict[str, Any]:
+    """Filter raw StarCoder Lua parquets into dialect-clean, repo-disjoint `lua_oss` & `lua_starcoder_clean`."""
+    import pyarrow.parquet as pq
+    import zstandard as zstd
+
+    shards = sorted(starcoder_lua_dir.glob("*.parquet"))
+    if not shards:
+        raise FileNotFoundError(f"No StarCoder Lua parquet shards in {starcoder_lua_dir}")
+
+    # Collect SHA-256 of existing curated lua_corpus docs so StarCoder expansion never duplicates them
+    seen_sha: set[bytes] = set()
+    oss_stage = stage / "lua_oss_clean_train.jsonl.zst"
+    oss_val_stage = stage / "lua_oss_clean_val.jsonl.zst"
+    sc_tr_stage = stage / "lua_sc_clean_train.jsonl.zst"
+    sc_va_stage = stage / "lua_sc_clean_val.jsonl.zst"
+
+    cctx = zstd.ZstdCompressor(level=3)
+    oss_chars = sc_tr_chars = sc_va_chars = 0
+    oss_budget = int(lua_oss_train_tokens * 4.2)
+    sc_tr_budget = int(lua_sc_train_tokens * 4.2)
+    sc_va_budget = int(lua_sc_val_tokens * 4.5)
+
+    stats: dict[str, int] = {
+        "lua_corpus_train_docs": 0,
+        "lua_corpus_val_docs": 0,
+        "starcoder_total": 0,
+        "rejected_quality": 0,
+        "rejected_dialect": 0,
+        "dedup_skipped": 0,
+        "oss_expansion_docs": 0,
+        "sc_clean_train_docs": 0,
+        "sc_clean_val_docs": 0,
+    }
+    dialect_counts: dict[str, int] = {}
+
+    with (
+        oss_stage.open("wb") as f_oss,
+        oss_val_stage.open("wb") as f_oss_va,
+        sc_tr_stage.open("wb") as f_str,
+        sc_va_stage.open("wb") as f_sva,
+        cctx.stream_writer(f_oss) as zw_oss,
+        cctx.stream_writer(f_oss_va) as zw_oss_va,
+        cctx.stream_writer(f_str) as zw_str,
+        cctx.stream_writer(f_sva) as zw_sva,
+    ):
+        # 1. Seed lua_oss train & val from curated permissive lua_corpus with strict 95/5 doc-hash split
+        if lua_corpus_dir is not None and lua_corpus_dir.is_dir():
+            dctx = zstd.ZstdDecompressor()
+            for zpath in sorted(lua_corpus_dir.rglob("*.jsonl.zst")):
+                with zpath.open("rb") as raw, dctx.stream_reader(raw) as reader:
+                    buf = b""
+                    while True:
+                        chunk = reader.read(1 << 20)
+                        if not chunk:
+                            break
+                        buf += chunk
+                        lines = buf.split(b"\n")
+                        buf = lines.pop()
+                        for raw_ln in lines:
+                            if not raw_ln.strip():
+                                continue
+                            rec = json.loads(raw_ln)
+                            txt = str(rec.get("text", ""))
+                            if not txt:
+                                continue
+                            h = hashlib.sha256(txt.encode("utf-8")).digest()
+                            if h in seen_sha:
+                                continue
+                            seen_sha.add(h)
+                            out_line = (json.dumps({"text": txt}, ensure_ascii=False) + "\n").encode("utf-8")
+                            if _bucket(h.hex(), 20) == 0:
+                                zw_oss_va.write(out_line)
+                                stats["lua_corpus_val_docs"] += 1
+                            else:
+                                zw_oss.write(out_line)
+                                oss_chars += len(txt)
+                                stats["lua_corpus_train_docs"] += 1
+
+        # 2. Stream StarCoder Lua parquets into strictly repo-disjoint lua_oss (>=50★) vs lua_starcoder_clean (<50★)
+        done = False
+        for pq_path in shards:
+            if done:
+                break
+            pf = pq.ParquetFile(pq_path)
+            for batch in pf.iter_batches(
+                batch_size=4096, columns=["content", "max_stars_repo_name", "max_stars_count", "id"]
+            ):
+                contents = batch.column("content").to_pylist()
+                repos = batch.column("max_stars_repo_name").to_pylist()
+                stars_list = batch.column("max_stars_count").to_pylist()
+                ids = batch.column("id").to_pylist()
+                for content, repo, stars, doc_id in zip(contents, repos, stars_list, ids, strict=True):
+                    stats["starcoder_total"] += 1
+                    if not content:
+                        stats["rejected_quality"] += 1
+                        continue
+                    if _lua_passes_quality(content) is not None:
+                        stats["rejected_quality"] += 1
+                        continue
+                    info = classify_lua_source(content)
+                    if not info["clean_lua54"]:
+                        stats["rejected_dialect"] += 1
+                        for flag in info["dialect_flags"]:
+                            dialect_counts[flag] = dialect_counts.get(flag, 0) + 1
+                        continue
+                    h = hashlib.sha256(content.encode("utf-8")).digest()
+                    if h in seen_sha:
+                        stats["dedup_skipped"] += 1
+                        continue
+                    seen_sha.add(h)
+
+                    star_cnt = int(stars or 0)
+                    split_key = str(repo or doc_id or stats["starcoder_total"])
+                    line = (json.dumps({"text": content}, ensure_ascii=False) + "\n").encode("utf-8")
+
+                    if star_cnt >= oss_min_stars and info["has_function"]:
+                        # High-star clean Lua 5.4 library repos -> lua_oss expansion (zero overlap with starcoder_clean!)
+                        if _bucket(split_key, 50) == 0:
+                            zw_oss_va.write(line)
+                        elif oss_chars < oss_budget:
+                            zw_oss.write(line)
+                            oss_chars += len(content)
+                            stats["oss_expansion_docs"] += 1
+                    else:
+                        # Remaining clean Lua 5.4 repos -> lua_starcoder_clean with 98/2 repo-level train/val split
+                        if _bucket(split_key, 50) == 0:
+                            if sc_va_chars < sc_va_budget:
+                                zw_sva.write(line)
+                                sc_va_chars += len(content)
+                                stats["sc_clean_val_docs"] += 1
+                        else:
+                            if sc_tr_chars < sc_tr_budget:
+                                zw_str.write(line)
+                                sc_tr_chars += len(content)
+                                stats["sc_clean_train_docs"] += 1
+
+                    if oss_chars >= oss_budget and sc_tr_chars >= sc_tr_budget and sc_va_chars >= sc_va_budget:
+                        done = True
+                        break
+
+    # Pack lua_oss train & val freshly from the disjoint 95/5 split (0 train/val overlap guaranteed!)
+    oss_tr_m = _pack_stream_hula(
+        [oss_stage], out_root / "lua_oss" / "train", "lua_oss_train", tokenizer_path, max_tokens=lua_oss_train_tokens
+    )
+    oss_va_m = _pack_stream_hula(
+        [oss_val_stage] if stats["lua_corpus_val_docs"] > 0 else [sc_va_stage],
+        out_root / "lua_oss" / "val",
+        "lua_oss_val",
+        tokenizer_path,
+        max_tokens=2_000_000,
+    )
+
+    # Pack lua_starcoder_clean train & val (stream)
+    sc_tr_m = _pack_stream_hula(
+        [sc_tr_stage],
+        out_root / "lua_starcoder_clean" / "train",
+        "lua_starcoder_clean_train",
+        tokenizer_path,
+        max_tokens=lua_sc_train_tokens,
+    )
+    sc_va_m = _pack_stream_hula(
+        [sc_va_stage],
+        out_root / "lua_starcoder_clean" / "val",
+        "lua_starcoder_clean_val",
+        tokenizer_path,
+        max_tokens=lua_sc_val_tokens,
+    )
+    return {
+        "stats": stats,
+        "dialect_rejections": dialect_counts,
+        "lua_oss_train_tokens": oss_tr_m["total_tokens"],
+        "lua_oss_val_tokens": oss_va_m["total_tokens"],
+        "lua_starcoder_clean_train_tokens": sc_tr_m["total_tokens"],
+        "lua_starcoder_clean_val_tokens": sc_va_m["total_tokens"],
+    }
+
+
+def _pack_disjoint_loop_fuel_dirs(
+    loop_fuel_dirs: list[Path],
+    stage2_dir: Path | None,
+    out_dir: Path,
+    tokenizer_path: Path,
+    stage: Path,
+    *,
+    seed: int = 20270501,
+) -> dict[str, Any]:
+    """Verify zero prompt overlap against Stage-2 Path A `release_v1`, merge, and binpack `loop_fuel_pretrain_2048`."""
+    from scripts.pack_loop_fuel_shards import pack_split
+
+    merged_train = stage / "loop_fuel_pretrain_merged_train.jsonl"
+    merged_val = stage / "loop_fuel_pretrain_merged_val.jsonl"
+
+    stage2_prompts: set[bytes] = set()
+    if stage2_dir is not None and stage2_dir.is_dir():
+        for sp in ("train.jsonl", "val.jsonl"):
+            p = stage2_dir / sp
+            if p.is_file():
+                with p.open(encoding="utf-8") as fh:
+                    for line in fh:
+                        if not line.strip():
+                            continue
+                        obj = json.loads(line)
+                        sides_list = (obj["a"], obj["b"]) if "a" in obj else (obj,)
+                        for s in sides_list:
+                            stage2_prompts.add(hashlib.sha256(str(s["prompt"]).encode("utf-8")).digest())
+
+    tr_kept = tr_overlap = va_kept = va_overlap = 0
+    seen_tr: set[bytes] = set()
+    seen_va: set[bytes] = set()
+
+    with merged_train.open("w", encoding="utf-8") as out_tr, merged_val.open("w", encoding="utf-8") as out_va:
+        for d in loop_fuel_dirs:
+            for sp, out_fh, seen_set, is_val in (
+                ("train.jsonl", out_tr, seen_tr, False),
+                ("val.jsonl", out_va, seen_va, True),
+            ):
+                p = d / sp
+                if not p.is_file():
+                    continue
+                with p.open(encoding="utf-8") as fh:
+                    for line in fh:
+                        if not line.strip():
+                            continue
+                        obj = json.loads(line)
+                        sides_list = (obj["a"], obj["b"]) if "a" in obj else (obj,)
+                        hashes = [hashlib.sha256(str(s["prompt"]).encode("utf-8")).digest() for s in sides_list]
+                        if any(h in stage2_prompts for h in hashes):
+                            if is_val:
+                                va_overlap += 1
+                            else:
+                                tr_overlap += 1
+                            continue
+                        if any(h in seen_set for h in hashes):
+                            continue
+                        for h in hashes:
+                            seen_set.add(h)
+                        out_fh.write(line)
+                        if is_val:
+                            va_kept += 1
+                        else:
+                            tr_kept += 1
+
+    tok = Tokenizer.from_file(str(tokenizer_path))
+    tr_m = pack_split(merged_train, out_dir / "train", "loop_fuel_pretrain_train", tok, seed=seed)
+    va_m = pack_split(merged_val, out_dir / "val", "loop_fuel_pretrain_val", tok, seed=seed + 1)
+    return {
+        "train_items_kept": tr_kept,
+        "train_overlap_filtered": tr_overlap,
+        "val_items_kept": va_kept,
+        "val_overlap_filtered": va_overlap,
+        "stage2_prompts_indexed": len(stage2_prompts),
+        "train_tokens": tr_m["total_tokens"],
+        "val_tokens": va_m["total_tokens"],
+    }
 
 
 def build_nextgen_dataset(
@@ -353,8 +672,12 @@ def build_nextgen_dataset(
     use_python_packer: bool = False,
     lua_starcoder_raw_jsonl: Path | None = None,
     lua_oss_expanded_jsonl: Path | None = None,
+    starcoder_lua_dir: Path | None = None,
+    lua_corpus_dir: Path | None = None,
     loop_fuel_pretrain_jsonl: Path | None = None,
+    loop_fuel_pretrain_dirs: list[Path] | None = None,
     stage2_loop_fuel_jsonl: Path | None = None,
+    stage2_loop_fuel_dir: Path | None = None,
     seed: int = 20261229,
 ) -> dict[str, Any]:
     """End-to-end builder for `shards_8k_nextgen_v1/`."""
@@ -483,42 +806,63 @@ def build_nextgen_dataset(
                 use_python_packer=use_python_packer or smoke,
             )
 
-        # 2. Upgraded Lua & Loop Fuel pools (when full sources are provided, else reuse/link from source_v3)
-        if lua_starcoder_raw_jsonl is not None:
-            clean_sc = stage / "lua_starcoder_clean.jsonl"
-            summary["lua_starcoder_audit"] = audit_lua_54_jsonl(lua_starcoder_raw_jsonl, clean_out_jsonl=clean_sc)
-            pack_jsonl(
-                clean_sc,
-                out / f"lua_starcoder_clean_{block_size}" / "train",
-                "lua_starcoder_clean_train",
-                tokenizer_path,
-                block_size=block_size,
-                use_python_packer=use_python_packer or smoke,
+        # 2. Upgraded Lua & Loop Fuel pools (when full sources are provided, else reuse from source_v3)
+        if starcoder_lua_dir is not None and not smoke:
+            summary["lua_clean_build"] = _pack_clean_lua_from_parquets(
+                starcoder_lua_dir=starcoder_lua_dir,
+                lua_corpus_dir=lua_corpus_dir,
+                source_v3_dir=source_v3_dir,
+                out_root=out,
+                stage=stage,
+                tokenizer_path=tokenizer_path,
             )
-            if source_v3_dir is not None and (source_v3_dir / "lua_starcoder" / "val").is_dir():
-                (out / f"lua_starcoder_clean_{block_size}" / "val").symlink_to(
-                    (source_v3_dir / "lua_starcoder" / "val").resolve(strict=True), target_is_directory=True
+        else:
+            if lua_starcoder_raw_jsonl is not None:
+                clean_sc = stage / "lua_starcoder_clean.jsonl"
+                summary["lua_starcoder_audit"] = audit_lua_54_jsonl(lua_starcoder_raw_jsonl, clean_out_jsonl=clean_sc)
+                pack_jsonl(
+                    clean_sc,
+                    out / f"lua_starcoder_clean_{block_size}" / "train",
+                    "lua_starcoder_clean_train",
+                    tokenizer_path,
+                    block_size=block_size,
+                    use_python_packer=use_python_packer or smoke,
                 )
-        elif source_v3_dir is not None and (source_v3_dir / "lua_starcoder").is_dir():
-            _copy_or_link_pool(source_v3_dir / "lua_starcoder", out / "lua_starcoder_clean")
+                if source_v3_dir is not None and (source_v3_dir / "lua_starcoder" / "val").is_dir():
+                    _hardlink_or_copy_tree(
+                        source_v3_dir / "lua_starcoder" / "val",
+                        out / f"lua_starcoder_clean_{block_size}" / "val",
+                    )
+            elif source_v3_dir is not None and (source_v3_dir / "lua_starcoder").is_dir():
+                _copy_or_link_pool(source_v3_dir / "lua_starcoder", out / "lua_starcoder_clean")
 
-        if lua_oss_expanded_jsonl is not None:
-            pack_jsonl(
-                lua_oss_expanded_jsonl,
-                out / f"lua_oss_{block_size}" / "train",
-                "lua_oss_train",
+            if lua_oss_expanded_jsonl is not None:
+                pack_jsonl(
+                    lua_oss_expanded_jsonl,
+                    out / f"lua_oss_{block_size}" / "train",
+                    "lua_oss_train",
+                    tokenizer_path,
+                    block_size=block_size,
+                    use_python_packer=use_python_packer or smoke,
+                )
+                if source_v3_dir is not None and (source_v3_dir / "lua_oss" / "val").is_dir():
+                    _hardlink_or_copy_tree(
+                        source_v3_dir / "lua_oss" / "val",
+                        out / f"lua_oss_{block_size}" / "val",
+                    )
+            elif source_v3_dir is not None and (source_v3_dir / "lua_oss").is_dir():
+                _copy_or_link_pool(source_v3_dir / "lua_oss", out / "lua_oss")
+
+        if loop_fuel_pretrain_dirs and not smoke:
+            summary["loop_fuel_pretrain"] = _pack_disjoint_loop_fuel_dirs(
+                loop_fuel_pretrain_dirs,
+                stage2_loop_fuel_dir,
+                out / f"loop_fuel_pretrain_{block_size}",
                 tokenizer_path,
-                block_size=block_size,
-                use_python_packer=use_python_packer or smoke,
+                stage,
+                seed=seed + 50,
             )
-            if source_v3_dir is not None and (source_v3_dir / "lua_oss" / "val").is_dir():
-                (out / f"lua_oss_{block_size}" / "val").symlink_to(
-                    (source_v3_dir / "lua_oss" / "val").resolve(strict=True), target_is_directory=True
-                )
-        elif source_v3_dir is not None and (source_v3_dir / "lua_oss").is_dir():
-            _copy_or_link_pool(source_v3_dir / "lua_oss", out / "lua_oss")
-
-        if loop_fuel_pretrain_jsonl is not None:
+        elif loop_fuel_pretrain_jsonl is not None:
             if stage2_loop_fuel_jsonl is not None:
                 disjoint_report = verify_loop_fuel_disjointness(loop_fuel_pretrain_jsonl, stage2_loop_fuel_jsonl)
                 summary["loop_fuel_disjointness"] = disjoint_report
@@ -533,8 +877,9 @@ def build_nextgen_dataset(
                 use_python_packer=use_python_packer or smoke,
             )
             if source_v3_dir is not None and (source_v3_dir / "loop_fuel_2048" / "val").is_dir():
-                (out / f"loop_fuel_pretrain_{block_size}" / "val").symlink_to(
-                    (source_v3_dir / "loop_fuel_2048" / "val").resolve(strict=True), target_is_directory=True
+                _hardlink_or_copy_tree(
+                    source_v3_dir / "loop_fuel_2048" / "val",
+                    out / f"loop_fuel_pretrain_{block_size}" / "val",
                 )
         elif source_v3_dir is not None and (source_v3_dir / "loop_fuel_2048").is_dir():
             _copy_or_link_pool(source_v3_dir / "loop_fuel_2048", out / "loop_fuel_pretrain_2048")
@@ -602,8 +947,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--block-size", type=int, default=2048)
     p.add_argument("--lua-starcoder-raw", type=Path, default=None)
     p.add_argument("--lua-oss-expanded", type=Path, default=None)
+    p.add_argument("--starcoder-lua-dir", type=Path, default=None)
+    p.add_argument("--lua-corpus-dir", type=Path, default=None)
     p.add_argument("--loop-fuel-pretrain", type=Path, default=None)
+    p.add_argument("--loop-fuel-pretrain-dirs", type=Path, nargs="+", default=None)
     p.add_argument("--stage2-loop-fuel", type=Path, default=None)
+    p.add_argument("--stage2-loop-fuel-dir", type=Path, default=None)
     p.add_argument("--use-python-packer", action="store_true")
     p.add_argument("--no-wasm", action="store_true")
     p.add_argument("--smoke", action="store_true")
@@ -623,8 +972,14 @@ def main(argv: list[str] | None = None) -> None:
         use_python_packer=args.use_python_packer,
         lua_starcoder_raw_jsonl=_exp(args.lua_starcoder_raw),
         lua_oss_expanded_jsonl=_exp(args.lua_oss_expanded),
+        starcoder_lua_dir=_exp(args.starcoder_lua_dir),
+        lua_corpus_dir=_exp(args.lua_corpus_dir),
         loop_fuel_pretrain_jsonl=_exp(args.loop_fuel_pretrain),
+        loop_fuel_pretrain_dirs=[p.expanduser() for p in args.loop_fuel_pretrain_dirs]
+        if args.loop_fuel_pretrain_dirs
+        else None,
         stage2_loop_fuel_jsonl=_exp(args.stage2_loop_fuel),
+        stage2_loop_fuel_dir=_exp(args.stage2_loop_fuel_dir),
         seed=args.seed,
     )
     print(json.dumps(result, indent=2))

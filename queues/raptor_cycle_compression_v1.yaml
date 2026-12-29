@@ -1,0 +1,19 @@
+batch: raptor_cycle_compression_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 5
+jobs:
+  - name: raptor_cycle_compression_v1
+    description: Frozen Raptor M5 C6 to C9 ridge fit, development sweep and paired benchmarks
+    est_min: 15
+    run_dir: runs/spectral_graft/v1/e1
+    artifact: runs/spectral_graft/v1/e1/summary.json
+    requires_paths:
+      - runs/mantis_raptor/mantis_raptor_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      - data/lua_sft/tokenizer.json
+      - ~/Projects/trainingdata/trapdoor24_icot/prontoqa_train_pairs.jsonl
+      - ~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl
+      - ~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl
+      - ~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_depth_pairs.jsonl
+    cmd: [python, -u, -m, scripts.run_raptor_compression, --out, runs/spectral_graft/v1/e1]

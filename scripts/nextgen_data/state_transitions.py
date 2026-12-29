@@ -109,8 +109,8 @@ def _make_nested_scopes(rng: random.Random, split: str) -> dict[str, str]:
 
 
 def _make_stack_machine(rng: random.Random, split: str) -> dict[str, str]:
-    del split
-    st: list[int] = [rng.randint(1, 15), rng.randint(1, 15)]
+    lo, hi = (31, 65) if split == "val" else (1, 28)
+    st: list[int] = [rng.randint(lo, hi), rng.randint(lo, hi)]
     lines = [f"PUSH {st[0]}", f"PUSH {st[1]}"]
     n_ops = rng.randint(5, 10)
     for _ in range(n_ops):
@@ -119,7 +119,7 @@ def _make_stack_machine(rng: random.Random, split: str) -> dict[str, str]:
             ops.extend(["SWAP", "ADD", "SUB", "POP"])
         op = rng.choice(ops)
         if op == "PUSH":
-            v = rng.randint(1, 20)
+            v = rng.randint(lo, hi)
             st.append(v)
             lines.append(f"PUSH {v}")
         elif op == "DUP":
@@ -145,29 +145,34 @@ def _make_stack_machine(rng: random.Random, split: str) -> dict[str, str]:
 
 
 def _make_dfs_backtrack(rng: random.Random, split: str) -> dict[str, str]:
-    prefix = "V" if split == "val" else "N"
-    n_forks = rng.randint(2, 4)
-    # Build deterministic DFS exploration trace with dead ends and backtracks
+    letters = ("P", "Q", "R", "S", "V", "W", "X", "Z") if split == "val" else ("A", "B", "C", "D", "E", "F", "G", "H", "J", "K", "M", "N")
+    n_forks = rng.randint(3, 7)
+    # Draw distinct randomized node labels so millions of unique backtrack traces exist with 0 train/val overlap
+    used_labels: set[str] = set()
+
+    def next_node() -> str:
+        while True:
+            lbl = f"{rng.choice(letters)}{rng.randint(1, 99)}"
+            if lbl not in used_labels:
+                used_labels.add(lbl)
+                return lbl
+
     fork_stack: list[tuple[str, list[str]]] = []
     lines: list[str] = []
-    node_id = 1
-    root = f"{prefix}{node_id}"
-    node_id += 1
+    root = next_node()
 
-    # Root fork with 2 or 3 branches
-    branches = [f"{prefix}{node_id + i}" for i in range(rng.choice((2, 3)))]
-    node_id += len(branches)
+    # Root fork with 2..4 branches
+    branches = [next_node() for _ in range(rng.choice((2, 3, 4)))]
     lines.append(f"At {root}: open branches [{', '.join(branches)}]. Take {branches[0]}.")
     fork_stack.append((root, branches[1:]))
     cur = branches[0]
 
     for _ in range(n_forks):
-        if rng.random() < 0.55:
-            # Fork further
-            sub = [f"{prefix}{node_id}", f"{prefix}{node_id + 1}"]
-            node_id += 2
-            lines.append(f"At {cur}: open branches [{sub[0]}, {sub[1]}]. Take {sub[0]}.")
-            fork_stack.append((cur, [sub[1]]))
+        if rng.random() < 0.58:
+            # Fork further (2 or 3 branches)
+            sub = [next_node() for _ in range(rng.choice((2, 2, 3)))]
+            lines.append(f"At {cur}: open branches [{', '.join(sub)}]. Take {sub[0]}.")
+            fork_stack.append((cur, sub[1:]))
             cur = sub[0]
         else:
             # Dead end -> backtrack to nearest open fork

@@ -1,6 +1,6 @@
 # Spectral graft experiments for Hula
 
-**Status — proposed.** The initial alignment check is complete. All three experiments remain to be run. The thresholds below are proposed engineering targets. Freeze them and the evaluation rosters before fitting any model.
+**Status — [experiment 1 complete](../docs/spectral_graft_results.md).** Corrected Raptor solved 42/200 long pairs against a target of 59, so we kept the original six- and nine-cycle options. Experiments 2 and 3 remain proposed. Freeze their targets and evaluation rosters before fitting.
 
 Start with Raptor's six-cycle exit. It tests a measurable speed and accuracy tradeoff without pretraining. Then test initialization on Kestrel-25M and skill transfer between Prime and Raptor. Each experiment has its own decision. A negative result in one leaves the others worth running.
 

@@ -442,7 +442,7 @@ def generate_lua_func_tests(
     seed: int = 20270101,
     verify_wasm: bool = True,
     exclusions: Any = None,
-    wasm_batch_size: int = 512,
+    wasm_batch_size: int = 2048,
 ) -> dict[str, Any]:
     """Generate `num_examples` dialect-clean, decontaminated, WASM-verified Lua 5.4 function+assert items."""
     rng = random.Random(seed)

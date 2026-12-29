@@ -61,10 +61,13 @@ def exit_boundary(
     normalize: bool,
     alpha: float,
     eps: float = 1e-6,
+    correction=None,
 ) -> torch.Tensor:
     """Apply `RMSNorm(p) + alpha * RMSNorm(h_sync)` (or identity when `normalize=False, alpha=0`)."""
     pf = pooled.float()
     residual = parameter_free_rms(pf, eps) if normalize else pf
+    if correction is not None:
+        residual = residual + correction(residual)
     if alpha != 0.0:
         residual = residual + float(alpha) * parameter_free_rms(h_sync.float(), eps)
     return residual.to(pooled.dtype)
@@ -557,7 +560,10 @@ class MantisTurboTransformer(nn.Module):
 
         eff_norm = self.cfg.exit_normalize if normalize is None else bool(normalize)
         eff_alpha = self.cfg.exit_sync_alpha if alpha is None else float(alpha)
-        x = exit_boundary(pooled, h_sync, normalize=eff_norm, alpha=eff_alpha, eps=self.cfg.rmsnorm_eps)
+        x = exit_boundary(
+            pooled, h_sync, normalize=eff_norm, alpha=eff_alpha, eps=self.cfg.rmsnorm_eps,
+            correction=getattr(self, "cycle6_correction", None) if c_req == 6 else None,
+        )
 
         z = coda.coda_norm(x, rmsnorm_b)
         swiglu_fn = get_op("swiglu", swiglu_b)  # type: ignore[arg-type]
