@@ -24,7 +24,7 @@ from models import load_model_from_ckpt
 from shared.benchmarks import resolve_depth_kwargs
 from shared.benchmarks.sampling import decode_batch
 from shared.evaluation.manifest import digest
-from shared.model_api import final_hidden
+from shared.model_api import final_hidden, supports_kwarg
 
 DEFAULT_SI1_TASKS: tuple[str, ...] = (
     "arc_easy",
@@ -132,7 +132,11 @@ class HulaLoglikelihoodEngine:
                 for b, s in enumerate(seqs):
                     batch_x[b, : len(s)] = torch.tensor(s, dtype=torch.long, device=self.device)
 
-                hidden, _ = final_hidden(self.model, batch_x, **self.inference)
+                fwd_kw = dict(self.inference)
+                if supports_kwarg(self.model.forward_hidden, "prompt_end") and "prompt_end" not in fwd_kw:
+                    fwd_kw["prompt_end"] = [len(ctx_ids) - 1 for _, ctx_ids, _ in valid_items]
+
+                hidden, _ = final_hidden(self.model, batch_x, **fwd_kw)
                 logits = F.linear(hidden, self.model.tok_emb.weight)
 
                 for b, (orig_idx, ctx_ids, cont_ids) in enumerate(valid_items):
@@ -171,7 +175,10 @@ class HulaLoglikelihoodEngine:
                 inp = (ctx_ids + cont_ids)[:-1][-self.max_length :]
                 x = torch.tensor([inp], dtype=torch.long, device=self.device)
                 with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.use_bf16):
-                    hidden, _ = final_hidden(self.model, x, **self.inference)
+                    roll_kw = dict(self.inference)
+                    if supports_kwarg(self.model.forward_hidden, "prompt_end") and "prompt_end" not in roll_kw:
+                        roll_kw["prompt_end"] = len(inp) - len(cont_ids)
+                    hidden, _ = final_hidden(self.model, x, **roll_kw)
                     logits = F.linear(hidden[0, len(inp) - len(cont_ids) :], self.model.tok_emb.weight).float()
                 target = torch.tensor(cont_ids, dtype=torch.long, device=self.device)
                 total_lp += float(F.log_softmax(logits, dim=-1).gather(-1, target.unsqueeze(-1)).sum().item())

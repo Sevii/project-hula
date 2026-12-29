@@ -8,7 +8,7 @@ import time
 import torch
 import torch.nn.functional as F
 
-from shared.model_api import evaluation_kwargs, final_hidden
+from shared.model_api import evaluation_kwargs, final_hidden, supports_kwarg
 
 from .manifest import CAP, continuation_ids, prompt_ids
 from .sandbox import grade
@@ -94,7 +94,10 @@ def nll(model, ids, target, device, override=None, *, inference=None):
     if len(ids) + len(target) - 1 > model.cfg.max_seq_len:
         raise ValueError("Prompt and continuation do not fit")
     x = torch.tensor([ids + target[:-1]], device=device)
-    hidden, _ = _call_forward_hidden(model, x, override=override, inference=inference)
+    inf_kw = evaluation_kwargs(model) if inference is None else dict(inference)
+    if supports_kwarg(model.forward_hidden, "prompt_end") and "prompt_end" not in inf_kw:
+        inf_kw["prompt_end"] = len(ids) - 1
+    hidden, _ = _call_forward_hidden(model, x, override=override, inference=inf_kw)
     logits = F.linear(hidden[0, len(ids) - 1 :], model.tok_emb.weight)
     return F.cross_entropy(logits.float(), torch.tensor(target, device=device), reduction="sum").item()
 

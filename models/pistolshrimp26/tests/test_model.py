@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 
 import pytest
 import torch
+import torch.nn.functional as F
 
 from models import load_model_from_ckpt
 from models.pistolshrimp26 import (
@@ -14,12 +16,16 @@ from models.pistolshrimp26 import (
     PistolShrimp26ModelConfig,
     PistolShrimp26Transformer,
 )
+from shared.benchmarks.lm_eval_adapter import HulaLoglikelihoodEngine
+from shared.benchmarks.sampling import decode_batch
 from shared.data import ROLE_ANSWER, ROLE_PROMPT
+from shared.evaluation.scoring import nll
 from shared.model_api import (
     MANTIS_ARCHES,
     ZERO_PREFIX_MANTIS_ARCHES,
     asymmetric_gen_kwargs,
     causal_interventions,
+    evaluation_kwargs,
     final_hidden,
     hidden_eval_kwargs,
 )
@@ -254,3 +260,128 @@ def test_checkpoint_roundtrip_and_model_api(tmp_path):
         ("zero_loops", {"piston_mode": "zero_loops"}),
         ("mask_pistons", {"piston_mode": "mask_pistons"}),
     ]
+
+
+@pytest.mark.parametrize("p", [4, 5, 7, 9, 13])
+@torch.inference_mode()
+def test_role_marked_answer_matches_native_cached_generation_across_chunk_boundary(p):
+    """Structured prompts longer than chunk_size must use one complete prompt fold matching cached prefill."""
+    torch.manual_seed(1729)
+    model = PistolShrimp26Transformer(tiny(chunk_size=4, local_window=8, max_seq_len=32)).eval()
+    tokens = torch.randint(2, model.cfg.vocab_size, (1, p + 5))
+    roles = torch.full_like(tokens, ROLE_PROMPT, dtype=torch.uint8)
+    roles[:, p - 1 :] = ROLE_ANSWER
+
+    marked = model(tokens, aux_roles=roles, intra_doc_mask=False)[0][:, p - 1 :]
+    explicit = model(tokens, prompt_end=p - 1, intra_doc_mask=False)[0][:, p - 1 :]
+    kv = model.make_cache()
+    first = model(tokens[:, :p], cache=kv, intra_doc_mask=False)[0][:, -1:]
+    later = [model(tokens[:, i : i + 1], cache=kv, intra_doc_mask=False)[0] for i in range(p, tokens.size(1))]
+    cached = torch.cat([first, *later], dim=1)
+    torch.testing.assert_close(explicit, cached, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(marked, cached, atol=1e-4, rtol=1e-4)
+
+
+@torch.inference_mode()
+def test_cached_prefill_causality_doc_isolation_ring_wrap_reset_and_streaming():
+    torch.manual_seed(1729)
+    model = PistolShrimp26Transformer(tiny(chunk_size=4, local_window=8, max_seq_len=32)).eval()
+    tokens = torch.randint(2, model.cfg.vocab_size, (1, 32))
+
+    # 1. final_hidden returns full [B, T, D] even when T > local_window
+    x_over = tokens[:, : model.cfg.local_window + 3]
+    hidden, _ = final_hidden(model, x_over, cache=model.make_cache(), **evaluation_kwargs(model))
+    assert hidden.shape[:2] == x_over.shape
+
+    # 2. Pre-trigger logits on cached prefill remain strictly causal (unaffected by last token)
+    x_pre = tokens[:, :16]
+    y_pre = x_pre.clone()
+    y_pre[0, -1] = 5 if int(y_pre[0, -1].item()) != 5 else 6
+    first = model(x_pre, cache=model.make_cache())[0]
+    second = model(y_pre, cache=model.make_cache())[0]
+    torch.testing.assert_close(first[:, :-1], second[:, :-1], atol=1e-5, rtol=1e-5)
+
+    # 3. Cached prefill honors intra_doc_mask=True across EOS
+    x_doc = tokens[:, :20].clone()
+    x_doc[0, 10] = model.cfg.eos_id
+    y_doc = x_doc.clone()
+    y_doc[:, :10] = 6
+    d_first = model(x_doc, cache=model.make_cache(), intra_doc_mask=True)[0]
+    d_second = model(y_doc, cache=model.make_cache(), intra_doc_mask=True)[0]
+    torch.testing.assert_close(d_first[:, -1], d_second[:, -1], atol=1e-5, rtol=1e-5)
+
+    # 4. Multi-token cached decode preserves ring history across wrap-around
+    kv_a, kv_b = model.make_cache(), model.make_cache()
+    for kv in (kv_a, kv_b):
+        model(tokens[:, :11], cache=kv, intra_doc_mask=False)
+    block = model(tokens[:, 11:25], cache=kv_a, intra_doc_mask=False)[0]
+    steps = [model(tokens[:, i : i + 1], cache=kv_b, intra_doc_mask=False)[0] for i in range(11, 25)]
+    torch.testing.assert_close(block, torch.cat(steps, dim=1), atol=1e-4, rtol=1e-4)
+
+    # 5. Resetting cache.seq_len = 0 (as used by shared/bench.py) resets pistons and ring state cleanly
+    kv_reuse = model.make_cache()
+    model(tokens[:, :12], cache=kv_reuse, intra_doc_mask=False)
+    kv_reuse.seq_len = 0
+    prompt_b = tokens[:, 12:24]
+    reused = model(prompt_b, cache=kv_reuse, intra_doc_mask=False)[0]
+    fresh = model(prompt_b, cache=model.make_cache(), intra_doc_mask=False)[0]
+    torch.testing.assert_close(reused[:, -1], fresh[:, -1], atol=1e-5, rtol=1e-5)
+
+    # 6. Unlimited streaming generation past encoder max_seq_len
+    prompt_max = tokens[:, : model.cfg.max_seq_len]
+    gen = model.generate_asymmetric(prompt_max, max_new_tokens=12, eos_id=None)
+    assert gen.shape == (1, 12)
+
+
+@torch.inference_mode()
+def test_load_balance_excludes_inactive_segments_in_same_wave():
+    torch.manual_seed(1729)
+    model = PistolShrimp26Transformer(tiny(chunk_size=4, max_seq_len=32)).eval()
+    x = torch.randint(2, model.cfg.vocab_size, (1, 10)).expand(2, -1)
+    valid = torch.ones_like(x, dtype=torch.bool)
+    valid[1] = False
+    model.reset_load_stats()
+    try:
+        model(x, active_mask=valid, track_load=True)
+        actual = model.piston_core.moe._load_total.item()
+        # Only row 0 has 2 active chunks (wave 0 + wave 1); row 1 is fully masked!
+        expected = 2 * model.cfg.n_pistons * model.cfg.top_k * model.cfg.default_eval_cycles
+        assert actual == expected
+    finally:
+        model.reset_load_stats()
+
+
+@torch.inference_mode()
+def test_shared_benchmarks_decode_batch_lm_eval_and_nll():
+    class _Tok:
+        def token_to_id(self, _tok):
+            return 1
+
+        def encode(self, text, **_kw):
+            return SimpleNamespace(ids=[ord(ch) % 60 + 2 for ch in text])
+
+        def decode(self, ids, **_kw):
+            return "".join(str(t) for t in ids)
+
+    torch.manual_seed(1729)
+    model = PistolShrimp26Transformer(tiny(chunk_size=4, local_window=8, max_seq_len=48)).eval()
+    cpu = torch.device("cpu")
+
+    # 1. decode_batch builds cache with evaluation_kwargs without TypeError
+    res = decode_batch(model, _Tok(), [2, 3, 4], "lm_eval", cpu, cap=2)
+    assert res[0]["new_tokens"] == 2
+
+    # 2. HulaLoglikelihoodEngine scores are invariant to right-padding from longer neighbors
+    engine = HulaLoglikelihoodEngine(model, _Tok(), cpu)
+    sample = ("test prompt", "A")
+    alone = engine.score_loglikelihoods([sample])[0][0]
+    batched = engine.score_loglikelihoods([sample, ("a much longer prompt", "B")])[0][0]
+    assert batched == pytest.approx(alone, abs=1e-5)
+
+    # 3. shared.evaluation.scoring.nll fixes prompt_end at len(prompt) - 1
+    tokens = torch.randint(2, model.cfg.vocab_size, (1, 25))
+    prompt = tokens[0, :12].tolist()
+    answer = tokens[0, 12:25].tolist()
+    logits = model(tokens[:, :24], prompt_end=11, intra_doc_mask=False)[0]
+    expected = F.cross_entropy(logits[0, 11:], torch.tensor(answer), reduction="sum")
+    assert nll(model, prompt, answer, cpu) == pytest.approx(expected.item(), abs=1e-4)

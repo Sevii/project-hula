@@ -412,14 +412,18 @@ def validate(model, validation, kind, device, *, depth_triple=None):
         model.eval()
         try:
             by_domain = {}
+            pass_eval_roles = bool(getattr(model, "uses_eval_aux_roles", False))
             with torch.autocast(
                 device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"
             ):
                 for domain in probe_domains:
-                    ids, _, valid = batches[domain][0]
+                    batch0 = batches[domain][0]
+                    ids, _, valid = batch0[0], batch0[1], batch0[2]
+                    roles0 = batch0[3] if len(batch0) >= 4 else getattr(batch0, "roles", None)
+                    diag_kw = {"aux_roles": roles0} if (pass_eval_roles and roles0 is not None) else {}
                     by_domain[domain] = {
                         "domain": domain,
-                        **model.routing_diagnostics(ids, valid),
+                        **model.routing_diagnostics(ids, valid, **diag_kw),
                     }
             result["routing"] = by_domain[primary]
             if len(by_domain) > 1:

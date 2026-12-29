@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import sys
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import torch
+import torch.nn.functional as F
 
 from models import load_model_from_ckpt
 from models.mantis50.tests.fixtures import tiny_recipe
@@ -22,6 +25,7 @@ from models.trapdoor24.icot import _depth_kw
 from scripts.eval_mantis_lua_pairs import score as score_lua_pair_item
 from scripts.eval_maze_cycle_sweep import make_policy as make_maze_policy
 from shared.benchmarks import resolve_depth_kwargs
+from shared.data import MultiDomainDataLoader, ROLE_ANSWER, ROLE_EOS, ROLE_PROMPT
 from shared.model_api import causal_interventions, evaluation_kwargs
 from shared.queue.manifest import load_manifest
 
@@ -206,6 +210,77 @@ def test_continue_pilot_and_exact_resume(recipe, monkeypatch):
     assert expected["loader_state"] == actual["loader_state"]
     assert expected["schedule_state"] == actual["schedule_state"]
 
+
+def test_preflight_queue_reaches_manifest_and_isolation_keeps_eos(monkeypatch):
+    queues_dir = Path(__file__).parents[3] / "queues"
+
+    # 1. Queued preflight command parses cleanly with pilot's mantis50_v1 recipe and reaches check_manifest
+    class ReachedManifest(Exception):
+        pass
+
+    def capture_manifest(cfg):
+        assert cfg.data_recipe == "mantis50_v1"
+        raise ReachedManifest
+
+    (pjob,) = load_manifest(queues_dir / "pistolshrimp26_preflight.yaml").jobs
+    monkeypatch.setattr(sys, "argv", list(pjob.cmd[2:]))
+    monkeypatch.setattr(ps_preflight, "check_manifest", capture_manifest)
+    with pytest.raises(ReachedManifest):
+        ps_preflight.main()
+
+    # 2. Preflight isolation fixture puts EOS in both row 0 and row 1 at identical positions
+    model = PistolShrimp26Transformer(tiny()).eval()
+    orig_randint = torch.randint
+
+    def cpu_randint(*args, **kwargs):
+        kwargs["device"] = torch.device("cpu")
+        kwargs["generator"] = torch.Generator().manual_seed(1729)
+        return orig_randint(*args, **kwargs)
+
+    class CapturedIds(Exception):
+        pass
+
+    def capture_fwd(ids, **_kw):
+        cuts = ids.eq(model.cfg.eos_id)
+        assert cuts[0].any() and torch.equal(cuts[0], cuts[1])
+        raise CapturedIds
+
+    monkeypatch.setattr(torch, "randint", cpu_randint)
+    monkeypatch.setattr(model, "forward", capture_fwd)
+    with pytest.raises(CapturedIds):
+        ps_preflight.check_isolation(model)
+
+
+@torch.inference_mode()
+def test_packed_validation_preserves_role_trigger(tmp_path):
+    torch.manual_seed(1729)
+    model = PistolShrimp26Transformer(tiny(chunk_size=64, max_seq_len=96)).eval()
+    folder = tmp_path / "lua_exec" / "val"
+    folder.mkdir(parents=True)
+    ids = torch.randint(2, model.cfg.vocab_size, (40,)).tolist() + [model.cfg.eos_id]
+    roles = [ROLE_PROMPT] * 25 + [ROLE_ANSWER] * 15 + [ROLE_EOS]
+    np.asarray(ids, dtype=np.uint16).tofile(folder / "ids.bin")
+    np.asarray(roles, dtype=np.uint8).tofile(folder / "ids.role.bin")
+    (folder / "manifest.json").write_text(
+        json.dumps(
+            {
+                "has_roles": True,
+                "pack_mode": "binpack",
+                "shards": [{"file": "ids.bin", "role_file": "ids.role.bin", "tokens": 41}],
+            }
+        )
+    )
+    cpu = torch.device("cpu")
+    weights = {"lua_exec": 1.0}
+    loader = MultiDomainDataLoader(tmp_path, 40, 1, 1, weights=weights, split="val")
+    rows = loader.domain_val_batches_masked("lua_exec", 1, 1, device=cpu, block_ids=[0])
+    report = validate(model, (weights, loader, {"lua_exec": rows}), "full", cpu)
+    x, y, role = loader.streams["lua_exec"]._read_block_by_id(0)
+    logits = model(torch.tensor(x)[None], aux_roles=torch.tensor(role)[None])[0]
+    expected = F.cross_entropy(logits[0], torch.tensor(y)).item()
+    assert report["val_loss"] == pytest.approx(expected, abs=1e-5)
+    assert report["routing"]["n_active_segments"] == 1
+
     m_final, st = load_model_from_ckpt(run / "ckpt_final.pt", torch.device("cpu"))
     m_ema, _ = load_model_from_ckpt(run / "ckpt_final_ema.pt", torch.device("cpu"))
     assert isinstance(m_final, PistolShrimp26Transformer) and isinstance(m_ema, PistolShrimp26Transformer)
@@ -243,3 +318,74 @@ def test_continue_from_1b_stable_to_2b_and_exact_resume(recipe, monkeypatch):
         torch.testing.assert_close(expected[key], actual[key], rtol=0, atol=0)
     assert expected["loader_state"] == actual["loader_state"]
     assert expected["schedule_state"] == actual["schedule_state"]
+
+
+def test_preflight_queue_reaches_manifest_and_isolation_keeps_eos(monkeypatch):
+    queues_dir = Path(__file__).parents[3] / "queues"
+
+    # 1. Queued preflight command parses cleanly with pilot's mantis50_v1 recipe and reaches check_manifest
+    class ReachedManifest(Exception):
+        pass
+
+    def capture_manifest(cfg):
+        assert cfg.data_recipe == "mantis50_v1"
+        raise ReachedManifest
+
+    (pjob,) = load_manifest(queues_dir / "pistolshrimp26_preflight.yaml").jobs
+    monkeypatch.setattr(sys, "argv", list(pjob.cmd[2:]))
+    monkeypatch.setattr(ps_preflight, "check_manifest", capture_manifest)
+    with pytest.raises(ReachedManifest):
+        ps_preflight.main()
+
+    # 2. Preflight isolation fixture puts EOS in both row 0 and row 1 at identical positions
+    model = PistolShrimp26Transformer(tiny()).eval()
+    orig_randint = torch.randint
+
+    def cpu_randint(*args, **kwargs):
+        kwargs["device"] = torch.device("cpu")
+        kwargs["generator"] = torch.Generator().manual_seed(1729)
+        return orig_randint(*args, **kwargs)
+
+    class CapturedIds(Exception):
+        pass
+
+    def capture_fwd(ids, **_kw):
+        cuts = ids.eq(model.cfg.eos_id)
+        assert cuts[0].any() and torch.equal(cuts[0], cuts[1])
+        raise CapturedIds
+
+    monkeypatch.setattr(torch, "randint", cpu_randint)
+    monkeypatch.setattr(model, "forward", capture_fwd)
+    with pytest.raises(CapturedIds):
+        ps_preflight.check_isolation(model)
+
+
+@torch.inference_mode()
+def test_packed_validation_preserves_role_trigger(tmp_path):
+    torch.manual_seed(1729)
+    model = PistolShrimp26Transformer(tiny(chunk_size=64, max_seq_len=96)).eval()
+    folder = tmp_path / "lua_exec" / "val"
+    folder.mkdir(parents=True)
+    ids = torch.randint(2, model.cfg.vocab_size, (40,)).tolist() + [model.cfg.eos_id]
+    roles = [ROLE_PROMPT] * 25 + [ROLE_ANSWER] * 15 + [ROLE_EOS]
+    np.asarray(ids, dtype=np.uint16).tofile(folder / "ids.bin")
+    np.asarray(roles, dtype=np.uint8).tofile(folder / "ids.role.bin")
+    (folder / "manifest.json").write_text(
+        json.dumps(
+            {
+                "has_roles": True,
+                "pack_mode": "binpack",
+                "shards": [{"file": "ids.bin", "role_file": "ids.role.bin", "tokens": 41}],
+            }
+        )
+    )
+    cpu = torch.device("cpu")
+    weights = {"lua_exec": 1.0}
+    loader = MultiDomainDataLoader(tmp_path, 40, 1, 1, weights=weights, split="val")
+    rows = loader.domain_val_batches_masked("lua_exec", 1, 1, device=cpu, block_ids=[0])
+    report = validate(model, (weights, loader, {"lua_exec": rows}), "full", cpu)
+    x, y, role = loader.streams["lua_exec"]._read_block_by_id(0)
+    logits = model(torch.tensor(x)[None], aux_roles=torch.tensor(role)[None])[0]
+    expected = F.cross_entropy(logits[0], torch.tensor(y)).item()
+    assert report["val_loss"] == pytest.approx(expected, abs=1e-5)
+    assert report["routing"]["n_active_segments"] == 1

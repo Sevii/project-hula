@@ -76,7 +76,7 @@ def _build_segment_plan(
     *,
     doc_ids: torch.Tensor | None,
     aux_roles: torch.Tensor | None,
-    prompt_end: int | None,
+    prompt_end: int | list[int] | tuple[int, ...] | torch.Tensor | None,
     eval_last_trigger: bool,
 ) -> list[_FoldSegment]:
     """Build strictly causal, document-isolated piston fold segments without reading any future tokens.
@@ -84,11 +84,11 @@ def _build_segment_plan(
     Guarantees:
       - Every consumer token `t` in `[cons_start, cons_end]` only reads pistons folded from `[fold_start, fold_end]`
         where `fold_end <= t` and every token in `[fold_start, fold_end]` has the same `doc_id` as `t`.
-      - When `prompt_end` is explicitly given (e.g. prompt-answer eval), folds `[0..prompt_end]` (chunked if
-        longer than `chunk_size`? No, single prompt fold `[doc_start..prompt_end]` matching `prefill_prompt`!)
-        and feeds the solved pistons to `[prompt_end..seq_len-1]`.
-      - When `aux_roles` marks `ROLE_ANSWER (2)` inside a document, folds the entire prompt `[doc_start..ans_start]`
-        into the solved pistons consumed by `[ans_start..doc_end]`.
+      - When `prompt_end` is explicitly given (scalar or per-row sequence/tensor), folds `[doc_start..prompt_end]`
+        once with no carry (matching cached prefill) and feeds the solved pistons to `[prompt_end..doc_end]`.
+      - When `aux_roles` marks `ROLE_ANSWER (2)` inside a document, folds the complete prompt `[doc_start..ans_start]`
+        once with no carry for `[ans_start..doc_end]` (matching inference at every prompt length!), while keeping
+        causal detached `chunk_size` folds for any prompt-only tokens strictly preceding `ans_start`.
       - On plain streams, divides each document into causal `chunk_size`-token chunks so Chunk `c` is folded and
         consumed by Chunk `c+1` (with `P_prev` detached across chunk folds).
       - When `eval_last_trigger=True` (unmasked single-prompt eval with no explicit `prompt_end`/`aux_roles`),
@@ -98,10 +98,28 @@ def _build_segment_plan(
     segments: list[_FoldSegment] = []
     docs_cpu = doc_ids.detach().cpu().tolist() if doc_ids is not None else None
     roles_cpu = aux_roles.detach().cpu().tolist() if aux_roles is not None else None
+    prompt_ends: list[int] | None = None
+    if prompt_end is not None:
+        if isinstance(prompt_end, int):
+            prompt_ends = [prompt_end] * batch_size
+        elif isinstance(prompt_end, torch.Tensor):
+            pe_list = [int(v) for v in prompt_end.detach().cpu().reshape(-1).tolist()]
+            if len(pe_list) == 1:
+                prompt_ends = pe_list * batch_size
+            elif len(pe_list) == batch_size:
+                prompt_ends = pe_list
+            else:
+                raise ValueError(f"Expected prompt_end length {batch_size}, got {len(pe_list)}")
+        else:
+            pe_list = [int(v) for v in prompt_end]
+            if len(pe_list) != batch_size:
+                raise ValueError(f"Expected prompt_end length {batch_size}, got {len(pe_list)}")
+            prompt_ends = pe_list
 
     for b in range(batch_size):
         d_row = docs_cpu[b] if docs_cpu is not None else None
         r_row = roles_cpu[b] if roles_cpu is not None else None
+        row_pe = prompt_ends[b] if prompt_ends is not None else None
 
         # Partition row into document spans `[d0, d1]` inclusive
         doc_spans: list[tuple[int, int]] = []
@@ -116,14 +134,14 @@ def _build_segment_plan(
             doc_spans.append((d0, seq_len - 1))
 
         for d0, d1 in doc_spans:
-            # Explicit prompt_end trigger (e.g., prompt-answer eval / parity check)
-            if prompt_end is not None and d0 <= prompt_end <= d1:
+            # Explicit prompt_end trigger (e.g., prompt-answer eval / parity check / batched loglikelihood)
+            if row_pe is not None and d0 <= row_pe <= d1:
                 segments.append(
                     _FoldSegment(
                         batch_idx=b,
                         fold_start=d0,
-                        fold_end=prompt_end,
-                        cons_start=prompt_end,
+                        fold_end=row_pe,
+                        cons_start=row_pe,
                         cons_end=d1,
                         carry_from=None,
                     )
@@ -139,11 +157,10 @@ def _build_segment_plan(
                         break
 
             if ans_start is not None:
-                # Fold any pre-trigger chunks casually if prompt itself exceeds chunk_size,
-                # then fold the complete prompt `[d0..ans_start]` for `[ans_start..d1]`!
+                # Optional causal detached chunk folds strictly for pre-answer prompt tokens (< ans_start)
                 prev_seg: int | None = None
                 p_cur = d0
-                while p_cur + chunk_size <= ans_start:
+                while p_cur + chunk_size <= ans_start - 1:
                     c_end = p_cur + chunk_size - 1
                     next_end = min(ans_start - 1, c_end + chunk_size)
                     seg_idx = len(segments)
@@ -160,15 +177,15 @@ def _build_segment_plan(
                     prev_seg = seg_idx
                     p_cur += chunk_size
 
-                # Final prompt segment covering `[p_cur..ans_start]` (carries detached `prev_seg` if prompt > chunk_size)
+                # One complete prompt fold `[d0..ans_start]` with no carry (matches cached prefill at any prompt len!)
                 segments.append(
                     _FoldSegment(
                         batch_idx=b,
-                        fold_start=p_cur,
+                        fold_start=d0,
                         fold_end=ans_start,
                         cons_start=ans_start,
                         cons_end=d1,
-                        carry_from=prev_seg,
+                        carry_from=None,
                     )
                 )
                 continue
@@ -212,7 +229,7 @@ def _build_segment_plan(
 class PistolShrimp26KVCache:
     """Ultra-compact live generation cache (`<= 0.16 MiB` BF16 @ `B=1`): 128-tok local ring + 32 pre-projected pistons.
 
-    Raw Stage-1 prompt `(K_raw, V_raw)` is evicted completely after `prefill_prompt()` finishes!
+    Raw Stage-1 prompt `(K_raw, V_raw)` is evicted completely after prefill finishes!
     """
 
     def __init__(
@@ -230,9 +247,11 @@ class PistolShrimp26KVCache:
         self.n_pistons = int(n_pistons)
         self.n_kv_heads = int(n_kv_heads)
         self.head_dim = int(head_dim)
-        self.seq_len = 0  # total absolute tokens seen (used for RoPE positions & ring indexing)
+        self._seq_len = 0  # total absolute tokens seen (used for RoPE positions & ring indexing)
         self.ring_filled = 0  # number of valid entries in local ring buffer (`<= local_window`)
         self.has_pistons = False
+        self._ring_doc_ids: torch.Tensor | None = None
+        self._eos_count: torch.Tensor | None = None
 
         # Fixed-size 128-token local sliding window ring buffer (`0.125 MiB` BF16 at B=1)
         self.k_local = torch.empty(
@@ -249,37 +268,135 @@ class PistolShrimp26KVCache:
             (batch_size, n_kv_heads, n_pistons, head_dim), device=device, dtype=dtype
         )
 
+    @property
+    def seq_len(self) -> int:
+        return self._seq_len
+
+    @seq_len.setter
+    def seq_len(self, value: int) -> None:
+        val = int(value)
+        if val == 0:
+            self.reset()
+        else:
+            self._seq_len = val
+
+    def reset(self) -> None:
+        """Reset all cache state so callers (e.g. `shared/bench.py`) reusing a cache start cleanly."""
+        self._seq_len = 0
+        self.ring_filled = 0
+        self.has_pistons = False
+        self._ring_doc_ids = None
+        self._eos_count = None
+
     def set_pistons(self, k_p: torch.Tensor, v_p: torch.Tensor) -> None:
         self.k_piston.copy_(k_p.to(self.k_piston.dtype))
         self.v_piston.copy_(v_p.to(self.v_piston.dtype))
         self.has_pistons = True
 
-    def append_local(self, k_new: torch.Tensor, v_new: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Append `t_new` tokens into ring slots `abs_pos % local_window` and return active `(K, V)`."""
+    def advance_doc_ids(self, input_ids: torch.Tensor, eos_id: int) -> torch.Tensor:
+        """Compute per-token document IDs continuing from `_eos_count` and advance `_eos_count`."""
+        b = input_ids.shape[0]
+        is_eos = (input_ids == int(eos_id)).to(torch.int32)
+        if self._eos_count is None or self._eos_count.device != input_ids.device:
+            prev_eos = torch.zeros((b, 1), dtype=torch.int32, device=input_ids.device)
+        else:
+            prev_eos = self._eos_count
+        cs = prev_eos + is_eos.cumsum(dim=-1, dtype=torch.int32)
+        self._eos_count = cs[:, -1:].clone()
+        return cs - is_eos
+
+    def seed_local(
+        self,
+        k_tail: torch.Tensor,
+        v_tail: torch.Tensor,
+        *,
+        total_len: int,
+        doc_ids_tail: torch.Tensor | None = None,
+    ) -> None:
+        """Seed the local ring buffer with the final `min(total_len, local_window)` prompt tokens."""
+        t_tail = k_tail.shape[2]
+        w = self.local_window
+        if t_tail > w:
+            k_tail = k_tail[:, :, -w:, :]
+            v_tail = v_tail[:, :, -w:, :]
+            if doc_ids_tail is not None:
+                doc_ids_tail = doc_ids_tail[:, -w:]
+            t_tail = w
+        start_abs = total_len - t_tail
+        slot_idx = (torch.arange(start_abs, total_len, device=self.k_local.device) % w)
+        self.k_local.index_copy_(2, slot_idx, k_tail.to(self.k_local.dtype))
+        self.v_local.index_copy_(2, slot_idx, v_tail.to(self.v_local.dtype))
+        if doc_ids_tail is not None:
+            if self._ring_doc_ids is None or self._ring_doc_ids.device != self.k_local.device:
+                self._ring_doc_ids = torch.zeros((self.batch_size, w), dtype=torch.int32, device=self.k_local.device)
+            self._ring_doc_ids.index_copy_(1, slot_idx, doc_ids_tail.to(torch.int32))
+        else:
+            self._ring_doc_ids = None
+        self._seq_len = int(total_len)
+        self.ring_filled = min(w, t_tail)
+
+    def ordered_local(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
+        """Return existing local ring entries `(K, V, doc_ids_or_None)` in chronological order."""
+        n_prev = self.ring_filled
+        if n_prev == 0:
+            empty_kv = self.k_local[:, :, :0, :]
+            empty_d = (
+                self._ring_doc_ids[:, :0] if self._ring_doc_ids is not None else None
+            )
+            return empty_kv, empty_kv, empty_d
+        oldest = self._seq_len - n_prev
+        idx = torch.arange(oldest, self._seq_len, device=self.k_local.device) % self.local_window
+        k_prev = self.k_local.index_select(2, idx)
+        v_prev = self.v_local.index_select(2, idx)
+        d_prev = self._ring_doc_ids.index_select(1, idx) if self._ring_doc_ids is not None else None
+        return k_prev, v_prev, d_prev
+
+    def append_local(
+        self,
+        k_new: torch.Tensor,
+        v_new: torch.Tensor,
+        *,
+        doc_ids: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
+        """Append `t_new` tokens into ring slots `abs_pos % local_window` and return active `(K, V, docs)`."""
         t_new = k_new.shape[2]
         w = self.local_window
-        start_abs = self.seq_len
+        start_abs = self._seq_len
         if t_new > w:
             k_new = k_new[:, :, -w:, :]
             v_new = v_new[:, :, -w:, :]
-            start_abs = self.seq_len + (t_new - w)
+            if doc_ids is not None:
+                doc_ids = doc_ids[:, -w:]
+            start_abs = self._seq_len + (t_new - w)
             write_n = w
         else:
             write_n = t_new
 
-        slots = [(start_abs + i) % w for i in range(write_n)]
         if write_n == 1:
-            s0 = slots[0]
+            s0 = start_abs % w
             self.k_local[:, :, s0 : s0 + 1, :].copy_(k_new.to(self.k_local.dtype))
             self.v_local[:, :, s0 : s0 + 1, :].copy_(v_new.to(self.v_local.dtype))
+            if doc_ids is not None:
+                if self._ring_doc_ids is None or self._ring_doc_ids.device != self.k_local.device:
+                    self._ring_doc_ids = torch.zeros(
+                        (self.batch_size, w), dtype=torch.int32, device=self.k_local.device
+                    )
+                self._ring_doc_ids[:, s0 : s0 + 1].copy_(doc_ids.to(torch.int32))
         else:
-            slot_idx = torch.tensor(slots, dtype=torch.long, device=self.k_local.device)
+            slot_idx = torch.arange(start_abs, start_abs + write_n, device=self.k_local.device) % w
             self.k_local.index_copy_(2, slot_idx, k_new.to(self.k_local.dtype))
             self.v_local.index_copy_(2, slot_idx, v_new.to(self.v_local.dtype))
+            if doc_ids is not None:
+                if self._ring_doc_ids is None or self._ring_doc_ids.device != self.k_local.device:
+                    self._ring_doc_ids = torch.zeros(
+                        (self.batch_size, w), dtype=torch.int32, device=self.k_local.device
+                    )
+                self._ring_doc_ids.index_copy_(1, slot_idx, doc_ids.to(torch.int32))
 
-        self.seq_len += t_new
+        self._seq_len += t_new
         self.ring_filled = min(w, self.ring_filled + write_n)
-        return self.k_local[:, :, : self.ring_filled, :], self.v_local[:, :, : self.ring_filled, :]
+        d_out = self._ring_doc_ids[:, : self.ring_filled] if self._ring_doc_ids is not None else None
+        return self.k_local[:, :, : self.ring_filled, :], self.v_local[:, :, : self.ring_filled, :], d_out
 
     def persistent_bytes(self) -> int:
         return int(
@@ -565,6 +682,83 @@ class FastAnswerDecoder(nn.Module):
         y = y + self.w_down(swiglu_fn(self.w_gate(z3), self.w_up(z3)))
         return self.final_norm(y, rmsnorm_backend)
 
+    def forward_prefill_cached(
+        self,
+        y_emb: torch.Tensor,
+        cos: torch.Tensor,
+        sin: torch.Tensor,
+        cache: PistolShrimp26KVCache,
+        *,
+        doc_ids: torch.Tensor | None,
+        mask_pistons: bool,
+        prefix_only: bool,
+        rmsnorm_backend: str,
+        swiglu_backend: str,
+    ) -> torch.Tensor | None:
+        """Seed the local ring buffer on prefill and return full `[B, T, D]` causal states (pistons at `-1` only)."""
+        b, t, d = y_emb.shape
+        device = y_emb.device
+        w_loc = self.local_window
+        seed_start = max(0, t - w_loc)
+
+        if prefix_only:
+            z1 = self.dec_norm1(y_emb[:, seed_start:t, :], rmsnorm_backend)
+            t_tail = t - seed_start
+            k = self.local_wk(z1).view(b, t_tail, self.n_kv_heads, self.head_dim).transpose(1, 2)
+            v = self.local_wv(z1).view(b, t_tail, self.n_kv_heads, self.head_dim).transpose(1, 2)
+            k = apply_partial_rope_single(
+                self.local_k_norm(k),
+                cos[:, :, seed_start:t, :],
+                sin[:, :, seed_start:t, :],
+                self.rotary_dim,
+            )
+            doc_tail = doc_ids[:, seed_start:t] if doc_ids is not None else None
+            cache.seed_local(k, v, total_len=t, doc_ids_tail=doc_tail)
+            return None
+
+        z1 = self.dec_norm1(y_emb, rmsnorm_backend)
+        q = self.local_wq(z1).view(b, t, self.n_q_heads, self.head_dim).transpose(1, 2)
+        k = self.local_wk(z1).view(b, t, self.n_kv_heads, self.head_dim).transpose(1, 2)
+        v = self.local_wv(z1).view(b, t, self.n_kv_heads, self.head_dim).transpose(1, 2)
+        q = apply_partial_rope_single(self.local_q_norm(q), cos, sin, self.rotary_dim)
+        k = apply_partial_rope_single(self.local_k_norm(k), cos, sin, self.rotary_dim)
+
+        doc_tail = doc_ids[:, seed_start:t] if doc_ids is not None else None
+        cache.seed_local(k[:, :, seed_start:t, :], v[:, :, seed_start:t, :], total_len=t, doc_ids_tail=doc_tail)
+
+        pos = torch.arange(t, device=device)
+        diff = pos.unsqueeze(1) - pos.unsqueeze(0)
+        win_mask = (diff >= 0) & (diff < w_loc)
+        if doc_ids is not None:
+            same_doc = doc_ids.unsqueeze(2) == doc_ids.unsqueeze(1)
+            local_mask = (win_mask.unsqueeze(0) & same_doc).unsqueeze(1)
+        else:
+            local_mask = win_mask.view(1, 1, t, t)
+
+        k_exp = k.repeat_interleave(self.n_rep, dim=1) if self.n_rep > 1 else k
+        v_exp = v.repeat_interleave(self.n_rep, dim=1) if self.n_rep > 1 else v
+        local_out = F.scaled_dot_product_attention(q, k_exp, v_exp, attn_mask=local_mask, is_causal=False)
+        y = y_emb + self.local_wo(local_out.transpose(1, 2).contiguous().view(b, t, d))
+
+        # Apply the solved prompt pistons ONLY at the trigger position `t - 1` so positions `< t - 1` remain causal!
+        if cache.has_pistons and not mask_pistons:
+            y_last = y[:, -1:, :]
+            z2 = self.dec_norm2(y_last, rmsnorm_backend)
+            qw = self.world_q_norm(self.world_wq(z2).view(b, 1, self.n_q_heads, self.head_dim).transpose(1, 2))
+            kp = cache.k_piston.to(qw.dtype)
+            vp = cache.v_piston.to(qw.dtype)
+            if self.n_rep > 1:
+                kp = kp.repeat_interleave(self.n_rep, dim=1)
+                vp = vp.repeat_interleave(self.n_rep, dim=1)
+            world_out = F.scaled_dot_product_attention(qw, kp, vp, is_causal=False)
+            y_last_upd = y_last + self.world_wo(world_out.transpose(1, 2).contiguous().view(b, 1, d))
+            y = y_last_upd if t == 1 else torch.cat((y[:, :-1, :], y_last_upd), dim=1)
+
+        z3 = self.dec_norm3(y, rmsnorm_backend)
+        swiglu_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
+        y = y + self.w_down(swiglu_fn(self.w_gate(z3), self.w_up(z3)))
+        return self.final_norm(y, rmsnorm_backend)
+
     def forward_cached(
         self,
         y_emb: torch.Tensor,
@@ -572,12 +766,13 @@ class FastAnswerDecoder(nn.Module):
         sin: torch.Tensor,
         cache: PistolShrimp26KVCache,
         *,
+        step_doc_ids: torch.Tensor | None = None,
         mask_pistons: bool,
         apply_pistons: bool = True,
         rmsnorm_backend: str,
         swiglu_backend: str,
     ) -> torch.Tensor:
-        """Fast 0-loop cached Stage-3 step (supports single-token decode or prompt-tail local ring seeding)."""
+        """Fast 0-loop cached Stage-3 step (exact single-token & multi-token ring-wrap attention)."""
         b, t, d = y_emb.shape
         device = y_emb.device
         z1 = self.dec_norm1(y_emb, rmsnorm_backend)
@@ -588,29 +783,36 @@ class FastAnswerDecoder(nn.Module):
         k = apply_partial_rope_single(self.local_k_norm(k), cos, sin, self.rotary_dim)
 
         prev_len = cache.seq_len
-        k_ring, v_ring = cache.append_local(k, v)
-        k_exp = k_ring.repeat_interleave(self.n_rep, dim=1) if self.n_rep > 1 else k_ring
-        v_exp = v_ring.repeat_interleave(self.n_rep, dim=1) if self.n_rep > 1 else v_ring
-
         if t == 1:
-            # All `ring_filled <= local_window` entries in the ring buffer are strictly causal for this token!
-            local_out = F.scaled_dot_product_attention(q, k_exp, v_exp, is_causal=False)
+            # Single-token fast path: slot overwritten is strictly outside this token's `local_window`.
+            k_ring, v_ring, ring_docs = cache.append_local(k, v, doc_ids=step_doc_ids)
+            k_exp = k_ring.repeat_interleave(self.n_rep, dim=1) if self.n_rep > 1 else k_ring
+            v_exp = v_ring.repeat_interleave(self.n_rep, dim=1) if self.n_rep > 1 else v_ring
+            attn_mask: torch.Tensor | None = None
+            if step_doc_ids is not None and ring_docs is not None:
+                same_doc = (step_doc_ids[:, :, None] == ring_docs[:, None, :])[:, None, :, :]
+                if not bool(same_doc.all().item()):
+                    attn_mask = same_doc
+            local_out = F.scaled_dot_product_attention(q, k_exp, v_exp, attn_mask=attn_mask, is_causal=False)
         else:
-            # Multi-token local seeding (e.g., seeding last <= 128 prompt tokens): build exact causal window mask
-            n_ring = k_ring.shape[2]
-            if prev_len == 0 and t <= self.local_window:
-                local_out = F.scaled_dot_product_attention(q, k_exp, v_exp, is_causal=True)
-            else:
-                # Reconstruct exact absolute positions stored at each ring slot
-                total_after = cache.seq_len
-                oldest_abs = total_after - n_ring
-                ring_abs = torch.empty(n_ring, dtype=torch.long, device=device)
-                for a in range(oldest_abs, total_after):
-                    ring_abs[a % self.local_window] = a
-                q_abs = torch.arange(prev_len, prev_len + t, device=device)
-                diff = q_abs.unsqueeze(1) - ring_abs.unsqueeze(0)
-                mask = ((diff >= 0) & (diff < self.local_window)).view(1, 1, t, n_ring)
-                local_out = F.scaled_dot_product_attention(q, k_exp, v_exp, attn_mask=mask, is_causal=False)
+            # Multi-token continuation: attend over existing ring + new block BEFORE overwriting wrapped slots!
+            k_prev, v_prev, prev_docs = cache.ordered_local()
+            n_prev = k_prev.shape[2]
+            k_cat = torch.cat((k_prev.to(k.dtype), k), dim=2) if n_prev > 0 else k
+            v_cat = torch.cat((v_prev.to(v.dtype), v), dim=2) if n_prev > 0 else v
+            k_exp = k_cat.repeat_interleave(self.n_rep, dim=1) if self.n_rep > 1 else k_cat
+            v_exp = v_cat.repeat_interleave(self.n_rep, dim=1) if self.n_rep > 1 else v_cat
+
+            q_abs = torch.arange(prev_len, prev_len + t, device=device)
+            k_abs = torch.arange(prev_len - n_prev, prev_len + t, device=device)
+            diff = q_abs.unsqueeze(1) - k_abs.unsqueeze(0)
+            mask = ((diff >= 0) & (diff < self.local_window)).view(1, 1, t, n_prev + t)
+            if step_doc_ids is not None and prev_docs is not None:
+                cat_docs = torch.cat((prev_docs, step_doc_ids), dim=1) if n_prev > 0 else step_doc_ids
+                same_doc = (step_doc_ids[:, :, None] == cat_docs[:, None, :])[:, None, :, :]
+                mask = mask & same_doc
+            local_out = F.scaled_dot_product_attention(q, k_exp, v_exp, attn_mask=mask, is_causal=False)
+            cache.append_local(k, v, doc_ids=step_doc_ids)
 
         y = y_emb + self.local_wo(local_out.transpose(1, 2).contiguous().view(b, t, d))
 
@@ -638,6 +840,7 @@ class PistolShrimp26Transformer(nn.Module):
     prefix_cycles = 12
     uses_microbatch_aux = True
     uses_aux_token_weights = True
+    uses_eval_aux_roles = True
 
     def __init__(self, cfg: PistolShrimp26ModelConfig, kernels: KernelConfig | None = None) -> None:
         super().__init__()
@@ -701,11 +904,12 @@ class PistolShrimp26Transformer(nn.Module):
         self,
         batch_size: int = 1,
         max_seq_len: int | None = None,
-        device: torch.device | None = None,
+        device: torch.device | str | None = None,
         dtype: torch.dtype | None = None,
+        **_kwargs: Any,
     ) -> PistolShrimp26KVCache:
         del max_seq_len  # Fixed-size 128-tok local ring + 32 pistons independent of prompt length!
-        dev = self.tok_emb.weight.device if device is None else device
+        dev = self.tok_emb.weight.device if device is None else torch.device(device)
         dt = self.tok_emb.weight.dtype if dtype is None else dtype
         if dt == torch.float32 and dev.type == "cuda" and torch.is_autocast_enabled("cuda"):
             dt = torch.get_autocast_dtype("cuda")
@@ -718,6 +922,19 @@ class PistolShrimp26Transformer(nn.Module):
             device=dev,
             dtype=dt,
         )
+
+    def _rope_slice(self, start_pos: int, end_pos: int, device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return `(cos, sin)` for `[start_pos, end_pos)`, computing on the fly past `max_seq_len` for streaming."""
+        if end_pos <= self.rope_cos.shape[2]:
+            return self.rope_cos[:, :, start_pos:end_pos, :], self.rope_sin[:, :, start_pos:end_pos, :]
+        inv_freq = 1.0 / (
+            self.cfg.rope_base
+            ** (torch.arange(0, self.cfg.head_dim, 2, device=device, dtype=torch.float32) / self.cfg.head_dim)
+        )
+        pos = torch.arange(start_pos, end_pos, device=device, dtype=torch.float32)
+        freqs = torch.outer(pos, inv_freq)
+        t_len = end_pos - start_pos
+        return freqs.cos().view(1, 1, t_len, -1), freqs.sin().view(1, 1, t_len, -1)
 
     def _document_mask(self, doc_ids: torch.Tensor):
         if self._block_mask_fn is None:
@@ -898,6 +1115,7 @@ class PistolShrimp26Transformer(nn.Module):
         attn_mask: torch.Tensor | None,
         freeze_burrow1_routing: bool,
         track_load: bool,
+        load_mask: torch.Tensor | None,
         return_diagnostics: bool,
     ) -> tuple[torch.Tensor, list[float], list[float]]:
         """Compress `(K_raw, V_raw)` into `32` World Pistons and execute `r_piston` Stage-2 loop ticks."""
@@ -943,20 +1161,30 @@ class PistolShrimp26Transformer(nn.Module):
                     p_state, idx = _step(p_state, p0, k_raw, v_raw, frozen)
 
                 if track_load:
-                    self.piston_core.moe.record_load(idx)
+                    self.piston_core.moe.record_load(idx, active_mask=load_mask)
                 if r == 0:
                     first_idx = idx.detach()
                 if return_diagnostics:
                     with torch.no_grad():
                         if prev_idx is not None:
-                            switch_rates.append(_switch_rate(prev_idx, idx))
+                            same = (prev_idx.unsqueeze(-1) == idx.unsqueeze(-2)).any(dim=-1)
+                            changed = ~same
+                            if load_mask is not None:
+                                changed = changed[load_mask.bool()]
+                            if changed.numel() > 0:
+                                switch_rates.append(float(changed.float().mean().item()))
                         prev_idx = idx.detach()
                         if p_prev is not None:
                             cur_f = p_state.detach().float()
                             prev_f = p_prev.detach().float()
-                            d_rms = (cur_f - prev_f).pow(2).mean().sqrt()
-                            c_rms = cur_f.pow(2).mean().sqrt().clamp_min(1e-6)
-                            rel_deltas.append(float((d_rms / c_rms).item()))
+                            if load_mask is not None:
+                                mask_b = load_mask.bool()
+                                cur_f = cur_f[mask_b]
+                                prev_f = prev_f[mask_b]
+                            if cur_f.numel() > 0:
+                                d_rms = (cur_f - prev_f).pow(2).mean().sqrt()
+                                c_rms = cur_f.pow(2).mean().sqrt().clamp_min(1e-6)
+                                rel_deltas.append(float((d_rms / c_rms).item()))
 
         return p_state, switch_rates, rel_deltas
 
@@ -996,7 +1224,7 @@ class PistolShrimp26Transformer(nn.Module):
         cache: PistolShrimp26KVCache | None = None,
         prefix_only: bool = False,
         piston_mode: PistonMode = "normal",
-        prompt_end: int | None = None,
+        prompt_end: int | list[int] | tuple[int, ...] | torch.Tensor | None = None,
         return_diagnostics: bool = False,
         freeze_burrow1_routing: bool = False,
         track_load: bool = False,
@@ -1032,6 +1260,7 @@ class PistolShrimp26Transformer(nn.Module):
         rmsnorm_b = self.kernels.backend_for("rmsnorm")
         swiglu_b = self.kernels.backend_for("swiglu")
         mask_pistons = piston_mode == "mask_pistons"
+        use_intra = self.cfg.intra_doc_mask if intra_doc_mask is None else bool(intra_doc_mask)
 
         # Cached inference path: either prefill prompt (when `not cache.has_pistons`) or 0-loop Stage-3 decode!
         if cache is not None:
@@ -1041,56 +1270,61 @@ class PistolShrimp26Transformer(nn.Module):
                 # Prefill: run Stage 1 + Stage 2 ONCE over prompt, cache 32 pistons, EVICT raw Stage-1 KV!
                 if t > self.cfg.max_seq_len:
                     raise ValueError(f"Prompt length {t} exceeds max_seq_len={self.cfg.max_seq_len}")
-                _, k_raw, v_raw, _ = self._run_encoder(input_ids, intra_doc_mask=False, use_flex_mask=False)
+                _, k_raw, v_raw, doc_ids = self._run_encoder(
+                    input_ids, intra_doc_mask=use_intra, use_flex_mask=False
+                )
+                step_doc_ids = cache.advance_doc_ids(input_ids, eos_id=self.cfg.eos_id)
+                eff_doc_ids = step_doc_ids if use_intra else None
+
+                piston_attn_mask: torch.Tensor | None = None
+                if eff_doc_ids is not None:
+                    same_last_doc = eff_doc_ids == eff_doc_ids[:, -1:]  # [B, T]
+                    if not bool(same_last_doc.all().item()):
+                        piston_attn_mask = same_last_doc.view(b, 1, 1, t).expand(b, 1, self.cfg.n_pistons, t)
+
                 p_seed_b = self.p_seed.to(k_raw.dtype).unsqueeze(0).expand(b, -1, -1)
-                p_solved, switch_rates, rel_deltas = self._run_piston_loop(
+                p_solved, _, _ = self._run_piston_loop(
                     p_seed_b,
                     k_raw,
                     v_raw,
                     r_piston=r_req,
-                    attn_mask=None,
+                    attn_mask=piston_attn_mask,
                     freeze_burrow1_routing=freeze_burrow1_routing,
                     track_load=track_load,
+                    load_mask=None,
                     return_diagnostics=return_diagnostics,
                 )
                 kp, vp = self.decoder.project_pistons_kv(p_solved)
                 cache.set_pistons(kp, vp)
-                del k_raw, v_raw  # Raw Stage-1 KV evicted!
+                del k_raw, v_raw, doc_ids  # Raw Stage-1 KV evicted!
 
-                # Seed Stage 3's 128-token local sliding window ring with the prompt tail `[-min(t, local_window):]`
-                w_loc = self.cfg.local_window
-                seed_start = max(0, t - w_loc)
-                cache.seq_len = seed_start
-                seed_ids = input_ids[:, seed_start:t]
-                cos_s = self.rope_cos[:, :, seed_start:t, :]
-                sin_s = self.rope_sin[:, :, seed_start:t, :]
-                h_seed_out = self.decoder.forward_cached(
-                    self.tok_emb(seed_ids),
-                    cos_s,
-                    sin_s,
+                cos_p, sin_p = self._rope_slice(0, t, device)
+                h_prefill_out = self.decoder.forward_prefill_cached(
+                    self.tok_emb(input_ids),
+                    cos_p,
+                    sin_p,
                     cache,
+                    doc_ids=eff_doc_ids,
                     mask_pistons=mask_pistons,
-                    apply_pistons=True,
+                    prefix_only=prefix_only,
                     rmsnorm_backend=rmsnorm_b,
                     swiglu_backend=swiglu_b,
                 )
                 if prefix_only:
                     return None, None, None
-                # Return hidden state for the seeded prompt tail (position `-1` predicts the first answer token!)
-                return h_seed_out, None, None
+                return h_prefill_out, None, None
 
-            # Cached 0-loop Stage-3 generation step (`>600 tok/s`, 0 encoder / 0 piston loop calls!)
+            # Cached 0-loop Stage-3 generation step (`>600 tok/s`, streams past `max_seq_len` cleanly!)
             start_pos = cache.seq_len
             end_pos = start_pos + t
-            if end_pos > self.cfg.max_seq_len:
-                raise ValueError(f"end_pos={end_pos} exceeds max_seq_len={self.cfg.max_seq_len}")
-            cos = self.rope_cos[:, :, start_pos:end_pos, :]
-            sin = self.rope_sin[:, :, start_pos:end_pos, :]
+            cos, sin = self._rope_slice(start_pos, end_pos, device)
+            step_doc_ids = cache.advance_doc_ids(input_ids, eos_id=self.cfg.eos_id)
             h_out = self.decoder.forward_cached(
                 self.tok_emb(input_ids),
                 cos,
                 sin,
                 cache,
+                step_doc_ids=step_doc_ids if use_intra else None,
                 mask_pistons=mask_pistons,
                 apply_pistons=True,
                 rmsnorm_backend=rmsnorm_b,
@@ -1108,7 +1342,6 @@ class PistolShrimp26Transformer(nn.Module):
             input_ids, intra_doc_mask=intra_doc_mask, use_flex_mask=use_flex_mask
         )
 
-        use_intra = self.cfg.intra_doc_mask if intra_doc_mask is None else bool(intra_doc_mask)
         eval_last_trigger = (not self.training) and (aux_roles is None) and (prompt_end is None) and (not use_intra)
         segments = _build_segment_plan(
             b,
@@ -1173,14 +1406,20 @@ class PistolShrimp26Transformer(nn.Module):
                     else k_valid.view(n_w, 1, 1, max_len_w).expand(n_w, 1, self.cfg.n_pistons, max_len_w)
                 )
 
-                # For active_mask diagnostic invariance, skip tracking segments whose consumer span is all-masked
+                # Per-segment mask expanded across pistons so inactive segments never pollute MoE load or diagnostics
+                load_mask_w: torch.Tensor | None = None
                 seg_track = track_load
-                if track_load and valid_bool is not None:
-                    any_active = any(
+                if valid_bool is not None and (track_load or return_diagnostics):
+                    seg_flags = [
                         bool(valid_bool[segments[sid].batch_idx, segments[sid].cons_start : segments[sid].cons_end + 1].any().item())
                         for sid in wave_ids
+                    ]
+                    load_mask_w = (
+                        torch.tensor(seg_flags, dtype=torch.bool, device=device)
+                        .unsqueeze(1)
+                        .expand(n_w, self.cfg.n_pistons)
                     )
-                    seg_track = any_active
+                    seg_track = track_load and any(seg_flags)
 
                 p_out_batch, sr_w, rd_w = self._run_piston_loop(
                     p_init_batch,
@@ -1190,6 +1429,7 @@ class PistolShrimp26Transformer(nn.Module):
                     attn_mask=attn_mask_w,
                     freeze_burrow1_routing=freeze_burrow1_routing,
                     track_load=seg_track,
+                    load_mask=load_mask_w,
                     return_diagnostics=return_diagnostics,
                 )
                 for local_i, seg_id in enumerate(wave_ids):
@@ -1279,7 +1519,7 @@ class PistolShrimp26Transformer(nn.Module):
         cache: PistolShrimp26KVCache | None = None,
         prefix_only: bool = False,
         piston_mode: PistonMode = "normal",
-        prompt_end: int | None = None,
+        prompt_end: int | list[int] | tuple[int, ...] | torch.Tensor | None = None,
         return_diagnostics: bool = False,
         freeze_burrow1_routing: bool = False,
         track_load: bool = False,
@@ -1361,9 +1601,9 @@ class PistolShrimp26Transformer(nn.Module):
         if eos_id is not None:
             finished |= next_tok.squeeze(-1) == eos_id
 
-        # 2. Fast 1-layer Stage-3 decode (0 loops per emitted token, fixed <=0.16 MiB live cache!)
+        # 2. Fast 1-layer Stage-3 decode (0 loops per emitted token, fixed <=0.16 MiB live cache, unlimited streaming!)
         for _ in range(max_new_tokens - 1):
-            if bool(finished.all().item()) or cache.seq_len >= self.cfg.max_seq_len:
+            if bool(finished.all().item()):
                 break
             step_logits, _, _ = self.forward(
                 next_tok, cycles=0, cache=cache, piston_mode=piston_mode, intra_doc_mask=False
@@ -1383,6 +1623,7 @@ class PistolShrimp26Transformer(nn.Module):
         active_mask: torch.Tensor | None = None,
         *,
         cycles: int | None = None,
+        aux_roles: torch.Tensor | None = None,
     ) -> dict[str, float]:
         """Measure Stage-2 piston loop health, MoE load entropy, and piston RMS on a validation cohort."""
         r = self.cfg.default_eval_cycles if cycles is None else int(cycles)
@@ -1396,6 +1637,7 @@ class PistolShrimp26Transformer(nn.Module):
                 return_diagnostics=True,
                 track_load=True,
                 active_mask=active_mask,
+                aux_roles=aux_roles,
                 use_flex_mask=False,
             )
             load = self.update_load_balance_biases(0.0)

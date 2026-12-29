@@ -54,6 +54,23 @@ class Microbatch:
     valid_mask: torch.Tensor
 
 
+class MaskedValBatch(tuple):
+    """3-tuple `(input_ids, targets, valid_mask)` carrying optional target-aligned `.roles` for validation."""
+
+    roles: torch.Tensor | None
+
+    def __new__(
+        cls,
+        input_ids: torch.Tensor,
+        targets: torch.Tensor,
+        valid_mask: torch.Tensor,
+        roles: torch.Tensor | None = None,
+    ) -> MaskedValBatch:
+        obj = super().__new__(cls, (input_ids, targets, valid_mask))
+        obj.roles = roles
+        return obj
+
+
 @dataclass
 class StepBatch:
     """All microbatches belonging to one optimizer step with global-step denominators."""
@@ -243,15 +260,25 @@ class DomainShardStream:
 
     def sample_fixed_batch(self, batch_size: int, seed: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
         """Deterministic validation / diagnostic batch sampled across the whole domain."""
+        x, y, _ = self.sample_fixed_batch_with_roles(batch_size, seed=seed)
+        return x, y
+
+    def sample_fixed_batch_with_roles(
+        self, batch_size: int, seed: int = 0
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
+        """Deterministic validation / diagnostic batch preserving target-aligned role sidecars when present."""
         rng = np.random.default_rng(seed)
         block_ids = rng.integers(0, self.num_blocks, size=batch_size)
         xs = np.empty((batch_size, self.seq_len), dtype=np.int64)
         ys = np.empty((batch_size, self.seq_len), dtype=np.int64)
+        rs = np.empty((batch_size, self.seq_len), dtype=np.uint8) if self.has_roles else None
         for i, bid in enumerate(block_ids):
-            x, y, _ = self._read_block_by_id(int(bid))
+            x, y, r = self._read_block_by_id(int(bid))
             xs[i] = x
             ys[i] = y
-        return torch.from_numpy(xs), torch.from_numpy(ys)
+            if rs is not None and r is not None:
+                rs[i] = r
+        return torch.from_numpy(xs), torch.from_numpy(ys), (torch.from_numpy(rs) if rs is not None else None)
 
     def state_dict(self) -> dict[str, Any]:
         return {
@@ -323,21 +350,33 @@ class PairedDomainShardStream:
 
     def sample_fixed_batch(self, batch_size: int, seed: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
         """Deterministic validation batch sampling lockstep pairs (A, B, A, B, ...)."""
+        x, y, _ = self.sample_fixed_batch_with_roles(batch_size, seed=seed)
+        return x, y
+
+    def sample_fixed_batch_with_roles(
+        self, batch_size: int, seed: int = 0
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
+        """Deterministic paired validation batch preserving target-aligned role sidecars when present."""
         rng = np.random.default_rng(seed)
         n_pairs = max(1, (batch_size + 1) // 2)
         block_ids = rng.integers(0, self.num_blocks, size=n_pairs)
         xs = np.empty((batch_size, self.seq_len), dtype=np.int64)
         ys = np.empty((batch_size, self.seq_len), dtype=np.int64)
+        rs = np.empty((batch_size, self.seq_len), dtype=np.uint8) if self.has_roles else None
         row = 0
         for bid in block_ids:
-            xa, ya, _ = self.twin_a._read_block_by_id(int(bid))
+            xa, ya, ra = self.twin_a._read_block_by_id(int(bid))
             xs[row], ys[row] = xa, ya
+            if rs is not None and ra is not None:
+                rs[row] = ra
             row += 1
             if row < batch_size:
-                xb, yb, _ = self.twin_b._read_block_by_id(int(bid))
+                xb, yb, rb = self.twin_b._read_block_by_id(int(bid))
                 xs[row], ys[row] = xb, yb
+                if rs is not None and rb is not None:
+                    rs[row] = rb
                 row += 1
-        return torch.from_numpy(xs), torch.from_numpy(ys)
+        return torch.from_numpy(xs), torch.from_numpy(ys), (torch.from_numpy(rs) if rs is not None else None)
 
     def state_dict(self) -> dict[str, Any]:
         return {
@@ -775,16 +814,28 @@ class MultiDomainDataLoader:
         batches = []
         for i in range(num_batches):
             if block_ids is None:
-                x_t, y_t = stream.sample_fixed_batch(batch_size, seed=seed + i * 31)
+                x_t, y_t, r_t = stream.sample_fixed_batch_with_roles(batch_size, seed=seed + i * 31)
             else:
                 batch = [next(rows) for _ in range(batch_size)]
                 x_t, y_t = (torch.from_numpy(np.stack([row[j] for row in batch])) for j in (0, 1))
+                r_t = (
+                    torch.from_numpy(np.stack([row[2] for row in batch]))
+                    if all(row[2] is not None for row in batch)
+                    else None
+                )
             valid = torch.ones_like(y_t, dtype=torch.bool)
             if stream.pad_id is not None:
                 valid &= y_t != stream.pad_id
             if mask_eos:
                 valid &= x_t != stream.eos_id
-            batches.append((x_t.to(device), y_t.to(device), valid.to(device)))
+            batches.append(
+                MaskedValBatch(
+                    x_t.to(device),
+                    y_t.to(device),
+                    valid.to(device),
+                    roles=r_t.to(device) if r_t is not None else None,
+                )
+            )
         return batches
 
     def state_dict(self) -> dict[str, Any]:

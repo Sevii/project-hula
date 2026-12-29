@@ -224,16 +224,23 @@ def evaluate_val_losses(
     was_training = model.training
     model.eval()
     kwargs = forward_kwargs or {}
+    pass_eval_roles = bool(getattr(model, "uses_eval_aux_roles", False))
     per_domain: dict[str, float] = {}
     for dom, batches in val_batches_by_domain.items():
         total_loss = 0.0
         total_tokens = 0
         legacy_losses: list[float] = []
         for batch in batches:
-            if len(batch) == 3:
-                x, y, valid_mask = batch
+            if len(batch) >= 3:
+                x, y, valid_mask = batch[0], batch[1], batch[2]
+                batch_roles = batch[3] if len(batch) >= 4 else getattr(batch, "roles", None)
+                call_kw = (
+                    {**kwargs, "aux_roles": batch_roles}
+                    if (pass_eval_roles and batch_roles is not None and "aux_roles" not in kwargs)
+                    else kwargs
+                )
                 with torch.amp.autocast(device_type=device_type, dtype=torch.bfloat16, enabled=use_bf16):
-                    logits, _, _ = model(x, targets=None, **kwargs)
+                    logits, _, _ = model(x, targets=None, **call_kw)
                 _, unwt_sum, valid_cnt, _ = weighted_cross_entropy_sum_and_z_loss(
                     logits, y, token_weights=None, valid_mask=valid_mask, z_loss_coeff=0.0
                 )

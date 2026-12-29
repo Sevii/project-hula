@@ -177,6 +177,32 @@ def main() -> None:
             step_outs.append(sl)
         torch.testing.assert_close(torch.cat(step_outs, dim=1), full_l[:, p_len:], atol=1e-4, rtol=1e-4)
 
+        # Role-marked prompt > chunk_size matches explicit prompt_end and cached prefill/decode
+        roles_long = torch.full_like(seq, ROLE_PROMPT, dtype=torch.uint8)
+        roles_long[:, p_len - 1 :] = ROLE_ANSWER
+        marked_l, _, _ = model(seq, cycles=4, aux_roles=roles_long, intra_doc_mask=False)
+        assert marked_l is not None
+        torch.testing.assert_close(marked_l[:, p_len - 1 :], full_l[:, p_len - 1 :], atol=1e-4, rtol=1e-4)
+
+        # Multi-token cached decode matches single-step decode across ring wrap-around
+        kv_blk = model.make_cache(batch_size=1)
+        model(seq[:, :p_len], cycles=4, cache=kv_blk, intra_doc_mask=False)
+        blk_l, _, _ = model(seq[:, p_len:], cycles=0, cache=kv_blk, intra_doc_mask=False)
+        assert blk_l is not None
+        torch.testing.assert_close(blk_l, torch.cat(step_outs, dim=1), atol=1e-4, rtol=1e-4)
+
+        # Cached prefill returns full [B, T, D], keeps pre-trigger causal, and honors intra_doc_mask
+        assert pre_l.shape[:2] == seq[:, :p_len].shape
+        seq_pre_alt = seq[:, :p_len].clone()
+        seq_pre_alt[0, -1] = 5 if int(seq_pre_alt[0, -1].item()) != 5 else 6
+        pre_l_alt = model(seq_pre_alt, cycles=4, cache=model.make_cache(batch_size=1), intra_doc_mask=False)[0]
+        torch.testing.assert_close(pre_l[:, :-1], pre_l_alt[:, :-1], atol=1e-5, rtol=1e-5)
+
+        # Streaming past encoder max_seq_len=64
+        full_prompt = torch.randint(2, 128, (1, model.cfg.max_seq_len))
+        streamed = model.generate_asymmetric(full_prompt, max_new_tokens=8, cycles_answer=4, eos_id=None)
+        assert streamed.shape == (1, 8)
+
         # 6. Zero-training kill-switches (`zero_loops` & `mask_pistons`)
         prompt = seq[:, :p_len]
         l_norm, _, _ = model(prompt, cycles=4, intra_doc_mask=False)
