@@ -152,6 +152,8 @@ Compare scratch, base, IT and a separate shuffle for each donor on fresh Kestrel
 
 ## 4. Test which recipients benefit
 
+The [300M Qwen recipient plan](qwen_graft_recipients_300m.md) covers the first nine runs across Kestrel-25M, Kestrel-50M and Raptor-50M. It tests Qwen specifically. The full panel below addresses whether the ranking holds across donors.
+
 Run a separate crossed comparison even if Kestrel-25M shows no gain. Selecting donors only from Kestrel winners would hide donor–recipient interactions.
 
 | Fresh recipient | Arms | Purpose |

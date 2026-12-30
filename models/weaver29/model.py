@@ -28,10 +28,16 @@ import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
 import models.trapdoor24.kernels  # noqa: F401
+import models.weaver29.kernels  # noqa: F401
 from models.mantis50.model import Mantis50Transformer
 from models.mantis_turbo.model import _switch_rate, exit_boundary
-from models.trapdoor24.model import Trapdoor24KVCache, parameter_free_rms
+from models.trapdoor24.model import Trapdoor24KVCache
 from models.weaver29.config import WEAVER29_ARCH, Weaver29ModelConfig
+from models.weaver29.kernels.reference import (
+    FSQ_MODE_CONTINUOUS,
+    FSQ_MODE_CORRUPT,
+    FSQ_MODE_SNAP,
+)
 from shared.blocks import RMSNorm, build_intra_doc_dense_mask, compute_doc_ids
 from shared.kernels.registry import KernelConfig, get_op
 
@@ -154,25 +160,32 @@ class FSQOpcodeTapeGear(nn.Module):
         step_idx: int,
         fsq_mode: FSQMode,
         corrupt_step: int,
+        rms_free_backend: str = "torch",
+        fsq_quant_backend: str = "torch",
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Quantize `p_a` via 4-level FSQ STE and project `(sym_vec, k_c, v_c, z_snap)` ONCE for step `step_idx`."""
         b, t, _ = p_a.shape
         out_dtype = p_a.dtype
 
+        if fsq_mode == "continuous_bypass":
+            mode_id = FSQ_MODE_CONTINUOUS
+        elif fsq_mode == "corrupt_tape_step" and step_idx == corrupt_step:
+            mode_id = FSQ_MODE_CORRUPT
+        else:
+            mode_id = FSQ_MODE_SNAP
+
+        rms_fn = get_op("weaver_rms_free", rms_free_backend)  # type: ignore[arg-type]
+        fsq_fn = get_op("weaver_fsq_quant", fsq_quant_backend)  # type: ignore[arg-type]
+
         # Strict FP32 FSQ snap-to-grid
         with torch.autocast(device_type=p_a.device.type, enabled=False):
-            u_in = parameter_free_rms(p_a.float(), self.eps)
-            z_pre = self.fsq_scale.float() * F.linear(u_in, self.w_to_fsq.weight.float()) + self.fsq_shift.float()
-            u_bound = 1.5 * torch.tanh(z_pre / 1.5)
-            z_snap = torch.round(u_bound + 0.5) - 0.5  # exact grid {-1.5, -0.5, +0.5, +1.5}
-            if fsq_mode == "continuous_bypass":
-                z_fsq = u_bound
-            else:
-                if fsq_mode == "corrupt_tape_step" and step_idx == corrupt_step:
-                    z_snap = -z_snap
-                z_fsq = u_bound + (z_snap - u_bound).detach()
+            u_in = rms_fn(p_a, self.eps, out_dtype=torch.float32)
+            z_lin = F.linear(u_in, self.w_to_fsq.weight.float())
+            z_fsq, z_snap = fsq_fn(
+                z_lin, self.fsq_scale, self.fsq_shift, mode_id=mode_id, out_dtype=out_dtype
+            )
 
-        sym_vec = self.w_from_fsq(z_fsq.to(out_dtype))  # [B, T, d_model]
+        sym_vec = self.w_from_fsq(z_fsq)  # [B, T, d_model]
         step_key = self.step_key_for(step_idx, sym_vec.dtype)
         k_c = self.w_k_t(sym_vec).view(b, t, self.n_tape_heads, self.tape_head_dim) + step_key
         v_c = self.w_v_t(sym_vec).view(b, t, self.n_tape_heads, self.tape_head_dim)
@@ -187,37 +200,28 @@ class FSQOpcodeTapeGear(nn.Module):
         *,
         rmsnorm_backend: str,
         swiglu_backend: str,
+        tape_attn_backend: str = "torch",
+        lane_scatter_backend: str = "torch",
+        weaver_swiglu_backend: str = "torch",
     ) -> torch.Tensor:
         """Read cached tape `(k_tape, v_tape)` `[B, T, H, c, Dh]` and apply signed 4-lane SwiGLU update."""
         b, t, _ = p_a.shape
-        n_tok = b * t
-        c_len = k_tape.shape[3]
 
         z_a = self.tape_norm(p_a, rmsnorm_backend)
-        q_t = self.w_q_t(z_a).reshape(n_tok, self.n_tape_heads, 1, self.tape_head_dim)
-        k_flat = k_tape.reshape(n_tok, self.n_tape_heads, c_len, self.tape_head_dim)
-        v_flat = v_tape.reshape(n_tok, self.n_tape_heads, c_len, self.tape_head_dim)
+        q_t = self.w_q_t(z_a).view(b, t, self.n_tape_heads, self.tape_head_dim)
+        tape_attn_fn = get_op("weaver_tape_attn", tape_attn_backend)  # type: ignore[arg-type]
+        attn = tape_attn_fn(q_t, k_tape, v_tape)
+        ctx_sym = self.w_o_t(attn.reshape(b, t, self.tape_dim))
 
-        # Tiny per-token tape attention (1 query x c<=32 keys) in FP32 for exact numerical stability
-        with torch.autocast(device_type=p_a.device.type, enabled=False):
-            attn = F.scaled_dot_product_attention(
-                q_t.float(), k_flat.float(), v_flat.float(), is_causal=False
-            )
-        ctx_sym = self.w_o_t(attn.reshape(b, t, self.tape_dim).to(p_a.dtype))
-
-        swiglu_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
+        swiglu_fn = (
+            get_op("weaver_swiglu", "custom")
+            if weaver_swiglu_backend == "custom"
+            else get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
+        )
         u_sym = self.w_down(swiglu_fn(self.w_gate(ctx_sym), self.w_up(z_a)))
 
-        with torch.autocast(device_type=p_a.device.type, enabled=False):
-            w_lane = torch.tanh(
-                F.linear(
-                    parameter_free_rms(ctx_sym.float(), self.eps),
-                    self.w_write.weight.float(),
-                    self.w_write.bias.float(),
-                )
-            )
-            delta = w_lane.unsqueeze(-1) * u_sym.float().unsqueeze(-2)
-            return (lanes.float() + delta).to(lanes.dtype)
+        scatter_fn = get_op("weaver_lane_scatter_add", lane_scatter_backend)  # type: ignore[arg-type]
+        return scatter_fn(lanes, ctx_sym, u_sym, self.w_write.weight, self.w_write.bias, self.eps)
 
 
 class Weaver29Transformer(Mantis50Transformer):
@@ -323,10 +327,8 @@ class Weaver29Transformer(Mantis50Transformer):
     def _pool_lanes(self, lanes: torch.Tensor) -> torch.Tensor:
         coda = self.base.coda
         assert coda is not None and coda.w_ro is not None and coda.b_ro is not None
-        normed = parameter_free_rms(lanes, self.cfg.rmsnorm_eps).float()
-        scores = torch.einsum("btkd,kd->btk", normed, coda.w_ro.float()) + coda.b_ro.float()
-        w_out = F.softmax(scores, dim=-1)
-        return (lanes.float() * w_out.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
+        pool_fn = get_op("weaver_lane_pool", self.kernels.backend_for("weaver_lane_pool"))  # type: ignore[arg-type]
+        return pool_fn(lanes, coda.w_ro, coda.b_ro, self.cfg.rmsnorm_eps)
 
     def _gear_b_step(
         self,
@@ -350,13 +352,23 @@ class Weaver29Transformer(Mantis50Transformer):
         """
         sym_out: torch.Tensor | None = None
         snap_out: torch.Tensor | None = None
+        rms_free_b = self.kernels.backend_for("weaver_rms_free")
+        fsq_quant_b = self.kernels.backend_for("weaver_fsq_quant")
+        tape_attn_b = self.kernels.backend_for("weaver_tape_attn")
+        lane_scatter_b = self.kernels.backend_for("weaver_lane_scatter_add")
+        w_swiglu_b = self.kernels.backend_for("weaver_swiglu")
 
         if use_ckpt:
             if return_tape:
                 def _emit_with_tape(st: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
                     pa = self._pool_lanes(st)
                     sv, kc, vc, _ = self.fsq_gear.emit_step(
-                        pa, step_idx=step_idx, fsq_mode=fsq_mode, corrupt_step=corrupt_step
+                        pa,
+                        step_idx=step_idx,
+                        fsq_mode=fsq_mode,
+                        corrupt_step=corrupt_step,
+                        rms_free_backend=rms_free_b,
+                        fsq_quant_backend=fsq_quant_b,
                     )
                     return sv, kc, vc
 
@@ -368,12 +380,19 @@ class Weaver29Transformer(Mantis50Transformer):
                             step_idx=step_idx,
                             fsq_mode=fsq_mode,
                             corrupt_step=corrupt_step,
+                            rms_free_backend=rms_free_b,
+                            fsq_quant_backend=fsq_quant_b,
                         )
             else:
                 def _emit_kv(st: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
                     pa = self._pool_lanes(st)
                     _, kc, vc, _ = self.fsq_gear.emit_step(
-                        pa, step_idx=step_idx, fsq_mode=fsq_mode, corrupt_step=corrupt_step
+                        pa,
+                        step_idx=step_idx,
+                        fsq_mode=fsq_mode,
+                        corrupt_step=corrupt_step,
+                        rms_free_backend=rms_free_b,
+                        fsq_quant_backend=fsq_quant_b,
                     )
                     return kc, vc
 
@@ -388,7 +407,15 @@ class Weaver29Transformer(Mantis50Transformer):
                 vt = torch.stack(kv_items[n_steps:], dim=3)
                 pa = self._pool_lanes(st)
                 return self.fsq_gear.read_and_update(
-                    st, pa, kt, vt, rmsnorm_backend=rmsnorm_backend, swiglu_backend=swiglu_backend
+                    st,
+                    pa,
+                    kt,
+                    vt,
+                    rmsnorm_backend=rmsnorm_backend,
+                    swiglu_backend=swiglu_backend,
+                    tape_attn_backend=tape_attn_b,
+                    lane_scatter_backend=lane_scatter_b,
+                    weaver_swiglu_backend=w_swiglu_b,
                 )
 
             lanes_next = checkpoint(_read_stacked, lanes, *k_tape_list, *v_tape_list, use_reentrant=False)
@@ -396,7 +423,12 @@ class Weaver29Transformer(Mantis50Transformer):
 
         p_a = self._pool_lanes(lanes)
         sym_vec, k_c, v_c, z_snap = self.fsq_gear.emit_step(
-            p_a, step_idx=step_idx, fsq_mode=fsq_mode, corrupt_step=corrupt_step
+            p_a,
+            step_idx=step_idx,
+            fsq_mode=fsq_mode,
+            corrupt_step=corrupt_step,
+            rms_free_backend=rms_free_b,
+            fsq_quant_backend=fsq_quant_b,
         )
         k_tape_list.append(k_c)
         v_tape_list.append(v_c)
@@ -407,7 +439,15 @@ class Weaver29Transformer(Mantis50Transformer):
         k_tape = torch.stack(k_tape_list, dim=3)
         v_tape = torch.stack(v_tape_list, dim=3)
         lanes_next = self.fsq_gear.read_and_update(
-            lanes, p_a, k_tape, v_tape, rmsnorm_backend=rmsnorm_backend, swiglu_backend=swiglu_backend
+            lanes,
+            p_a,
+            k_tape,
+            v_tape,
+            rmsnorm_backend=rmsnorm_backend,
+            swiglu_backend=swiglu_backend,
+            tape_attn_backend=tape_attn_b,
+            lane_scatter_backend=lane_scatter_b,
+            weaver_swiglu_backend=w_swiglu_b,
         )
         return lanes_next, sym_out, snap_out
 
@@ -643,7 +683,11 @@ class Weaver29Transformer(Mantis50Transformer):
         eff_alpha = self.cfg.exit_sync_alpha if alpha is None else float(alpha)
         x = exit_boundary(pooled, h_sync, normalize=eff_norm, alpha=eff_alpha, eps=self.cfg.rmsnorm_eps)
         z = coda.coda_norm(x, rmsnorm_b)
-        swiglu_fn = get_op("swiglu", swiglu_b)  # type: ignore[arg-type]
+        swiglu_fn = (
+            get_op("weaver_swiglu", "custom")
+            if self.kernels.backend_for("weaver_swiglu") == "custom"
+            else get_op("swiglu", swiglu_b)  # type: ignore[arg-type]
+        )
         h_coda = x + coda.w_down(swiglu_fn(coda.w_gate(z), coda.w_up(z)))
         h_out = m.final_norm(h_coda, rmsnorm_b)
 

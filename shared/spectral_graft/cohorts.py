@@ -170,6 +170,13 @@ def measure_at(step, previous, current, kind, *, total=100_000_000):
         or (total == 100_000_000 and step == 1556)
         or kind == "full"
         or any(previous < total * p // 100 <= current for p in range(66, 81, 2))
+        or (
+            total in (270_000_000, 300_000_000)
+            and any(
+                previous < p * 1_000_000 <= current
+                for p in (30, 50, 90, 100, 150, 200, 240, 270, 285)
+            )
+        )
     )
 
 

@@ -12,12 +12,18 @@ from shared.kernels.registry import KernelConfig
 
 
 def weaver29_custom_kernels() -> KernelConfig:
-    """Blackwell sm_120 custom ops reused by Weaver-29M (Trapdoor24 mHC + Micro-MoE decode)."""
+    """Blackwell sm_120 custom ops for Weaver-29M (Trapdoor24 mHC/MoE + Weaver FSQ/Tape Gear)."""
     ops = (
         "trapdoor_sinkhorn",
         "trapdoor_mhc_scatter_combine",
         "trapdoor_mhc_mix_writeback",
         "trapdoor_moe_decode",
+        "weaver_tape_attn",
+        "weaver_fsq_quant",
+        "weaver_lane_pool",
+        "weaver_lane_scatter_add",
+        "weaver_rms_free",
+        "weaver_swiglu",
     )
     return KernelConfig(overrides={op: "custom" for op in ops})
 

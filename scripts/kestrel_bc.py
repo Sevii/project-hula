@@ -44,6 +44,9 @@ from shared.spectral_graft.rules import paired_effect
 BASELINE = Path("docs/audits/kestrel25_h100_graft_starter_v1.json")
 PRIMARY = ("S", "Q", "Qs")
 BUDGETS = (100, 90, 80, 70, 50, 20)
+LONG_BUDGETS = (300, 270)
+# Frozen at the screening run, before any confirmation scores were available.
+RESERVED_SHA256 = "6023be23e478e9a3b6636af524d8c354818c8cf1a3fbba10cbbb854e16733ae9"
 write = original.write
 
 
@@ -52,7 +55,7 @@ def read(path):
 
 
 def recipe(data, budget, seed=1729):
-    if budget not in BUDGETS or seed not in (1729, 1730, 1731):
+    if budget not in BUDGETS + LONG_BUDGETS or seed not in (1729, 1730, 1731):
         raise ValueError("Invalid pilot")
     cfg = original.Kestrel25TrainConfig(
         seed=seed, kernels=original._kestrel_kernels("custom")
@@ -201,7 +204,9 @@ def verify_stage():
 
 
 @torch.no_grad()
-def prepare(root, data, *, cpu=False, seed=1729):
+def prepare(root, data, *, cpu=False, seed=1729, reference_budget=100):
+    if reference_budget not in (100, 300) or (reference_budget == 300 and seed == 1729):
+        raise ValueError("Use a fresh confirmation seed for the 300M comparison")
     baseline = verify_stage()
     cfg = recipe(data, 100, seed)
     audit = read(original.AUDIT)
@@ -213,6 +218,8 @@ def prepare(root, data, *, cpu=False, seed=1729):
     ):
         raise ValueError("Training data, tokenizer or recipe changed")
     sets, roster = cohorts(cfg, tok, audit)
+    if fingerprint(roster) != RESERVED_SHA256:
+        raise ValueError("Reserved validation documents changed")
     init = root / "init"
     init.mkdir(parents=True, exist_ok=False)
     write(init / "reserved.json", roster)
@@ -238,6 +245,7 @@ def prepare(root, data, *, cpu=False, seed=1729):
     }
     meta = {
         **common,
+        "reference_budget": reference_budget,
         "pilot_params": KESTREL25_EXACT_PARAMS,
         "cpu_check": cpu,
         "stage": read(Path("stage.json")),
@@ -248,7 +256,7 @@ def prepare(root, data, *, cpu=False, seed=1729):
         "reserved_sha256": fingerprint(roster),
         "schedules": {},
     }
-    for b in BUDGETS:
+    for b in LONG_BUDGETS if reference_budget == 300 else BUDGETS:
         active = recipe(data, b, seed)
         meta["schedules"][str(b)] = {
             "config": active.to_dict(),
@@ -379,7 +387,7 @@ def assess(root, folder, meta, cfg, arm, curve, patch_hash, *, reference=False):
     }
     if meta["seed"] != 1729:
         out["reserved_bpb"] = bits_per_byte(model, sets["reserved"])
-    if reference or arm == "Q":
+    if reference or arm == "Q" or meta["seed"] != 1729:
         stats = score_lua(model, Tokenizer.from_file(str(original.TOKENIZER)))
         out["lua_correct_pairs"] = sum(x["both"] for x in stats)
         if reference:
@@ -422,7 +430,7 @@ def reference(root, data, meta, old):
     write(root / "reference.json", scores)
 
 
-def screen(scores, ref):
+def screen(scores, ref, *, reference_budget=100):
     q = scores["Q"]
     flags = []
     if q["weighted_loss"] > 1.005 * ref["weighted_loss"]:
@@ -432,23 +440,40 @@ def screen(scores, ref):
             flags.append(d)
     if q["lua_vs_reference"]["ci95_pp"][1] < 0:
         flags.append("lua")
-    hits = {a: scores[a]["raw_bpb"] <= ref["raw_bpb"] for a in PRIMARY}
-    better = q["raw_bpb"] < min(scores[a]["raw_bpb"] for a in ("S", "Qs"))
-    passes = hits["Q"] and not flags
+    fields = ["raw_bpb"]
     if "reserved_bpb" in ref:
-        passes = passes and q["reserved_bpb"] <= ref["reserved_bpb"]
+        fields.append("reserved_bpb")
+    hits = {
+        field: {a: scores[a][field] <= ref[field] for a in PRIMARY} for field in fields
+    }
+    better = all(
+        q[field] < min(scores[a][field] for a in ("S", "Qs")) for field in fields
+    )
+    passes = all(hits[field]["Q"] for field in fields) and not flags
     return {
-        "matches_S100": hits,
+        f"matches_S{reference_budget}": hits["raw_bpb"],
+        "matches_by_cohort": hits,
+        "q_vs_reference_pct": {f: 100 * (q[f] / ref[f] - 1) for f in fields},
         "flags": flags,
         "advance": passes,
         "beats_both_controls": better,
-        "candidate": passes and better and not hits["S"],
+        "candidate": passes and better and all(not hits[f]["S"] for f in fields),
         "reduction": 1 - q["positions"] / ref["positions"],
     }
 
 
 def train(root, data, budget, arm):
     meta = read(root / "init/manifest.json")
+    full = meta.get("reference_budget", 100)
+    if budget > full or (
+        full == 300
+        and (
+            budget not in LONG_BUDGETS
+            or arm not in PRIMARY
+            or (budget == full and arm == "Qs")
+        )
+    ):
+        raise ValueError("Unplanned comparison")
     cfg = recipe(data, budget, meta["seed"])
     plan = meta["schedules"][str(budget)]
     if meta["cpu_check"] or cfg.to_dict() != plan["config"]:
@@ -472,7 +497,7 @@ def train(root, data, budget, arm):
     elif arm != "S":
         check_pair(result, read(parent / "S/curve.json"))
     write(target / "curve.json", result)
-    baseline = budget == 100 and arm == "S"
+    baseline = budget == full and arm == "S"
     metrics = assess(
         root, target, meta, cfg, arm, result, cfg.spectral_sha256, reference=baseline
     )
@@ -480,9 +505,16 @@ def train(root, data, budget, arm):
         write(root / "reference.json", metrics)
     write(target / "metrics.json", metrics)
     print("Final", arm, budget, metrics, flush=True)
-    if budget < 100 and arm == "Qs":
+    if budget < full and arm == "Qs":
         scores = {a: read(parent / a / "metrics.json") for a in PRIMARY}
-        decision = screen(scores, read(root / "reference.json"))
+        ref = read(root / "reference.json")
+        decision = screen(scores, ref, reference_budget=full)
+        if meta["seed"] != 1729:
+            decision["full_budget_q_vs_s_pct"] = {
+                field: 100
+                * (read(root / f"{full}M/Q/metrics.json")[field] / ref[field] - 1)
+                for field in ("raw_bpb", "reserved_bpb", "weighted_loss")
+            }
         write(parent / "decision.json", decision)
         print("Decision", budget, decision, flush=True)
 
@@ -493,7 +525,8 @@ if __name__ == "__main__":
     p.add_argument("--root", type=Path, required=True)
     p.add_argument("--data", type=Path, default=Path("/tmp/shards_8k_kestrel_v3"))
     p.add_argument("--old", type=Path, default=Path("/starter"))
-    p.add_argument("--budget", type=int, choices=BUDGETS)
+    p.add_argument("--budget", type=int, choices=BUDGETS + LONG_BUDGETS)
+    p.add_argument("--reference-budget", type=int, choices=(100, 300), default=100)
     p.add_argument("--arm", choices=BC_RANKS)
     p.add_argument("--seed", type=int, default=1729)
     args = p.parse_args()
@@ -504,7 +537,11 @@ if __name__ == "__main__":
         if args.action == "prepare":
             original.check_gpu()
         meta = prepare(
-            args.root, args.data, cpu=args.action == "cpu-check", seed=args.seed
+            args.root,
+            args.data,
+            cpu=args.action == "cpu-check",
+            seed=args.seed,
+            reference_budget=args.reference_budget,
         )
         if args.action == "prepare" and args.seed == 1729:
             reference(args.root, args.data, meta, args.old)

@@ -1,0 +1,71 @@
+{
+  "check": "Kestrel-25M seed and schedule preparation on popos, CUDA disabled. No training or evaluation scores.",
+  "stage_sha256": "f6d13a3ba1871e070eca65d256fbc459fa4a404619870f4f3e6dfc7929f1eb0b",
+  "stage": {
+    "base": "86eba67eae74be4b5e53a653eab65ac2a0662224",
+    "files": {
+      "models/kestrel25/train.py": "04287b1c45441cc4a2092e96587be66d93a5cc6fc08478ff10133bc358abd40b",
+      "shared/spectral_graft/cohorts.py": "19bd995049fbc5c293e554e613d1047d44c7fd8854cb31a8a8e9500d0b78471e",
+      "shared/spectral_graft/comparison.py": "be56f320a8851c51171e8004b13cb25057ad63497bcbb8c7c079ae5359d1fd4f",
+      "shared/spectral_graft/pilot.py": "246c9cf2574660b567f3738998126aa4e56ea9bdf0eb77a5c6a2bba88cf6193b",
+      "scripts/kestrel_bc.py": "ead82a5871f137dd02ffea36ae6f49ac839c295d8710994169fdcddfd5e869c5",
+      "scripts/modal_kestrel_bc.py": "bb0ca419dab9aa8f42d8cdf6eac12448474e937f84390c740f53fc96f3ff83dc",
+      "data/lua_sft/tokenizer.json": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+      "docs/audits/kestrel25_h100_graft_starter_v1.json": "1cc509545c13b67e362d9249de6a4e12eb061ad28114e912d66308485ac7fe0b",
+      "qwen.pt": "4ec3f5e036ef1a243a9ef9bd0e3ebb5f6d5432bbf895cdc518b9042fc85be08d",
+      "lua.json": "e536544186a61aa7ee413f35908ab1a8c4c177a988ba7cb7eadee77345817524"
+    }
+  },
+  "torch": "2.14.1+cu130",
+  "pilot_params": 25210552,
+  "manifest_sha256": "2f623c4b590c17b8656b3f6cccf2d336e96b12e90d7a77c3a6449ac9d0a8832d",
+  "cohort_hash": "08668e8204f0b1f8c2ce809706c4921ced6ee9f55018af86080f80b260ed6e23",
+  "reserved_sha256": "6023be23e478e9a3b6636af524d8c354818c8cf1a3fbba10cbbb854e16733ae9",
+  "initial_state_hashes": {
+    "1730": {
+      "S": "09d082c0eb8caeb76b9b56899a46148431f4ae663302f2af8f529845ec8aa233",
+      "Q": "cab16adf3bd021a0f86291ac1f2c6cf30a98ade1b4a0754150862c41d0c2c5ba",
+      "Qs": "8bbb7ebd8c3243e1f14d3b99d637c62fe78e974ad27773ae05da6fbc515b8b2a"
+    },
+    "1731": {
+      "S": "6a7b1456afb7cff9aa8c2dd8c78c18e7f1b5474c83bc1c269de273476ff379d6",
+      "Q": "fc13e52cc5213753dfab2c50872c337759ab591184f0f6cdda9b3784d94b2e68",
+      "Qs": "cb71c9a51874139299332350a374863dce55e57ce527e7d793cc9197497d59a1"
+    }
+  },
+  "schedules": {
+    "100": {
+      "steps": 1984,
+      "positions": 100007936,
+      "measurements": 15,
+      "largest_fraction_pool": "lua_oss/train",
+      "rows": 684,
+      "capacity_rows": 7153
+    },
+    "90": {
+      "steps": 1786,
+      "positions": 90046464,
+      "measurements": 14,
+      "largest_fraction_pool": "lua_oss/train",
+      "rows": 615,
+      "capacity_rows": 7153
+    },
+    "300": {
+      "steps": 5952,
+      "positions": 300056576,
+      "measurements": 21,
+      "largest_fraction_pool": "lua_oss/train",
+      "rows": 2051,
+      "capacity_rows": 7153
+    },
+    "270": {
+      "steps": 5356,
+      "positions": 270008320,
+      "measurements": 21,
+      "largest_fraction_pool": "lua_oss/train",
+      "rows": 1846,
+      "capacity_rows": 7153
+    }
+  },
+  "planned_positions": 3760586752
+}

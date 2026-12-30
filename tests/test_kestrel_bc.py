@@ -13,6 +13,8 @@ from scripts import modal_kestrel_bc as cloud
 @pytest.mark.parametrize(
     "budget,steps,positions",
     [
+        (300, 5952, 300056576),
+        (270, 5356, 270008320),
         (100, 1984, 100007936),
         (90, 1786, 90046464),
         (80, 1588, 80052224),
@@ -30,8 +32,15 @@ def test_schedule(budget, steps, positions):
     if budget == 100:
         assert tuple(points) == bc.original.STEPS
         assert cfg.to_dict() == bc.original.recipe("/tmp/data").to_dict()
-    else:
+    elif budget < 100:
         assert steps < 1984
+    else:
+        for marker in (90, 100, 150, 200, 240, 270, budget):
+            assert any(
+                marker * 1_000_000 <= seen < marker * 1_000_000 + cfg.batch_tokens
+                for seen in points.values()
+            )
+        assert steps > 1984
 
 
 def test_controls():
@@ -92,6 +101,34 @@ def test_quality():
     assert not d["advance"] and set(d["flags"]) == {"prose", "weighted_loss", "lua"}
 
 
+def test_confirmation_is_paired_on_both_sets():
+    ref = {
+        "positions": 300056576,
+        "domain_bpb": dict.fromkeys(bc.DOMAINS, 1.0),
+        "raw_bpb": 1.0,
+        "reserved_bpb": 1.1,
+        "weighted_loss": 2.0,
+    }
+    q = {
+        **ref,
+        "positions": 270008320,
+        "raw_bpb": 0.96,
+        "reserved_bpb": 1.04,
+        "lua_vs_reference": {"ci95_pp": [-1, 0.2]},
+    }
+    scores = {
+        "S": {**ref, "raw_bpb": 1.01, "reserved_bpb": 1.11},
+        "Q": q,
+        "Qs": {**ref, "raw_bpb": 1.02, "reserved_bpb": 1.15},
+    }
+    result = bc.screen(scores, ref, reference_budget=300)
+    assert result["candidate"] and result["matches_S300"]["Q"]
+    assert result["q_vs_reference_pct"]["raw_bpb"] == pytest.approx(-4)
+    for arm, value in [("S", 1.09), ("Qs", 1.03), ("Q", 1.12)]:
+        modified = {**scores, arm: {**scores[arm], "reserved_bpb": value}}
+        assert not bc.screen(modified, ref, reference_budget=300)["candidate"]
+
+
 def test_pairing_and_dynamic_reader(tmp_path):
     pts = bc.milestones(bc.recipe("data", 80))
     end = max(pts)
@@ -146,7 +183,7 @@ def test_pairing_and_dynamic_reader(tmp_path):
         bc.read_curve(tmp_path, "S", meta, milestones=pts)
 
 
-def simulate(root, won, confirm=0, seconds=6900, timeout=None, overhead=140):
+def simulate(root, won, confirm=0, seconds=6900, timeout=None, overhead=140, seed=0):
     clock = [0]
     calls = []
 
@@ -167,7 +204,13 @@ def simulate(root, won, confirm=0, seconds=6900, timeout=None, overhead=140):
             bc.write(target.parent / "decision.json", {"advance": budget in won})
 
     state = cloud.supervise(
-        root, seconds, invoke, lambda: None, now=lambda: clock[0], confirm=confirm
+        root,
+        seconds,
+        invoke,
+        lambda: None,
+        now=lambda: clock[0],
+        confirm=confirm,
+        only_seed=seed,
     )
     assert state == bc.read(root / "status.json")
     return state, calls
@@ -194,3 +237,34 @@ def test_supervisor(tmp_path):
         simulate(tmp_path / "deadline", {90})
     state, calls = simulate(tmp_path / "confirmation", {80}, confirm=80)
     assert len(calls) == 10 and {seed for seed, _, _ in calls} == {1730, 1731}
+
+
+@pytest.mark.parametrize("seed", [1730, 1731])
+def test_long_confirmation(tmp_path, seed):
+    cloud.validate_request(135, 270, seed)
+    state, calls = simulate(
+        tmp_path / "long", set(), confirm=270, seconds=8100, overhead=230, seed=seed
+    )
+    assert state["state"] == "complete"
+    assert state["decisions"][f"{seed}/270M"] == {"advance": False}
+    assert calls == [
+        (seed, 300, "S"),
+        (seed, 300, "Q"),
+        (seed, 270, "S"),
+        (seed, 270, "Q"),
+        (seed, 270, "Qs"),
+    ]
+    state, calls = simulate(
+        tmp_path / "short", set(), confirm=270, seconds=6000, seed=seed
+    )
+    assert not calls and state["state"] == "budget_stop"
+    for args in (
+        (135, 270, 0),
+        (135, 270, 1729),
+        (135, 90, seed),
+        (115, 270, seed),
+        (150, 270, seed),
+        (115, 0, seed),
+    ):
+        with pytest.raises(ValueError):
+            cloud.validate_request(*args)

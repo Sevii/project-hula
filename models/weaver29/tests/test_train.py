@@ -397,3 +397,50 @@ def test_stage2_icot_padding_aware_routing_and_ctc_bridge_training(tmp_path, mon
     assert reloaded.cfg.use_ctc_bridge and reloaded.fsq_gear.w_ctc_bridge is not None
     diff = (reloaded.fsq_gear.w_ctc_bridge.weight.detach() - init_bridge_weight[0]).abs().max().item()
     assert diff > 0.0, "W_ctc_bridge weights were not updated during Stage-2 iCoT with ctc_coeff=0.05"
+
+
+def test_custom_kernel_config_and_cpu_parity():
+    from models.weaver29.train import weaver29_custom_kernels
+
+    kc = weaver29_custom_kernels()
+    expected_ops = (
+        "trapdoor_sinkhorn",
+        "trapdoor_mhc_scatter_combine",
+        "trapdoor_mhc_mix_writeback",
+        "trapdoor_moe_decode",
+        "weaver_tape_attn",
+        "weaver_fsq_quant",
+        "weaver_lane_pool",
+        "weaver_lane_scatter_add",
+        "weaver_rms_free",
+        "weaver_swiglu",
+    )
+    for op in expected_ops:
+        assert kc.backend_for(op) == "custom", f"Expected {op} to use custom backend"
+
+    torch.manual_seed(101)
+    cfg = tiny()
+    m_torch = Weaver29Transformer(cfg).train()
+    m_cus = Weaver29Transformer(cfg, kc).train()
+    m_cus.load_state_dict(m_torch.state_dict())
+
+    ids = torch.randint(2, cfg.vocab_size, (2, 12))
+    targets = torch.randint(2, cfg.vocab_size, (2, 12))
+
+    for mode in ("fsq", "continuous_bypass", "corrupt_tape_step"):
+        out_t, loss_t, _ = m_torch(ids, targets, cycles=4, fsq_mode=mode, corrupt_step=2)
+        out_c, loss_c, _ = m_cus(ids, targets, cycles=4, fsq_mode=mode, corrupt_step=2)
+        torch.testing.assert_close(out_c, out_t, rtol=1e-5, atol=1e-5)
+        torch.testing.assert_close(loss_c, loss_t, rtol=1e-5, atol=1e-5)
+
+    m_torch.zero_grad()
+    m_cus.zero_grad()
+    _, lt, _ = m_torch(ids, targets, cycles=4)
+    _, lc, _ = m_cus(ids, targets, cycles=4)
+    lt.backward()
+    lc.backward()
+    for (n, pt), (_, pc) in zip(m_torch.named_parameters(), m_cus.named_parameters(), strict=True):
+        if pt.grad is None:
+            assert pc.grad is None, f"Unexpected grad on {n}"
+        else:
+            torch.testing.assert_close(pc.grad, pt.grad, rtol=1e-5, atol=1e-5)
