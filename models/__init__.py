@@ -252,7 +252,12 @@ def load_model_from_ckpt(
                 Bombardier30Transformer,
             )
 
-            model = Bombardier30Transformer(Bombardier30ModelConfig(**mcfg_dict), kernels).to(device)
+            # Bombardier runs inner autograd.grad() during eval; never leave parameters as inference tensors.
+            with torch.inference_mode(False):
+                model = Bombardier30Transformer(Bombardier30ModelConfig(**mcfg_dict), kernels).to(device)
+                model.load_state_dict(ckpt["model_state_dict"], strict=True)
+                model.eval()
+            return model, ckpt
         elif arch == "mantis_prime":
             from models.mantis_prime import (
                 MantisPrimeModelConfig,

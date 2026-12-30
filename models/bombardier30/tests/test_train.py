@@ -16,12 +16,13 @@ from models.bombardier30 import Bombardier30TrainConfig, Bombardier30Transformer
 from models.bombardier30 import preflight as b30_preflight
 from models.bombardier30.train import parse_args, run_training
 from models.mantis50.tests.fixtures import tiny_recipe
-from models.mantis50.training import build_optimizer, train_step, validate
+from models.mantis50.training import _gradients, build_optimizer, train_step, validate
 from models.mantis_turbo.eval import eval_lua_exec, eval_prontoqa_pairs
 from models.trapdoor24.icot import _depth_kw
 from scripts.eval_mantis_lua_pairs import score as score_lua_pair_item
 from scripts.eval_maze_cycle_sweep import make_policy as make_maze_policy
 from shared.benchmarks import resolve_depth_kwargs
+from shared.data import ROLE_ANSWER, ROLE_EOS, ROLE_PAD, ROLE_PROMPT, Microbatch, StepBatch
 from shared.model_api import causal_interventions, evaluation_kwargs
 from shared.queue.manifest import load_manifest
 
@@ -230,3 +231,81 @@ def test_continue_from_1b_stable_to_2b_and_exact_resume(recipe, monkeypatch):
         torch.testing.assert_close(expected[key], actual[key], rtol=0, atol=0)
     assert expected["loader_state"] == actual["loader_state"]
     assert expected["schedule_state"] == actual["schedule_state"]
+
+
+def test_counterfactual_twin_negatives_across_single_row_splits(recipe, monkeypatch):
+    """Critic must receive aligned opposite-twin answer embeddings even when max_forward_batch_size=1 splits pairs."""
+    torch.manual_seed(83)
+    model = Bombardier30Transformer(tiny(n_sup_train=16, neg_noise_std=0.0)).train()
+    opt = build_optimizer(recipe, model)
+
+    # Unequal-length packed twin pair: Twin A gold answer=32 at pos 4; Twin B gold answer=47 at pos 5 (shifted!)
+    x = torch.tensor(
+        [
+            [10, 11, 12, 13, 14, 32, 1, 0, 0, 0],
+            [10, 11, 15, 12, 13, 14, 47, 1, 0, 0],
+        ],
+        dtype=torch.long,
+    )
+    y = torch.tensor(
+        [
+            [11, 12, 13, 14, 32, 1, 0, 0, 0, 0],
+            [11, 15, 12, 13, 14, 47, 1, 0, 0, 0],
+        ],
+        dtype=torch.long,
+    )
+    roles = torch.tensor(
+        [
+            [ROLE_PROMPT, ROLE_PROMPT, ROLE_PROMPT, ROLE_PROMPT, ROLE_ANSWER, ROLE_EOS, ROLE_PAD, ROLE_PAD, ROLE_PAD, ROLE_PAD],
+            [ROLE_PROMPT, ROLE_PROMPT, ROLE_PROMPT, ROLE_PROMPT, ROLE_PROMPT, ROLE_ANSWER, ROLE_EOS, ROLE_PAD, ROLE_PAD, ROLE_PAD],
+        ],
+        dtype=torch.uint8,
+    )
+    vm = roles != ROLE_PAD
+    tw = torch.where(roles == ROLE_ANSWER, 6.0, torch.where(vm, 0.25, 0.0))
+
+    mb = Microbatch(
+        input_ids=x,
+        targets=y,
+        token_weights=tw,
+        roles=roles,
+        domains=["prontoqa", "prontoqa"],
+        valid_mask=vm,
+    )
+    sb = StepBatch([mb], float(tw.sum().item()), int(vm.sum().item()), {})
+
+    seen_neg_ids: list[torch.Tensor] = []
+    seen_h_neg3: list[torch.Tensor] = []
+    orig_fwd = model.forward
+    orig_energy = model.critic.energy
+    energy_calls: list[torch.Tensor] = []
+
+    def spy_fwd(*a, **kw):
+        if "aux_neg_ids" in kw and kw["aux_neg_ids"] is not None:
+            seen_neg_ids.append(kw["aux_neg_ids"].detach().clone())
+        energy_calls.clear()
+        out = orig_fwd(*a, **kw)
+        # In contrastive block, e_pos, e_n1, e_n2, e_n3 are the 4 energy calls right after descent
+        seen_h_neg3.append(energy_calls[7 + 3].detach().clone())  # r_grad=6 => 7 descent calls, then pos, n1, n2, n3
+        return out
+
+    def spy_energy(h, *a, **kw):
+        energy_calls.append(h.detach().clone())
+        return orig_energy(h, *a, **kw)
+
+    monkeypatch.setattr(model, "forward", spy_fwd)
+    monkeypatch.setattr(model.critic, "energy", spy_energy)
+
+    _gradients(replace(recipe, grad_clip=1e6), model, opt, sb, cycles=6)
+    assert len(seen_neg_ids) == 2
+    # Row 0 (Twin A, answer=32 at pos 4) MUST get negative token 47 at pos 4!
+    assert int(seen_neg_ids[0][0, 4].item()) == 47
+    # Row 1 (Twin B, answer=47 at pos 5) MUST get negative token 32 at pos 5!
+    assert int(seen_neg_ids[1][0, 5].item()) == 32
+
+    from models.trapdoor24.model import parameter_free_rms
+
+    exp_neg_a = parameter_free_rms(model.base.tok_emb.weight[47].detach().float(), model.cfg.rmsnorm_eps)
+    exp_neg_b = parameter_free_rms(model.base.tok_emb.weight[32].detach().float(), model.cfg.rmsnorm_eps)
+    torch.testing.assert_close(seen_h_neg3[0][0, 4], exp_neg_a, atol=1e-6, rtol=1e-6)
+    torch.testing.assert_close(seen_h_neg3[1][0, 5], exp_neg_b, atol=1e-6, rtol=1e-6)

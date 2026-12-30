@@ -56,14 +56,15 @@ __device__ __forceinline__ float block_sum_256(float v, float* smem_warp) {
     v = warp_sum(v);
     if (lane == 0) smem_warp[wid] = v;
     __syncthreads();
-    float out = 0.0f;
     if (wid == 0) {
-        out = (lane < WARPS) ? smem_warp[lane] : 0.0f;
+        float out = (lane < WARPS) ? smem_warp[lane] : 0.0f;
         out = warp_sum(out);
         if (lane == 0) smem_warp[0] = out;
     }
     __syncthreads();
-    return smem_warp[0];
+    const float res = smem_warp[0];
+    __syncthreads();
+    return res;
 }
 
 // ============================================================================

@@ -196,6 +196,19 @@ def main() -> None:
         assert la is not None and lb is not None
         torch.testing.assert_close(la[1, 12:], lb[1, 12:], atol=1e-5, rtol=1e-5)
 
+        # Cached multi-token & Best-of-K packed-document isolation
+        kv_pa = model.make_cache(batch_size=2, max_seq_len=32, dtype=torch.float32, device="cpu")
+        kv_pb = model.make_cache(batch_size=2, max_seq_len=32, dtype=torch.float32, device="cpu")
+        model(packed[:, :14], cycles=0, cache=kv_pa, prefix_only=True, intra_doc_mask=True)
+        model(packed_alt[:, :14], cycles=0, cache=kv_pb, prefix_only=True, intra_doc_mask=True)
+        cpa = model(packed[:, 14:], cycles=6, cache=kv_pa, intra_doc_mask=True)[0]
+        cpb = model(packed_alt[:, 14:], cycles=6, cache=kv_pb, intra_doc_mask=True)[0]
+        torch.testing.assert_close(cpa[1], cpb[1], atol=1e-4, rtol=1e-4)
+        torch.testing.assert_close(cpa[1], la[1, 14:], atol=1e-4, rtol=1e-4)
+        bka, _ = model.predict_best_of_k(packed, k_restarts=1, cycles=6)
+        bkb, _ = model.predict_best_of_k(packed_alt, k_restarts=1, cycles=6)
+        torch.testing.assert_close(bka[1], bkb[1], atol=1e-4, rtol=1e-4)
+
         fut_alt = seq.clone()
         fut_alt[:, 10:] = torch.randint(2, 128, (1, 8))
         lf1, _, _ = model(seq, cycles=6, intra_doc_mask=False)
