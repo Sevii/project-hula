@@ -35,6 +35,10 @@ from shared.spectral_graft.comparison import read_curve
 from shared.spectral_graft.pilot import (
     BC_FORMAT,
     BC_RANKS,
+    FFN_ARMS,
+    FFN_FORMAT,
+    FFN_RANKS,
+    FFN_WEIGHTS,
     GEMMA_FORMAT,
     GEMMA_RANKS,
     WIDTH_FORMAT,
@@ -255,9 +259,57 @@ def gemma_tables(base, q, gemma, pin):
 
 
 @torch.no_grad()
+def ffn_tables(base, payload, pin):
+    """Preserve each FFN's internal neuron pairing. Shuffle only residual coordinates."""
+    perm, matrices = payload["perm"], payload["matrices"]
+    order = torch.arange(512)
+    if (
+        set(matrices) != set(FFN_WEIGHTS)
+        or perm.dtype != torch.long
+        or not torch.equal(perm.sort().values, order)
+        or (perm == order).any()
+        or tensor_hash(perm) != pin["permutation_sha256"]
+    ):
+        raise ValueError("Invalid FFN layout or permutation")
+    original_weights = dict(base.named_parameters())
+    aligned, shuffled = {}, {}
+    for name in FFN_WEIGHTS:
+        target, source = original_weights[name], matrices[name]
+        if (
+            source.shape != target.shape
+            or source.dtype != target.dtype
+            or not source.isfinite().all()
+            or source.norm() < 1e-9
+            or tensor_hash(source) != pin["matrices"][name]
+        ):
+            raise ValueError(f"Invalid FFN source {name}")
+        ratio = target.double().square().mean() / source.double().square().mean()
+        w = source * ratio.sqrt().float()
+        aligned[name] = w
+        shuffled[name] = w[perm] if name.endswith(".w_down.weight") else w[:, perm]
+        if torch.equal(w, shuffled[name]) or torch.equal(w, target):
+            raise ValueError("Degenerate FFN arm")
+    return {
+        "GP": {n: aligned[n] for n in FFN_WEIGHTS[:3]},
+        "GPS": aligned,
+        "GPSs": shuffled,
+    }
+
+
+@torch.no_grad()
 def prepare(
-    root, data, *, cpu=False, seed=1729, reference_budget=100, wide=None, gemma=None
+    root,
+    data,
+    *,
+    cpu=False,
+    seed=1729,
+    reference_budget=100,
+    wide=None,
+    gemma=None,
+    ffn=None,
 ):
+    if ffn is not None and gemma is None:
+        raise ValueError("FFN screen requires Gemma 512")
     if reference_budget not in (100, 300) or (reference_budget == 300 and seed == 1729):
         raise ValueError("Use a fresh confirmation seed for the 300M comparison")
     baseline = verify_stage()
@@ -289,6 +341,7 @@ def prepare(
     torch.manual_seed(seed)
     base = Kestrel25Transformer(cfg.model, cfg.kernels).eval()
     start = time.monotonic()
+    blocks = {}
     if wide is not None or gemma is not None:
         if seed != 1729 or reference_budget != 100:
             raise ValueError("Width screen requires the original 100M recipe")
@@ -300,6 +353,10 @@ def prepare(
             values = gemma_tables(
                 base.tok_emb.weight, q, gemma, read(Path("stage.json"))["gemma"]
             )
+            if ffn is not None:
+                fmt, ranks = FFN_FORMAT, FFN_RANKS
+                blocks = ffn_tables(base, ffn, read(Path("stage.json"))["ffn"])
+                values.update(dict.fromkeys(FFN_ARMS, values["G512"]))
         else:
             fmt, ranks = WIDTH_FORMAT, WIDTH_RANKS
             values = width_tables(base.tok_emb.weight, q, wide)
@@ -337,6 +394,8 @@ def prepare(
         student = copy.deepcopy(base)
         if arm != "S":
             student.tok_emb.weight[:, :rank].copy_(values[arm])
+        for name, value in blocks.get(arm, {}).items():
+            student.get_parameter(name).copy_(value)
         patch = make_patch(student, base, arm, rank)
         if (
             seed == 1729
@@ -443,7 +502,7 @@ def assess(root, folder, meta, cfg, arm, curve, patch_hash, *, reference=False):
         raise ValueError("Scoring cohort changed")
     sets = torch.load(path, weights_only=True, map_location="cpu")
     bpb = curve["curve"][str(last)]["bits_per_byte"]
-    width_screen = meta.get("format") in (WIDTH_FORMAT, GEMMA_FORMAT)
+    width_screen = meta.get("format") in (WIDTH_FORMAT, GEMMA_FORMAT, FFN_FORMAT)
     docs = {d: [] for d in DOMAINS}
     scores = {
         d: bits_per_byte(
@@ -543,6 +602,8 @@ def screen(scores, ref, *, reference_budget=100):
 
 def train(root, data, budget, arm):
     meta = read(root / "init/manifest.json")
+    if meta.get("format") == FFN_FORMAT and (budget != 100 or arm not in FFN_ARMS):
+        raise ValueError("Only the three Gemma FFN arms may train at 100M")
     if meta.get("format") == GEMMA_FORMAT and (
         budget != 100 or arm not in ("G128", "G512")
     ):

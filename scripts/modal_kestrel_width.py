@@ -1,4 +1,4 @@
-"""Run the staged Qwen or Gemma width experiment on a single H100."""
+"""Run a staged width or Gemma FFN experiment on a single H100."""
 
 import json
 import tempfile
@@ -12,8 +12,11 @@ from scripts import modal_kestrel_bc as bc
 from scripts.modal_mantis import gpu_options
 
 GEMMA = Path("gemma512.pt").is_file()
-app = modal.App("hula-kestrel25-gemma-base" if GEMMA else "hula-kestrel25-qwen-width")
+FFN = Path("gemma_ffn.pt").is_file()
 VOLUME = "hula-kestrel25-gemma-base" if GEMMA else "hula-kestrel25-graft-width"
+if FFN:
+    VOLUME = "hula-kestrel25-gemma-ffn"
+app = modal.App(VOLUME if GEMMA else "hula-kestrel25-qwen-width")
 runs = modal.Volume.from_name(VOLUME, create_if_missing=True, version=2)
 image = bc.image
 for source in (
@@ -23,11 +26,23 @@ for source in (
     "docs/audits/kestrel25_h100_bc_v1.json",
 ):
     image = image.add_local_file(source, f"/root/{source}")
+if FFN:
+    for source in (
+        "gemma_ffn.pt",
+        "ffn_lua.json",
+        "scripts/kestrel_ffn.py",
+        "docs/audits/kestrel25_gemma_base_width_v1.json",
+    ):
+        image = image.add_local_file(source, f"/root/{source}")
 options = gpu_options(image, "H100!", bc.data, runs)
 options["volumes"]["/starter"] = bc.old.with_mount_options(read_only=True)
-LIMIT = 40 * 60
+LIMIT = (55 if FFN else 40) * 60
+WORKER = "scripts.kestrel_ffn" if FFN else "scripts.kestrel_width"
+FFN_ACTIONS = ("prepare", "GP", "GPS", "GPSs", "compare")
 GEMMA_ACTIONS = ("prepare", "G128", "G512", "compare")
 ACTIONS = GEMMA_ACTIONS if GEMMA else ("prepare", "Q256", "Q512", "compare")
+if FFN:
+    ACTIONS = FFN_ACTIONS
 
 
 def stage_data(pin):
@@ -35,6 +50,8 @@ def stage_data(pin):
 
     if bc.sha(Path("stage.json")) != pin:
         raise ValueError("Worker stage mismatch")
+    if FFN != ("ffn" in bc.read(Path("stage.json"))):
+        raise ValueError("Wrong FFN experiment")
     dest = Path("/tmp/shards_8k_kestrel_v3")
     if not dest.exists():
         shutil.copytree("/shards", dest, copy_function=shutil.copyfile)
@@ -47,7 +64,7 @@ def invoke(root, action, timeout):
     if timeout < 1:
         raise TimeoutError("Width comparison reached the worker limit")
     subprocess.run(
-        [sys.executable, "-u", "-m", "scripts.kestrel_width", action, str(root)],
+        [sys.executable, "-u", "-m", WORKER, action, str(root)],
         check=True,
         timeout=timeout,
     )
@@ -146,5 +163,7 @@ def main(check_only: bool = False):
     batch = uuid.uuid4().hex
     with Path("width_launch.json").open("x") as out:
         json.dump({"volume": VOLUME, "batch": batch, "stage": pin}, out, indent=2)
-    print(f"One H100 | {VOLUME}/{batch} | 40-minute worker limit", flush=True)
+    print(
+        f"One H100 | {VOLUME}/{batch} | {LIMIT // 60}-minute worker limit", flush=True
+    )
     print(json.dumps(run.remote(batch, checked), indent=2))

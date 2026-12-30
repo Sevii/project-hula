@@ -21,7 +21,7 @@ Wave-4 Binding Fixes:
 from __future__ import annotations
 
 import math
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from typing import Any, Literal, get_args
 
 import torch
@@ -30,7 +30,18 @@ import torch.nn.functional as F
 from torch.nn.attention import SDPBackend, sdpa_kernel
 from torch.utils.checkpoint import checkpoint
 
+import models.bombardier30.kernels  # noqa: F401
 from models.bombardier30.config import BOMBARDIER30_ARCH, Bombardier30ModelConfig
+from models.bombardier30.kernels.custom.energy_ops import (
+    bombardier_critic_cross_attn_bwd_dq,
+    bombardier_critic_cross_attn_fwd_lse,
+    bombardier_critic_q_norm_rope_bwd_raw,
+    bombardier_critic_q_norm_rope_custom,
+    bombardier_critic_rms_scale_bwd_raw,
+    bombardier_critic_rms_scale_fwd_raw,
+    bombardier_critic_swiglu_scaled_bwd_raw,
+    bombardier_critic_swiglu_scaled_custom,
+)
 from models.mantis50.model import Mantis50Transformer
 from models.mantis_turbo.model import exit_boundary
 from models.trapdoor24.model import (
@@ -287,6 +298,7 @@ class EnergyCriticBlock(nn.Module):
         self.register_buffer("_u_g", torch.zeros(cfg.d_ff_critic), persistent=True)
         self.register_buffer("_u_u", torch.zeros(cfg.d_ff_critic), persistent=True)
         self.register_buffer("_u_d", torch.zeros(cfg.d_model), persistent=True)
+        self._cached_inv_sigmas: torch.Tensor | None = None
 
         self.reset_parameters(cfg.init_std)
 
@@ -305,8 +317,59 @@ class EnergyCriticBlock(nn.Module):
             buf.copy_(_init_top_left_singular_vec(proj.weight))
 
     @torch.no_grad()
-    def update_spectral_probes(self, *, n_iters: int = 8) -> None:
+    def compute_inv_sigmas(self, *, n_iters: int = 8, backend: str = "torch") -> torch.Tensor:
+        """Compute `[5]` FP32 `inv_sigma = 1 / max(1, ||W||_2)` scalars for `(wq, wo, w_gate, w_up, w_down)`."""
+        if backend != "torch" and self.wq.weight.is_cuda:
+            sig_fn = get_op("bombardier_critic_block_sigmas", backend)  # type: ignore[arg-type]
+            inv_s, *_ = sig_fn(
+                self.wq.weight,
+                self._u_q,
+                self.wo.weight,
+                self._u_o,
+                self.w_gate.weight,
+                self._u_g,
+                self.w_up.weight,
+                self._u_u,
+                self.w_down.weight,
+                self._u_d,
+                n_iters,
+            )
+            return inv_s
+        vals = [
+            1.0 / _power_iter_spectral(proj.weight, buf, n_iters=n_iters)[0]
+            for proj, buf in (
+                (self.wq, self._u_q),
+                (self.wo, self._u_o),
+                (self.w_gate, self._u_g),
+                (self.w_up, self._u_u),
+                (self.w_down, self._u_d),
+            )
+        ]
+        return torch.stack(vals, dim=0).to(dtype=torch.float32)
+
+    @torch.no_grad()
+    def update_spectral_probes(self, *, n_iters: int = 8, backend: str = "torch") -> None:
         """Advance persisted power-iteration probes once per training step outside autograd/checkpoint graphs."""
+        bufs = (self._u_q, self._u_o, self._u_g, self._u_u, self._u_d)
+        if backend != "torch" and self.wq.weight.is_cuda and not any(b.is_inference() for b in bufs):
+            sig_fn = get_op("bombardier_critic_block_sigmas", backend)  # type: ignore[arg-type]
+            _, uq_n, uo_n, ug_n, uu_n, ud_n = sig_fn(
+                self.wq.weight,
+                self._u_q,
+                self.wo.weight,
+                self._u_o,
+                self.w_gate.weight,
+                self._u_g,
+                self.w_up.weight,
+                self._u_u,
+                self.w_down.weight,
+                self._u_d,
+                n_iters,
+            )
+            for buf, u_new in zip(bufs, (uq_n, uo_n, ug_n, uu_n, ud_n), strict=True):
+                buf.copy_(u_new.to(dtype=buf.dtype))
+            return
+
         for proj, buf in (
             (self.wq, self._u_q),
             (self.wo, self._u_o),
@@ -326,9 +389,65 @@ class EnergyCriticBlock(nn.Module):
         q_cos: torch.Tensor,
         q_sin: torch.Tensor,
         attn_mask: torch.Tensor | None,
+        *,
+        k_bounds: tuple[torch.Tensor, torch.Tensor] | None = None,
+        kv_raw: tuple[torch.Tensor, torch.Tensor] | None = None,
+        allow_custom_1st_order: bool = False,
+        kernels: KernelConfig | None = None,
+        inv_sigmas: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Run one FP32 spectral-normed verification block on `h [B, N_q, D]`."""
         b, n_q, d = h.shape
+        inv_s = inv_sigmas if inv_sigmas is not None else self._cached_inv_sigmas
+        if inv_s is not None:
+            inv_sq, inv_so, inv_sg, inv_su, inv_sd = inv_s[0], inv_s[1], inv_s[2], inv_s[3], inv_s[4]
+            wq_w = _safe_param(self.wq.weight).float()
+            wo_w = _safe_param(self.wo.weight).float()
+            wg_w = _safe_param(self.w_gate.weight).float()
+            wu_w = _safe_param(self.w_up.weight).float()
+            wd_w = _safe_param(self.w_down.weight).float()
+
+            if (
+                allow_custom_1st_order
+                and h.is_cuda
+                and k_bounds is not None
+                and kernels is not None
+                and kernels.backend_for("bombardier_critic_cross_attn") != "torch"
+            ):
+                q_rope_fn = get_op("bombardier_critic_q_norm_rope", kernels.backend_for("bombardier_critic_q_norm_rope"))
+                attn_fn = get_op("bombardier_critic_cross_attn", kernels.backend_for("bombardier_critic_cross_attn"))
+                sw_fn = get_op("bombardier_critic_swiglu_scaled", kernels.backend_for("bombardier_critic_swiglu_scaled"))
+
+                z_a = F.rms_norm(h.float(), (d,), _safe_param(self.attn_norm.weight).float(), self.attn_norm.eps) * inv_sq
+                q_proj = F.linear(z_a, wq_w).view(b, n_q, self.n_q_heads, self.head_dim)
+                q = q_rope_fn(q_proj, _safe_param(self.q_norm.weight).float(), q_cos, q_sin, self.rotary_dim, self.q_norm.eps)
+                k_in, v_in = kv_raw if kv_raw is not None else (k_exp, v_exp)
+                attn_out = attn_fn(q, k_in, v_in, k_bounds[0], k_bounds[1])
+                h = h + F.linear(attn_out.transpose(1, 2).contiguous().view(b, n_q, d), wo_w) * inv_so
+
+                z_m = F.rms_norm(h.float(), (d,), _safe_param(self.mlp_norm.weight).float(), self.mlp_norm.eps)
+                act = sw_fn(F.linear(z_m, wg_w), F.linear(z_m, wu_w), inv_sg, inv_su, inv_sd)
+                h = h + F.linear(act, wd_w)
+                return h
+
+            # Double-backward-safe (`create_graph=True`) path using cached inv_sigmas (zero weight copies!)
+            z_a = parameter_free_rms(h.float(), self.attn_norm.eps) * _safe_param(self.attn_norm.weight).float() * inv_sq
+            q = F.linear(z_a, wq_w).view(b, n_q, self.n_q_heads, self.head_dim).transpose(1, 2)
+            q_normed = (
+                q.float()
+                * torch.rsqrt(q.float().pow(2).mean(dim=-1, keepdim=True) + self.q_norm.eps)
+                * _safe_param(self.q_norm.weight).float()
+            )
+            q = apply_partial_rope_single(q_normed, q_cos, q_sin, self.rotary_dim)
+            with sdpa_kernel([SDPBackend.MATH]):
+                attn_out = F.scaled_dot_product_attention(q, k_exp, v_exp, attn_mask=attn_mask, is_causal=False)
+            h = h + F.linear(attn_out.transpose(1, 2).contiguous().view(b, n_q, d), wo_w) * inv_so
+
+            z_m = parameter_free_rms(h.float(), self.mlp_norm.eps) * _safe_param(self.mlp_norm.weight).float()
+            act = F.silu(F.linear(z_m, wg_w) * inv_sg) * (F.linear(z_m, wu_w) * inv_su) * inv_sd
+            h = h + F.linear(act, wd_w)
+            return h
+
         z_a = parameter_free_rms(h.float(), self.attn_norm.eps) * _safe_param(self.attn_norm.weight).float()
         wq_sn = _spectral_norm_weight(self.wq.weight.float(), self._u_q)
         wo_sn = _spectral_norm_weight(self.wo.weight.float(), self._u_o)
@@ -363,9 +482,27 @@ class EnergyCritic(nn.Module):
         nn.init.normal_(self.w_energy.weight, mean=0.0, std=cfg.init_std)
 
     @torch.no_grad()
-    def update_spectral_probes(self, *, n_iters: int = 8) -> None:
+    def update_spectral_probes(self, *, n_iters: int = 8, backend: str = "torch") -> None:
         for blk in self.blocks:
-            blk.update_spectral_probes(n_iters=n_iters)
+            blk.update_spectral_probes(n_iters=n_iters, backend=backend)
+
+    @contextmanager
+    def spectral_cache(self, *, n_iters: int = 8, backend: str = "torch"):
+        """Compute and cache read-only spectral `inv_sigma` scalars once across all critic calls in a forward/gen."""
+        if all(blk._cached_inv_sigmas is not None for blk in self.blocks):
+            yield
+            return
+        prev = [blk._cached_inv_sigmas for blk in self.blocks]
+        try:
+            for blk in self.blocks:
+                blk._cached_inv_sigmas = blk.compute_inv_sigmas(n_iters=n_iters, backend=backend)
+            yield
+        finally:
+            for blk, p in zip(self.blocks, prev, strict=True):
+                blk._cached_inv_sigmas = p
+
+    def snapshot_inv_sigmas(self) -> tuple[torch.Tensor | None, ...]:
+        return tuple(blk._cached_inv_sigmas for blk in self.blocks)
 
     def energy(
         self,
@@ -375,13 +512,150 @@ class EnergyCritic(nn.Module):
         q_cos: torch.Tensor,
         q_sin: torch.Tensor,
         attn_mask: torch.Tensor | None,
+        *,
+        k_bounds: tuple[torch.Tensor, torch.Tensor] | None = None,
+        kv_raw: tuple[torch.Tensor, torch.Tensor] | None = None,
+        allow_custom_1st_order: bool = False,
+        kernels: KernelConfig | None = None,
+        inv_sigmas_per_blk: tuple[torch.Tensor | None, ...] | None = None,
     ) -> torch.Tensor:
         """Return non-negative FP32 energy `E_psi(h) = 0.5 * ||W_energy c_2(h)||_2^2` of shape `[B, N_q]`."""
         c = h.float()
-        for blk in self.blocks:
-            c = blk(c, k_exp, v_exp, q_cos, q_sin, attn_mask)
+        for idx, blk in enumerate(self.blocks):
+            inv_s = inv_sigmas_per_blk[idx] if inv_sigmas_per_blk is not None else None
+            c = blk(
+                c,
+                k_exp,
+                v_exp,
+                q_cos,
+                q_sin,
+                attn_mask,
+                k_bounds=k_bounds,
+                kv_raw=kv_raw,
+                allow_custom_1st_order=allow_custom_1st_order,
+                kernels=kernels,
+                inv_sigmas=inv_s,
+            )
         proj = F.linear(c, _safe_param(self.w_energy.weight).float())
         return 0.5 * proj.pow(2).sum(dim=-1)
+
+    @torch.no_grad()
+    def energy_and_grad_analytic(
+        self,
+        h: torch.Tensor,
+        k_mem: torch.Tensor,
+        v_mem: torch.Tensor,
+        q_cos: torch.Tensor,
+        q_sin: torch.Tensor,
+        k_bounds: tuple[torch.Tensor, torch.Tensor],
+        *,
+        kernels: KernelConfig,
+        compute_grad: bool = True,
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """Zero-autograd exact FP32 critic energy + analytic `dE/dh` for decode/Best-of-K and training prefix steps."""
+        b, n_q, d = h.shape
+        m = b * n_q
+        inv_sigs = [
+            blk._cached_inv_sigmas
+            if blk._cached_inv_sigmas is not None
+            else blk.compute_inv_sigmas(backend=kernels.backend_for("bombardier_critic_block_sigmas"))
+            for blk in self.blocks
+        ]
+
+        # Ultra-fast Blackwell warp-GEMV + Split-KV path for decode (M=1) and Best-of-K (M<=8)
+        if (
+            m <= 8
+            and len(self.blocks) == 2
+            and h.is_cuda
+            and kernels.backend_for("bombardier_critic_energy_grad_decode") != "torch"
+        ):
+            b0, b1 = self.blocks[0], self.blocks[1]
+            eg_fn = get_op(
+                "bombardier_critic_energy_grad_decode", kernels.backend_for("bombardier_critic_energy_grad_decode")
+            )
+            e, gh = eg_fn(
+                h.float(),
+                k_mem,
+                v_mem,
+                q_cos,
+                q_sin,
+                k_bounds[0],
+                k_bounds[1],
+                b0.attn_norm.weight,
+                b0.wq.weight,
+                b0.q_norm.weight,
+                b0.wo.weight,
+                b0.mlp_norm.weight,
+                b0.w_gate.weight,
+                b0.w_up.weight,
+                b0.w_down.weight,
+                inv_sigs[0],
+                b1.attn_norm.weight,
+                b1.wq.weight,
+                b1.q_norm.weight,
+                b1.wo.weight,
+                b1.mlp_norm.weight,
+                b1.w_gate.weight,
+                b1.w_up.weight,
+                b1.w_down.weight,
+                inv_sigs[1],
+                self.w_energy.weight,
+                b0.rotary_dim,
+                b0.attn_norm.eps,
+                compute_grad,
+            )
+            return e, (gh if compute_grad else None)
+
+        # Analytic large-N_q path (training prefix steps N_sup=512 & long eval sequences): cuBLAS dX GEMMs + fused ops
+        ks, ke = k_bounds
+        ones_s = torch.ones((1,), dtype=torch.float32, device=h.device)
+        c = h.float()
+        saved: list[tuple[torch.Tensor, ...]] = []
+        for blk, inv_s in zip(self.blocks, inv_sigs, strict=True):
+            h_in = c
+            z_a = bombardier_critic_rms_scale_fwd_raw(h_in, blk.attn_norm.weight.float(), inv_s[0], blk.attn_norm.eps)
+            q_pre = F.linear(z_a, blk.wq.weight.float()).view(b, n_q, blk.n_q_heads, blk.head_dim)
+            q_rot = bombardier_critic_q_norm_rope_custom(
+                q_pre, blk.q_norm.weight.float(), q_cos, q_sin, blk.rotary_dim, blk.q_norm.eps
+            )
+            attn_out, lse = bombardier_critic_cross_attn_fwd_lse(q_rot, k_mem, v_mem, ks, ke)
+            o_flat = attn_out.transpose(1, 2).contiguous().view(b, n_q, d)
+            h_mid = h_in + F.linear(o_flat, blk.wo.weight.float()) * inv_s[1]
+            z_m = bombardier_critic_rms_scale_fwd_raw(h_mid, blk.mlp_norm.weight.float(), ones_s, blk.mlp_norm.eps)
+            g_raw = F.linear(z_m, blk.w_gate.weight.float())
+            u_raw = F.linear(z_m, blk.w_up.weight.float())
+            act = bombardier_critic_swiglu_scaled_custom(g_raw, u_raw, inv_s[2], inv_s[3], inv_s[4])
+            c = h_mid + F.linear(act, blk.w_down.weight.float())
+            if compute_grad:
+                saved.append((h_in, h_mid, q_pre, q_rot, attn_out, lse, g_raw, u_raw))
+
+        we = self.w_energy.weight.float()
+        proj = F.linear(c, we)
+        energy = 0.5 * proj.pow(2).sum(dim=-1)
+        if not compute_grad:
+            return energy, None
+
+        dh = torch.matmul(proj, we)
+        for idx in range(len(self.blocks) - 1, -1, -1):
+            blk = self.blocks[idx]
+            inv_s = inv_sigs[idx]
+            h_in, h_mid, q_pre, q_rot, attn_out, lse, g_raw, u_raw = saved[idx]
+
+            d_act = torch.matmul(dh, blk.w_down.weight.float())
+            dg, du = bombardier_critic_swiglu_scaled_bwd_raw(d_act, g_raw, u_raw, inv_s[2], inv_s[3], inv_s[4])
+            dz_m = torch.matmul(dg, blk.w_gate.weight.float()) + torch.matmul(du, blk.w_up.weight.float())
+            dh_mid = dh + bombardier_critic_rms_scale_bwd_raw(dz_m, h_mid, blk.mlp_norm.weight.float(), ones_s, blk.mlp_norm.eps)
+
+            d_o_flat = torch.matmul(dh_mid, blk.wo.weight.float()) * inv_s[1]
+            d_attn_out = d_o_flat.view(b, n_q, blk.n_q_heads, blk.head_dim).transpose(1, 2).contiguous()
+            dq_rot = bombardier_critic_cross_attn_bwd_dq(q_rot, k_mem, v_mem, attn_out, lse, d_attn_out, ks, ke)
+            dq_pre = bombardier_critic_q_norm_rope_bwd_raw(
+                dq_rot, q_pre, blk.q_norm.weight.float(), q_cos, q_sin, blk.rotary_dim, blk.q_norm.eps
+            ).reshape(b, n_q, d)
+            dz_a = torch.matmul(dq_pre, blk.wq.weight.float())
+            dh = dh_mid + bombardier_critic_rms_scale_bwd_raw(dz_a, h_in, blk.attn_norm.weight.float(), inv_s[0], blk.attn_norm.eps)
+
+        return energy, dh
 
 
 class RiemannianPreconditioner(nn.Module):
@@ -413,7 +687,15 @@ class RiemannianPreconditioner(nn.Module):
             eye = torch.eye(self.w_tangent.weight.shape[0], dtype=self.w_tangent.weight.dtype)
             self.w_tangent.weight.copy_(eye + float(tangent_std) * torch.randn_like(eye))
 
-    def step(self, h: torch.Tensor, grad_h: torch.Tensor, step_idx: int, *, grad_mode: GradMode) -> torch.Tensor:
+    def step(
+        self,
+        h: torch.Tensor,
+        grad_h: torch.Tensor,
+        step_idx: int,
+        *,
+        grad_mode: GradMode,
+        kernels: KernelConfig | None = None,
+    ) -> torch.Tensor:
         """Take one preconditioned Riemannian tangent step on the unit RMS sphere."""
         hf = h.float()
         gf = grad_h.float()
@@ -423,6 +705,45 @@ class RiemannianPreconditioner(nn.Module):
             n_rms = noise.pow(2).mean(dim=-1, keepdim=True).sqrt().clamp_min(1e-6)
             gf = noise * (g_rms / n_rms)
 
+        sign = 1.0 if grad_mode == "flip_sign" else -1.0
+        log_eta_s = self.log_eta[min(int(step_idx), self.max_eta_steps - 1)]
+
+        if (
+            not torch.is_grad_enabled()
+            and hf.is_cuda
+            and kernels is not None
+            and kernels.backend_for("bombardier_riemannian_step_decode") != "torch"
+            and 1 <= (hf.numel() // hf.shape[-1]) <= 8
+        ):
+            dec_fn = get_op(
+                "bombardier_riemannian_step_decode", kernels.backend_for("bombardier_riemannian_step_decode")
+            )
+            return dec_fn(
+                hf,
+                gf,
+                self.w_p1.weight,
+                self.w_p2.weight,
+                self.w_p2.bias,
+                self.w_tangent.weight,
+                log_eta_s,
+                self.precond_max,
+                self.grad_norm_eps,
+                self.eps,
+                sign,
+            )
+
+        if (
+            hf.is_cuda
+            and kernels is not None
+            and kernels.backend_for("bombardier_tangent_sphere_step") != "torch"
+        ):
+            pg_fn = get_op("bombardier_precond_gate", kernels.backend_for("bombardier_precond_gate"))
+            ts_fn = get_op("bombardier_tangent_sphere_step", kernels.backend_for("bombardier_tangent_sphere_step"))
+            p_raw = F.linear(F.silu(F.linear(hf, self.w_p1.weight.float())), self.w_p2.weight.float(), self.w_p2.bias.float())
+            pg = pg_fn(p_raw, gf, self.precond_max)
+            g_step = F.linear(pg, self.w_tangent.weight.float())
+            return ts_fn(hf, g_step, log_eta_s.float(), self.grad_norm_eps, self.eps, sign)
+
         precond = F.softplus(
             F.linear(F.silu(F.linear(hf, self.w_p1.weight.float())), self.w_p2.weight.float(), self.w_p2.bias.float())
         ).clamp(max=self.precond_max)
@@ -430,8 +751,7 @@ class RiemannianPreconditioner(nn.Module):
         # Project onto tangent plane of the unit RMS sphere: g_tan = g - mean(g * h) * h
         g_tan = g_step - (g_step * hf).mean(dim=-1, keepdim=True) * hf
         g_tan_rms = g_tan.pow(2).mean(dim=-1, keepdim=True).sqrt()
-        eta = F.softplus(self.log_eta[min(int(step_idx), self.max_eta_steps - 1)].float())
-        sign = 1.0 if grad_mode == "flip_sign" else -1.0
+        eta = F.softplus(log_eta_s.float())
         h_next = hf + sign * eta * g_tan / (g_tan_rms + self.grad_norm_eps)
         return parameter_free_rms(h_next, self.eps)
 
@@ -678,58 +998,85 @@ class Bombardier30Transformer(Mantis50Transformer):
         lanes = h_sync.unsqueeze(-2) + bc.p_lane.to(h_sync.dtype).view(1, 1, self.cfg.k_lanes, self.cfg.d_model)
 
         use_ckpt = self.cfg.grad_checkpoint_burrow and self.training and torch.is_grad_enabled()
+        mm_dtype = (
+            torch.get_autocast_dtype("cuda")
+            if (lanes.is_cuda and torch.is_autocast_enabled("cuda"))
+            else lanes.dtype
+        )
         first_idx: torch.Tensor | None = None
-        for r in range(self.cfg.r_warm):
-            frz = first_idx if (freeze_burrow1_routing and r > 0) else None
+        with bc.moe.grouped_weight_cache(mm_dtype):
+            for r in range(self.cfg.r_warm):
+                frz = first_idx if (freeze_burrow1_routing and r > 0) else None
 
-            def _run_warm(ln, hs, km, vm, f_idx):
-                return bc.step_mhc(
-                    ln,
-                    hs,
-                    km,
-                    vm,
-                    cos,
-                    sin,
-                    rmsnorm_backend=rmsnorm_b,
-                    swiglu_backend=swiglu_b,
-                    sinkhorn_backend=sinkhorn_b,
-                    mhc_scatter_backend=mhc_sc_b,
-                    mhc_mix_backend=mhc_mw_b,
-                    moe_decode_backend=moe_dec_b,
-                    block_mask=block_mask,
-                    dense_mask=dense_mask,
-                    start_pos=start_pos,
-                    is_cached=cache is not None,
-                    collapse_lanes=collapse_lanes,
-                    frozen_idx=f_idx,
-                    track_load=False,
-                )
+                def _run_warm(ln, hs, km, vm, f_idx):
+                    return bc.step_mhc(
+                        ln,
+                        hs,
+                        km,
+                        vm,
+                        cos,
+                        sin,
+                        rmsnorm_backend=rmsnorm_b,
+                        swiglu_backend=swiglu_b,
+                        sinkhorn_backend=sinkhorn_b,
+                        mhc_scatter_backend=mhc_sc_b,
+                        mhc_mix_backend=mhc_mw_b,
+                        moe_decode_backend=moe_dec_b,
+                        block_mask=block_mask,
+                        dense_mask=dense_mask,
+                        start_pos=start_pos,
+                        is_cached=cache is not None,
+                        collapse_lanes=collapse_lanes,
+                        frozen_idx=f_idx,
+                        track_load=False,
+                    )
 
-            if use_ckpt:
-                lanes, idx, _ = checkpoint(_run_warm, lanes, h_sync, k_mem_full, v_mem_full, frz, use_reentrant=False)
-            else:
-                lanes, idx, _ = _run_warm(lanes, h_sync, k_mem_full, v_mem_full, frz)
-            if track_load:
-                bc.moe.record_load(idx, valid_bool)
-            if r == 0:
-                first_idx = idx.detach()
+                if use_ckpt:
+                    lanes, idx, _ = checkpoint(_run_warm, lanes, h_sync, k_mem_full, v_mem_full, frz, use_reentrant=False)
+                else:
+                    lanes, idx, _ = _run_warm(lanes, h_sync, k_mem_full, v_mem_full, frz)
+                if track_load:
+                    bc.moe.record_load(idx, valid_bool)
+                if r == 0:
+                    first_idx = idx.detach()
 
         # Pool 4 lanes -> post_anchor -> Coda SwiGLU -> unit-RMS `h_0` (Post-Coda Wave-4 binding!)
-        with torch.autocast(device_type=lanes.device.type, enabled=False):
-            normed_l = parameter_free_rms(lanes.float(), self.cfg.rmsnorm_eps)
-            ro_scores = torch.einsum("btkd,kd->btk", normed_l, m.coda.w_ro.float()) + m.coda.b_ro.float()
-            w_ro = F.softmax(ro_scores, dim=-1)
-            p_warm = (lanes.float() * w_ro.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
+        lane_pool_b = self.kernels.backend_for("bombardier_lane_pool")
+        if lane_pool_b != "torch" and lanes.is_cuda:
+            lp_fn = get_op("bombardier_lane_pool", lane_pool_b)  # type: ignore[arg-type]
+            p_warm = lp_fn(lanes, m.coda.w_ro, m.coda.b_ro, self.cfg.rmsnorm_eps)
+        else:
+            with torch.autocast(device_type=lanes.device.type, enabled=False):
+                normed_l = parameter_free_rms(lanes.float(), self.cfg.rmsnorm_eps)
+                ro_scores = torch.einsum("btkd,kd->btk", normed_l, m.coda.w_ro.float()) + m.coda.b_ro.float()
+                w_ro = F.softmax(ro_scores, dim=-1)
+                p_warm = (lanes.float() * w_ro.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
 
-        h_bridged, _ = self.post_anchor(p_warm, h_sync)
-        x_exit = exit_boundary(
-            h_bridged,
-            h_sync,
-            normalize=self.cfg.exit_normalize,
-            alpha=self.cfg.exit_sync_alpha,
-            eps=self.cfg.rmsnorm_eps,
-        )
-        zc = m.coda.coda_norm(x_exit, rmsnorm_b)
+        anchor_exit_b = self.kernels.backend_for("bombardier_anchor_exit_norm")
+        if anchor_exit_b != "torch" and p_warm.is_cuda:
+            uh = parameter_free_rms(p_warm, self.post_anchor.rmsnorm_eps)
+            ua = parameter_free_rms(h_sync, self.post_anchor.rmsnorm_eps)
+            gate_raw = self.post_anchor.w_up(F.silu(self.post_anchor.w_down(torch.cat((uh, ua), dim=-1))))
+            ae_fn = get_op("bombardier_anchor_exit_norm", anchor_exit_b)  # type: ignore[arg-type]
+            x_exit, zc = ae_fn(
+                gate_raw,
+                p_warm,
+                h_sync,
+                m.coda.coda_norm.weight,
+                self.cfg.exit_normalize,
+                self.cfg.exit_sync_alpha,
+                self.cfg.rmsnorm_eps,
+            )
+        else:
+            h_bridged, _ = self.post_anchor(p_warm, h_sync)
+            x_exit = exit_boundary(
+                h_bridged,
+                h_sync,
+                normalize=self.cfg.exit_normalize,
+                alpha=self.cfg.exit_sync_alpha,
+                eps=self.cfg.rmsnorm_eps,
+            )
+            zc = m.coda.coda_norm(x_exit, rmsnorm_b)
         swiglu_fn = get_op("swiglu", swiglu_b)  # type: ignore[arg-type]
         h_coda = x_exit + m.coda.w_down(swiglu_fn(m.coda.w_gate(zc), m.coda.w_up(zc)))
         h_0 = parameter_free_rms(h_coda.float(), self.cfg.rmsnorm_eps)  # [B, T, D] FP32 on unit RMS sphere
@@ -743,14 +1090,19 @@ class Bombardier30Transformer(Mantis50Transformer):
         *,
         start_pos: int,
         doc_ids: torch.Tensor | None,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None]:
-        """Prepare FP32 `(k_exp, v_exp, q_cos, q_sin, attn_mask)` for critic queries at positions `pos_idx [B, N_q]`."""
+        need_dense_kv: bool = True,
+    ) -> tuple[
+        torch.Tensor | None,
+        torch.Tensor | None,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor | None,
+        tuple[torch.Tensor, torch.Tensor],
+    ]:
+        """Prepare critic RoPE tables, compact `[k_start, k_end]` KV bounds, and optional dense FP32 `(k_exp, v_exp, mask)`."""
         b, n_q = pos_idx.shape
         device = k_mem_full.device
         k_len = k_mem_full.shape[2]
-        n_rep = self.cfg.n_q_heads // self.cfg.n_kv_heads
-        k_exp = (k_mem_full.repeat_interleave(n_rep, dim=1) if n_rep > 1 else k_mem_full).float()
-        v_exp = (v_mem_full.repeat_interleave(n_rep, dim=1) if n_rep > 1 else v_mem_full).float()
 
         abs_pos = start_pos + pos_idx  # [B, N_q]
         cos_tbl = self.base.rope_cos[0, 0]  # [max_len, hd//2]
@@ -758,21 +1110,36 @@ class Bombardier30Transformer(Mantis50Transformer):
         q_cos = cos_tbl[abs_pos].unsqueeze(1)  # [B, 1, N_q, hd//2]
         q_sin = sin_tbl[abs_pos].unsqueeze(1)
 
+        k_end = abs_pos.clamp(max=k_len - 1).to(torch.int32).contiguous()
+        if doc_ids is None:
+            k_start = torch.zeros_like(k_end)
+        else:
+            q_doc = doc_ids.gather(1, abs_pos)
+            k_start = torch.searchsorted(doc_ids.contiguous(), q_doc.contiguous(), side="left").to(torch.int32).contiguous()
+        k_bounds = (k_start, k_end)
+
+        if not need_dense_kv:
+            return None, None, q_cos, q_sin, None, k_bounds
+
+        n_rep = self.cfg.n_q_heads // self.cfg.n_kv_heads
+        k_exp = (k_mem_full.repeat_interleave(n_rep, dim=1) if n_rep > 1 else k_mem_full).float()
+        v_exp = (v_mem_full.repeat_interleave(n_rep, dim=1) if n_rep > 1 else v_mem_full).float()
+
         if n_q == 1 and doc_ids is None and start_pos + 1 == k_len:
-            return k_exp, v_exp, q_cos, q_sin, None
+            return k_exp, v_exp, q_cos, q_sin, None, k_bounds
 
         kv_pos = torch.arange(k_len, device=device, dtype=torch.long)
         allow = kv_pos.view(1, 1, k_len) <= abs_pos.unsqueeze(-1)  # [B, N_q, k_len]
         if doc_ids is not None:
             q_doc = doc_ids.gather(1, abs_pos)  # [B, N_q] — MUST use absolute positions when cache is active!
             allow = allow & (doc_ids.unsqueeze(1) == q_doc.unsqueeze(-1))
-        return k_exp, v_exp, q_cos, q_sin, allow.unsqueeze(1)
+        return k_exp, v_exp, q_cos, q_sin, allow.unsqueeze(1), k_bounds
 
     def _run_energy_descent(
         self,
         h_init: torch.Tensor,
-        k_exp: torch.Tensor,
-        v_exp: torch.Tensor,
+        k_exp: torch.Tensor | None,
+        v_exp: torch.Tensor | None,
         q_cos: torch.Tensor,
         q_sin: torch.Tensor,
         attn_mask: torch.Tensor | None,
@@ -780,6 +1147,8 @@ class Bombardier30Transformer(Mantis50Transformer):
         r_grad: int,
         grad_mode: GradMode,
         create_graph_steps: int,
+        k_bounds: tuple[torch.Tensor, torch.Tensor] | None = None,
+        kv_raw: tuple[torch.Tensor, torch.Tensor] | None = None,
     ) -> tuple[torch.Tensor, list[torch.Tensor], list[torch.Tensor]]:
         """Execute `r_grad` Riemannian preconditioned energy-gradient steps on the unit RMS sphere.
 
@@ -795,29 +1164,99 @@ class Bombardier30Transformer(Mantis50Transformer):
         if r_grad <= 0:
             return h, energies, prefix_states
 
+        is_energy_patched = ("energy" in self.critic.__dict__) or (type(self.critic).energy is not EnergyCritic.energy)
+        use_custom_analytic = (
+            (not is_energy_patched)
+            and h.is_cuda
+            and k_bounds is not None
+            and kv_raw is not None
+            and self.kernels.backend_for("bombardier_critic_cross_attn") != "torch"
+        )
+
         if is_train_grad:
-            # Detach K/V context inside energy-gradient computation for clean critic shaping & lower VRAM
-            km = k_exp.detach()
-            vm = v_exp.detach()
+            km = k_exp.detach() if k_exp is not None else None
+            vm = v_exp.detach() if v_exp is not None else None
+            kv_raw_d = (kv_raw[0].detach(), kv_raw[1].detach()) if kv_raw is not None else None
             cg_start = max(0, r_grad - max(1, int(create_graph_steps)))
             for r in range(r_grad):
                 use_cg = r >= cg_start
                 if not use_cg:
                     prefix_states.append(h.detach())
-                h_req = h if use_cg else h.detach().requires_grad_(True)
-                if not h_req.requires_grad:
-                    h_req = h_req.requires_grad_(True)
                 with torch.autocast(device_type=h.device.type, enabled=False):
-                    e_vec = self.critic.energy(h_req, km, vm, q_cos, q_sin, attn_mask)
-                    energies.append(e_vec if use_cg else e_vec.detach())
-                    (grad_h,) = torch.autograd.grad(e_vec.sum(), h_req, create_graph=use_cg, retain_graph=use_cg)
-                    h_step_in = h_req if use_cg else h
-                    h = self.precond.step(h_step_in, grad_h, r, grad_mode=grad_mode)
+                    if (not use_cg) and use_custom_analytic:
+                        assert kv_raw_d is not None and k_bounds is not None
+                        e_vec, grad_h = self.critic.energy_and_grad_analytic(
+                            h.detach(), kv_raw_d[0], kv_raw_d[1], q_cos, q_sin, k_bounds, kernels=self.kernels, compute_grad=True
+                        )
+                        assert grad_h is not None
+                        energies.append(e_vec.detach())
+                        h = self.precond.step(h, grad_h, r, grad_mode=grad_mode, kernels=self.kernels)
+                    else:
+                        assert km is not None and vm is not None
+                        h_req = h if use_cg else h.detach().requires_grad_(True)
+                        if not h_req.requires_grad:
+                            h_req = h_req.requires_grad_(True)
+                        if is_energy_patched:
+                            e_vec = self.critic.energy(h_req, km, vm, q_cos, q_sin, attn_mask)
+                        else:
+                            e_vec = self.critic.energy(
+                                h_req,
+                                km,
+                                vm,
+                                q_cos,
+                                q_sin,
+                                attn_mask,
+                                k_bounds=k_bounds,
+                                kv_raw=kv_raw_d,
+                                allow_custom_1st_order=not use_cg,
+                                kernels=self.kernels,
+                            )
+                        energies.append(e_vec if use_cg else e_vec.detach())
+                        (grad_h,) = torch.autograd.grad(e_vec.sum(), h_req, create_graph=use_cg, retain_graph=use_cg)
+                        h_step_in = h_req if use_cg else h
+                        h = self.precond.step(h_step_in, grad_h, r, grad_mode=grad_mode, kernels=self.kernels)
             with torch.autocast(device_type=h.device.type, enabled=False):
-                energies.append(self.critic.energy(h, km, vm, q_cos, q_sin, attn_mask))
+                if is_energy_patched:
+                    assert km is not None and vm is not None
+                    energies.append(self.critic.energy(h, km, vm, q_cos, q_sin, attn_mask))
+                else:
+                    energies.append(
+                        self.critic.energy(
+                            h,
+                            km if km is not None else kv_raw_d[0],  # type: ignore[index]
+                            vm if vm is not None else kv_raw_d[1],  # type: ignore[index]
+                            q_cos,
+                            q_sin,
+                            attn_mask,
+                            k_bounds=k_bounds,
+                            kv_raw=kv_raw_d,
+                            allow_custom_1st_order=True,
+                            kernels=self.kernels,
+                        )
+                    )
             return h, energies, prefix_states
 
-        # Inference / eval path (safe under BOTH `torch.no_grad()` AND `@torch.inference_mode()`!)
+        # Zero-autograd Blackwell analytic eval / decode / Best-of-K path (100% inference_mode-safe!)
+        if use_custom_analytic:
+            assert kv_raw is not None and k_bounds is not None
+            km_r, vm_r = kv_raw
+            h_cur = h.detach()
+            with torch.no_grad(), torch.autocast(device_type=h_cur.device.type, enabled=False):
+                for r in range(r_grad):
+                    e_vec, grad_h = self.critic.energy_and_grad_analytic(
+                        h_cur, km_r, vm_r, q_cos, q_sin, k_bounds, kernels=self.kernels, compute_grad=True
+                    )
+                    assert grad_h is not None
+                    energies.append(e_vec)
+                    h_cur = self.precond.step(h_cur, grad_h, r, grad_mode=grad_mode, kernels=self.kernels)
+                e_fin, _ = self.critic.energy_and_grad_analytic(
+                    h_cur, km_r, vm_r, q_cos, q_sin, k_bounds, kernels=self.kernels, compute_grad=False
+                )
+                energies.append(e_fin)
+            return h_cur, energies, prefix_states
+
+        # Inference / eval torch fallback (safe under BOTH `torch.no_grad()` AND `@torch.inference_mode()`!)
+        assert k_exp is not None and v_exp is not None
         with torch.inference_mode(False), torch.enable_grad():
             h_cur = h.detach().clone()
             km = k_exp.detach().clone() if k_exp.is_inference() else k_exp.detach()
@@ -868,8 +1307,9 @@ class Bombardier30Transformer(Mantis50Transformer):
             raise ValueError(f"Bombardier30Transformer does not support compare_options={compare_options!r}")
 
         self._last_microbatch_aux = None
+        sig_b = self.kernels.backend_for("bombardier_critic_block_sigmas")
         if self.training and torch.is_grad_enabled():
-            self.critic.update_spectral_probes()
+            self.critic.update_spectral_probes(backend=sig_b)
         b, t = input_ids.shape
         device = input_ids.device
 
@@ -938,125 +1378,206 @@ class Bombardier30Transformer(Mantis50Transformer):
                 prefix_states: list[torch.Tensor] = []
             else:
                 h_sub_0 = h_0.gather(1, pos_idx.unsqueeze(-1).expand(b, pos_idx.shape[1], self.cfg.d_model))
-                k_exp, v_exp, q_cos, q_sin, attn_mask = self._build_critic_ctx(
-                    k_mem_full, v_mem_full, pos_idx, start_pos=start_pos, doc_ids=doc_ids
+                is_energy_patched = ("energy" in self.critic.__dict__) or (
+                    type(self.critic).energy is not EnergyCritic.energy
                 )
-                h_sub_ref, e_trace, prefix_states = self._run_energy_descent(
-                    h_sub_0,
-                    k_exp,
-                    v_exp,
-                    q_cos,
-                    q_sin,
-                    attn_mask,
-                    r_grad=r_grad,
-                    grad_mode=grad_mode,
-                    create_graph_steps=self.cfg.create_graph_steps,
+                use_custom_critic = (
+                    (not is_energy_patched)
+                    and input_ids.is_cuda
+                    and self.kernels.backend_for("bombardier_critic_cross_attn") != "torch"
                 )
+                need_dense_kv = is_train_grad or (not use_custom_critic)
+                k_exp, v_exp, q_cos, q_sin, attn_mask, k_bounds = self._build_critic_ctx(
+                    k_mem_full,
+                    v_mem_full,
+                    pos_idx,
+                    start_pos=start_pos,
+                    doc_ids=doc_ids,
+                    need_dense_kv=need_dense_kv,
+                )
+                spec_ctx = (
+                    self.critic.spectral_cache(backend=sig_b)
+                    if (sig_b != "torch" and input_ids.is_cuda)
+                    else nullcontext()
+                )
+                with spec_ctx:
+                    h_sub_ref, e_trace, prefix_states = self._run_energy_descent(
+                        h_sub_0,
+                        k_exp,
+                        v_exp,
+                        q_cos,
+                        q_sin,
+                        attn_mask,
+                        r_grad=r_grad,
+                        grad_mode=grad_mode,
+                        create_graph_steps=self.cfg.create_graph_steps,
+                        k_bounds=k_bounds,
+                        kv_raw=(k_mem_full, v_mem_full),
+                    )
 
-                if not is_subset:
-                    h_refined = h_sub_ref
-                elif bool(pos_mask.all().item()):
-                    h_refined = h_0.clone()
-                    h_refined.scatter_(1, pos_idx.unsqueeze(-1).expand_as(h_sub_ref), h_sub_ref)
-                else:
-                    # Batched subset with heterogeneous active lengths: write ONLY unique valid indices!
-                    h_refined = h_0.clone()
-                    for bi in range(b):
-                        n_b = int(pos_mask[bi].sum().item())
-                        if n_b > 0:
-                            idx_b = pos_idx[bi, :n_b]
-                            h_refined[bi, idx_b] = h_sub_ref[bi, :n_b]
+                    if not is_subset:
+                        h_refined = h_sub_ref
+                    elif b == 1 or bool(pos_mask.all().item()):
+                        h_refined = h_0.clone()
+                        h_refined.scatter_(1, pos_idx.unsqueeze(-1).expand_as(h_sub_ref), h_sub_ref)
+                    else:
+                        # Batched subset with heterogeneous active lengths: write ONLY unique valid indices!
+                        h_refined = h_0.clone()
+                        for bi in range(b):
+                            n_b = int(pos_mask[bi].sum().item())
+                            if n_b > 0:
+                                idx_b = pos_idx[bi, :n_b]
+                                h_refined[bi, idx_b] = h_sub_ref[bi, :n_b]
 
-                # Contrastive Basin + Full-Step Strict Monotone Descent auxiliary losses during training
-                if is_train_grad and aux_targets is not None and (
-                    self.cfg.contrast_loss_coeff > 0.0 or self.cfg.monotone_loss_coeff > 0.0
-                ):
-                    y_sub = aux_targets.gather(1, pos_idx)  # [B, N_sup]
-                    sup_valid = pos_mask & y_sub.ne(-100)
-                    if valid_bool is not None:
-                        sup_valid = sup_valid & valid_bool.gather(1, pos_idx)
-                    local_valid_cnt = int(sup_valid.sum().item())
-                    if local_valid_cnt > 0:
-                        denom_sup = float(aux_sup_denom) if aux_sup_denom is not None else float(local_valid_cnt)
-                        km_d, vm_d = k_exp.detach(), v_exp.detach()
-                        with torch.autocast(device_type=device.type, enabled=False):
-                            aux_total = torch.zeros((), device=device, dtype=torch.float32)
-                            if self.cfg.contrast_loss_coeff > 0.0:
-                                y_safe = y_sub.clamp(min=0, max=self.cfg.vocab_size - 1)
-                                h_pos = parameter_free_rms(
-                                    self.base.tok_emb.weight[y_safe].detach().float(), self.cfg.rmsnorm_eps
-                                )
-                                h_neg1 = h_sub_0.detach().float()
-                                h_neg2 = parameter_free_rms(
-                                    h_neg1 + float(self.cfg.neg_noise_std) * torch.randn_like(h_neg1),
-                                    self.cfg.rmsnorm_eps,
-                                )
+                    # Contrastive Basin + Full-Step Strict Monotone Descent auxiliary losses during training
+                    if is_train_grad and aux_targets is not None and (
+                        self.cfg.contrast_loss_coeff > 0.0 or self.cfg.monotone_loss_coeff > 0.0
+                    ):
+                        y_sub = aux_targets.gather(1, pos_idx)  # [B, N_sup]
+                        sup_valid = pos_mask & y_sub.ne(-100)
+                        if valid_bool is not None:
+                            sup_valid = sup_valid & valid_bool.gather(1, pos_idx)
+                        local_valid_cnt = int(sup_valid.sum().item())
+                        if local_valid_cnt > 0:
+                            denom_sup = float(aux_sup_denom) if aux_sup_denom is not None else float(local_valid_cnt)
+                            assert k_exp is not None and v_exp is not None
+                            km_d, vm_d = k_exp.detach(), v_exp.detach()
+                            kv_raw_d = (k_mem_full.detach(), v_mem_full.detach())
+                            inv_snap = self.critic.snapshot_inv_sigmas()
 
-                                # Third negative: aligned counterfactual twin wrong-answer embedding when available!
-                                eff_neg_ids = aux_neg_ids
-                                if eff_neg_ids is None and b >= 2 and aux_domains is not None:
-                                    eff_neg_ids = _build_aligned_twin_neg_ids(
-                                        input_ids, aux_targets, aux_roles, aux_domains, doc_ids, valid_bool
-                                    )
-                                y_roll = torch.roll(y_safe, shifts=1, dims=-1)
-                                y_roll = torch.where(y_roll == y_safe, (y_safe + 1) % self.cfg.vocab_size, y_roll)
-                                if eff_neg_ids is not None:
-                                    neg_sub = eff_neg_ids.to(device=device, dtype=torch.long).gather(1, pos_idx)
-                                    has_twin_neg = (neg_sub >= 0) & (neg_sub < self.cfg.vocab_size) & (neg_sub != y_safe)
-                                    y_wrong = torch.where(has_twin_neg, neg_sub.clamp(min=0, max=self.cfg.vocab_size - 1), y_roll)
-                                else:
-                                    y_wrong = y_roll
-                                h_neg3 = parameter_free_rms(
-                                    self.base.tok_emb.weight[y_wrong].detach().float(), self.cfg.rmsnorm_eps
-                                )
-                                if aux_neg_emb is not None:
-                                    emb_sub = aux_neg_emb.to(device=device, dtype=torch.float32).detach().gather(
-                                        1, pos_idx.unsqueeze(-1).expand(b, pos_idx.shape[1], self.cfg.d_model)
-                                    )
-                                    has_emb = emb_sub.pow(2).sum(dim=-1, keepdim=True) > 0.0
-                                    h_neg3 = torch.where(
-                                        has_emb, parameter_free_rms(emb_sub, self.cfg.rmsnorm_eps), h_neg3
-                                    )
-
-                                e_pos = self.critic.energy(h_pos, km_d, vm_d, q_cos, q_sin, attn_mask)
-                                e_n1 = self.critic.energy(h_neg1, km_d, vm_d, q_cos, q_sin, attn_mask)
-                                e_n2 = self.critic.energy(h_neg2, km_d, vm_d, q_cos, q_sin, attn_mask)
-                                e_n3 = self.critic.energy(h_neg3, km_d, vm_d, q_cos, q_sin, attn_mask)
-                                m_c = float(self.cfg.contrast_margin)
-                                l_c_tok = e_pos + (
-                                    F.relu(m_c - e_n1 + e_pos)
-                                    + F.relu(m_c - e_n2 + e_pos)
-                                    + F.relu(m_c - e_n3 + e_pos)
-                                ) / 3.0
-                                aux_total = aux_total + float(self.cfg.contrast_loss_coeff) * (
-                                    l_c_tok[sup_valid].sum() / denom_sup
+                            def _critic_1st_order(h_in: torch.Tensor) -> torch.Tensor:
+                                if is_energy_patched:
+                                    return self.critic.energy(h_in, km_d, vm_d, q_cos, q_sin, attn_mask)
+                                return self.critic.energy(
+                                    h_in,
+                                    km_d,
+                                    vm_d,
+                                    q_cos,
+                                    q_sin,
+                                    attn_mask,
+                                    k_bounds=k_bounds,
+                                    kv_raw=kv_raw_d,
+                                    allow_custom_1st_order=True,
+                                    kernels=self.kernels,
+                                    inv_sigmas_per_blk=inv_snap,
                                 )
 
-                            if self.cfg.monotone_loss_coeff > 0.0 and len(e_trace) >= 2:
-                                # Recompute 1st-order differentiable critic energies on detached prefix states
-                                # so ALL R_grad monotonicity penalties carry live gradients (while keeping truncated
-                                # double-backprop on the final `create_graph_steps`), and sum across steps r=1..R_grad.
+                            with torch.autocast(device_type=device.type, enabled=False):
+                                aux_total = torch.zeros((), device=device, dtype=torch.float32)
+                                do_contrast = self.cfg.contrast_loss_coeff > 0.0
+                                do_mono = self.cfg.monotone_loss_coeff > 0.0 and len(e_trace) >= 2
                                 use_mono_ckpt = self.cfg.grad_checkpoint_burrow
-                                e_mono: list[torch.Tensor] = []
-                                for h_pre in prefix_states:
-                                    if use_mono_ckpt:
-                                        e_pre = checkpoint(
-                                            lambda h_in: self.critic.energy(h_in, km_d, vm_d, q_cos, q_sin, attn_mask),
-                                            h_pre,
-                                            use_reentrant=False,
+
+                                c_inputs: list[torch.Tensor] = []
+                                if do_contrast:
+                                    y_safe = y_sub.clamp(min=0, max=self.cfg.vocab_size - 1)
+                                    h_pos = parameter_free_rms(
+                                        self.base.tok_emb.weight[y_safe].detach().float(), self.cfg.rmsnorm_eps
+                                    )
+                                    h_neg1 = h_sub_0.detach().float()
+                                    h_neg2 = parameter_free_rms(
+                                        h_neg1 + float(self.cfg.neg_noise_std) * torch.randn_like(h_neg1),
+                                        self.cfg.rmsnorm_eps,
+                                    )
+
+                                    # Third negative: aligned counterfactual twin wrong-answer embedding when available!
+                                    eff_neg_ids = aux_neg_ids
+                                    if eff_neg_ids is None and b >= 2 and aux_domains is not None:
+                                        eff_neg_ids = _build_aligned_twin_neg_ids(
+                                            input_ids, aux_targets, aux_roles, aux_domains, doc_ids, valid_bool
                                         )
+                                    y_roll = torch.roll(y_safe, shifts=1, dims=-1)
+                                    y_roll = torch.where(y_roll == y_safe, (y_safe + 1) % self.cfg.vocab_size, y_roll)
+                                    if eff_neg_ids is not None:
+                                        neg_sub = eff_neg_ids.to(device=device, dtype=torch.long).gather(1, pos_idx)
+                                        has_twin_neg = (neg_sub >= 0) & (neg_sub < self.cfg.vocab_size) & (neg_sub != y_safe)
+                                        y_wrong = torch.where(has_twin_neg, neg_sub.clamp(min=0, max=self.cfg.vocab_size - 1), y_roll)
                                     else:
-                                        e_pre = self.critic.energy(h_pre, km_d, vm_d, q_cos, q_sin, attn_mask)
-                                    e_mono.append(e_pre)
-                                e_mono.extend(e_trace[len(prefix_states) :])
-                                m_m = float(self.cfg.monotone_margin)
-                                mono_tok = torch.zeros_like(e_mono[0])
-                                for ri in range(1, len(e_mono)):
-                                    mono_tok = mono_tok + F.relu(e_mono[ri] - e_mono[ri - 1] + m_m)
-                                aux_total = aux_total + float(self.cfg.monotone_loss_coeff) * (
-                                    mono_tok[sup_valid].sum() / denom_sup
-                                )
-                            self._last_microbatch_aux = aux_total
+                                        y_wrong = y_roll
+                                    h_neg3 = parameter_free_rms(
+                                        self.base.tok_emb.weight[y_wrong].detach().float(), self.cfg.rmsnorm_eps
+                                    )
+                                    if aux_neg_emb is not None:
+                                        emb_sub = aux_neg_emb.to(device=device, dtype=torch.float32).detach().gather(
+                                            1, pos_idx.unsqueeze(-1).expand(b, pos_idx.shape[1], self.cfg.d_model)
+                                        )
+                                        has_emb = emb_sub.pow(2).sum(dim=-1, keepdim=True) > 0.0
+                                        h_neg3 = torch.where(
+                                            has_emb, parameter_free_rms(emb_sub, self.cfg.rmsnorm_eps), h_neg3
+                                        )
+                                    c_inputs = [h_pos, h_neg1, h_neg2, h_neg3]
+
+                                if use_custom_critic and not is_energy_patched:
+                                    # Batch all independent 1st-order critic calls sharing (K_mem, V_mem, k_bounds) into ONE pass!
+                                    e_mono_pre: list[torch.Tensor] = []
+                                    if do_contrast and do_mono and prefix_states and not use_mono_ckpt:
+                                        all_in = torch.cat(c_inputs + prefix_states, dim=0)
+                                        all_e = _critic_1st_order(all_in).split(b, dim=0)
+                                        e_pos, e_n1, e_n2, e_n3 = all_e[0], all_e[1], all_e[2], all_e[3]
+                                        e_mono_pre = list(all_e[4:])
+                                    else:
+                                        if do_contrast:
+                                            e_pos, e_n1, e_n2, e_n3 = _critic_1st_order(torch.cat(c_inputs, dim=0)).split(b, dim=0)
+                                        if do_mono and prefix_states:
+                                            if use_mono_ckpt:
+                                                e_mono_pre = list(
+                                                    checkpoint(_critic_1st_order, torch.cat(prefix_states, dim=0), use_reentrant=False).split(b, dim=0)
+                                                )
+                                            else:
+                                                e_mono_pre = list(_critic_1st_order(torch.cat(prefix_states, dim=0)).split(b, dim=0))
+
+                                    if do_contrast:
+                                        m_c = float(self.cfg.contrast_margin)
+                                        l_c_tok = e_pos + (
+                                            F.relu(m_c - e_n1 + e_pos)
+                                            + F.relu(m_c - e_n2 + e_pos)
+                                            + F.relu(m_c - e_n3 + e_pos)
+                                        ) / 3.0
+                                        aux_total = aux_total + float(self.cfg.contrast_loss_coeff) * (
+                                            l_c_tok[sup_valid].sum() / denom_sup
+                                        )
+                                    if do_mono:
+                                        e_mono = e_mono_pre + list(e_trace[len(prefix_states) :])
+                                        m_m = float(self.cfg.monotone_margin)
+                                        mono_tok = torch.zeros_like(e_mono[0])
+                                        for ri in range(1, len(e_mono)):
+                                            mono_tok = mono_tok + F.relu(e_mono[ri] - e_mono[ri - 1] + m_m)
+                                        aux_total = aux_total + float(self.cfg.monotone_loss_coeff) * (
+                                            mono_tok[sup_valid].sum() / denom_sup
+                                        )
+                                else:
+                                    if do_contrast:
+                                        e_pos = _critic_1st_order(c_inputs[0])
+                                        e_n1 = _critic_1st_order(c_inputs[1])
+                                        e_n2 = _critic_1st_order(c_inputs[2])
+                                        e_n3 = _critic_1st_order(c_inputs[3])
+                                        m_c = float(self.cfg.contrast_margin)
+                                        l_c_tok = e_pos + (
+                                            F.relu(m_c - e_n1 + e_pos)
+                                            + F.relu(m_c - e_n2 + e_pos)
+                                            + F.relu(m_c - e_n3 + e_pos)
+                                        ) / 3.0
+                                        aux_total = aux_total + float(self.cfg.contrast_loss_coeff) * (
+                                            l_c_tok[sup_valid].sum() / denom_sup
+                                        )
+
+                                    if do_mono:
+                                        e_mono = []
+                                        for h_pre in prefix_states:
+                                            if use_mono_ckpt:
+                                                e_pre = checkpoint(_critic_1st_order, h_pre, use_reentrant=False)
+                                            else:
+                                                e_pre = _critic_1st_order(h_pre)
+                                            e_mono.append(e_pre)
+                                        e_mono.extend(e_trace[len(prefix_states) :])
+                                        m_m = float(self.cfg.monotone_margin)
+                                        mono_tok = torch.zeros_like(e_mono[0])
+                                        for ri in range(1, len(e_mono)):
+                                            mono_tok = mono_tok + F.relu(e_mono[ri] - e_mono[ri - 1] + m_m)
+                                        aux_total = aux_total + float(self.cfg.monotone_loss_coeff) * (
+                                            mono_tok[sup_valid].sum() / denom_sup
+                                        )
+                                self._last_microbatch_aux = aux_total
 
             if return_diagnostics and len(e_trace) >= 2:
                 with torch.no_grad():
@@ -1199,8 +1720,12 @@ class Bombardier30Transformer(Mantis50Transformer):
         assert h_0 is not None and h_sync is not None and k_mem is not None and v_mem is not None
 
         last_pos = torch.full((b, 1), t - 1, dtype=torch.long, device=device)
-        k_exp, v_exp, q_cos, q_sin, attn_mask = self._build_critic_ctx(
-            k_mem, v_mem, last_pos, start_pos=start_pos, doc_ids=doc_ids
+        sig_b = self.kernels.backend_for("bombardier_critic_block_sigmas")
+        use_custom_critic = (
+            input_ids.is_cuda and self.kernels.backend_for("bombardier_critic_cross_attn") != "torch"
+        )
+        k_exp, v_exp, q_cos, q_sin, attn_mask, k_bounds = self._build_critic_ctx(
+            k_mem, v_mem, last_pos, start_pos=start_pos, doc_ids=doc_ids, need_dense_kv=not use_custom_critic
         )
         h_last_0 = h_0[:, -1:, :]  # [B, 1, D]
 
@@ -1210,26 +1735,47 @@ class Bombardier30Transformer(Mantis50Transformer):
             seeds.append(parameter_free_rms(h_last_0 + float(jitter_std) * torch.randn_like(h_last_0), self.cfg.rmsnorm_eps))
         h_k = torch.cat(seeds, dim=1)  # [B, K, D]
 
-        q_cos_k = q_cos.expand(b, 1, k_n, -1)
-        q_sin_k = q_sin.expand(b, 1, k_n, -1)
+        q_cos_k = q_cos.expand(b, 1, k_n, -1).contiguous()
+        q_sin_k = q_sin.expand(b, 1, k_n, -1).contiguous()
         am_k = attn_mask.expand(b, 1, k_n, -1) if attn_mask is not None else None
+        kb_k = (k_bounds[0].expand(b, k_n).contiguous(), k_bounds[1].expand(b, k_n).contiguous())
 
-        h_ref_k, e_trace, _ = self._run_energy_descent(
-            h_k,
-            k_exp,
-            v_exp,
-            q_cos_k,
-            q_sin_k,
-            am_k,
-            r_grad=r_grad,
-            grad_mode=grad_mode,
-            create_graph_steps=1,
+        spec_ctx = (
+            self.critic.spectral_cache(backend=sig_b)
+            if (sig_b != "torch" and input_ids.is_cuda)
+            else nullcontext()
         )
-        if e_trace:
-            e_final = e_trace[-1]  # [B, K]
-        else:
-            with torch.inference_mode(False):
-                e_final = self.critic.energy(h_ref_k.detach().clone(), k_exp.detach().clone(), v_exp.detach().clone(), q_cos_k.detach().clone(), q_sin_k.detach().clone(), am_k.detach().clone() if am_k is not None else None).detach()
+        with spec_ctx:
+            h_ref_k, e_trace, _ = self._run_energy_descent(
+                h_k,
+                k_exp,
+                v_exp,
+                q_cos_k,
+                q_sin_k,
+                am_k,
+                r_grad=r_grad,
+                grad_mode=grad_mode,
+                create_graph_steps=1,
+                k_bounds=kb_k,
+                kv_raw=(k_mem, v_mem),
+            )
+            if e_trace:
+                e_final = e_trace[-1]  # [B, K]
+            elif use_custom_critic:
+                e_final, _ = self.critic.energy_and_grad_analytic(
+                    h_ref_k, k_mem, v_mem, q_cos_k, q_sin_k, kb_k, kernels=self.kernels, compute_grad=False
+                )
+            else:
+                assert k_exp is not None and v_exp is not None
+                with torch.inference_mode(False):
+                    e_final = self.critic.energy(
+                        h_ref_k.detach().clone(),
+                        k_exp.detach().clone(),
+                        v_exp.detach().clone(),
+                        q_cos_k.detach().clone(),
+                        q_sin_k.detach().clone(),
+                        am_k.detach().clone() if am_k is not None else None,
+                    ).detach()
 
         best_idx = e_final.argmin(dim=-1)  # [B]
         h_best = h_ref_k[torch.arange(b, device=device), best_idx]  # [B, D]
@@ -1265,30 +1811,37 @@ class Bombardier30Transformer(Mantis50Transformer):
             else self.tok_emb.weight.dtype
         )
         cache = self.make_cache(batch_size=b, max_seq_len=max_len, dtype=cache_dtype, device=device)
-
-        if p_len > 1:
-            self.forward(prompt_ids[:, :-1], cycles=0, cache=cache, prefix_only=True, intra_doc_mask=False)
-        logits, _, _ = self.forward(
-            prompt_ids[:, -1:], cycles=r_ans, cache=cache, grad_mode=grad_mode, intra_doc_mask=False
+        sig_b = self.kernels.backend_for("bombardier_critic_block_sigmas")
+        gen_spec_ctx = (
+            self.critic.spectral_cache(backend=sig_b)
+            if (sig_b != "torch" and prompt_ids.is_cuda)
+            else nullcontext()
         )
-        assert logits is not None
-        next_tok = logits[:, -1].argmax(dim=-1, keepdim=True)
-        out_tokens = [next_tok]
-        finished = torch.zeros(b, dtype=torch.bool, device=device)
-        if eos_id is not None:
-            finished |= next_tok.squeeze(-1) == eos_id
 
-        for _ in range(max_new_tokens - 1):
-            if bool(finished.all().item()) or cache.seq_len >= max_len:
-                break
-            step_logits, _, _ = self.forward(
-                next_tok, cycles=r_ans, cache=cache, grad_mode=grad_mode, intra_doc_mask=False
+        with gen_spec_ctx:
+            if p_len > 1:
+                self.forward(prompt_ids[:, :-1], cycles=0, cache=cache, prefix_only=True, intra_doc_mask=False)
+            logits, _, _ = self.forward(
+                prompt_ids[:, -1:], cycles=r_ans, cache=cache, grad_mode=grad_mode, intra_doc_mask=False
             )
-            assert step_logits is not None
-            next_tok = step_logits[:, -1].argmax(dim=-1, keepdim=True)
-            out_tokens.append(next_tok)
+            assert logits is not None
+            next_tok = logits[:, -1].argmax(dim=-1, keepdim=True)
+            out_tokens = [next_tok]
+            finished = torch.zeros(b, dtype=torch.bool, device=device)
             if eos_id is not None:
                 finished |= next_tok.squeeze(-1) == eos_id
+
+            for _ in range(max_new_tokens - 1):
+                if bool(finished.all().item()) or cache.seq_len >= max_len:
+                    break
+                step_logits, _, _ = self.forward(
+                    next_tok, cycles=r_ans, cache=cache, grad_mode=grad_mode, intra_doc_mask=False
+                )
+                assert step_logits is not None
+                next_tok = step_logits[:, -1].argmax(dim=-1, keepdim=True)
+                out_tokens.append(next_tok)
+                if eos_id is not None:
+                    finished |= next_tok.squeeze(-1) == eos_id
 
         return torch.cat(out_tokens, dim=1)
 

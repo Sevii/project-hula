@@ -1,0 +1,335 @@
+{
+  "status": "Concept arithmetic and CPU initialization check only. No optimizer, quality evaluation or measured throughput.",
+  "checkpoint": "google/gemma-4-E2B",
+  "revision": "433813a669639fd7eaa83155828e9000ed357d53",
+  "config_sha256": "e5faef0dd1a8f2437f6010721146b85433eaa90e679ef011e803c7ffefae73b8",
+  "header_sha256": "12740d6fe7a66b316040fa4d77471a8e1809498a71992b3364a6d5417d10662e",
+  "embedding_sha256": "378eba021b4d5501db9973ca13c8ce27e3616a4a212664b0a5a7812e5c1c668b",
+  "ranges": [
+    {
+      "start": 6119918872,
+      "end_inclusive": 6119921945,
+      "sha256": "d30a3fc320bb71462bf7cdf0fbe68b3020acf3a30d469ba5de7d9815b885172e"
+    },
+    {
+      "start": 6119921946,
+      "end_inclusive": 6176545049,
+      "sha256": "f073ddcb1bb51a473edd0f352b79cbdcec3c3b7477aa7a79a8e694812ee1f6aa"
+    },
+    {
+      "start": 6178117914,
+      "end_inclusive": 6192287001,
+      "sha256": "3575a08b989b846f3634e600ec11d242158ae05c8677244d2013234287b22d73"
+    }
+  ],
+  "source_prefix": "model.language_model.layers.0.",
+  "trainable_donor_tensors": {
+    "input_layernorm.weight": [
+      1536
+    ],
+    "mlp.down_proj.weight": [
+      1536,
+      6144
+    ],
+    "mlp.gate_proj.weight": [
+      6144,
+      1536
+    ],
+    "mlp.up_proj.weight": [
+      6144,
+      1536
+    ],
+    "post_attention_layernorm.weight": [
+      1536
+    ],
+    "post_feedforward_layernorm.weight": [
+      1536
+    ],
+    "pre_feedforward_layernorm.weight": [
+      1536
+    ],
+    "self_attn.k_norm.weight": [
+      256
+    ],
+    "self_attn.k_proj.weight": [
+      256,
+      1536
+    ],
+    "self_attn.o_proj.weight": [
+      1536,
+      2048
+    ],
+    "self_attn.q_norm.weight": [
+      256
+    ],
+    "self_attn.q_proj.weight": [
+      2048,
+      1536
+    ],
+    "self_attn.v_proj.weight": [
+      256,
+      1536
+    ]
+  },
+  "fixed_layer_scalar": 0.0185546875,
+  "parameters": {
+    "embedding": 12582912,
+    "attention": 7077888,
+    "ffn": 28311552,
+    "norms_inside": 6656,
+    "readout_norm": 1536,
+    "gate_logits": 3,
+    "readout_log_scale": 1
+  },
+  "matched_rows": 6702,
+  "copied": 45690368,
+  "hula_tokenizer_sha256": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+  "hula_ids_sha256": "26de27b7718c3ecdc6463fd1b94989a516d37775f972452cde05f2fb67e053ab",
+  "gemma_ids_sha256": "ec4c07f4cb1df3ad43ff08036c12b595603f47c0cf8a9610d2e53f45f4777aca",
+  "matched_row_norm_min_median_max": [
+    0.9995608925819397,
+    0.9999986290931702,
+    1.0003905296325684
+  ],
+  "numpy": "2.5.5",
+  "tokenizers": "0.22.2",
+  "cross_check": {
+    "torch": "2.16.0",
+    "transformers": "5.23.0",
+    "reference": "Gemma4TextDecoderLayer, layer_idx=0, hidden_size_per_layer_input=0, eager attention, FP32, masked packed prompts, no cache",
+    "max_abs_hidden_error_by_pass": {
+      "S": [9.298324584960938e-06, 9.5367431640625e-06, 9.894371032714844e-06, 9.894371032714844e-06],
+      "E": [9.298324584960938e-06, 8.821487426757812e-06, 8.821487426757812e-06, 9.059906005859375e-06],
+      "F": [1.049041748046875e-05, 9.5367431640625e-06, 9.5367431640625e-06, 8.58306884765625e-06]
+    }
+  },
+  "method": [
+    "Encode prompts separately with the Hula tokenizer, no special tokens, padding or truncation. Reset positions and mask across documents.",
+    "NumPy float32 forward with BF16 source values cast to float32. All prompts fit inside the 512-token local window.",
+    "Fresh table uses default_rng(1729).standard_normal((8192,1536), dtype=float32) normalized to unit Euclidean row length. Overwrite the 6702 matched rows only for E and F.",
+    "For shared fresh core in S and E, draw standard_normal(dtype=float32) from default_rng(1730) and divide by sqrt(fan_in) in the listed order. Q/K norm gains 0.25, other gains 1, layer scalar 1.",
+    "Use a unit final RMSNorm gain in all arms. First pass fully applied. Later passes interpolate 10% toward the full scaled block output. No per-layer input path.",
+    "For each pass and each output scale s, score softmax(30*tanh(s * RMSNorm(x) @ E.T / 30)) over all 8192 rows. Include final positions in the copy diagnostic. No next-token labels used."
+  ],
+  "fresh_matrix_order": [
+    "mlp.down_proj",
+    "mlp.gate_proj",
+    "mlp.up_proj",
+    "self_attn.k_proj",
+    "self_attn.o_proj",
+    "self_attn.q_proj",
+    "self_attn.v_proj"
+  ],
+  "prompts": [
+    "The small red fox ran across the field.",
+    "After the storm, a child found a blue shell in the sand.",
+    "local function add(a, b) return a + b end",
+    "local t = {} for i = 1, 8 do t[i] = i * i end",
+    "All birds are animals. A robin is a bird. A robin is an animal.",
+    "If a box is green then it is light. This box is green."
+  ],
+  "positions": 94,
+  "unique_ids": 62,
+  "matched_positions": 94,
+  "metrics": {
+    "S": {
+      "1": {
+        "hidden_rms": 1.7306283712387085,
+        "argmax_equals_input_count": 94,
+        "1.0": {
+          "mean_p_current_token": 0.999925434589386,
+          "mean_entropy_bits": 0.0020411668810993433
+        },
+        "0.25": {
+          "mean_p_current_token": 0.030237317085266113,
+          "mean_entropy_bits": 12.75834846496582
+        },
+        "0.125": {
+          "mean_p_current_token": 0.0020072266925126314,
+          "mean_entropy_bits": 12.983380317687988
+        }
+      },
+      "2": {
+        "hidden_rms": 1.7898800373077393,
+        "argmax_equals_input_count": 94,
+        "1.0": {
+          "mean_p_current_token": 0.999883234500885,
+          "mean_entropy_bits": 0.0031196484342217445
+        },
+        "0.25": {
+          "mean_p_current_token": 0.025461455807089806,
+          "mean_entropy_bits": 12.795769691467285
+        },
+        "0.125": {
+          "mean_p_current_token": 0.0018333191983401775,
+          "mean_entropy_bits": 12.984070777893066
+        }
+      },
+      "3": {
+        "hidden_rms": 1.8552510738372803,
+        "argmax_equals_input_count": 94,
+        "1.0": {
+          "mean_p_current_token": 0.9998115301132202,
+          "mean_entropy_bits": 0.0049026887863874435
+        },
+        "0.25": {
+          "mean_p_current_token": 0.021318890154361725,
+          "mean_entropy_bits": 12.82714557647705
+        },
+        "0.125": {
+          "mean_p_current_token": 0.0016702752327546477,
+          "mean_entropy_bits": 12.98469066619873
+        }
+      },
+      "4": {
+        "hidden_rms": 1.9260551929473877,
+        "argmax_equals_input_count": 94,
+        "1.0": {
+          "mean_p_current_token": 0.9996898174285889,
+          "mean_entropy_bits": 0.007842591032385826
+        },
+        "0.25": {
+          "mean_p_current_token": 0.01781425252556801,
+          "mean_entropy_bits": 12.85275936126709
+        },
+        "0.125": {
+          "mean_p_current_token": 0.001520816469565034,
+          "mean_entropy_bits": 12.985243797302246
+        }
+      }
+    },
+    "E": {
+      "1": {
+        "hidden_rms": 1.7267204523086548,
+        "argmax_equals_input_count": 94,
+        "1.0": {
+          "mean_p_current_token": 0.9696446061134338,
+          "mean_entropy_bits": 0.1941390186548233
+        },
+        "0.25": {
+          "mean_p_current_token": 0.020674655213952065,
+          "mean_entropy_bits": 12.736860275268555
+        },
+        "0.125": {
+          "mean_p_current_token": 0.0016735162353143096,
+          "mean_entropy_bits": 12.967702865600586
+        }
+      },
+      "2": {
+        "hidden_rms": 1.794291615486145,
+        "argmax_equals_input_count": 94,
+        "1.0": {
+          "mean_p_current_token": 0.9682813882827759,
+          "mean_entropy_bits": 0.2084825336933136
+        },
+        "0.25": {
+          "mean_p_current_token": 0.01729707419872284,
+          "mean_entropy_bits": 12.77110481262207
+        },
+        "0.125": {
+          "mean_p_current_token": 0.001522489357739687,
+          "mean_entropy_bits": 12.96959114074707
+        }
+      },
+      "3": {
+        "hidden_rms": 1.8671513795852661,
+        "argmax_equals_input_count": 94,
+        "1.0": {
+          "mean_p_current_token": 0.966439425945282,
+          "mean_entropy_bits": 0.22845615446567535
+        },
+        "0.25": {
+          "mean_p_current_token": 0.01445751078426838,
+          "mean_entropy_bits": 12.799775123596191
+        },
+        "0.125": {
+          "mean_p_current_token": 0.0013851484982296824,
+          "mean_entropy_bits": 12.97133731842041
+        }
+      },
+      "4": {
+        "hidden_rms": 1.944701910018921,
+        "argmax_equals_input_count": 94,
+        "1.0": {
+          "mean_p_current_token": 0.9639921188354492,
+          "mean_entropy_bits": 0.25611305236816406
+        },
+        "0.25": {
+          "mean_p_current_token": 0.01210726983845234,
+          "mean_entropy_bits": 12.823464393615723
+        },
+        "0.125": {
+          "mean_p_current_token": 0.0012620713096112013,
+          "mean_entropy_bits": 12.972931861877441
+        }
+      }
+    },
+    "F": {
+      "1": {
+        "hidden_rms": 0.7647903561592102,
+        "argmax_equals_input_count": 0,
+        "1.0": {
+          "mean_p_current_token": 0.00021765810379292816,
+          "mean_entropy_bits": 12.307790756225586
+        },
+        "0.25": {
+          "mean_p_current_token": 0.00014295257278718054,
+          "mean_entropy_bits": 12.956823348999023
+        },
+        "0.125": {
+          "mean_p_current_token": 0.00013227781164459884,
+          "mean_entropy_bits": 12.989189147949219
+        }
+      },
+      "2": {
+        "hidden_rms": 0.6825974583625793,
+        "argmax_equals_input_count": 0,
+        "1.0": {
+          "mean_p_current_token": 0.00021274556638672948,
+          "mean_entropy_bits": 12.30284595489502
+        },
+        "0.25": {
+          "mean_p_current_token": 0.00014231711975298822,
+          "mean_entropy_bits": 12.956707000732422
+        },
+        "0.125": {
+          "mean_p_current_token": 0.00013199675595387816,
+          "mean_entropy_bits": 12.989165306091309
+        }
+      },
+      "3": {
+        "hidden_rms": 0.6104918122291565,
+        "argmax_equals_input_count": 0,
+        "1.0": {
+          "mean_p_current_token": 0.00020751434203702956,
+          "mean_entropy_bits": 12.296634674072266
+        },
+        "0.25": {
+          "mean_p_current_token": 0.00014158632257021964,
+          "mean_entropy_bits": 12.95658016204834
+        },
+        "0.125": {
+          "mean_p_current_token": 0.00013167313591111451,
+          "mean_entropy_bits": 12.989136695861816
+        }
+      },
+      "4": {
+        "hidden_rms": 0.5478390455245972,
+        "argmax_equals_input_count": 0,
+        "1.0": {
+          "mean_p_current_token": 0.00020216978737153113,
+          "mean_entropy_bits": 12.289310455322266
+        },
+        "0.25": {
+          "mean_p_current_token": 0.0001407576201017946,
+          "mean_entropy_bits": 12.956441879272461
+        },
+        "0.125": {
+          "mean_p_current_token": 0.00013130380830261856,
+          "mean_entropy_bits": 12.989109992980957
+        }
+      }
+    }
+  },
+  "trainable": 47980548
+}

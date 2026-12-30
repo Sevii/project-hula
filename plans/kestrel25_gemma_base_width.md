@@ -1,6 +1,6 @@
 # Gemma 4 E2B base into Kestrel-25M
 
-**Two runs on one Modal H100** · [CPU check](https://modal.com/apps/nicksledgian/main/ap-r8Ypys7BCAuvaMO6ip4HVl) · [Training batch](https://modal.com/apps/nicksledgian/main/ap-4GAZHFyU7dRLTezSMEincM)
+**Completed on one Modal H100** · [Results](../docs/results/kestrel25_gemma_base_width.md) · [CPU check](https://modal.com/apps/nicksledgian/main/ap-r8Ypys7BCAuvaMO6ip4HVl) · [Training batch](https://modal.com/apps/nicksledgian/main/ap-4GAZHFyU7dRLTezSMEincM)
 
 Does a partial embedding graft outperform full replacement when the donor is a pretrained base model? Use [google/gemma-4-E2B](https://huggingface.co/google/gemma-4-E2B), identified as a pretrained base checkpoint in [Google's continued-pretraining guide](https://gemma.ai/tuning/continued-pretraining/). Leave the instruction-tuned variant out of this screen.
 

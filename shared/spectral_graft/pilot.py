@@ -24,6 +24,14 @@ WIDTH_FORMAT = "kestrel-spectral-width-v1"
 WIDTH_RANKS = {"S": 64, "Q64": 64, "Q": 128, "Q256": 256, "Q512": 512}
 GEMMA_FORMAT = "kestrel-spectral-gemma-base-v1"
 GEMMA_RANKS = {"S": 64, "G128": 128, "G512": 512}
+FFN_FORMAT = "kestrel-spectral-gemma-ffn-v1"
+FFN_ARMS = ("GP", "GPS", "GPSs")
+FFN_RANKS = {"S": 64, "G512": 512, **dict.fromkeys(FFN_ARMS, 512)}
+FFN_WEIGHTS = tuple(
+    f"base.{block}.w_{name}.weight"
+    for block in ("prelude", "sync_core")
+    for name in ("gate", "up", "down")
+)
 BC_RANKS = {
     "S": 64,
     "Q": 128,
@@ -44,6 +52,9 @@ LAYOUTS = {
     **{arm: (EMB,) for arm in BC_RANKS if arm not in STARTER_RANKS},
     **{arm: (EMB,) for arm in WIDTH_RANKS if arm not in BC_RANKS},
     **{arm: (EMB,) for arm in GEMMA_RANKS if arm != "S"},
+    "GP": (EMB, *FFN_WEIGHTS[:3]),
+    "GPS": (EMB, *FFN_WEIGHTS),
+    "GPSs": (EMB, *FFN_WEIGHTS),
 }
 
 
@@ -59,6 +70,10 @@ def inventory(model):
 
 def selected(model, arm, rank):
     params = dict(model.named_parameters())
+    if arm in FFN_ARMS:
+        if rank != 512 or model.cfg.d_model != rank:
+            raise ValueError("Gemma FFNs require full-width embeddings")
+        return {k: params[k] for k in LAYOUTS[arm]}
     return {
         k: (params[k][:, :rank] if k == EMB else params[k][:rank]) for k in LAYOUTS[arm]
     }
@@ -79,7 +94,9 @@ def make_patch(model, baseline, arm, rank):
         def complement(t, k=k):
             return t[:, rank:] if k == EMB else t[rank:]
 
-        if not torch.equal(complement(initial[k]), complement(v)):
+        if slices[k].shape != v.shape and not torch.equal(
+            complement(initial[k]), complement(v)
+        ):
             raise ValueError(f"Unexpected change outside {k} slice")
         delta[k] = slices[k].detach().cpu().clone()
     return {
@@ -97,7 +114,9 @@ def install(model, artifact):
     if (
         arm not in LAYOUTS
         or not 0 < rank <= model.cfg.d_model
-        or (rank == model.cfg.d_model and LAYOUTS[arm] != (EMB,))
+        or (
+            rank == model.cfg.d_model and LAYOUTS[arm] != (EMB,) and arm not in FFN_ARMS
+        )
         or set(artifact["patch"]) != set(LAYOUTS[arm])
     ):
         raise ValueError("Unexpected graft layout")
@@ -127,6 +146,7 @@ class Pilot:
             BC_FORMAT: BC_RANKS,
             WIDTH_FORMAT: WIDTH_RANKS,
             GEMMA_FORMAT: GEMMA_RANKS,
+            FFN_FORMAT: FFN_RANKS,
         }.get(artifact["format"])
         if (
             (

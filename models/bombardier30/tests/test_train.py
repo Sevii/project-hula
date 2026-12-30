@@ -309,3 +309,55 @@ def test_counterfactual_twin_negatives_across_single_row_splits(recipe, monkeypa
     exp_neg_b = parameter_free_rms(model.base.tok_emb.weight[32].detach().float(), model.cfg.rmsnorm_eps)
     torch.testing.assert_close(seen_h_neg3[0][0, 4], exp_neg_a, atol=1e-6, rtol=1e-6)
     torch.testing.assert_close(seen_h_neg3[1][0, 5], exp_neg_b, atol=1e-6, rtol=1e-6)
+
+
+def test_custom_kernel_config_and_parity():
+    from models.bombardier30.train import bombardier30_custom_kernels
+
+    kcfg = bombardier30_custom_kernels()
+    assert len(kcfg.overrides) == 14
+    for op in (
+        "bombardier_critic_block_sigmas",
+        "bombardier_critic_q_norm_rope",
+        "bombardier_critic_cross_attn",
+        "bombardier_critic_swiglu_scaled",
+        "bombardier_precond_gate",
+        "bombardier_tangent_sphere_step",
+        "bombardier_lane_pool",
+        "bombardier_anchor_exit_norm",
+        "bombardier_critic_energy_grad_decode",
+        "bombardier_riemannian_step_decode",
+    ):
+        assert kcfg.backend_for(op) == "custom"
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    torch.manual_seed(97)
+    cfg = tiny(neg_noise_std=0.0)
+    ref = Bombardier30Transformer(cfg).to(device).train()
+    cur = Bombardier30Transformer(cfg, kcfg).to(device).train()
+    cur.load_state_dict(ref.state_dict())
+
+    x = torch.randint(2, 64, (1, 16), device=device)
+    y = torch.randint(2, 64, (1, 16), device=device)
+    _, lr, _ = ref(x, targets=y, cycles=6, intra_doc_mask=True)
+    _, lc, _ = cur(x, targets=y, cycles=6, intra_doc_mask=True)
+    assert lr is not None and lc is not None
+    torch.testing.assert_close(lc, lr, atol=2e-4, rtol=2e-4)
+    lr.backward()
+    lc.backward()
+    for (n1, p1), (n2, p2) in zip(ref.named_parameters(), cur.named_parameters(), strict=True):
+        assert n1 == n2 and p1.grad is not None and p2.grad is not None
+        torch.testing.assert_close(p2.grad, p1.grad, atol=5e-4, rtol=5e-4)
+
+    ref.eval()
+    cur.eval()
+    with torch.inference_mode():
+        lr_e = ref(x, cycles=6, intra_doc_mask=True)[0]
+        lc_e = cur(x, cycles=6, intra_doc_mask=True)[0]
+        torch.testing.assert_close(lc_e, lr_e, atol=2e-4, rtol=2e-4)
+        torch.manual_seed(101)
+        br, er = ref.predict_best_of_k(x, k_restarts=4, cycles=6)
+        torch.manual_seed(101)
+        bc, ec = cur.predict_best_of_k(x, k_restarts=4, cycles=6)
+        torch.testing.assert_close(bc, br, atol=2e-4, rtol=2e-4)
+        torch.testing.assert_close(ec, er, atol=2e-4, rtol=2e-4)

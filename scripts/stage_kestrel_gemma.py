@@ -12,13 +12,13 @@ from tokenizers import Tokenizer
 from scripts.kestrel_starter import TOKENIZER
 from scripts.probe_external_grafts import (
     donor_rows,
-    features,
     tokenizer,
     usable_rows,
     verify,
 )
 from scripts.stage_kestrel_bc import BUNDLE
 from shared.evaluation.manifest import digest
+from shared.spectral_graft.initialization import pca
 from shared.spectral_graft.pilot import tensor_hash
 
 AUDIT = Path("docs/audits/kestrel25_gemma_base_overlap_v1.json")
@@ -112,7 +112,7 @@ def match_rows(path, q, pin):
 
 
 @torch.no_grad()
-def project(cache):
+def project(cache, *, with_basis=False):
     pin = json.loads(AUDIT.read_text())
     check_header(cache / "header.part", pin)
     q = torch.load(BUNDLE / "qwen.pt", map_location="cpu", weights_only=True)
@@ -123,7 +123,8 @@ def project(cache):
     good, counts = usable_rows({"gemma": rows})
     if not good.all():
         raise ValueError(f"Unusable Gemma rows {counts}")
-    wide = features(rows, fit, rank=512).contiguous()
+    projected = pca(rows.unsqueeze(0), rows, fit, components=512)
+    wide = projected.table.contiguous()
     if not wide.isfinite().all() or (wide[:, -128:].norm(dim=1) < 1e-9).any():
         raise ValueError("Degenerate Gemma projection")
     meta = {
@@ -139,7 +140,10 @@ def project(cache):
         "min_row_norm": rows.norm(dim=1).min().item(),
         "projection_sha256": tensor_hash(wide),
     }
-    return {"ids": ids, "wide": wide, "fit": fit}, meta
+    result = {"ids": ids, "wide": wide, "fit": fit}
+    if with_basis:
+        return result, meta, projected.basis, rows
+    return result, meta
 
 
 if __name__ == "__main__":

@@ -12,12 +12,22 @@ from shared.kernels.registry import KernelConfig
 
 
 def bombardier30_custom_kernels() -> KernelConfig:
-    """Blackwell sm_120 custom ops reused by Bombardier-30M's Trapdoor-24M proposal generator."""
+    """Blackwell sm_120 custom ops for Bombardier-30M's Trapdoor-24M proposal generator & Energy-Gradient loop."""
     ops = (
         "trapdoor_sinkhorn",
         "trapdoor_mhc_scatter_combine",
         "trapdoor_mhc_mix_writeback",
         "trapdoor_moe_decode",
+        "bombardier_critic_block_sigmas",
+        "bombardier_critic_q_norm_rope",
+        "bombardier_critic_cross_attn",
+        "bombardier_critic_swiglu_scaled",
+        "bombardier_precond_gate",
+        "bombardier_tangent_sphere_step",
+        "bombardier_lane_pool",
+        "bombardier_anchor_exit_norm",
+        "bombardier_critic_energy_grad_decode",
+        "bombardier_riemannian_step_decode",
     )
     return KernelConfig(overrides={op: "custom" for op in ops})
 

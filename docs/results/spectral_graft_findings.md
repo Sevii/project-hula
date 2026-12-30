@@ -1,45 +1,61 @@
 # How much pretraining can a spectral graft save?
 
-*Hula research note · 29 December 2026 · Kestrel-25M · screening seed 1729*
+*Project Hula · Research note · 29 December 2026*
 
-**Graft width on Kestrel-25M.** At 100M positions, 128 columns gave the lowest overall BPB. Replacing all 512 columns improved prose and code BPB by 0.88% relative to 128 but raised PrOntoQA BPB by 13.57%. The [width comparison](kestrel25_qwen_width.md) motivates a [two-run Gemma base test](../../plans/kestrel25_gemma_base_width.md).
+**A Qwen graft let Kestrel-25M beat the baseline with 9.96% fewer training positions.** On one seed, 90M positions with the graft beat 100M from scratch. At 80M the graft fell short. We have yet to measure net savings in GPU time or dollars.
 
-**Follow-up on Kestrel-50M.** At equal 300M budgets, Qwen lowered BPB by 4.51% on the original documents and 4.12% on reserved documents. Lua execution fell from 82 to 71 of 600 pairs. The [paired 50M results](kestrel50_qwen_300m.md) cover one seed and leave the amount of training we can skip open.
+## What we transferred
 
-**Our best result so far is a 9.96% reduction in training positions.** Kestrel initialized from Qwen3.5-4B and trained for 90M positions beat a 100M model trained from scratch. At 80M it fell short. The next decision is whether this result repeats on two fresh seeds.
+We matched tokens that represent the same bytes in both models. We used principal component analysis to compress Qwen3.5-4B’s embeddings, then copied 128 values into each of 6,850 matched rows in Kestrel’s shared input and output table. That initialized 876,800 weights, about 3.5% of Kestrel-25M. We trained the entire model from step zero.
 
-## What made the 90M result convincing enough to repeat?
+## Which shorter runs beat 100M from scratch?
 
-We matched 6,850 vocabulary pieces by their byte representation, projected the Qwen embeddings into 128 dimensions and used them to initialize part of Kestrel’s tied input and output table. We trained the whole student from step zero. The shuffled control assigned the same vectors to other tokens of similar length.
+Every model completed its own warmup and cooldown. We held the data order, training depth and other starting weights fixed within each budget. The shuffled control reassigned the same vectors to tokens of similar length.
 
-Each row below used a complete schedule with its own warmup and cooldown. Within each row we held data order, training depth and all other starting weights fixed. We measured bits per byte (BPB) at 12 cycles on 74,643 held-out bytes. Lower is better.
+| Training positions | Scratch | Shuffled Qwen | Aligned Qwen | Aligned vs 100M scratch |
+|---|---:|---:|---:|---:|
+| 100M | 1.13460 | 1.10235 | 1.09153 | 3.80% better |
+| 90M | 1.13622 | 1.13736 | **1.11739** | **1.52% better** |
+| 80M | 1.15600 | 1.15247 | 1.14174 | 0.63% worse |
 
-| Training positions | Scratch | Aligned Qwen | Shuffled Qwen |
-|---|---:|---:|---:|
-| 100M | 1.13460 | 1.09153 | 1.10235 |
-| 90M | 1.13622 | **1.11739** | 1.13736 |
-| 80M | 1.15600 | 1.14174 | 1.15247 |
+*Bits per byte (BPB) at 12 cycles on 135 held-out documents. Lower is better. Kestrel-25M used seed 1729.*
 
-At 90M, **only aligned Qwen beat the 100M scratch target**. It used 9,961,472 fewer positions and scored 1.52% lower on BPB. Weighted validation loss fell 0.77%, and prose, Lua code and PrOntoQA all improved. The Lua execution test was less informative. The graft solved 6 of 600 pairs and scratch solved 5.
+**At 90M, only the correctly matched graft cleared the target.** Weighted validation loss also fell 0.77%, and prediction improved on prose, Lua code and PrOntoQA text. Scratch at 90M missed the BPB target by just 0.14%, so another seed could change the conclusion.
 
-At 80M, Qwen still beat both same-budget controls. Against 100M scratch, however, BPB rose 0.63%, weighted loss rose 0.67% and PrOntoQA BPB rose 2.57%. We stopped before testing 50M.
+**Why did shuffling sometimes help?** Shuffling preserves the embedding matrix’s singular values, which describe how much variation lies along each principal direction. At 100M, a matrix with random directions and Qwen’s singular values recovered 58% of the full graft’s BPB improvement over scratch. Correct token assignments still beat shuffling at every budget.
 
-## Why did even shuffled weights help at 100M?
+## Did the benefit last on Kestrel-50M?
 
-Two effects appear to matter. **The spectrum helped on its own.** We kept random directions fixed and replaced the singular values of a scale-matched Gaussian matrix with Qwen’s. BPB improved from 1.12482 to 1.10946. That recovered about 58% of the full Qwen gain over scratch. Roughly 88% of the spectrum control’s gain came from PrOntoQA. It still requires donor statistics.
+At 300M positions, Qwen lowered BPB by **4.51%** on the original documents and **4.12%** on a separate set. Both models ran the full schedule on seed 1730. PrOntoQA accounted for about three quarters of the gain. Prose and code together improved 1.57% on the original set.
 
-**Token assignment also mattered.** Aligned Qwen beat its shuffle at every tested budget. At 100M, reducing the graft to 64 columns gave 1.10736 BPB with the correct mapping and 1.14745 when shuffled. At that budget the 128-column shuffle beat scratch, while the 64-column shuffle trailed it.
+**Better prediction did not guarantee better Lua execution.** The graft solved 71 of 600 pairs against 82 for scratch. The 95% interval for the accuracy change ran from -4.33 to +0.83 percentage points. A meaningful decline remains possible.
 
-## How this fits the earlier experiments
+## The best width depended on the donor
 
-- [Raptor cycle compression](spectral_graft_results.md) recovered some long-rule accuracy at six cycles, solving 42 of 200 pairs against a target of 59. We stopped that approach. The three-donor Kestrel initialization also missed its early training target.
-- [Editing trained Hula models](external_graft_screen.md) gave no aggregate improvement over the untouched checkpoints across 12 donor–recipient combinations. Vocabulary overlap made transfer possible but did not predict a useful edit.
-- In the [H100 initialization screen](../audits/kestrel25_h100_graft_starter_v1.json), pretrained Raptor embeddings alone scored 1.11882 BPB. Adding its front end scored 1.12175 and using post-trained embeddings scored 1.12001. Those small differences leave the general base-versus-post-trained question open.
+On Kestrel-25M, Qwen did best with 128 of 512 columns. Gemma 4 E2B base did best when we replaced all 512 columns of each matched row. Moving from 128 to 512 helped prose and Lua prediction with both donors. The results diverged on PrOntoQA, where the score measures text prediction. Reasoning accuracy would require a separate test.
 
-## What would change our training recipe?
+| Donor and width | Overall BPB | Overall gain | Prose + Lua gain | PrOntoQA gain |
+|---|---:|---:|---:|---:|
+| Qwen 128 | **1.09153** | +3.80% | +2.36% | +9.70% |
+| Qwen 512 | 1.11088 | +2.09% | +3.22% | -2.55% |
+| Gemma 128 | 1.12599 | +0.76% | +2.37% | -5.89% |
+| Gemma 512 | **1.10706** | +2.43% | +3.07% | -0.23% |
 
-Repeat the 90M trio and fresh 100M scratch and Qwen runs on seeds 1730 and 1731. Require the 90M graft to clear both evaluation sets and the retention checks on both seeds. Shorter scratch missed the target by just 0.14%, so the control could change the conclusion. A separate 90M spectrum-only test would show whether the simpler initialization can also save positions.
+*Gains are reductions in BPB versus 100M scratch. Positive values mean better prediction. Gemma matched 6,702 rows and Qwen matched 6,850.*
 
-We have yet to establish net GPU or dollar savings. Scratch ran first and absorbed compilation, and evaluation work varied by arm. A fair timing comparison needs equivalent scoring, comparable caches and the cost of preparing the graft. A 1B-position run needs its own test.
+**Gemma 512 is worth a shorter run.** At 100M, it cut weighted loss by 2.63% versus scratch. At the 80M checkpoint, it already edged past the final scratch BPB (1.13407 versus 1.13460), but weighted loss was still 1.17% higher. Only a finished 80M schedule can test the proposed 20% reduction.
 
-[Detailed B/C results](kestrel25_graft_bc.md) · [Measurements and hashes](../audits/kestrel25_h100_bc_v1.json) · [Reproduction instructions](../../plans/kestrel_graft_bc.md)
+## Where transfer fell short
+
+None of 12 donor and recipient combinations improved prediction when we edited trained models. A three-donor Kestrel graft missed its early target. At six cycles, a correction helped Raptor solve 42 of 200 long-rule pairs, versus 40 for shuffled targets and 83 for nine cycles.
+
+We cannot rank base and post-trained donors yet. Qwen and Gemma matched different token sets, and we tested only Gemma’s base version. A direct test would compare Gemma base with its instruction-tuned counterpart at the same width and on identical rows.
+
+## What to run next
+
+1. **Replicate Qwen 128 at 90M** on two fresh seeds with matched scratch and shuffled controls. Check both validation sets and Lua execution.
+2. **Run Gemma 512 and scratch to 80M** with complete schedules and compare each against 100M scratch. Include graft preparation, compilation and identical evaluation work when measuring cost.
+
+Replicate the 10% result before cutting the training budget. We have yet to show that a graft can match a billion-position run or replace most of its pretraining.
+
+[Shorter schedules and controls](kestrel25_graft_bc.md) · [Qwen widths](kestrel25_qwen_width.md) · [Gemma base](kestrel25_gemma_base_width.md) · [Kestrel-50M](kestrel50_qwen_300m.md) · [Raptor and multi-donor tests](spectral_graft_results.md) · [Checkpoint edits](external_graft_screen.md)

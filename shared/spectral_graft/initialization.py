@@ -10,6 +10,7 @@ from torch.nn import functional as F
 class Projection:
     states: torch.Tensor  # [depth, position, PCA component]
     table: torch.Tensor  # all vocabulary rows in the same basis
+    basis: torch.Tensor | None = None  # donor coordinates for projecting other weights
 
 
 def rms(x):
@@ -30,7 +31,7 @@ def pca(states, table, n_fit, components=128):
     cov = sum(part.T @ part for part in x[:, :n_fit])
     basis = torch.linalg.eigh(cov.double()).eigenvectors[:, -components:].float()
     emb = (F.normalize(table.float(), dim=-1) - mean[0]) / scale[0]
-    return Projection(x @ basis, emb @ basis)
+    return Projection(x @ basis, emb @ basis, basis)
 
 
 def consensus(donors, n_fit, rank=64, iterations=12):
