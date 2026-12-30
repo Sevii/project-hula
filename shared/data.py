@@ -14,8 +14,10 @@ Guarantees:
 
 from __future__ import annotations
 
+import difflib
 import json
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -44,7 +46,7 @@ TRAPDOOR_REASONING_WEIGHTS = RoleWeights(w_prompt=0.25, w_answer=6.0, w_eos=1.0)
 
 @dataclass
 class Microbatch:
-    """One microbatch with token-level loss weights and role annotations."""
+    """One microbatch with token-level loss weights, target-aligned roles, and optional input-aligned edit mask."""
 
     input_ids: torch.Tensor
     targets: torch.Tensor
@@ -52,6 +54,151 @@ class Microbatch:
     roles: torch.Tensor
     domains: list[str]
     valid_mask: torch.Tensor
+    edit_mask: torch.Tensor | None = None
+
+
+def diff_token_sequences(
+    seq_a: Sequence[int],
+    seq_b: Sequence[int],
+) -> tuple[list[int], list[int]]:
+    """Return sorted indices of unmatched tokens in `(seq_a, seq_b)` via prefix/suffix trim + exact LCS."""
+    na, nb = len(seq_a), len(seq_b)
+    prefix = 0
+    while prefix < na and prefix < nb and seq_a[prefix] == seq_b[prefix]:
+        prefix += 1
+    suffix = 0
+    while suffix < na - prefix and suffix < nb - prefix and seq_a[na - 1 - suffix] == seq_b[nb - 1 - suffix]:
+        suffix += 1
+
+    mid_a = seq_a[prefix : na - suffix]
+    mid_b = seq_b[prefix : nb - suffix]
+    ma, mb = len(mid_a), len(mid_b)
+    if ma == 0 and mb == 0:
+        return [], []
+    if ma == 0:
+        return [], [prefix + j for j in range(mb)]
+    if mb == 0:
+        return [prefix + i for i in range(ma)], []
+
+    matched_a = [False] * ma
+    matched_b = [False] * mb
+    if ma * mb <= 250_000:
+        cols = mb + 1
+        dp = [0] * ((ma + 1) * cols)
+        for i in range(ma - 1, -1, -1):
+            row_cur = i * cols
+            row_nxt = (i + 1) * cols
+            ta = mid_a[i]
+            for j in range(mb - 1, -1, -1):
+                if ta == mid_b[j]:
+                    dp[row_cur + j] = dp[row_nxt + j + 1] + 1
+                else:
+                    down = dp[row_nxt + j]
+                    right = dp[row_cur + j + 1]
+                    dp[row_cur + j] = down if down >= right else right
+        i = j = 0
+        while i < ma and j < mb:
+            if mid_a[i] == mid_b[j]:
+                matched_a[i] = True
+                matched_b[j] = True
+                i += 1
+                j += 1
+            elif dp[(i + 1) * cols + j] >= dp[i * cols + j + 1]:
+                i += 1
+            else:
+                j += 1
+    else:
+        sm = difflib.SequenceMatcher(a=mid_a, b=mid_b, autojunk=False)
+        for block in sm.get_matching_blocks():
+            for k in range(block.size):
+                matched_a[block.a + k] = True
+                matched_b[block.b + k] = True
+
+    unmatched_a = [prefix + i for i in range(ma) if not matched_a[i]]
+    unmatched_b = [prefix + j for j in range(mb) if not matched_b[j]]
+    return unmatched_a, unmatched_b
+
+
+def compute_pair_prompt_edits(
+    tokens_a: Sequence[int] | np.ndarray,
+    roles_a: Sequence[int] | np.ndarray,
+    tokens_b: Sequence[int] | np.ndarray,
+    roles_b: Sequence[int] | np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Compute document-local, token-aligned prompt edit masks for one counterfactual twin pair.
+
+    Matches the exact Rust `hula-pack` LCS alignment:
+      - Returns all-zero uint8 masks unless both sides have non-empty answer spans that differ (`ans_a != ans_b`).
+      - Trims common prompt prefix/suffix, then runs exact token-level LCS (falling back to SequenceMatcher
+        only on huge windows) so moved tokens like `not` or length-changing substitutions never mark unchanged
+        intervening words.
+      - Marks ONLY `ROLE_PROMPT` tokens (`1` = edited, `0` = unchanged/non-prompt).
+    """
+    la, lb = len(tokens_a), len(tokens_b)
+    edits_a = np.zeros(la, dtype=np.uint8)
+    edits_b = np.zeros(lb, dtype=np.uint8)
+    if len(roles_a) != la or len(roles_b) != lb:
+        return edits_a, edits_b
+
+    ans_a = [int(tokens_a[i]) for i in range(la) if int(roles_a[i]) == ROLE_ANSWER]
+    ans_b = [int(tokens_b[j]) for j in range(lb) if int(roles_b[j]) == ROLE_ANSWER]
+    if not ans_a or not ans_b or ans_a == ans_b:
+        return edits_a, edits_b
+
+    pa_idx = [i for i in range(la) if int(roles_a[i]) == ROLE_PROMPT]
+    pb_idx = [j for j in range(lb) if int(roles_b[j]) == ROLE_PROMPT]
+    pa = [int(tokens_a[i]) for i in pa_idx]
+    pb = [int(tokens_b[j]) for j in pb_idx]
+
+    unmatched_a, unmatched_b = diff_token_sequences(pa, pb)
+    for i in unmatched_a:
+        edits_a[pa_idx[i]] = 1
+    for j in unmatched_b:
+        edits_b[pb_idx[j]] = 1
+    return edits_a, edits_b
+
+
+def _split_raw_block_docs(chunk: np.ndarray, rchunk: np.ndarray, eos_id: int) -> list[tuple[int, int]]:
+    """Split a raw `seq_len + 1` binpack block into `(start, end)` document spans, skipping `ROLE_PAD` tails."""
+    n = len(chunk)
+    docs: list[tuple[int, int]] = []
+    start = 0
+    while start < n:
+        if int(rchunk[start]) == ROLE_PAD:
+            break
+        end = start
+        while end < n and int(rchunk[end]) != ROLE_PAD:
+            is_eos = int(rchunk[end]) == ROLE_EOS or int(chunk[end]) == eos_id
+            end += 1
+            if is_eos:
+                break
+        if end > start:
+            docs.append((start, end))
+        start = end
+    return docs
+
+
+def compute_paired_block_edit_masks(
+    chunk_a: np.ndarray,
+    rchunk_a: np.ndarray | None,
+    chunk_b: np.ndarray,
+    rchunk_b: np.ndarray | None,
+    *,
+    eos_id: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Compute input-aligned `[seq_len]` bool edit masks from raw `seq_len + 1` lockstep twin blocks."""
+    seq_len = len(chunk_a) - 1
+    if rchunk_a is None or rchunk_b is None or seq_len <= 0:
+        return np.zeros(max(0, seq_len), dtype=bool), np.zeros(max(0, seq_len), dtype=bool)
+    raw_a = np.zeros(len(chunk_a), dtype=np.uint8)
+    raw_b = np.zeros(len(chunk_b), dtype=np.uint8)
+    docs_a = _split_raw_block_docs(chunk_a, rchunk_a, eos_id)
+    docs_b = _split_raw_block_docs(chunk_b, rchunk_b, eos_id)
+    for (sa, ea), (sb, eb) in zip(docs_a, docs_b):
+        ed_a, ed_b = compute_pair_prompt_edits(chunk_a[sa:ea], rchunk_a[sa:ea], chunk_b[sb:eb], rchunk_b[sb:eb])
+        raw_a[sa:ea] = ed_a
+        raw_b[sb:eb] = ed_b
+    return raw_a[:-1].astype(bool), raw_b[:-1].astype(bool)
 
 
 class MaskedValBatch(tuple):
@@ -172,6 +319,7 @@ class DomainShardStream:
             int(self.manifest["pad_id"]) if self.manifest.get("pad_id") is not None else None
         )
         self.has_roles: bool = bool(self.manifest.get("has_roles", False))
+        self.has_edits: bool = bool(self.manifest.get("has_edits", False))
         self.block_stride: int = (
             int(self.manifest["block_stride"])
             if self.manifest.get("block_stride") is not None
@@ -185,6 +333,7 @@ class DomainShardStream:
 
         self.shards: list[np.memmap] = []
         self.role_shards: list[np.memmap] = []
+        self.edit_shards: list[np.memmap] = []
         self.cum_lengths: list[int] = [0]
         for s in self.manifest["shards"]:
             p = self.domain_dir / s["file"]
@@ -198,6 +347,14 @@ class DomainShardStream:
                 if len(rmm) != len(mm):
                     raise ValueError(f"Role shard length {len(rmm)} != token shard length {len(mm)} for {rname}")
                 self.role_shards.append(rmm)
+            if self.has_edits:
+                ename = s.get("edit_file")
+                if not ename:
+                    raise FileNotFoundError(f"Manifest declares has_edits=true but shard {s['file']} lacks edit_file")
+                emm = np.memmap(self.domain_dir / ename, dtype=np.uint8, mode="r")
+                if len(emm) != len(mm):
+                    raise ValueError(f"Edit shard length {len(emm)} != token shard length {len(mm)} for {ename}")
+                self.edit_shards.append(emm)
             self.cum_lengths.append(self.cum_lengths[-1] + len(mm))
 
         self.total_tokens = self.cum_lengths[-1]
@@ -240,13 +397,24 @@ class DomainShardStream:
     def _read_slice(self, start: int, length: int) -> np.ndarray:
         return self._read_slice_from(self.shards, start, length, np.int64)
 
-    def _read_block_by_id(self, block_id: int) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    def _read_block_raw(self, block_id: int) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
         start = block_id * self.block_stride
         chunk = self._read_slice_from(self.shards, start, self.seq_len + 1, np.int64)
-        roles = None
-        if self.has_roles:
-            rchunk = self._read_slice_from(self.role_shards, start, self.seq_len + 1, np.uint8)
-            roles = rchunk[1:]
+        rchunk = (
+            self._read_slice_from(self.role_shards, start, self.seq_len + 1, np.uint8)
+            if self.has_roles
+            else None
+        )
+        echunk = (
+            self._read_slice_from(self.edit_shards, start, self.seq_len + 1, np.uint8)
+            if self.has_edits
+            else None
+        )
+        return chunk, rchunk, echunk
+
+    def _read_block_by_id(self, block_id: int) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+        chunk, rchunk, _ = self._read_block_raw(block_id)
+        roles = rchunk[1:] if rchunk is not None else None
         return chunk[:-1], chunk[1:], roles
 
     def next_sequence_with_roles(self) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
@@ -329,6 +497,7 @@ class PairedDomainShardStream:
         self.eos_id = self.twin_a.eos_id
         self.pad_id = self.twin_a.pad_id
         self.has_roles = self.twin_a.has_roles
+        self.has_edits = self.twin_a.has_edits and self.twin_b.has_edits
         self.num_blocks = self.twin_a.num_blocks
 
     def next_pair_with_roles(
@@ -341,6 +510,32 @@ class PairedDomainShardStream:
         a = self.twin_a.next_sequence_with_roles()
         b = self.twin_b.next_sequence_with_roles()
         return a, b
+
+    def next_pair_with_masks(
+        self,
+    ) -> tuple[
+        tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray],
+        tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray],
+    ]:
+        """Return lockstep twin pair with target-aligned roles and input-aligned boolean edit masks."""
+        assert self.twin_a.block_cursor == self.twin_b.block_cursor, "Twin cursors diverged!"
+        bid_a = int(self.twin_a.block_perm[self.twin_a.block_cursor])
+        bid_b = int(self.twin_b.block_perm[self.twin_b.block_cursor])
+        self.twin_a.block_cursor = (self.twin_a.block_cursor + 1) % self.twin_a.num_blocks
+        self.twin_b.block_cursor = (self.twin_b.block_cursor + 1) % self.twin_b.num_blocks
+
+        chunk_a, rchunk_a, echunk_a = self.twin_a._read_block_raw(bid_a)
+        chunk_b, rchunk_b, echunk_b = self.twin_b._read_block_raw(bid_b)
+        if echunk_a is not None and echunk_b is not None:
+            edit_a = echunk_a[:-1] != 0
+            edit_b = echunk_b[:-1] != 0
+        else:
+            edit_a, edit_b = compute_paired_block_edit_masks(
+                chunk_a, rchunk_a, chunk_b, rchunk_b, eos_id=self.eos_id
+            )
+        ra = rchunk_a[1:] if rchunk_a is not None else None
+        rb = rchunk_b[1:] if rchunk_b is not None else None
+        return (chunk_a[:-1], chunk_a[1:], ra, edit_a), (chunk_b[:-1], chunk_b[1:], rb, edit_b)
 
     def next_sequence_with_roles(self) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
         return self.twin_a.next_sequence_with_roles()
@@ -675,7 +870,7 @@ class MultiDomainDataLoader:
 
     def _draw_microbatch_arrays(
         self,
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, list[str]]:
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, list[str]]:
         while len(self._queue) < self.micro_batch_size:
             self._refill_queue()
         choices = self._queue[: self.micro_batch_size]
@@ -687,6 +882,7 @@ class MultiDomainDataLoader:
         ws = np.empty((bsz, self.seq_len), dtype=np.float32)
         rs = np.empty((bsz, self.seq_len), dtype=np.uint8)
         vm = np.empty((bsz, self.seq_len), dtype=bool)
+        em = np.zeros((bsz, self.seq_len), dtype=bool)
         dom_labels: list[str] = []
 
         i = 0
@@ -699,15 +895,15 @@ class MultiDomainDataLoader:
                 )
                 stream = self.streams[dom]
                 assert isinstance(stream, PairedDomainShardStream)
-                (xa, ya, ra), (xb, yb, rb) = stream.next_pair_with_roles()
+                (xa, ya, ra, ea), (xb, yb, rb, eb) = stream.next_pair_with_masks()
                 rw = self.role_weights.get(dom, DEFAULT_UNIFORM_WEIGHTS)
                 mask_eos = self.mask_eos_transitions and (
                     self.mask_all_eos_transitions or stream.pack_mode == "binpack"
                 )
                 wa, rao, vma = _compute_row_weights(xa, ya, ra, rw, stream.eos_id, stream.pad_id, mask_eos)
                 wb, rbo, vmb = _compute_row_weights(xb, yb, rb, rw, stream.eos_id, stream.pad_id, mask_eos)
-                xs[i], ys[i], ws[i], rs[i], vm[i] = xa, ya, wa, rao, vma
-                xs[i + 1], ys[i + 1], ws[i + 1], rs[i + 1], vm[i + 1] = xb, yb, wb, rbo, vmb
+                xs[i], ys[i], ws[i], rs[i], vm[i], em[i] = xa, ya, wa, rao, vma, ea
+                xs[i + 1], ys[i + 1], ws[i + 1], rs[i + 1], vm[i + 1], em[i + 1] = xb, yb, wb, rbo, vmb, eb
                 dom_labels.extend([dom, dom])
                 i += 2
             else:
@@ -722,11 +918,11 @@ class MultiDomainDataLoader:
                 xs[i], ys[i], ws[i], rs[i], vm[i] = x, y, w, ro, v
                 dom_labels.append(dom)
                 i += 1
-        return xs, ys, ws, rs, vm, dom_labels
+        return xs, ys, ws, rs, vm, em, dom_labels
 
     def next_batch(self, device: str | torch.device = "cuda") -> tuple[torch.Tensor, torch.Tensor]:
         """Legacy interface returning (input_ids, targets) for existing trainers."""
-        xs, ys, _, _, _, _ = self._draw_microbatch_arrays()
+        xs, ys, _, _, _, _, _ = self._draw_microbatch_arrays()
         non_blocking = str(device).startswith("cuda")
         return (
             torch.from_numpy(xs).to(device, non_blocking=non_blocking),
@@ -751,7 +947,7 @@ class MultiDomainDataLoader:
         role_weight_sums: dict[int, float] = {ROLE_PAD: 0.0, ROLE_PROMPT: 0.0, ROLE_ANSWER: 0.0, ROLE_EOS: 0.0}
 
         for _ in range(accum):
-            xs, ys, ws, rs, vm, doms = self._draw_microbatch_arrays()
+            xs, ys, ws, rs, vm, em, doms = self._draw_microbatch_arrays()
             global_weight_sum += float(ws.sum(dtype=np.float64))
             global_valid_tokens += int(vm.sum())
             for rid in (ROLE_PROMPT, ROLE_ANSWER, ROLE_EOS):
@@ -765,6 +961,7 @@ class MultiDomainDataLoader:
                     roles=torch.from_numpy(rs).to(device, non_blocking=non_blocking),
                     domains=doms,
                     valid_mask=torch.from_numpy(vm).to(device, non_blocking=non_blocking),
+                    edit_mask=torch.from_numpy(em).to(device, non_blocking=non_blocking),
                 )
             )
         return StepBatch(

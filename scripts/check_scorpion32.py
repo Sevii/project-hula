@@ -114,6 +114,7 @@ def main() -> None:
             if id(p) in adam_nodecay_ids:
                 assert not g["use_muon"] and g["weight_decay"] == 0.0
     c9_mflops = full_cfg.training_flops_per_token(2048, 9) / 1e6
+    assert math.isclose(c9_mflops, 507.404, abs_tol=1e-2), f"Unexpected C9 MFLOPs/tok: {c9_mflops}"
     del full_model, cache, sk_f, rf_f
 
     # 3. Exact orthogonal belief projection + twin edit-span & role==2 conflict BCE supervision
@@ -152,8 +153,9 @@ def main() -> None:
         bf16_m.zero_grad(set_to_none=True)
         xb = torch.randint(2, 128, (1, seq_t))
         yb = torch.randint(2, 128, (1, seq_t))
+        rb = torch.full((1, seq_t), ROLE_ANSWER, dtype=torch.uint8)
         with torch.autocast("cpu", dtype=torch.bfloat16):
-            lb, loss_b, _ = bf16_m(xb, targets=yb, cycles=4, intra_doc_mask=False)
+            lb, loss_b, _ = bf16_m(xb, targets=yb, cycles=4, intra_doc_mask=False, aux_roles=rb)
         assert lb is not None and loss_b is not None and torch.isfinite(loss_b)
         loss_b.backward()
         assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in bf16_m.parameters())
@@ -206,6 +208,13 @@ def main() -> None:
     with torch.no_grad():
         doc_logits = model(doc_ids, cycles=4, intra_doc_mask=True)[0]
         torch.testing.assert_close(doc_logits[0, 12:], doc_logits[1, 12:], atol=1e-5, rtol=1e-5)
+
+        # Cached single-token and multi-token document isolation parity
+        kv_doc = model.make_cache(batch_size=2, max_seq_len=32, dtype=torch.float32, device="cpu")
+        model(doc_ids[:, :14], cycles=0, cache=kv_doc, prefix_only=True, intra_doc_mask=True)
+        doc_cached_multi = model(doc_ids[:, 14:], cycles=4, cache=kv_doc, intra_doc_mask=True)[0]
+        torch.testing.assert_close(doc_cached_multi[0], doc_cached_multi[1], atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(doc_cached_multi, doc_logits[:, 14:], atol=1e-5, rtol=1e-5)
 
         mask = torch.zeros(1, 16, dtype=torch.bool)
         mask[:, :8] = True

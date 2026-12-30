@@ -12,8 +12,16 @@ from shared.kernels.registry import KernelConfig
 
 
 def firefly27_custom_kernels() -> KernelConfig:
-    """Blackwell sm_120 custom ops reused by Firefly-27M (Trapdoor24 mHC + Micro-MoE decode)."""
+    """Blackwell sm_120 custom ops for Firefly-27M (Kuramoto/NoPE/mHC/SwiGLU + donor Trapdoor24 ops)."""
     ops = (
+        "firefly_kuramoto_step",
+        "firefly_unitary_rot_add",
+        "firefly_qnorm_rope_phase",
+        "firefly_theta_sin_mean",
+        "firefly_rms_free",
+        "firefly_mhc_prep",
+        "firefly_lane_combine_rmsnorm",
+        "firefly_swiglu",
         "trapdoor_sinkhorn",
         "trapdoor_mhc_scatter_combine",
         "trapdoor_mhc_mix_writeback",

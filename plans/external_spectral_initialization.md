@@ -1,6 +1,6 @@
 # Experiment A — Can spectral initialization replace part of pretraining?
 
-**Next test — can Qwen match 100M scratch after 90M or 80M positions?** The [single-H100 screen](kestrel_graft_starter.md) finished all six arms in about 57 minutes. Use its scratch result as the seed-1729 target. The [next six runs](#next-six-runs) test whether the Qwen advantage survives a shorter schedule.
+**Experiments B and C — can Qwen match 100M scratch after 90M or 80M positions, and why did the shuffle help?** The [single-H100 screen](kestrel_graft_starter.md) finished all six arms in about 57 minutes. Its scratch result is the seed-1729 target. The [B/C runbook](kestrel_graft_bc.md) describes the next Modal batch.
 
 **Full donor panel** · Five of the nine original 100M arms are complete. Nemotron and Inkling each need a real and shuffled arm. The starter also tested post-trained Raptor. These four outstanding donor runs can proceed independently of the shorter Qwen experiments.
 
@@ -34,7 +34,7 @@ Check the [quality and retention criteria](#test-shorter-finished-runs) before a
 
 **Resources.** Allow roughly 30 minutes on one H100 for stage 1 or 50–60 minutes for both stages together, plus any extra retention scoring. The [starter measurements](../docs/audits/kestrel25_h100_graft_starter_v1.json) give median warm-worker times of 363 seconds in training and 132 seconds of other work per 100M arm. Scaling only the training component and allowing seven minutes for startup and first-use compilation gives about 51 minutes for six arms. The first scratch run paid for compilation. Use equally warmed runs for time-saving claims.
 
-**Before launch.** The [starter worker](../scripts/kestrel_starter.py), [measurement schedule](../shared/spectral_graft/cohorts.py), [comparison reader](../shared/spectral_graft/comparison.py) and [Modal supervisor](../scripts/modal_kestrel_starter.py) assume 100M. Derive measurement points and final steps from each actual schedule, separate output paths by seed and budget, and verify the paired cursors within each budget. Keep this batch separate from the completed starter.
+**Implementation.** The [B/C worker](../scripts/kestrel_bc.py) derives measurement points and final steps from each schedule. The [supervisor](../scripts/modal_kestrel_bc.py) separates output paths by seed and budget. The original [starter launcher](../scripts/modal_kestrel_starter.py) still runs only 100M pilots.
 
 ## What the completed H100 screen showed
 
@@ -115,11 +115,11 @@ For the learning curves, record the earliest measured point that stays at or bel
 | 100M | 1,984 | 100,007,936 | — |
 | 90M | 1,786 | 90,046,464 | 9.96% |
 | 80M | 1,588 | 80,052,224 | 19.95% |
-| 70M | 1,390 | 70,090,752 | 29.91% |
+| 70M | 1,390 | 70,057,984 | 29.95% |
 | 50M | 992 | 50,003,968 | 50.00% |
 | 20M | 398 | 20,054,016 | 79.95% |
 
-The completed 80M recipe has 32,768 more positions than the 80M milestone of a 100M run because the ramp rounds differently. Derive milestones from the active configuration and verify them against the loader log.
+The completed 80M recipe has 32,768 more positions than the 80M milestone of a 100M run because the ramp rounds differently. At 70M only, the B/C worker rounds the ramp boundary up to a full block to match the depth schedule and stay within the trainer's final-batch allowance.
 
 Report **positions saved** as `1 − actual short positions / actual 100M scratch positions`. Report **time saved** using the same ratio for elapsed seconds, charging the graft for donor preparation, projection, fitting, training and equivalent evaluation. Show cold and cached costs, training-only GPU hours, peak memory and wall time separately. Treat donor pretraining as an existing investment. Claim a practical saving only with positive net time saved and no retention flag. If 90M fails, report no demonstrated saving at that budget. A win at 100M warrants a longer replication before extrapolating to 1B.
 

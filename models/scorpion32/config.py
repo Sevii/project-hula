@@ -138,8 +138,14 @@ class Scorpion32ModelConfig(Mantis50ModelConfig):
     def expected_param_count(self) -> int:
         return self.to_trapdoor_config().expected_param_count() + self.skeptic_and_referee_param_count()
 
+    def belief_probe_flops_per_token(self, cycles: int) -> float:
+        """Forward-only (`no_grad`) vocabulary projection FLOPs/token for provisional top-1 belief extraction."""
+        if cycles <= 0:
+            return 0.0
+        return float(2.0 * cycles * self.vocab_size * self.d_model)
+
     def skeptic_flops_per_token(self, seq_len: int, cycles: int) -> float:
-        """Exact Skeptic + Referee training FLOPs/token (6x active params + Skeptic cross-attention)."""
+        """Exact Skeptic + Referee + Belief-probe training FLOPs/token."""
         if cycles <= 0:
             return 0.0
         d = self.d_model
@@ -153,7 +159,9 @@ class Scorpion32ModelConfig(Mantis50ModelConfig):
         step_active = skeptic_attn + skeptic_moe_active + referee
         # Skeptic cross-attention over seq_len tokens each cycle
         attn_flops = 6.0 * cycles * seq_len * d
-        return float(6.0 * cycles * step_active + attn_flops)
+        # Forward-only provisional top-1 belief vocabulary projection (under torch.no_grad())
+        belief_probe_flops = self.belief_probe_flops_per_token(cycles)
+        return float(6.0 * cycles * step_active + attn_flops + belief_probe_flops)
 
     def training_flops_per_token(self, seq_len: int, cycles: int | None = None) -> float:
         c = self.default_eval_cycles if cycles is None else int(cycles)

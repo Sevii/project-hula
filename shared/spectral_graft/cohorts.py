@@ -163,14 +163,13 @@ def build_cohorts(cfg, tokenizer, *, fit=65536, check=8192, val_per_domain=8192)
     }
 
 
-def measure_at(step, previous, current, kind):
-    # Last completed update <= 72M, plus each crossing in the dense window.
+def measure_at(step, previous, current, kind, *, total=100_000_000):
+    # Keep the extra historical 72M point on the original schedule.
     return (
-        step in (0, 1556)
+        step == 0
+        or (total == 100_000_000 and step == 1556)
         or kind == "full"
-        or any(
-            previous < p <= current for p in range(66_000_000, 80_000_001, 2_000_000)
-        )
+        or any(previous < total * p // 100 <= current for p in range(66, 81, 2))
     )
 
 

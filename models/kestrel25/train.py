@@ -365,7 +365,9 @@ def _train(cfg: Kestrel25TrainConfig, run_dir: Path) -> Path:
             # Allow retrying final evaluation without repeating training.
             last_metrics = rec
             break
-        if pilot and measure_at(count, tokens_seen - cur_batch_tokens, tokens_seen, val_kind):
+        if pilot and measure_at(
+            count, tokens_seen - cur_batch_tokens, tokens_seen, val_kind, total=pilot.measurement_budget
+        ):
             pilot.measure(raw_model, logger, train_loader, depth_sched, count, tokens_seen, t_start)
         if val_kind == "full":
             val_res = _eval_exits(

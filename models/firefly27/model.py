@@ -27,6 +27,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
+import models.firefly27.kernels  # noqa: F401
 import models.trapdoor24.kernels  # noqa: F401
 from models.firefly27.config import FIREFLY27_ARCH, Firefly27ModelConfig
 from models.mantis50.model import Mantis50Transformer
@@ -149,37 +150,51 @@ class KuramotoOscillatorGear(nn.Module):
             self._scramble_cache[key] = perm
         return perm
 
+    def key_phase_raw(self, z_mem: torch.Tensor) -> torch.Tensor:
+        """Compute raw Latch key phase projections `[B, T, n_kv_heads, n_nope_pairs]` before `pi * tanh`."""
+        b, t, _ = z_mem.shape
+        return self.w_k_phase(z_mem).view(b, t, self.n_kv_heads, self.n_nope_pairs)
+
     def key_phase(self, z_mem: torch.Tensor) -> torch.Tensor:
         """Compute static Latch key entity phases `phi_k [B, n_kv_heads, T, n_nope_pairs]` in FP32."""
-        b, t, _ = z_mem.shape
-        raw = self.w_k_phase(z_mem)
+        raw = self.key_phase_raw(z_mem)
         with torch.autocast(device_type=z_mem.device.type, enabled=False):
-            return (
-                (math.pi * torch.tanh(raw.float()))
-                .view(b, t, self.n_kv_heads, self.n_nope_pairs)
-                .transpose(1, 2)
-            )
+            return (math.pi * torch.tanh(raw.float())).transpose(1, 2)
 
-    def init_theta(self, h_sync: torch.Tensor) -> torch.Tensor:
+    def init_theta(self, h_sync: torch.Tensor, *, rms_free_backend: str = "torch") -> torch.Tensor:
         """Seed initial oscillator phases `Theta^{(0)} [B, T, K, n_osc]` in FP32 `(-pi, pi)`."""
         b, t, _ = h_sync.shape
-        u_sync = parameter_free_rms(h_sync.float(), self.eps).to(h_sync.dtype)
+        rms_free_fn = get_op("firefly_rms_free", rms_free_backend)  # type: ignore[arg-type]
+        u_sync = rms_free_fn(h_sync, self.eps)
         raw = self.w_theta0(u_sync)
         with torch.autocast(device_type=h_sync.device.type, enabled=False):
             return (math.pi * torch.tanh(raw.float())).view(b, t, self.k_lanes, self.n_osc)
+
+    def query_phase_raw(
+        self,
+        theta: torch.Tensor,
+        *,
+        dtype: torch.dtype,
+        phase_mode: PhaseMode,
+        theta_sin_mean_backend: str = "torch",
+    ) -> torch.Tensor | None:
+        """Compute dynamic Burrow query phases `[B, T, n_q_heads, n_nope_pairs]` for fused Q-norm/RoPE/phase."""
+        if phase_mode == "zero_nope_phase":
+            return None
+        b, t = theta.shape[:2]
+        sin_mean_fn = get_op("firefly_theta_sin_mean", theta_sin_mean_backend)  # type: ignore[arg-type]
+        sin_mean = sin_mean_fn(theta, dtype)
+        return self.w_q_phase(sin_mean).view(b, t, self.n_q_heads, self.n_nope_pairs)
 
     def query_phase(
         self, theta: torch.Tensor, *, dtype: torch.dtype, phase_mode: PhaseMode
     ) -> torch.Tensor | None:
         """Compute dynamic Burrow query phases `phi_q [B, n_q_heads, T, n_nope_pairs]` in FP32."""
-        if phase_mode == "zero_nope_phase":
+        raw = self.query_phase_raw(theta, dtype=dtype, phase_mode=phase_mode)
+        if raw is None:
             return None
-        b, t = theta.shape[:2]
         with torch.autocast(device_type=theta.device.type, enabled=False):
-            sin_mean = torch.sin(theta.float()).mean(dim=-2)  # [B, T, n_osc]
-        raw = self.w_q_phase(sin_mean.to(dtype))
-        with torch.autocast(device_type=theta.device.type, enabled=False):
-            return raw.float().view(b, t, self.n_q_heads, self.n_nope_pairs).transpose(1, 2)
+            return raw.float().transpose(1, 2)
 
     @staticmethod
     def unitary_rotate_lanes(lanes: torch.Tensor, d_theta: torch.Tensor) -> torch.Tensor:
@@ -212,53 +227,46 @@ class KuramotoOscillatorGear(nn.Module):
         cycle_idx: int,
         phase_mode: PhaseMode,
         swiglu_backend: str,
+        rms_free_backend: str = "torch",
+        kuramoto_step_backend: str = "torch",
+        unitary_rot_add_backend: str = "torch",
+        phase_swiglu_backend: str | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Execute one rank-R Kuramoto phase update + unitary 2x2 rotation + Phase-Gated SwiGLU.
 
         Returns `(lanes_next [B,T,K,D], theta_next [B,T,K,n_osc] FP32, d_theta [B,T,K,n_osc] FP32)`.
         """
-        u_lane = parameter_free_rms(lanes.float(), self.eps).to(lanes.dtype)
+        rms_free_fn = get_op("firefly_rms_free", rms_free_backend)  # type: ignore[arg-type]
+        u_lane = rms_free_fn(lanes, self.eps)
         omega_raw = self.w_omega(u_lane)
 
-        with torch.autocast(device_type=lanes.device.type, enabled=False):
-            theta_in = theta.float()
-            if phase_mode == "scramble_theta":
-                perm = self._scramble_perm(cycle_idx, theta_in.device)
-                theta_in = theta_in.index_select(-1, perm)
+        theta_in = theta
+        if phase_mode == "scramble_theta":
+            perm = self._scramble_perm(cycle_idx, theta_in.device)
+            theta_in = theta_in.index_select(-1, perm)
 
-            omega = 0.5 * torch.tanh(
-                omega_raw.float() + self.b_omega.float().view(1, 1, self.k_lanes, self.n_osc)
-            )
-            sin_t = torch.sin(theta_in)
-            cos_t = torch.cos(theta_in)
-
-            if phase_mode == "uncoupled":
-                d_theta = omega
-            else:
-                g_mat = self.g_lane.float()
-                a_mat = self.a_osc.float()
-                b_mat = self.b_osc.float()
-                sb = torch.matmul(sin_t, b_mat)  # [B, T, K, R]
-                cb = torch.matmul(cos_t, b_mat)  # [B, T, K, R]
-                s_proj = torch.einsum("lk,btlr->btkr", g_mat, sb)  # [B, T, K, R]
-                c_proj = torch.einsum("lk,btlr->btkr", g_mat, cb)  # [B, T, K, R]
-                kuramoto = (
-                    torch.matmul(s_proj, a_mat.transpose(0, 1)) * cos_t
-                    - torch.matmul(c_proj, a_mat.transpose(0, 1)) * sin_t
-                )
-                d_theta = omega + (kuramoto / math.sqrt(float(self.kuramoto_rank)))
-
-            theta_sum = theta_in + d_theta
-            theta_next = torch.atan2(torch.sin(theta_sum), torch.cos(theta_sum))
-
-            # Strictly unitary 2x2 planar rotation of lanes in FP32
-            l_rot = self.unitary_rotate_lanes(lanes, d_theta)
-            u_rot = parameter_free_rms(l_rot, self.eps).to(lanes.dtype)
+        kuramoto_fn = get_op("firefly_kuramoto_step", kuramoto_step_backend)  # type: ignore[arg-type]
+        theta_next, d_theta, u_rot = kuramoto_fn(
+            lanes,
+            theta_in,
+            omega_raw,
+            self.b_omega,
+            self.a_osc,
+            self.b_osc,
+            self.g_lane,
+            eps=self.eps,
+            uncoupled=(phase_mode == "uncoupled"),
+        )
 
         # Phase-Gated SwiGLU runs under active autocast (BF16 Tensor Cores on CUDA)
-        swiglu_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
+        if phase_swiglu_backend is not None and phase_swiglu_backend != "torch":
+            swiglu_fn = get_op("firefly_swiglu", phase_swiglu_backend)  # type: ignore[arg-type]
+        else:
+            swiglu_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
         delta = self.w_down(swiglu_fn(self.w_gate(u_rot), self.w_up(u_rot)))
-        lanes_next = (l_rot + delta.float()).to(lanes.dtype)
+
+        rot_add_fn = get_op("firefly_unitary_rot_add", unitary_rot_add_backend)  # type: ignore[arg-type]
+        lanes_next = rot_add_fn(lanes, d_theta, delta)
         return lanes_next, theta_next, d_theta
 
 
@@ -286,11 +294,28 @@ class PhaseRotatedMemoryLatch(TrapdoorMemoryLatch):
         *,
         rmsnorm_backend: str,
         key_phase_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
+        key_phase_raw_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
+        qnorm_rope_phase_backend: str = "torch",
     ) -> tuple[torch.Tensor, torch.Tensor]:
         b, t, _ = h_sync.shape
         z = self.norm(h_sync, rmsnorm_backend)
-        k = self.wk(z).view(b, t, self.n_kv_heads, self.head_dim).transpose(1, 2)
         v = self.wv(z).view(b, t, self.n_kv_heads, self.head_dim).transpose(1, 2)
+        if key_phase_raw_fn is not None:
+            k_proj = self.wk(z).view(b, t, self.n_kv_heads, self.head_dim)
+            phi_k_raw = key_phase_raw_fn(z)
+            qnorm_fn = get_op("firefly_qnorm_rope_phase", qnorm_rope_phase_backend)  # type: ignore[arg-type]
+            k = qnorm_fn(
+                k_proj,
+                self.k_norm.weight,
+                cos,
+                sin,
+                phi_k_raw,
+                self.rotary_dim,
+                eps=self.k_norm.eps,
+                apply_pi_tanh=True,
+            )
+            return k, v
+        k = self.wk(z).view(b, t, self.n_kv_heads, self.head_dim).transpose(1, 2)
         k = apply_partial_rope_single(self.k_norm(k), cos, sin, self.rotary_dim)
         if key_phase_fn is not None:
             phi_k = key_phase_fn(z)
@@ -377,6 +402,7 @@ class Firefly27Transformer(Mantis50Transformer):
         sin: torch.Tensor,
         *,
         rmsnorm_backend: str,
+        qnorm_rope_phase_backend: str = "torch",
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Run PhaseRotatedMemoryLatch so module hooks observe the phase-rotated `(K_mem, V_mem)`."""
         latch = self.base.latch
@@ -386,19 +412,51 @@ class Firefly27Transformer(Mantis50Transformer):
             cos,
             sin,
             rmsnorm_backend=rmsnorm_backend,
-            key_phase_fn=self.kuramoto.key_phase,
+            key_phase_raw_fn=self.kuramoto.key_phase_raw,
+            qnorm_rope_phase_backend=qnorm_rope_phase_backend,
+        )
+
+    def _mhc_weights(
+        self,
+        lanes: torch.Tensor,
+        h_sync: torch.Tensor,
+        *,
+        collapse_lanes: bool,
+        sinkhorn_backend: str,
+        mhc_prep_backend: str,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        bc = self.base.burrow_core
+        assert bc is not None and bc.mhc is not None
+        if collapse_lanes or mhc_prep_backend == "torch":
+            return bc.mhc(lanes, h_sync, collapse_lanes=collapse_lanes, sinkhorn_backend=sinkhorn_backend)
+        b, t, k, _ = lanes.shape
+        prep_fn = get_op("firefly_mhc_prep", mhc_prep_backend)  # type: ignore[arg-type]
+        lanes_rms, delta_rms = prep_fn(lanes, h_sync, bc.mhc.rmsnorm_eps)
+        sig = bc.mhc.w_sig(lanes_rms).reshape(b, t, k * bc.mhc.w_sig.out_features)
+        d_feat = bc.mhc.w_delta(delta_rms)
+        raw = bc.mhc.w_out(F.silu(bc.mhc.w_h(torch.cat((sig, d_feat), dim=-1)))).float()
+        m_log, aa_log, ba_log, am_log, bm_log, g_log = torch.split(raw, [k * k, k, k, k, k, k], dim=-1)
+        sinkhorn_fn = get_op("trapdoor_sinkhorn", sinkhorn_backend)  # type: ignore[arg-type]
+        m_mat = sinkhorn_fn(m_log.view(b, t, k, k), bc.mhc.sinkhorn_iters)
+        return (
+            m_mat,
+            F.softmax(aa_log, dim=-1),
+            torch.sigmoid(ba_log),
+            F.softmax(am_log, dim=-1),
+            torch.sigmoid(bm_log),
+            torch.sigmoid(g_log),
         )
 
     def _burrow_phase_cross_attn(
         self,
-        u_a: torch.Tensor,
+        z_a: torch.Tensor,
         k_mem: torch.Tensor,
         v_mem: torch.Tensor,
         cos: torch.Tensor,
         sin: torch.Tensor,
-        phi_q: torch.Tensor | None,
+        phi_q_raw: torch.Tensor | None,
         *,
-        rmsnorm_backend: str,
+        qnorm_rope_phase_backend: str,
         block_mask: Any,
         dense_mask: torch.Tensor | None,
         is_cached: bool,
@@ -406,12 +464,19 @@ class Firefly27Transformer(Mantis50Transformer):
     ) -> torch.Tensor:
         bc = self.base.burrow_core
         assert bc is not None
-        b, t, _ = u_a.shape
-        z_a = bc.attn_norm(u_a, rmsnorm_backend)
-        q = bc.wq(z_a).view(b, t, bc.n_q_heads, bc.head_dim).transpose(1, 2)
-        q = apply_partial_rope_single(bc.q_norm(q), cos, sin, bc.rotary_dim)
-        if phi_q is not None:
-            q = apply_nope_phase_rotation(q, phi_q, bc.rotary_dim)
+        b, t, _ = z_a.shape
+        q_proj = bc.wq(z_a).view(b, t, bc.n_q_heads, bc.head_dim)
+        qnorm_fn = get_op("firefly_qnorm_rope_phase", qnorm_rope_phase_backend)  # type: ignore[arg-type]
+        q = qnorm_fn(
+            q_proj,
+            bc.q_norm.weight,
+            cos,
+            sin,
+            phi_q_raw,
+            bc.rotary_dim,
+            eps=bc.q_norm.eps,
+            apply_pi_tanh=False,
+        )
         if is_cached:
             attn_out = _cached_causal_sdpa(q, k_mem, v_mem, start_pos, dense_mask=dense_mask)
         else:
@@ -435,6 +500,10 @@ class Firefly27Transformer(Mantis50Transformer):
         mhc_scatter_backend: str,
         mhc_mix_backend: str,
         moe_decode_backend: str,
+        mhc_prep_backend: str = "torch",
+        lane_combine_backend: str = "torch",
+        qnorm_rope_phase_backend: str = "torch",
+        theta_sin_mean_backend: str = "torch",
         block_mask: Any,
         dense_mask: torch.Tensor | None,
         is_cached: bool,
@@ -445,19 +514,33 @@ class Firefly27Transformer(Mantis50Transformer):
         """Gear A: Phase-Bound Latch Cross-Attention + 4-lane Sinkhorn mHC + 32+1 top-2 Micro-MoE."""
         bc = self.base.burrow_core
         assert bc is not None and bc.mhc is not None
-        m_mat, alpha_a, beta_a, alpha_m, beta_m, gamma = bc.mhc(
-            lanes, h_sync, collapse_lanes=collapse_lanes, sinkhorn_backend=sinkhorn_backend
+        m_mat, alpha_a, beta_a, alpha_m, beta_m, gamma = self._mhc_weights(
+            lanes,
+            h_sync,
+            collapse_lanes=collapse_lanes,
+            sinkhorn_backend=sinkhorn_backend,
+            mhc_prep_backend=mhc_prep_backend,
         )
-        u_a = (lanes.float() * alpha_a.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
-        phi_q = self.kuramoto.query_phase(theta, dtype=u_a.dtype, phase_mode=phase_mode)
+        if lane_combine_backend != "torch":
+            lc_fn = get_op("firefly_lane_combine_rmsnorm", lane_combine_backend)  # type: ignore[arg-type]
+            z_a = lc_fn(lanes, alpha_a, bc.attn_norm.weight, bc.attn_norm.eps)
+        else:
+            u_a = (lanes.float() * alpha_a.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
+            z_a = bc.attn_norm(u_a, rmsnorm_backend)
+        phi_q_raw = self.kuramoto.query_phase_raw(
+            theta,
+            dtype=lanes.dtype,
+            phase_mode=phase_mode,
+            theta_sin_mean_backend=theta_sin_mean_backend,
+        )
         d_attn = self._burrow_phase_cross_attn(
-            u_a,
+            z_a,
             k_mem,
             v_mem,
             cos,
             sin,
-            phi_q,
-            rmsnorm_backend=rmsnorm_backend,
+            phi_q_raw,
+            qnorm_rope_phase_backend=qnorm_rope_phase_backend,
             block_mask=block_mask,
             dense_mask=dense_mask,
             is_cached=is_cached,
@@ -487,6 +570,10 @@ class Firefly27Transformer(Mantis50Transformer):
         cycle_idx: int,
         phase_mode: PhaseMode,
         swiglu_backend: str,
+        rms_free_backend: str = "torch",
+        kuramoto_step_backend: str = "torch",
+        unitary_rot_add_backend: str = "torch",
+        phase_swiglu_backend: str | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Gear B: Rank-32 Kuramoto Synchronization + Unitary 2x2 Rotation + Phase-Gated SwiGLU."""
         return self.kuramoto.step(
@@ -495,6 +582,10 @@ class Firefly27Transformer(Mantis50Transformer):
             cycle_idx=cycle_idx,
             phase_mode=phase_mode,
             swiglu_backend=swiglu_backend,
+            rms_free_backend=rms_free_backend,
+            kuramoto_step_backend=kuramoto_step_backend,
+            unitary_rot_add_backend=unitary_rot_add_backend,
+            phase_swiglu_backend=phase_swiglu_backend,
         )
 
     def forward_hidden(
@@ -553,6 +644,14 @@ class Firefly27Transformer(Mantis50Transformer):
         mhc_sc_b = self.kernels.backend_for("trapdoor_mhc_scatter_combine")
         mhc_mw_b = self.kernels.backend_for("trapdoor_mhc_mix_writeback")
         moe_dec_b = self.kernels.backend_for("trapdoor_moe_decode")
+        ff_kuramoto_b = self.kernels.backend_for("firefly_kuramoto_step")
+        ff_rot_add_b = self.kernels.backend_for("firefly_unitary_rot_add")
+        ff_qnorm_b = self.kernels.backend_for("firefly_qnorm_rope_phase")
+        ff_sin_mean_b = self.kernels.backend_for("firefly_theta_sin_mean")
+        ff_rms_free_b = self.kernels.backend_for("firefly_rms_free")
+        ff_mhc_prep_b = self.kernels.backend_for("firefly_mhc_prep")
+        ff_lane_comb_b = self.kernels.backend_for("firefly_lane_combine_rmsnorm")
+        ff_swiglu_b = self.kernels.backend_for("firefly_swiglu")
         bc = m.burrow_core
 
         use_intra = self.cfg.intra_doc_mask if intra_doc_mask is None else bool(intra_doc_mask)
@@ -607,7 +706,13 @@ class Firefly27Transformer(Mantis50Transformer):
             )
 
         # 3. Causal Memory Latch with Static Key Entity Phase Rotation on Content-NoPE slice
-        k_mem, v_mem = self._latch_with_key_phase(h_sync, cos, sin, rmsnorm_backend=rmsnorm_b)
+        k_mem, v_mem = self._latch_with_key_phase(
+            h_sync,
+            cos,
+            sin,
+            rmsnorm_backend=rmsnorm_b,
+            qnorm_rope_phase_backend=ff_qnorm_b,
+        )
         if cache is not None:
             k_mem_full, v_mem_full = cache.update(cache.latch_bank_idx, k_mem, v_mem, start_pos)
             cache.seq_len = end_pos
@@ -619,7 +724,7 @@ class Firefly27Transformer(Mantis50Transformer):
 
         # 4. Initialize 4 lanes + FP32 Oscillator Phases `Theta^{(0)}` and run `c_req` (Gear A -> Gear B) cycles
         lanes = h_sync.unsqueeze(-2) + bc.p_lane.to(h_sync.dtype).view(1, 1, self.cfg.k_lanes, self.cfg.d_model)
-        theta = self.kuramoto.init_theta(h_sync)
+        theta = self.kuramoto.init_theta(h_sync, rms_free_backend=ff_rms_free_b)
         use_ckpt = self.cfg.grad_checkpoint_burrow and self.training and torch.is_grad_enabled()
 
         first_idx: torch.Tensor | None = None
@@ -654,6 +759,10 @@ class Firefly27Transformer(Mantis50Transformer):
                         mhc_scatter_backend=mhc_sc_b,
                         mhc_mix_backend=mhc_mw_b,
                         moe_decode_backend=moe_dec_b,
+                        mhc_prep_backend=ff_mhc_prep_b,
+                        lane_combine_backend=ff_lane_comb_b,
+                        qnorm_rope_phase_backend=ff_qnorm_b,
+                        theta_sin_mean_backend=ff_sin_mean_b,
                         block_mask=block_mask,
                         dense_mask=dense_mask,
                         is_cached=cache is not None,
@@ -667,6 +776,10 @@ class Firefly27Transformer(Mantis50Transformer):
                         cycle_idx=_cyc,
                         phase_mode=phase_mode,
                         swiglu_backend=swiglu_b,
+                        rms_free_backend=ff_rms_free_b,
+                        kuramoto_step_backend=ff_kuramoto_b,
+                        unitary_rot_add_backend=ff_rot_add_b,
+                        phase_swiglu_backend=ff_swiglu_b,
                     )
                     return ln_b, th_n, ix, dth
 
@@ -725,7 +838,8 @@ class Firefly27Transformer(Mantis50Transformer):
         # 5. Weighted 4-Lane Readout + Normalized Exit Boundary + Token-Wise Coda SwiGLU
         coda = m.coda
         assert coda.w_ro is not None and coda.b_ro is not None
-        normed = parameter_free_rms(lanes, self.cfg.rmsnorm_eps).float()
+        rms_free_fn = get_op("firefly_rms_free", ff_rms_free_b)  # type: ignore[arg-type]
+        normed = rms_free_fn(lanes, self.cfg.rmsnorm_eps).float()
         scores = torch.einsum("btkd,kd->btk", normed, coda.w_ro.float()) + coda.b_ro.float()
         w_out = F.softmax(scores, dim=-1)
         pooled = (lanes.float() * w_out.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
@@ -734,7 +848,10 @@ class Firefly27Transformer(Mantis50Transformer):
         eff_alpha = self.cfg.exit_sync_alpha if alpha is None else float(alpha)
         x = exit_boundary(pooled, h_sync, normalize=eff_norm, alpha=eff_alpha, eps=self.cfg.rmsnorm_eps)
         z = coda.coda_norm(x, rmsnorm_b)
-        swiglu_fn = get_op("swiglu", swiglu_b)  # type: ignore[arg-type]
+        if ff_swiglu_b != "torch":
+            swiglu_fn = get_op("firefly_swiglu", ff_swiglu_b)  # type: ignore[arg-type]
+        else:
+            swiglu_fn = get_op("swiglu", swiglu_b)  # type: ignore[arg-type]
         h_coda = x + coda.w_down(swiglu_fn(coda.w_gate(z), coda.w_up(z)))
         h_out = m.final_norm(h_coda, rmsnorm_b)
 

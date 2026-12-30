@@ -14,7 +14,9 @@ from shared.spectral_graft.rules import paired_effect
 STEPS = {0: 0, 1556: 71_958_528, 1679: 80_019_456, 1984: 100_007_936}
 
 
-def read_curve(folder, arm, meta):
+def read_curve(folder, arm, meta, *, milestones=None):
+    expected = STEPS if milestones is None else milestones
+    final_step = max(expected)
     config = json.loads((folder / "config.json").read_text())
     summary = json.loads((folder / "summary.json").read_text())
     if (
@@ -22,7 +24,8 @@ def read_curve(folder, arm, meta):
         or config["seed"] != meta["seed"]
         or summary["manifest_sha256"] != meta["manifest_sha256"]
         or summary["params"] != meta["pilot_params"]
-        or summary["tokens_seen"] != STEPS[1984]
+        or summary["tokens_seen"] != expected[final_step]
+        or (milestones is not None and summary["updates"] != final_step)
     ):
         raise ValueError(f"Incompatible {arm} checkpoint")
     raw, ema, weighted = {}, None, {}
@@ -38,12 +41,13 @@ def read_curve(folder, arm, meta):
                     raise ValueError("Duplicate measurement")
                 raw[r["step"]] = r
         # The stock trainer writes final EMA losses with is_ema but no validation tag.
-        elif r["step"] == 1984 and "val_loss_rb12" in r:
+        elif r["step"] == final_step and "val_loss_rb12" in r:
             weighted["ema" if r.get("is_ema") else "raw"] = r["val_loss_rb12"]
     if (
-        any(raw[step]["tokens_seen"] != seen for step, seen in STEPS.items())
+        (milestones is not None and set(raw) != set(expected))
+        or any(raw[step]["tokens_seen"] != seen for step, seen in expected.items())
         or not ema
-        or ema["step"] != 1984
+        or ema["step"] != final_step
         or len(weighted) != 2
     ):
         raise ValueError("Missing final or milestone measurements")

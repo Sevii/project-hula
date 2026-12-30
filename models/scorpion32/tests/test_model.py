@@ -60,6 +60,9 @@ def test_full_width_exact_param_count_kv_depth_triple_and_structure():
 
     cache = model.make_cache(batch_size=1, max_seq_len=2048, dtype=torch.bfloat16, device="cpu")
     assert cache.persistent_bytes() == 12 * 1024 * 1024
+    assert cfg.belief_probe_flops_per_token(0) == 0.0
+    assert cfg.belief_probe_flops_per_token(9) == pytest.approx(9 * 2 * 8192 * 512)
+    assert cfg.training_flops_per_token(2048, 9) / 1e6 == pytest.approx(507.404, abs=1e-2)
 
 
 def test_orthogonal_belief_projection_and_skeptic_modes(monkeypatch):
@@ -160,6 +163,108 @@ def test_role2_conflict_bce_and_twin_edit_span_supervision():
     model(x, cycles=3, aux_targets=y, aux_roles=roles_prompt_only, aux_domains=["prose", "prose"])
     assert model.consume_microbatch_aux_loss() is None
 
+    # 4. Off-by-one regression: editing ONLY the final prompt token (whose target-aligned role is ROLE_ANSWER)
+    #    MUST still produce positive edit-span loss and non-zero gradient on skeptic.wq!
+    x_last = torch.tensor(
+        [
+            [5, 6, 7, 8, 20, 21],
+            [5, 6, 7, 9, 30, 31],  # only pos 3 (final prompt token!) differs in prompt
+        ],
+        dtype=torch.long,
+    )
+    y_last = torch.tensor(
+        [
+            [6, 7, 8, 20, 21, 1],
+            [6, 7, 9, 30, 31, 1],  # pos 3 predicts flipped answer (20 vs 30)
+        ],
+        dtype=torch.long,
+    )
+    roles_last = torch.tensor(
+        [
+            [ROLE_PROMPT, ROLE_PROMPT, ROLE_PROMPT, ROLE_ANSWER, ROLE_ANSWER, 3],
+            [ROLE_PROMPT, ROLE_PROMPT, ROLE_PROMPT, ROLE_ANSWER, ROLE_ANSWER, 3],
+        ],
+        dtype=torch.uint8,
+    )
+    model_edit_only.zero_grad(set_to_none=True)
+    model_edit_only(
+        x_last,
+        cycles=3,
+        aux_targets=y_last,
+        aux_roles=roles_last,
+        aux_domains=["prontoqa", "prontoqa"],
+    )
+    aux_last = model_edit_only.consume_microbatch_aux_loss()
+    assert aux_last is not None and torch.isfinite(aux_last) and aux_last.item() > 0.0
+    aux_last.backward()
+    assert model_edit_only.skeptic.wq.weight.grad is not None
+    assert model_edit_only.skeptic.wq.weight.grad.abs().sum().item() > 0.0
+
+    # 5. Unequal-length packed twin documents (shifted answer offsets) + moved token across unchanged words
+    #    Doc 0: A=[10, 11, 12, 13, 14, 40, 1] (len 7), B=[10, 14, 11, 12, 13, 41, 1] (moved 14, len 7)
+    #    Doc 1: A=[20, 21, 50, 1] (len 4), B=[20, 22, 23, 51, 1] (len 5, shifted answer offset!)
+    raw_a = torch.tensor([10, 11, 12, 13, 14, 40, 1, 20, 21, 50, 1, 0, 0], dtype=torch.long)
+    raw_ra = torch.tensor([1, 1, 1, 1, 1, 2, 3, 1, 1, 2, 3, 0, 0], dtype=torch.uint8)
+    raw_b = torch.tensor([10, 14, 11, 12, 13, 41, 1, 20, 22, 23, 51, 1, 0], dtype=torch.long)
+    raw_rb = torch.tensor([1, 1, 1, 1, 1, 2, 3, 1, 1, 1, 2, 3, 0], dtype=torch.uint8)
+    from models.scorpion32.model import _infer_twin_edit_mask
+    from shared.blocks import compute_doc_ids
+
+    x_pack = torch.stack([raw_a[:-1], raw_b[:-1]], dim=0)
+    y_pack = torch.stack([raw_a[1:], raw_b[1:]], dim=0)
+    r_pack = torch.stack([raw_ra[1:], raw_rb[1:]], dim=0)
+    d_pack = compute_doc_ids(x_pack, eos_id=1)
+    em_pack = _infer_twin_edit_mask(x_pack, y_pack, r_pack, ["reading_twins", "reading_twins"], d_pack, None)
+    # Doc 0: ONLY token 14 marked on each side (pos 4 in A, pos 1 in B) — ZERO intervening tokens [11,12,13]!
+    # Doc 1: ONLY edited prompt token(s) marked (pos 8=[21] in A; pos 8,9=[22,23] in B), despite shifted answers!
+    assert em_pack[0].nonzero(as_tuple=False).flatten().tolist() == [4, 8]
+    assert em_pack[1].nonzero(as_tuple=False).flatten().tolist() == [1, 8, 9]
+
+
+def test_conflict_supervision_requires_explicit_roles_and_excludes_ignored_targets():
+    torch.manual_seed(29)
+    model = Scorpion32Transformer(tiny(edit_span_loss_coeff=0.0)).train()
+    x = torch.randint(2, 64, (2, 10))
+    y = torch.randint(2, 64, (2, 10))
+
+    # 1. Absent aux_roles -> NO conflict supervision, even when targets are supplied directly
+    model.zero_grad(set_to_none=True)
+    _, loss_no_roles, _ = model(x, targets=y, cycles=3, intra_doc_mask=False)
+    assert loss_no_roles is not None
+    loss_no_roles.backward()
+    assert model.referee.w_conf.weight.grad is None
+    assert model.referee.w_conf.bias.grad is None
+
+    # 2. All ROLE_ANSWER targets == -100 -> strictly excluded from conflict BCE
+    roles_all_ans = torch.full((2, 10), ROLE_ANSWER, dtype=torch.uint8)
+    y_all_ign = torch.full((2, 10), -100, dtype=torch.long)
+    model.zero_grad(set_to_none=True)
+    model(x, cycles=3, aux_targets=y_all_ign, aux_roles=roles_all_ans, intra_doc_mask=False)
+    assert model.consume_microbatch_aux_loss() is None
+
+    # 3. Mixed valid and -100 targets under ROLE_ANSWER matches masking those -100 positions to ROLE_PROMPT
+    y_mixed = y.clone()
+    y_mixed[:, :6] = -100
+    roles_masked = torch.full((2, 10), ROLE_PROMPT, dtype=torch.uint8)
+    roles_masked[:, 6:] = ROLE_ANSWER
+
+    model.zero_grad(set_to_none=True)
+    model(x, cycles=3, aux_targets=y_mixed, aux_roles=roles_all_ans, intra_doc_mask=False)
+    aux_mixed = model.consume_microbatch_aux_loss()
+    assert aux_mixed is not None
+    aux_mixed.backward()
+    g_w_mixed = model.referee.w_conf.weight.grad.detach().clone()
+    g_b_mixed = model.referee.w_conf.bias.grad.detach().clone()
+
+    model.zero_grad(set_to_none=True)
+    model(x, cycles=3, aux_targets=y, aux_roles=roles_masked, intra_doc_mask=False)
+    aux_clean = model.consume_microbatch_aux_loss()
+    assert aux_clean is not None
+    aux_clean.backward()
+    torch.testing.assert_close(aux_mixed.detach(), aux_clean.detach(), atol=1e-6, rtol=1e-6)
+    torch.testing.assert_close(g_w_mixed, model.referee.w_conf.weight.grad, atol=1e-6, rtol=1e-6)
+    torch.testing.assert_close(g_b_mixed, model.referee.w_conf.bias.grad, atol=1e-6, rtol=1e-6)
+
 
 def test_bf16_autocast_forward_backward_and_single_token_cache_bypass(monkeypatch):
     torch.manual_seed(5)
@@ -168,8 +273,9 @@ def test_bf16_autocast_forward_backward_and_single_token_cache_bypass(monkeypatc
         model.zero_grad(set_to_none=True)
         x = torch.randint(2, 64, (1, seq_t))
         y = torch.randint(2, 64, (1, seq_t))
+        r = torch.full((1, seq_t), ROLE_ANSWER, dtype=torch.uint8)
         with torch.autocast("cpu", dtype=torch.bfloat16):
-            logits, loss, _ = model(x, targets=y, cycles=4, intra_doc_mask=False)
+            logits, loss, _ = model(x, targets=y, cycles=4, intra_doc_mask=False, aux_roles=r)
         assert logits is not None and loss is not None
         assert torch.isfinite(logits).all() and torch.isfinite(loss)
         loss.backward()
@@ -241,10 +347,12 @@ def test_param_groups_single_coverage_muon_hygiene_and_step0_grads():
     opt = MuonAdamW(groups, muon_lr=3e-3, adam_lr=4e-4)
     x = torch.randint(2, 64, (2, 10))
     y = torch.randint(2, 64, (2, 10))
+    roles = torch.full((2, 10), ROLE_PROMPT, dtype=torch.uint8)
+    roles[:, 7:] = ROLE_ANSWER
     for step_idx in range(2):
         opt.zero_grad(set_to_none=True)
         model.reset_load_stats()
-        logits, loss, _ = model(x, targets=y, cycles=4, track_load=True)
+        logits, loss, _ = model(x, targets=y, cycles=4, track_load=True, aux_roles=roles)
         assert logits is not None and loss is not None
         loss.backward()
         for name, p in model.named_parameters():
@@ -276,7 +384,7 @@ def test_asymmetric_prefill_cached_decode_and_doc_isolation():
     with pytest.raises(ValueError, match="compare_options"):
         model.generate_asymmetric(ids[:, :8], max_new_tokens=1, cycles_answer=4, compare_options={"bad": True})
 
-    # Packed-document isolation
+    # Packed-document isolation: full forward, cached single-token decode, and cached multi-token decode
     ids_pack = torch.randint(2, 64, (3, 24))
     ids_pack[0, 9] = 1
     ids_pack[1, 9:] = ids_pack[0, 9:]
@@ -285,6 +393,30 @@ def test_asymmetric_prefill_cached_decode_and_doc_isolation():
         logits = model(ids_pack, cycles=4, intra_doc_mask=True)[0]
         torch.testing.assert_close(logits[0, 10:], logits[1, 10:], atol=1e-5, rtol=1e-5)
         torch.testing.assert_close(logits[0, :16], logits[2, :16], atol=1e-5, rtol=1e-5)
+
+        # Cached single-token decode across EOS boundary (strict isolation + full-forward parity)
+        kv_tok = model.make_cache(batch_size=2, max_seq_len=32, dtype=torch.float32, device="cpu")
+        assert model(ids_pack[:2, :12], cycles=0, cache=kv_tok, prefix_only=True, intra_doc_mask=True)[0] is None
+        tok_outs = [
+            model(ids_pack[:2, pos : pos + 1], cycles=4, cache=kv_tok, intra_doc_mask=True)[0]
+            for pos in range(12, 24)
+        ]
+        cached_tok = torch.cat(tok_outs, dim=1)
+        torch.testing.assert_close(cached_tok[0], cached_tok[1], atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(cached_tok, logits[:2, 12:], atol=1e-5, rtol=1e-5)
+
+        # Cached multi-token decode across EOS boundary (strict isolation + full-forward parity)
+        kv_chunk = model.make_cache(batch_size=2, max_seq_len=32, dtype=torch.float32, device="cpu")
+        assert model(ids_pack[:2, :12], cycles=0, cache=kv_chunk, prefix_only=True, intra_doc_mask=True)[0] is None
+        cached_multi = model(ids_pack[:2, 12:], cycles=4, cache=kv_chunk, intra_doc_mask=True)[0]
+        torch.testing.assert_close(cached_multi[0], cached_multi[1], atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(cached_multi, logits[:2, 12:], atol=1e-5, rtol=1e-5)
+
+        # Negative control: disabling intra_doc_mask leaks across EOS in cached decode
+        kv_unmasked = model.make_cache(batch_size=2, max_seq_len=32, dtype=torch.float32, device="cpu")
+        model(ids_pack[:2, :12], cycles=0, cache=kv_unmasked, prefix_only=True, intra_doc_mask=False)
+        leaked = model(ids_pack[:2, 12:], cycles=4, cache=kv_unmasked, intra_doc_mask=False)[0]
+        assert (leaked[0] - leaked[1]).abs().max().item() > 1e-3
 
 
 def test_checkpointing_gradient_load_parity_and_kill_switches():

@@ -45,7 +45,7 @@ from models.trapdoor24.model import (
     parameter_free_rms,
 )
 from shared.blocks import build_intra_doc_dense_mask, compute_doc_ids
-from shared.data import ROLE_ANSWER, ROLE_PROMPT
+from shared.data import ROLE_ANSWER, ROLE_PAD, ROLE_PROMPT, diff_token_sequences
 from shared.kernels.registry import KernelConfig, get_op
 
 SkepticMode = Literal["normal", "off", "echo_chamber", "always_veto"]
@@ -191,82 +191,207 @@ class RefereeReconciliationGate(nn.Module):
         return u_merged, g_thesis, conflict_logit
 
 
-def _twin_edit_span_loss(
-    q_neg: torch.Tensor,
-    k_mem: torch.Tensor,
+def _extract_doc_spans(
+    doc_row: list[int] | None,
+    role_row: list[int],
+    seq_len: int,
+) -> list[tuple[int, int]]:
+    """Split a single row into non-pad document `(start, end)` spans."""
+    if doc_row is None:
+        return [(0, seq_len)] if any(r != ROLE_PAD for r in role_row) else []
+    spans: list[tuple[int, int]] = []
+    start = 0
+    while start < seq_len:
+        did = doc_row[start]
+        end = start + 1
+        while end < seq_len and doc_row[end] == did:
+            end += 1
+        if any(role_row[k] != ROLE_PAD for k in range(start, end)):
+            spans.append((start, end))
+        start = end
+    return spans
+
+
+def _infer_twin_edit_mask(
     input_ids: torch.Tensor,
     targets: torch.Tensor,
     roles: torch.Tensor,
     domains: list[str],
     doc_ids: torch.Tensor | None,
     valid_mask: torch.Tensor | None,
-) -> torch.Tensor | None:
-    """Answer-query-only `Attn_neg` edit-span discovery loss on lockstep counterfactual twin pairs `(2p, 2p+1)`.
+) -> torch.Tensor:
+    """Fallback document-local, token-aligned input edit mask for adjacent twin pairs `(2p, 2p+1)`.
 
-    Restricts manual attention computation strictly to `ROLE_ANSWER` rows on twin domains where the
-    twin answer flipped (`targets[a] != targets[b]`) and same-document edited prompt tokens exist.
+    Used when a caller invokes `Scorpion32Transformer` directly without passing packing-time `aux_edit_mask`.
+    Computes exact LCS diffs per paired document using input-aligned prompt positions (reconstructed from
+    target-aligned `roles` via `pos == doc_start or roles[pos - 1] == ROLE_PROMPT`) strictly on flipped-answer
+    documents (`ans_a != ans_b`).
+    """
+    b, t = input_ids.shape
+    out = torch.zeros((b, t), dtype=torch.bool, device=input_ids.device)
+    if b < 2 or len(domains) != b:
+        return out
+
+    inp_cpu = input_ids.detach().cpu().tolist()
+    tgt_cpu = targets.detach().cpu().tolist()
+    role_cpu = roles.detach().cpu().tolist()
+    doc_cpu = doc_ids.detach().cpu().tolist() if doc_ids is not None else None
+    val_cpu = valid_mask.detach().cpu().tolist() if valid_mask is not None else None
+
+    for p in range(b // 2):
+        ia, ib = 2 * p, 2 * p + 1
+        if domains[ia] != domains[ib] or domains[ia] not in TWIN_DOMAINS:
+            continue
+
+        docs_a = _extract_doc_spans(doc_cpu[ia] if doc_cpu is not None else None, role_cpu[ia], t)
+        docs_b = _extract_doc_spans(doc_cpu[ib] if doc_cpu is not None else None, role_cpu[ib], t)
+
+        for (sa, ea), (sb, eb) in zip(docs_a, docs_b):
+            ans_a = [
+                tgt_cpu[ia][pos]
+                for pos in range(sa, ea)
+                if role_cpu[ia][pos] == ROLE_ANSWER
+                and tgt_cpu[ia][pos] != -100
+                and (val_cpu is None or val_cpu[ia][pos])
+            ]
+            ans_b = [
+                tgt_cpu[ib][pos]
+                for pos in range(sb, eb)
+                if role_cpu[ib][pos] == ROLE_ANSWER
+                and tgt_cpu[ib][pos] != -100
+                and (val_cpu is None or val_cpu[ib][pos])
+            ]
+            if not ans_a or not ans_b or ans_a == ans_b:
+                continue
+
+            # Reconstruct input-aligned prompt positions: x[sa] starts the doc, and x[pos] == y[pos - 1] for pos > sa.
+            pa_idx = [
+                pos
+                for pos in range(sa, ea)
+                if (pos == sa and role_cpu[ia][pos] != ROLE_PAD)
+                or (pos > sa and role_cpu[ia][pos - 1] == ROLE_PROMPT)
+            ]
+            pb_idx = [
+                pos
+                for pos in range(sb, eb)
+                if (pos == sb and role_cpu[ib][pos] != ROLE_PAD)
+                or (pos > sb and role_cpu[ib][pos - 1] == ROLE_PROMPT)
+            ]
+            pa = [inp_cpu[ia][pos] for pos in pa_idx]
+            pb = [inp_cpu[ib][pos] for pos in pb_idx]
+            diff_a, diff_b = diff_token_sequences(pa, pb)
+            for idx in diff_a:
+                out[ia, pa_idx[idx]] = True
+            for idx in diff_b:
+                out[ib, pb_idx[idx]] = True
+
+    return out
+
+
+def _count_eligible_edit_queries(
+    targets: torch.Tensor,
+    roles: torch.Tensor,
+    domains: list[str] | None,
+    doc_ids: torch.Tensor | None,
+    valid_mask: torch.Tensor | None,
+    edit_mask: torch.Tensor,
+) -> int:
+    """Count exact eligible answer query rows `(b, q)` with >= 1 causally reachable same-doc edited prompt token."""
+    b, t = targets.shape
+    if domains is not None and len(domains) != b:
+        return 0
+    pos_idx = torch.arange(t, device=targets.device)
+    total = 0
+    for row_i in range(b):
+        if domains is not None and domains[row_i] not in TWIN_DOMAINS:
+            continue
+        prompt_edit = edit_mask[row_i]
+        if not bool(prompt_edit.any().item()):
+            continue
+        ans_row = (roles[row_i] == ROLE_ANSWER) & (targets[row_i] != -100)
+        if valid_mask is not None:
+            ans_row = ans_row & valid_mask[row_i]
+        q_pos = ans_row.nonzero(as_tuple=False).flatten()
+        if q_pos.numel() == 0:
+            continue
+        allowed = pos_idx.unsqueeze(0) <= q_pos.unsqueeze(1)
+        if doc_ids is not None:
+            d_row = doc_ids[row_i]
+            allowed = allowed & (d_row.unsqueeze(0) == d_row[q_pos].unsqueeze(1))
+        has_edit = (allowed & prompt_edit.unsqueeze(0)).any(dim=-1)
+        total += int(has_edit.sum().item())
+    return total
+
+
+def _twin_edit_span_loss_sum(
+    q_neg: torch.Tensor,
+    k_mem: torch.Tensor,
+    targets: torch.Tensor,
+    roles: torch.Tensor,
+    domains: list[str] | None,
+    doc_ids: torch.Tensor | None,
+    valid_mask: torch.Tensor | None,
+    edit_mask: torch.Tensor,
+) -> tuple[torch.Tensor | None, int]:
+    """Answer-query-only `Attn_neg` edit-span discovery loss sum & eligible query count.
+
+    Uses separate input-aligned `edit_mask` (over keys) and target-aligned `roles == ROLE_ANSWER` (over queries),
+    excluding ignored targets (`targets == -100`) and respecting causal + intra-document isolation.
+    Returns `(loss_sum_over_eligible_queries, num_eligible_queries)` so callers can normalize over global step counts.
     """
     b, h_q, t, hd = q_neg.shape
     h_kv = k_mem.shape[1]
-    if b < 2 or len(domains) != b:
-        return None
+    if domains is not None and len(domains) != b:
+        return None, 0
     n_rep = h_q // h_kv
     scale = hd ** -0.5
 
-    losses: list[torch.Tensor] = []
+    loss_sum: torch.Tensor | None = None
+    total_queries = 0
     with torch.autocast(device_type=q_neg.device.type, enabled=False):
         k_exp = (
             k_mem.float().repeat_interleave(n_rep, dim=1) if n_rep > 1 else k_mem.float()
         )  # [B, H_q, T, hd]
         pos_idx = torch.arange(t, device=q_neg.device)
 
-        for p in range(b // 2):
-            ia, ib = 2 * p, 2 * p + 1
-            if domains[ia] != domains[ib] or domains[ia] not in TWIN_DOMAINS:
+        for row_i in range(b):
+            if domains is not None and domains[row_i] not in TWIN_DOMAINS:
                 continue
-            diff_tok = input_ids[ia] != input_ids[ib]  # [T]
-            if not bool(diff_tok.any().item()):
+            prompt_edit = edit_mask[row_i]  # [T] input-aligned bool
+            if not bool(prompt_edit.any().item()):
                 continue
 
-            ans_a = roles[ia] == ROLE_ANSWER
-            ans_b = roles[ib] == ROLE_ANSWER
+            ans_row = (roles[row_i] == ROLE_ANSWER) & (targets[row_i] != -100)
             if valid_mask is not None:
-                ans_a = ans_a & valid_mask[ia]
-                ans_b = ans_b & valid_mask[ib]
-            flipped = targets[ia] != targets[ib]
+                ans_row = ans_row & valid_mask[row_i]
+            q_pos = ans_row.nonzero(as_tuple=False).flatten()
+            if q_pos.numel() == 0:
+                continue
 
-            for row_i, ans_row in ((ia, ans_a & flipped), (ib, ans_b & flipped)):
-                q_pos = ans_row.nonzero(as_tuple=False).flatten()
-                if q_pos.numel() == 0:
-                    continue
-                prompt_edit = diff_tok & (roles[row_i] == ROLE_PROMPT)  # [T]
-                if not bool(prompt_edit.any().item()):
-                    continue
+            # Causal + intra-doc mask `[N_ans, T]`
+            allowed = pos_idx.unsqueeze(0) <= q_pos.unsqueeze(1)
+            if doc_ids is not None:
+                d_row = doc_ids[row_i]
+                allowed = allowed & (d_row.unsqueeze(0) == d_row[q_pos].unsqueeze(1))
 
-                # Restrict attention matrix strictly to `[H_q, N_ans, T]`
-                q_sel = q_neg[row_i, :, q_pos, :].float()  # [H_q, N_ans, hd]
-                k_row = k_exp[row_i]  # [H_q, T, hd]
-                scores = torch.matmul(q_sel, k_row.transpose(-2, -1)) * scale  # [H_q, N_ans, T]
+            edit_hit = allowed & prompt_edit.unsqueeze(0)  # [N_ans, T]
+            has_edit = edit_hit.any(dim=-1)  # [N_ans]
+            n_hit = int(has_edit.sum().item())
+            if n_hit == 0:
+                continue
 
-                # Causal + intra-doc mask `[N_ans, T]`
-                allowed = pos_idx.unsqueeze(0) <= q_pos.unsqueeze(1)
-                if doc_ids is not None:
-                    d_row = doc_ids[row_i]
-                    allowed = allowed & (d_row.unsqueeze(0) == d_row[q_pos].unsqueeze(1))
+            # Restrict attention matrix strictly to `[H_q, N_hit, T]`
+            q_sel = q_neg[row_i, :, q_pos[has_edit], :].float()  # [H_q, N_hit, hd]
+            k_row = k_exp[row_i]  # [H_q, T, hd]
+            scores = torch.matmul(q_sel, k_row.transpose(-2, -1)) * scale  # [H_q, N_hit, T]
+            scores = scores.masked_fill(~allowed[has_edit].unsqueeze(0), float("-inf"))
+            probs = F.softmax(scores, dim=-1)  # [H_q, N_hit, T]
+            mass_edit = (probs * edit_hit[has_edit].unsqueeze(0).float()).sum(dim=-1)  # [H_q, N_hit]
+            row_sum = (-torch.log(mass_edit.clamp_min(1e-6))).mean(dim=0).sum()  # sum over N_hit queries
+            loss_sum = row_sum if loss_sum is None else (loss_sum + row_sum)
+            total_queries += n_hit
 
-                edit_mask = allowed & prompt_edit.unsqueeze(0)  # [N_ans, T]
-                has_edit = edit_mask.any(dim=-1)  # [N_ans]
-                if not bool(has_edit.any().item()):
-                    continue
-
-                scores = scores[:, has_edit, :].masked_fill(~allowed[has_edit].unsqueeze(0), float("-inf"))
-                probs = F.softmax(scores, dim=-1)  # [H_q, N_hit, T]
-                mass_edit = (probs * edit_mask[has_edit].unsqueeze(0).float()).sum(dim=-1)  # [H_q, N_hit]
-                losses.append(-torch.log(mass_edit.clamp_min(1e-6)).mean())
-
-    if not losses:
-        return None
-    return torch.stack(losses).mean()
+    return loss_sum, total_queries
 
 
 class Scorpion32Transformer(Mantis50Transformer):
@@ -290,6 +415,56 @@ class Scorpion32Transformer(Mantis50Transformer):
         loss = self._last_microbatch_aux
         self._last_microbatch_aux = None
         return loss
+
+    def prepare_step_aux(self, sub_slices: list[tuple[int, Any, slice]]) -> list[dict[str, Any]]:
+        """Compute separate global eligible denominators for conflict BCE and twin edit-span loss across all slices."""
+        global_conf_tokens = 0
+        global_edit_queries = 0
+        slice_edit_masks: list[torch.Tensor | None] = []
+
+        need_conf = self.cfg.conflict_loss_coeff > 0.0
+        need_edit = self.cfg.edit_span_loss_coeff > 0.0
+
+        for _, mb, sl in sub_slices:
+            inp = mb.input_ids[sl]
+            tgt = mb.targets[sl]
+            tw = mb.token_weights[sl]
+            vm = mb.valid_mask[sl]
+            roles_sl = mb.roles[sl] if mb.roles is not None else None
+            doms_sl = mb.domains[sl]
+            active = vm.to(device=inp.device, dtype=torch.bool) & (tw.to(device=inp.device) > 0)
+
+            if need_conf and roles_sl is not None:
+                conf_mask = (roles_sl == ROLE_ANSWER) & active & (tgt != -100)
+                global_conf_tokens += int(conf_mask.sum().item())
+
+            em_sl: torch.Tensor | None = None
+            if need_edit and roles_sl is not None and doms_sl is not None:
+                doc_ids = compute_doc_ids(inp, eos_id=self.cfg.eos_id) if self.cfg.intra_doc_mask else None
+                raw_em = getattr(mb, "edit_mask", None)
+                if raw_em is not None:
+                    em_sl = raw_em[sl].to(device=inp.device, dtype=torch.bool)
+                elif any(d in TWIN_DOMAINS for d in doms_sl):
+                    em_sl = _infer_twin_edit_mask(inp, tgt, roles_sl, doms_sl, doc_ids, active)
+                if em_sl is not None:
+                    global_edit_queries += _count_eligible_edit_queries(
+                        tgt, roles_sl, doms_sl, doc_ids, active, em_sl
+                    )
+            slice_edit_masks.append(em_sl)
+
+        conf_denom = float(global_conf_tokens) if global_conf_tokens > 0 else None
+        edit_denom = float(global_edit_queries) if global_edit_queries > 0 else None
+        out: list[dict[str, Any]] = []
+        for em_sl in slice_edit_masks:
+            kw: dict[str, Any] = {}
+            if em_sl is not None:
+                kw["aux_edit_mask"] = em_sl
+            if conf_denom is not None:
+                kw["aux_conflict_denom"] = conf_denom
+            if edit_denom is not None:
+                kw["aux_edit_denom"] = edit_denom
+            out.append(kw)
+        return out
 
     def reset_load_stats(self) -> None:
         super().reset_load_stats()
@@ -388,11 +563,13 @@ class Scorpion32Transformer(Mantis50Transformer):
         collapse_lanes: bool,
         frozen_pos: torch.Tensor | None,
         frozen_neg: torch.Tensor | None,
-        input_ids: torch.Tensor | None = None,
         doc_ids: torch.Tensor | None = None,
         aux_targets: torch.Tensor | None = None,
         aux_roles: torch.Tensor | None = None,
         aux_domains: list[str] | None = None,
+        aux_edit_mask: torch.Tensor | None = None,
+        aux_conflict_denom: float | None = None,
+        aux_edit_denom: float | None = None,
         valid_mask: torch.Tensor | None = None,
         compute_aux: bool = False,
     ) -> tuple[
@@ -488,45 +665,39 @@ class Scorpion32Transformer(Mantis50Transformer):
 
         # 5. Mandatory pretraining auxiliary losses (Conflict BCE on role == 2 + Twin Edit-Span Discovery)
         aux_loss = zero_aux
-        if compute_aux and aux_targets is not None:
+        if compute_aux and aux_targets is not None and aux_roles is not None:
             if self.cfg.conflict_loss_coeff > 0.0:
-                if aux_roles is not None:
-                    conf_mask = aux_roles == ROLE_ANSWER
-                    if valid_mask is not None:
-                        conf_mask = conf_mask & valid_mask
-                else:
-                    conf_mask = (
-                        valid_mask
-                        if valid_mask is not None
-                        else torch.ones_like(aux_targets, dtype=torch.bool)
-                    )
-                if bool(conf_mask.any().item()):
-                    with torch.autocast(device_type=lanes.device.type, enabled=False):
-                        conf_tgt = (top1_ids != aux_targets).float()
-                        conf_bce = F.binary_cross_entropy_with_logits(
-                            conflict_logit[conf_mask], conf_tgt[conf_mask]
-                        )
-                    aux_loss = aux_loss + float(self.cfg.conflict_loss_coeff) * conf_bce
+                conf_mask = (aux_roles == ROLE_ANSWER) & (aux_targets != -100)
+                if valid_mask is not None:
+                    conf_mask = conf_mask & valid_mask
+                conf_count = int(conf_mask.sum().item())
+                if conf_count > 0:
+                    denom_conf = float(aux_conflict_denom) if aux_conflict_denom is not None else float(conf_count)
+                    if denom_conf > 0.0:
+                        with torch.autocast(device_type=lanes.device.type, enabled=False):
+                            conf_tgt = (top1_ids != aux_targets).float()
+                            conf_bce_sum = F.binary_cross_entropy_with_logits(
+                                conflict_logit[conf_mask],
+                                conf_tgt[conf_mask],
+                                reduction="sum",
+                            )
+                        aux_loss = aux_loss + float(self.cfg.conflict_loss_coeff) * (conf_bce_sum / denom_conf)
 
-            if (
-                self.cfg.edit_span_loss_coeff > 0.0
-                and input_ids is not None
-                and aux_roles is not None
-                and aux_domains is not None
-                and not is_cached
-            ):
-                edit_loss = _twin_edit_span_loss(
+            if self.cfg.edit_span_loss_coeff > 0.0 and aux_edit_mask is not None and not is_cached:
+                edit_sum, edit_count = _twin_edit_span_loss_sum(
                     q_neg,
                     k_mem,
-                    input_ids,
                     aux_targets,
                     aux_roles,
                     aux_domains,
                     doc_ids,
                     valid_mask,
+                    aux_edit_mask,
                 )
-                if edit_loss is not None:
-                    aux_loss = aux_loss + float(self.cfg.edit_span_loss_coeff) * edit_loss
+                if edit_sum is not None and edit_count > 0:
+                    denom_edit = float(aux_edit_denom) if aux_edit_denom is not None else float(edit_count)
+                    if denom_edit > 0.0:
+                        aux_loss = aux_loss + float(self.cfg.edit_span_loss_coeff) * (edit_sum / denom_edit)
 
         return lanes_next, idx_pos, idx_neg, g_thesis, conflict_logit, aux_loss
 
@@ -551,6 +722,9 @@ class Scorpion32Transformer(Mantis50Transformer):
         aux_targets: torch.Tensor | None = None,
         aux_roles: torch.Tensor | None = None,
         aux_domains: list[str] | None = None,
+        aux_edit_mask: torch.Tensor | None = None,
+        aux_conflict_denom: float | None = None,
+        aux_edit_denom: float | None = None,
     ) -> tuple[torch.Tensor | None, None, dict[str, Any] | None]:
         """Forward pass returning `(final_hidden, None, diagnostics)` (or `(None, None, None)` if `prefix_only`)."""
         if skeptic_mode not in get_args(SkepticMode):
@@ -598,7 +772,18 @@ class Scorpion32Transformer(Mantis50Transformer):
         doc_ids: torch.Tensor | None = None
         block_mask = None
         dense_mask = None
-        if cache is None and use_intra:
+        if cache is not None:
+            all_doc_ids = cache.update_doc_ids(input_ids, self.cfg.eos_id, start_pos)
+            if use_intra:
+                q_doc = all_doc_ids[:, start_pos:end_pos]
+                same_doc = q_doc[:, :, None] == all_doc_ids[:, None, :]
+                if t == 1:
+                    dense_mask = same_doc[:, None, :, :]
+                else:
+                    q_pos = torch.arange(start_pos, end_pos, device=input_ids.device).view(t, 1)
+                    k_pos = torch.arange(end_pos, device=input_ids.device).view(1, end_pos)
+                    dense_mask = (same_doc & (k_pos <= q_pos))[:, None, :, :]
+        elif use_intra:
             doc_ids = compute_doc_ids(input_ids, eos_id=self.cfg.eos_id)
             if input_ids.is_cuda and t >= 128 and use_flex_mask:
                 block_mask = self._document_mask(doc_ids)
@@ -652,9 +837,22 @@ class Scorpion32Transformer(Mantis50Transformer):
             self.training
             and torch.is_grad_enabled()
             and aux_targets is not None
+            and aux_roles is not None
             and skeptic_mode != "off"
             and (self.cfg.conflict_loss_coeff > 0.0 or self.cfg.edit_span_loss_coeff > 0.0)
         )
+        eff_edit_mask: torch.Tensor | None = None
+        if compute_aux and self.cfg.edit_span_loss_coeff > 0.0 and cache is None:
+            if aux_edit_mask is not None:
+                eff_edit_mask = aux_edit_mask.to(device=input_ids.device, dtype=torch.bool)
+                if eff_edit_mask.shape != (b, t):
+                    raise ValueError(
+                        f"Expected aux_edit_mask shape {(b, t)}, got {tuple(eff_edit_mask.shape)}"
+                    )
+            elif aux_domains is not None and any(d in TWIN_DOMAINS for d in aux_domains):
+                eff_edit_mask = _infer_twin_edit_mask(
+                    input_ids, aux_targets, aux_roles, aux_domains, doc_ids, valid_bool
+                )
         use_ckpt = self.cfg.grad_checkpoint_burrow and self.training and torch.is_grad_enabled() and not return_diagnostics
 
         first_pos_idx: torch.Tensor | None = None
@@ -697,11 +895,13 @@ class Scorpion32Transformer(Mantis50Transformer):
                         collapse_lanes=collapse_lanes,
                         frozen_pos=fp,
                         frozen_neg=fn,
-                        input_ids=input_ids,
                         doc_ids=doc_ids,
                         aux_targets=aux_targets,
                         aux_roles=aux_roles,
                         aux_domains=aux_domains,
+                        aux_edit_mask=eff_edit_mask,
+                        aux_conflict_denom=aux_conflict_denom,
+                        aux_edit_denom=aux_edit_denom,
                         valid_mask=valid_bool,
                         compute_aux=compute_aux,
                     )
@@ -839,6 +1039,9 @@ class Scorpion32Transformer(Mantis50Transformer):
         aux_targets: torch.Tensor | None = None,
         aux_roles: torch.Tensor | None = None,
         aux_domains: list[str] | None = None,
+        aux_edit_mask: torch.Tensor | None = None,
+        aux_conflict_denom: float | None = None,
+        aux_edit_denom: float | None = None,
     ) -> tuple[torch.Tensor | None, torch.Tensor | None, dict[str, Any] | None]:
         eff_aux_targets = aux_targets if aux_targets is not None else targets
         h_out, _, diag = self.forward_hidden(
@@ -860,6 +1063,9 @@ class Scorpion32Transformer(Mantis50Transformer):
             aux_targets=eff_aux_targets,
             aux_roles=aux_roles,
             aux_domains=aux_domains,
+            aux_edit_mask=aux_edit_mask,
+            aux_conflict_denom=aux_conflict_denom,
+            aux_edit_denom=aux_edit_denom,
         )
         if h_out is None:
             return None, None, diag

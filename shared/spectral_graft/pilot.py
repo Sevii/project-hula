@@ -19,6 +19,16 @@ ARMS = {"A": (), "B": (EMB,), "C": (EMB, *ROWS), "D": (EMB, *ROWS)}
 # Keep the original four-arm runner's iteration and artifact format unchanged.
 STARTER_FORMAT = "kestrel-spectral-starter-v1"
 STARTER_RANKS = {"S": 64, "Q": 128, "Qs": 128, "RE": 64, "RF": 64, "ME": 64}
+BC_FORMAT = "kestrel-spectral-bc-v1"
+BC_RANKS = {
+    "S": 64,
+    "Q": 128,
+    "Qs": 128,
+    "RMS": 128,
+    "Spec": 128,
+    "Q64": 64,
+    "Qs64": 64,
+}
 LAYOUTS = {
     **ARMS,
     "S": (),
@@ -27,6 +37,7 @@ LAYOUTS = {
     "RE": (EMB,),
     "RF": (EMB, *ROWS),
     "ME": (EMB,),
+    **{arm: (EMB,) for arm in BC_RANKS if arm not in STARTER_RANKS},
 }
 
 
@@ -104,14 +115,16 @@ class Pilot:
             raise ValueError("Pilot artifact changed")
         artifact = torch.load(path, map_location="cpu", weights_only=True)
         arm = artifact["arm"]
-        starter = artifact["format"] == STARTER_FORMAT
+        ranks = {STARTER_FORMAT: STARTER_RANKS, BC_FORMAT: BC_RANKS}.get(
+            artifact["format"]
+        )
         if (
             (
-                starter
-                and (STARTER_RANKS.get(arm) != artifact["rank"] or cfg.run_name != arm)
+                ranks is not None
+                and (ranks.get(arm) != artifact["rank"] or cfg.run_name != arm)
             )
             or (
-                not starter
+                ranks is None
                 and (artifact["format"] != "kestrel-spectral-v1" or arm not in ARMS)
             )
             or artifact["seed"] != cfg.seed
@@ -123,6 +136,9 @@ class Pilot:
         if not cfg.resume_from:
             install(model, artifact)
         self.arm = artifact["arm"]
+        self.measurement_budget = (
+            cfg.total_tokens if artifact["format"] == BC_FORMAT else 100_000_000
+        )
         self.training_s = 0.0
         self.cohort = artifact["cohort"]
         self.cohort_hash = artifact["cohort_hash"]

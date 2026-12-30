@@ -44,7 +44,7 @@ from scripts.prepare_pretrain_v2_data import (
     classify_lua_source,
     verify_loop_fuel_disjointness,
 )
-from shared.data import ROLE_ANSWER, ROLE_EOS, ROLE_PAD, ROLE_PROMPT
+from shared.data import ROLE_ANSWER, ROLE_EOS, ROLE_PAD, ROLE_PROMPT, compute_pair_prompt_edits
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE_V3 = Path.home() / "Projects/hula_shards/shards_8k_kestrel_v3"
@@ -179,45 +179,57 @@ def pack_binpack_python(
                 pairs.append((ea, eb))
     random.Random(seed).shuffle(pairs)
 
-    blocks_ta, blocks_ra, blocks_tb, blocks_rb = [], [], [], []
-    cta, cra, ctb, crb = [], [], [], []
+    blocks_ta, blocks_ra, blocks_ea, blocks_tb, blocks_rb, blocks_eb = [], [], [], [], [], []
+    cta, cra, cea, ctb, crb, ceb = [], [], [], [], [], []
 
     def flush_pair() -> None:
-        nonlocal cta, cra, ctb, crb
+        nonlocal cta, cra, cea, ctb, crb, ceb
         if not cta:
             return
-        for arr_t, arr_r, dst_t, dst_r in (
-            (cta, cra, blocks_ta, blocks_ra),
-            (ctb, crb, blocks_tb, blocks_rb),
+        for arr_t, arr_r, arr_e, dst_t, dst_r, dst_e in (
+            (cta, cra, cea, blocks_ta, blocks_ra, blocks_ea),
+            (ctb, crb, ceb, blocks_tb, blocks_rb, blocks_eb),
         ):
             rem = stride - len(arr_t)
             if rem > 0:
                 arr_t.extend([pad_id] * rem)
                 arr_r.extend([ROLE_PAD] * rem)
+                arr_e.extend([0] * rem)
             dst_t.append(np.asarray(arr_t, dtype=np.uint16))
             dst_r.append(np.asarray(arr_r, dtype=np.uint8))
-        cta, cra, ctb, crb = [], [], [], []
+            dst_e.append(np.asarray(arr_e, dtype=np.uint8))
+        cta, cra, cea, ctb, crb, ceb = [], [], [], [], [], []
 
     for (sa, ra), (sb, rb) in pairs:
         if cta and (len(cta) + len(sa) > stride or len(ctb) + len(sb) > stride):
             flush_pair()
+        ed_a, ed_b = compute_pair_prompt_edits(sa, ra, sb, rb)
         cta.extend(sa)
         cra.extend(ra)
+        cea.extend(ed_a.tolist())
         ctb.extend(sb)
         crb.extend(rb)
+        ceb.extend(ed_b.tolist())
     flush_pair()
     if not blocks_ta:
         raise ValueError(f"No valid pairs packed for {domain_name}")
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    for side_name, bt, br in (("twin_a", blocks_ta, blocks_ra), ("twin_b", blocks_tb, blocks_rb)):
+    for side_name, bt, br, be in (
+        ("twin_a", blocks_ta, blocks_ra, blocks_ea),
+        ("twin_b", blocks_tb, blocks_rb, blocks_eb),
+    ):
         sdir = out_dir / side_name
         sdir.mkdir(parents=True, exist_ok=True)
         ta = np.concatenate(bt)
         ra = np.concatenate(br)
-        bn, rn = f"{domain_name}_{side_name}_0000.bin", f"{domain_name}_{side_name}_0000.role.bin"
+        ea = np.concatenate(be)
+        bn = f"{domain_name}_{side_name}_0000.bin"
+        rn = f"{domain_name}_{side_name}_0000.role.bin"
+        en = f"{domain_name}_{side_name}_0000.edit.bin"
         ta.tofile(sdir / bn)
         ra.tofile(sdir / rn)
+        ea.tofile(sdir / en)
         m = {
             "domain": f"{domain_name}_{side_name}",
             "dtype": "uint16",
@@ -225,12 +237,13 @@ def pack_binpack_python(
             "eos_id": eos_id,
             "total_tokens": int(ta.size),
             "total_docs": len(pairs),
-            "shards": [{"file": bn, "tokens": int(ta.size), "role_file": rn}],
+            "shards": [{"file": bn, "tokens": int(ta.size), "role_file": rn, "edit_file": en}],
             "pack_mode": "binpack",
             "block_size": block_size,
             "block_stride": stride,
             "pad_id": pad_id,
             "has_roles": True,
+            "has_edits": True,
             "total_blocks": len(bt),
         }
         (sdir / "manifest.json").write_text(json.dumps(m, indent=2) + "\n", encoding="utf-8")
@@ -243,6 +256,7 @@ def pack_binpack_python(
         "eos_id": eos_id,
         "pad_id": pad_id,
         "has_roles": True,
+        "has_edits": True,
         "total_blocks": len(blocks_ta),
         "twin_a": "twin_a",
         "twin_b": "twin_b",

@@ -14,7 +14,7 @@ import torch
 from models import load_model_from_ckpt
 from models.mantis50 import preflight as m50_preflight
 from models.mantis50.tests.fixtures import tiny_recipe
-from models.mantis50.training import build_optimizer, train_step, validate
+from models.mantis50.training import _gradients, build_optimizer, train_step, validate
 from models.mantis_turbo.eval import eval_lua_exec, eval_prontoqa_pairs
 from models.scorpion32 import Scorpion32TrainConfig, Scorpion32Transformer
 from models.scorpion32 import preflight as s32_preflight
@@ -23,6 +23,7 @@ from models.trapdoor24.icot import _depth_kw
 from scripts.eval_mantis_lua_pairs import score as score_lua_pair_item
 from scripts.eval_maze_cycle_sweep import make_policy as make_maze_policy
 from shared.benchmarks import resolve_depth_kwargs
+from shared.data import ROLE_ANSWER, ROLE_PROMPT, Microbatch, StepBatch
 from shared.model_api import causal_interventions, evaluation_kwargs
 from shared.posttrain.sft import measure_expert_usage_unpadded
 from shared.queue.manifest import load_manifest
@@ -114,9 +115,10 @@ def test_native_depth_validation_ckpt_and_preflight_gate(recipe, monkeypatch):
     train_step(cfg, model, opt, next_batch(cfg, loader, 32, "cpu"), 32, 6)
     assert seen_ckpt_flags[-1] is True and model.cfg.grad_checkpoint_burrow is False
 
-    # 3. check_gradients passes on real backward with targets (exercising W_conf) and catches a dead W_conf
+    # 3. check_gradients passes on real backward with explicit answer roles (exercising W_conf) and catches a dead W_conf
     model.zero_grad(set_to_none=True)
-    _, loss, _ = model(x, targets=x, cycles=4)
+    roles_ans = torch.full_like(x, ROLE_ANSWER, dtype=torch.uint8)
+    _, loss, _ = model(x, targets=x, cycles=4, aux_roles=roles_ans)
     assert loss is not None
     loss.backward()
     s32_preflight.check_gradients(model)
@@ -333,3 +335,85 @@ def test_registry_model_api_and_posttrain_probe(recipe, monkeypatch):
     assert "probe_expert_entropy_norm" in stats
     assert "probe_lane_mean_offdiag_cos" in stats
     assert "probe_burrow_last_rel_delta" in stats
+
+
+def test_auxiliary_gradients_invariant_to_microbatch_partitioning(recipe):
+    """Conflict BCE and twin edit-span gradients must be invariant to microbatch size (mb=2 vs mb=4)."""
+    torch.manual_seed(101)
+    # 4 rows: 2 prose (0 answer tokens, 0 edits) + 1 counterfactual prontoqa pair (flipped answer + edited prompt)
+    x = torch.randint(2, 64, (4, 12))
+    x[3] = x[2].clone()
+    x[3, 4] = (x[2, 4] + 13) % 60 + 2  # single edited prompt token at pos 4
+    y = torch.randint(2, 64, (4, 12))
+    y[3] = y[2].clone()
+    y[3, 9] = (y[2, 9] + 17) % 60 + 2  # flipped answer token at pos 9
+    tw = torch.ones((4, 12), dtype=torch.float32)
+    tw[2:, 9:] = 6.0
+    vm = torch.ones((4, 12), dtype=torch.bool)
+    roles = torch.full((4, 12), ROLE_PROMPT, dtype=torch.uint8)
+    roles[2:, 9:] = ROLE_ANSWER
+    edit_mask = torch.zeros((4, 12), dtype=torch.bool)
+    edit_mask[2:, 4] = True
+    domains = ["prose", "prose", "prontoqa", "prontoqa"]
+
+    def make_step_batch(mb_size: int) -> StepBatch:
+        mbs = [
+            Microbatch(
+                input_ids=x[i : i + mb_size],
+                targets=y[i : i + mb_size],
+                token_weights=tw[i : i + mb_size],
+                roles=roles[i : i + mb_size],
+                domains=domains[i : i + mb_size],
+                valid_mask=vm[i : i + mb_size],
+                edit_mask=edit_mask[i : i + mb_size],
+            )
+            for i in range(0, 4, mb_size)
+        ]
+        return StepBatch(mbs, float(tw.sum().item()), int(vm.sum().item()), {})
+
+    cfg_full = replace(recipe, grad_clip=1e6)
+    base = Scorpion32Transformer(tiny()).train()
+    m_mb2 = Scorpion32Transformer(tiny()).train()
+    m_mb4 = Scorpion32Transformer(tiny()).train()
+    m_mb2.load_state_dict(base.state_dict())
+    m_mb4.load_state_dict(base.state_dict())
+
+    opt2 = build_optimizer(cfg_full, m_mb2)
+    opt4 = build_optimizer(cfg_full, m_mb4)
+    _gradients(cfg_full, m_mb2, opt2, make_step_batch(2), cycles=4)
+    _gradients(cfg_full, m_mb4, opt4, make_step_batch(4), cycles=4)
+
+    assert m_mb2.referee.w_conf.bias.grad is not None and m_mb2.referee.w_conf.bias.grad.abs().item() > 0.0
+    assert m_mb2.skeptic.wq.weight.grad is not None and m_mb2.skeptic.wq.weight.grad.abs().sum().item() > 0.0
+    for (n2, p2), (n4, p4) in zip(m_mb2.named_parameters(), m_mb4.named_parameters(), strict=True):
+        assert n2 == n4 and p2.grad is not None and p4.grad is not None
+        torch.testing.assert_close(p2.grad, p4.grad, atol=1e-5, rtol=1e-4)
+
+    # Also verify heterogeneous uneven answer/edit counts across microbatches (mb0: 1 ans tok, mb1: 3 ans toks)
+    roles_uneven = torch.full((4, 12), ROLE_PROMPT, dtype=torch.uint8)
+    roles_uneven[:2, 11:] = ROLE_ANSWER  # 2 answer tokens (non-twin -> conflict BCE only)
+    roles_uneven[2:, 9:] = ROLE_ANSWER  # 6 answer tokens (twin -> conflict BCE + edit span)
+    domains_uneven = ["synth", "synth", "reading_twins", "reading_twins"]
+
+    def make_uneven_batch(mb_size: int) -> StepBatch:
+        mbs = [
+            Microbatch(
+                input_ids=x[i : i + mb_size],
+                targets=y[i : i + mb_size],
+                token_weights=tw[i : i + mb_size],
+                roles=roles_uneven[i : i + mb_size],
+                domains=domains_uneven[i : i + mb_size],
+                valid_mask=vm[i : i + mb_size],
+                edit_mask=edit_mask[i : i + mb_size],
+            )
+            for i in range(0, 4, mb_size)
+        ]
+        return StepBatch(mbs, float(tw.sum().item()), int(vm.sum().item()), {})
+
+    m_mb2.load_state_dict(base.state_dict())
+    m_mb4.load_state_dict(base.state_dict())
+    _gradients(cfg_full, m_mb2, opt2, make_uneven_batch(2), cycles=4)
+    _gradients(cfg_full, m_mb4, opt4, make_uneven_batch(4), cycles=4)
+    for (n2, p2), (n4, p4) in zip(m_mb2.named_parameters(), m_mb4.named_parameters(), strict=True):
+        assert n2 == n4 and p2.grad is not None and p4.grad is not None
+        torch.testing.assert_close(p2.grad, p4.grad, atol=1e-5, rtol=1e-4)

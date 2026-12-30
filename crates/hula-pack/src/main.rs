@@ -99,6 +99,8 @@ struct ShardInfo {
     tokens: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     role_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    edit_file: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -121,9 +123,15 @@ struct PackManifest {
     #[serde(skip_serializing_if = "Option::is_none")]
     has_roles: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    has_edits: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     total_blocks: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     dropped_too_long: Option<usize>,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -135,6 +143,8 @@ struct PairedManifest {
     eos_id: u16,
     pad_id: u16,
     has_roles: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    has_edits: bool,
     total_pairs: usize,
     total_blocks: usize,
     dropped_too_long: usize,
@@ -145,6 +155,132 @@ struct PairedManifest {
 struct EncodedDoc {
     tokens: Vec<u16>,
     roles: Vec<u8>,
+    edits: Vec<u8>,
+}
+
+/// Compute document-local, token-aligned prompt edit masks for a counterfactual twin pair.
+///
+/// Marks unmatched prompt tokens (via prefix/suffix trimming + exact LCS) strictly when the pair's
+/// answer tokens differ (`aa != ab`, both non-empty). Answer and EOS tokens are never marked.
+fn compute_pair_prompt_edits(da: &EncodedDoc, db: &EncodedDoc) -> (Vec<u8>, Vec<u8>) {
+    let mut edits_a = vec![0u8; da.tokens.len()];
+    let mut edits_b = vec![0u8; db.tokens.len()];
+    if da.roles.len() != da.tokens.len() || db.roles.len() != db.tokens.len() {
+        return (edits_a, edits_b);
+    }
+
+    let ans_a: Vec<u16> = da
+        .tokens
+        .iter()
+        .zip(da.roles.iter())
+        .filter_map(|(&t, &r)| (r == ROLE_ANSWER).then_some(t))
+        .collect();
+    let ans_b: Vec<u16> = db
+        .tokens
+        .iter()
+        .zip(db.roles.iter())
+        .filter_map(|(&t, &r)| (r == ROLE_ANSWER).then_some(t))
+        .collect();
+    if ans_a.is_empty() || ans_b.is_empty() || ans_a == ans_b {
+        return (edits_a, edits_b);
+    }
+
+    let pa_idx: Vec<usize> = da
+        .roles
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &r)| (r == ROLE_PROMPT).then_some(i))
+        .collect();
+    let pb_idx: Vec<usize> = db
+        .roles
+        .iter()
+        .enumerate()
+        .filter_map(|(j, &r)| (r == ROLE_PROMPT).then_some(j))
+        .collect();
+    let pa: Vec<u16> = pa_idx.iter().map(|&i| da.tokens[i]).collect();
+    let pb: Vec<u16> = pb_idx.iter().map(|&j| db.tokens[j]).collect();
+
+    let mut prefix = 0usize;
+    while prefix < pa.len() && prefix < pb.len() && pa[prefix] == pb[prefix] {
+        prefix += 1;
+    }
+    let mut suffix = 0usize;
+    while suffix < pa.len() - prefix
+        && suffix < pb.len() - prefix
+        && pa[pa.len() - 1 - suffix] == pb[pb.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+
+    let mid_a = &pa[prefix..pa.len() - suffix];
+    let mid_b = &pb[prefix..pb.len() - suffix];
+    let ma = mid_a.len();
+    let mb = mid_b.len();
+    if ma == 0 && mb == 0 {
+        return (edits_a, edits_b);
+    }
+    if ma == 0 {
+        for j in 0..mb {
+            edits_b[pb_idx[prefix + j]] = 1;
+        }
+        return (edits_a, edits_b);
+    }
+    if mb == 0 {
+        for i in 0..ma {
+            edits_a[pa_idx[prefix + i]] = 1;
+        }
+        return (edits_a, edits_b);
+    }
+
+    if ma.saturating_mul(mb) <= 4_194_304 {
+        let cols = mb + 1;
+        let mut dp = vec![0u16; (ma + 1) * cols];
+        for i in (0..ma).rev() {
+            let row_cur = i * cols;
+            let row_nxt = (i + 1) * cols;
+            let ta = mid_a[i];
+            for j in (0..mb).rev() {
+                dp[row_cur + j] = if ta == mid_b[j] {
+                    dp[row_nxt + j + 1] + 1
+                } else {
+                    dp[row_nxt + j].max(dp[row_cur + j + 1])
+                };
+            }
+        }
+        let mut matched_a = vec![false; ma];
+        let mut matched_b = vec![false; mb];
+        let (mut i, mut j) = (0usize, 0usize);
+        while i < ma && j < mb {
+            if mid_a[i] == mid_b[j] {
+                matched_a[i] = true;
+                matched_b[j] = true;
+                i += 1;
+                j += 1;
+            } else if dp[(i + 1) * cols + j] >= dp[i * cols + j + 1] {
+                i += 1;
+            } else {
+                j += 1;
+            }
+        }
+        for i in 0..ma {
+            if !matched_a[i] {
+                edits_a[pa_idx[prefix + i]] = 1;
+            }
+        }
+        for j in 0..mb {
+            if !matched_b[j] {
+                edits_b[pb_idx[prefix + j]] = 1;
+            }
+        }
+    } else {
+        for i in 0..ma {
+            edits_a[pa_idx[prefix + i]] = 1;
+        }
+        for j in 0..mb {
+            edits_b[pb_idx[prefix + j]] = 1;
+        }
+    }
+    (edits_a, edits_b)
 }
 
 fn encode_doc_row(tokenizer: &Tokenizer, row: &DocRow, eos_id: u16, emit_roles: bool) -> Option<EncodedDoc> {
@@ -165,7 +301,11 @@ fn encode_doc_row(tokenizer: &Tokenizer, row: &DocRow, eos_id: u16, emit_roles: 
             } else {
                 Vec::new()
             };
-            Some(EncodedDoc { tokens, roles })
+            Some(EncodedDoc {
+                tokens,
+                roles,
+                edits: Vec::new(),
+            })
         }
         DocRow::Structured { prompt, answer } => {
             if prompt.is_empty() || answer.is_empty() {
@@ -201,7 +341,11 @@ fn encode_doc_row(tokenizer: &Tokenizer, row: &DocRow, eos_id: u16, emit_roles: 
             if emit_roles {
                 roles.push(ROLE_EOS);
             }
-            Some(EncodedDoc { tokens, roles })
+            Some(EncodedDoc {
+                tokens,
+                roles,
+                edits: Vec::new(),
+            })
         }
     }
 }
@@ -248,25 +392,35 @@ struct ShardWriter {
     domain: String,
     shard_tokens: usize,
     emit_roles: bool,
+    emit_edits: bool,
     shard_idx: usize,
     cur_tokens: usize,
     writer: Option<BufWriter<File>>,
     role_writer: Option<BufWriter<File>>,
+    edit_writer: Option<BufWriter<File>>,
     shards: Vec<ShardInfo>,
     total_tokens: usize,
 }
 
 impl ShardWriter {
-    fn new(out_dir: PathBuf, domain: String, shard_tokens: usize, emit_roles: bool) -> Self {
+    fn new(
+        out_dir: PathBuf,
+        domain: String,
+        shard_tokens: usize,
+        emit_roles: bool,
+        emit_edits: bool,
+    ) -> Self {
         Self {
             out_dir,
             domain,
             shard_tokens: shard_tokens.max(1),
             emit_roles,
+            emit_edits,
             shard_idx: 0,
             cur_tokens: 0,
             writer: None,
             role_writer: None,
+            edit_writer: None,
             shards: Vec::new(),
             total_tokens: 0,
         }
@@ -281,6 +435,11 @@ impl ShardWriter {
             let rpath = self.out_dir.join(&rname);
             self.role_writer = Some(BufWriter::with_capacity(2 << 20, File::create(rpath)?));
         }
+        if self.emit_edits {
+            let ename = format!("{}_{:04}.edit.bin", self.domain, self.shard_idx);
+            let epath = self.out_dir.join(&ename);
+            self.edit_writer = Some(BufWriter::with_capacity(2 << 20, File::create(epath)?));
+        }
         self.cur_tokens = 0;
         Ok(())
     }
@@ -294,12 +453,19 @@ impl ShardWriter {
             } else {
                 None
             };
+            let edit_file = if let Some(mut ew) = self.edit_writer.take() {
+                ew.flush()?;
+                Some(format!("{}_{:04}.edit.bin", self.domain, self.shard_idx))
+            } else {
+                None
+            };
             if self.cur_tokens > 0 {
                 let name = format!("{}_{:04}.bin", self.domain, self.shard_idx);
                 self.shards.push(ShardInfo {
                     file: name,
                     tokens: self.cur_tokens,
                     role_file,
+                    edit_file,
                 });
                 self.shard_idx += 1;
                 self.cur_tokens = 0;
@@ -360,6 +526,7 @@ impl ShardWriter {
         &mut self,
         block_toks: &[u16],
         block_roles: Option<&[u8]>,
+        block_edits: Option<&[u8]>,
     ) -> std::io::Result<()> {
         if self.writer.is_some() && self.cur_tokens + block_toks.len() > self.shard_tokens {
             self.flush_current()?;
@@ -377,6 +544,11 @@ impl ShardWriter {
             assert_eq!(block_toks.len(), r.len());
             self.role_writer.as_mut().unwrap().write_all(r)?;
         }
+        if self.emit_edits {
+            let e = block_edits.expect("emit_edits=true requires block_edits");
+            assert_eq!(block_toks.len(), e.len());
+            self.edit_writer.as_mut().unwrap().write_all(e)?;
+        }
         self.cur_tokens += block_toks.len();
         self.total_tokens += block_toks.len();
         if self.cur_tokens >= self.shard_tokens {
@@ -390,19 +562,27 @@ struct BinpackBuffer {
     block_stride: usize,
     pad_id: u16,
     emit_roles: bool,
+    emit_edits: bool,
     toks: Vec<u16>,
     roles: Vec<u8>,
+    edits: Vec<u8>,
     blocks_flushed: usize,
 }
 
 impl BinpackBuffer {
-    fn new(block_stride: usize, pad_id: u16, emit_roles: bool) -> Self {
+    fn new(block_stride: usize, pad_id: u16, emit_roles: bool, emit_edits: bool) -> Self {
         Self {
             block_stride,
             pad_id,
             emit_roles,
+            emit_edits,
             toks: Vec::with_capacity(block_stride),
             roles: if emit_roles {
+                Vec::with_capacity(block_stride)
+            } else {
+                Vec::new()
+            },
+            edits: if emit_edits {
                 Vec::with_capacity(block_stride)
             } else {
                 Vec::new()
@@ -424,6 +604,10 @@ impl BinpackBuffer {
         if self.emit_roles {
             self.roles.extend_from_slice(&doc.roles);
         }
+        if self.emit_edits {
+            assert_eq!(doc.edits.len(), doc.tokens.len());
+            self.edits.extend_from_slice(&doc.edits);
+        }
     }
 
     fn flush_padded(&mut self, sw: &mut ShardWriter) -> std::io::Result<()> {
@@ -436,6 +620,9 @@ impl BinpackBuffer {
             if self.emit_roles {
                 self.roles.resize(self.block_stride, ROLE_PAD);
             }
+            if self.emit_edits {
+                self.edits.resize(self.block_stride, 0);
+            }
         }
         sw.write_block(
             &self.toks,
@@ -444,9 +631,15 @@ impl BinpackBuffer {
             } else {
                 None
             },
+            if self.emit_edits {
+                Some(&self.edits)
+            } else {
+                None
+            },
         )?;
         self.toks.clear();
         self.roles.clear();
+        self.edits.clear();
         self.blocks_flushed += 1;
         Ok(())
     }
@@ -507,9 +700,15 @@ fn run_pack(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         args.domain.clone(),
         effective_shard_tokens,
         args.emit_roles,
+        false,
     );
     let mut bp = if args.pack_mode == PackMode::Binpack {
-        Some(BinpackBuffer::new(block_stride, pad_id.unwrap(), args.emit_roles))
+        Some(BinpackBuffer::new(
+            block_stride,
+            pad_id.unwrap(),
+            args.emit_roles,
+            false,
+        ))
     } else {
         None
     };
@@ -636,6 +835,7 @@ fn run_pack(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         },
         pad_id: if is_binpack { pad_id } else { None },
         has_roles: if args.emit_roles { Some(true) } else { None },
+        has_edits: None,
         total_blocks: bp.as_ref().map(|b| b.blocks_flushed),
         dropped_too_long: if is_binpack {
             Some(dropped_too_long)
@@ -671,20 +871,23 @@ fn run_paired_binpack(
     fs::create_dir_all(&dir_a)?;
     fs::create_dir_all(&dir_b)?;
 
+    let emit_edits = args.emit_roles;
     let mut sw_a = ShardWriter::new(
         dir_a.clone(),
         format!("{}_a", args.domain),
         effective_shard_tokens,
         args.emit_roles,
+        emit_edits,
     );
     let mut sw_b = ShardWriter::new(
         dir_b.clone(),
         format!("{}_b", args.domain),
         effective_shard_tokens,
         args.emit_roles,
+        emit_edits,
     );
-    let mut buf_a = BinpackBuffer::new(block_stride, pad_id, args.emit_roles);
-    let mut buf_b = BinpackBuffer::new(block_stride, pad_id, args.emit_roles);
+    let mut buf_a = BinpackBuffer::new(block_stride, pad_id, args.emit_roles, emit_edits);
+    let mut buf_b = BinpackBuffer::new(block_stride, pad_id, args.emit_roles, emit_edits);
 
     let mut total_pairs = 0usize;
     let mut dropped_too_long = 0usize;
@@ -718,8 +921,13 @@ fn run_paired_binpack(
                 .par_iter()
                 .filter_map(|raw| {
                     let row: PairedRow = serde_json::from_str(raw).ok()?;
-                    let da = encode_doc_row(tokenizer, &row.a, eos_id, args.emit_roles)?;
-                    let db = encode_doc_row(tokenizer, &row.b, eos_id, args.emit_roles)?;
+                    let mut da = encode_doc_row(tokenizer, &row.a, eos_id, args.emit_roles)?;
+                    let mut db = encode_doc_row(tokenizer, &row.b, eos_id, args.emit_roles)?;
+                    if emit_edits {
+                        let (ea, eb) = compute_pair_prompt_edits(&da, &db);
+                        da.edits = ea;
+                        db.edits = eb;
+                    }
                     Some((da, db))
                 })
                 .collect();
@@ -777,6 +985,7 @@ fn run_paired_binpack(
         block_stride: Some(block_stride),
         pad_id: Some(pad_id),
         has_roles: if args.emit_roles { Some(true) } else { None },
+        has_edits: if emit_edits { Some(true) } else { None },
         total_blocks: Some(blocks),
         dropped_too_long: Some(dropped_too_long),
     };
@@ -794,6 +1003,7 @@ fn run_paired_binpack(
         eos_id,
         pad_id,
         has_roles: args.emit_roles,
+        has_edits: emit_edits,
         total_pairs,
         total_blocks: buf_a.blocks_flushed,
         dropped_too_long,
@@ -1069,6 +1279,123 @@ mod tests {
         let man: PackManifest = serde_json::from_str(&raw_man).unwrap();
         assert_eq!(man.total_docs, 2);
         assert_eq!(man.total_tokens, 9); // (3+1) + (4+1)
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_paired_edit_spans_aligned_per_doc_and_moved_not() {
+        let tmp = std::env::temp_dir().join(format!(
+            "hula_pack_test_edits_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let tok_path = make_test_tokenizer(&tmp);
+        let tok = Tokenizer::from_file(&tok_path).unwrap();
+        let not_id = tok.token_to_id("not").unwrap() as u16;
+        let a_id = tok.token_to_id("a").unwrap() as u16;
+        let b_id = tok.token_to_id("b").unwrap() as u16;
+        let c_id = tok.token_to_id("c").unwrap() as u16;
+        let d_id = tok.token_to_id("d").unwrap() as u16;
+
+        let input_path = tmp.join("pairs_edits.jsonl");
+        let mut f = File::create(&input_path).unwrap();
+        // Pair 0: moved "not" across unchanged tokens "a b c d"; different lengths in pair 1 follow!
+        // Twin A prompt: "Max is a b c d not hot Answer:" (9 toks), answer: " True" (1 tok) + EOS = 11
+        // Twin B prompt: "Max is not a b c d hot Answer:" (9 toks), answer: " False" (1 tok) + EOS = 11
+        writeln!(
+            f,
+            r#"{{"pair_id":"p0","a":{{"prompt":"Max is a b c d not hot Answer:","answer":" True"}},"b":{{"prompt":"Max is not a b c d hot Answer:","answer":" False"}}}}"#
+        )
+        .unwrap();
+        // Pair 1: unequal token lengths ("a" vs "b c") AND edited final prompt token ("d" vs "e") in same block!
+        // Twin A prompt: "Max a Answer:" (3 toks -> final prompt tok is "Answer:" unchanged; let's edit final prompt token!)
+        // Twin A: prompt="a b c" (3) answer=" True" (1) + EOS = 5
+        // Twin B: prompt="a b d e" (4) answer=" False" (1) + EOS = 6
+        writeln!(
+            f,
+            r#"{{"pair_id":"p1","a":{{"prompt":"a b c","answer":" True"}},"b":{{"prompt":"a b d e","answer":" False"}}}}"#
+        )
+        .unwrap();
+        // Pair 2: unflipped answer (" True" vs " True") -> zero edits marked!
+        writeln!(
+            f,
+            r#"{{"pair_id":"p2","a":{{"prompt":"a b c","answer":" True"}},"b":{{"prompt":"a b d","answer":" True"}}}}"#
+        )
+        .unwrap();
+
+        let out_dir = tmp.join("out_edits");
+        let args = Args {
+            tokenizer: tok_path,
+            inputs: vec![input_path],
+            out_dir: out_dir.clone(),
+            domain: "twins".to_string(),
+            pack_mode: PackMode::Binpack,
+            block_size: 31, // block_stride=32 fits all 3 pairs in 1 block (11+5+5=21 vs 11+6+5=22)
+            emit_roles: true,
+            paired_mode: true,
+            shard_tokens: 1000,
+            max_tokens: 0,
+            max_tokens_per_file: 0,
+            eos_token: "<|eos|>".to_string(),
+            pad_token: "<|pad|>".to_string(),
+            batch_lines: 64,
+        };
+        run_pack(&args).unwrap();
+
+        let pm: PairedManifest = serde_json::from_str(
+            &fs::read_to_string(out_dir.join("paired_manifest.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(pm.has_edits);
+
+        let ma: PackManifest = serde_json::from_str(
+            &fs::read_to_string(out_dir.join("twin_a/manifest.json")).unwrap(),
+        )
+        .unwrap();
+        let mb: PackManifest = serde_json::from_str(
+            &fs::read_to_string(out_dir.join("twin_b/manifest.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(ma.has_edits, Some(true));
+        assert_eq!(mb.has_edits, Some(true));
+
+        let toks_a = read_u16_file(&out_dir.join("twin_a").join(&ma.shards[0].file));
+        let toks_b = read_u16_file(&out_dir.join("twin_b").join(&mb.shards[0].file));
+        let edits_a = fs::read(out_dir.join("twin_a").join(ma.shards[0].edit_file.as_ref().unwrap())).unwrap();
+        let edits_b = fs::read(out_dir.join("twin_b").join(mb.shards[0].edit_file.as_ref().unwrap())).unwrap();
+        let roles_a = fs::read(out_dir.join("twin_a").join(ma.shards[0].role_file.as_ref().unwrap())).unwrap();
+        let roles_b = fs::read(out_dir.join("twin_b").join(mb.shards[0].role_file.as_ref().unwrap())).unwrap();
+
+        // Only prompt tokens may ever be marked edited
+        for i in 0..edits_a.len() {
+            if edits_a[i] != 0 {
+                assert_eq!(roles_a[i], ROLE_PROMPT);
+            }
+            if edits_b[i] != 0 {
+                assert_eq!(roles_b[i], ROLE_PROMPT);
+            }
+        }
+
+        // Pair 0 (indices 0..11): ONLY the moved "not" token is marked on each side!
+        let p0_ed_a: Vec<u16> = (0..11).filter(|&i| edits_a[i] == 1).map(|i| toks_a[i]).collect();
+        let p0_ed_b: Vec<u16> = (0..11).filter(|&i| edits_b[i] == 1).map(|i| toks_b[i]).collect();
+        assert_eq!(p0_ed_a, vec![not_id]);
+        assert_eq!(p0_ed_b, vec![not_id]);
+
+        // Pair 1: Twin A [11..16] has ONLY final prompt token "c" marked; Twin B [11..17] has "d", "e" marked!
+        let e_id = tok.token_to_id("e").unwrap() as u16;
+        let p1_ed_a: Vec<u16> = (11..16).filter(|&i| edits_a[i] == 1).map(|i| toks_a[i]).collect();
+        let p1_ed_b: Vec<u16> = (11..17).filter(|&i| edits_b[i] == 1).map(|i| toks_b[i]).collect();
+        assert_eq!(p1_ed_a, vec![c_id]);
+        assert_eq!(p1_ed_b, vec![d_id, e_id]);
+        assert_ne!(a_id, b_id);
+
+        // Pair 2 (unflipped answer): Twin A [16..21] and Twin B [17..22] have ZERO edits marked!
+        assert!(edits_a[16..].iter().all(|&e| e == 0));
+        assert!(edits_b[17..].iter().all(|&e| e == 0));
 
         let _ = fs::remove_dir_all(&tmp);
     }

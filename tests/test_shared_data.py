@@ -363,3 +363,94 @@ def test_unified_shard_pool_domain_resolution(tmp_path: Path) -> None:
     assert bp_loader.active_splits["prontoqa"] == "train"
     sb = bp_loader.next_step_batch(device="cpu")
     assert len(sb.microbatches) == 2
+
+
+def test_paired_edit_mask_sidecar_and_on_the_fly_alignment(tmp_path: Path) -> None:
+    """Verify input-aligned edit_mask matches across packed .edit.bin sidecars and legacy paired shards."""
+    from shared.data import compute_pair_prompt_edits
+
+    seq_len = 16
+    stride = seq_len + 1
+    # Doc 0: moved token 14 across unchanged [11, 12, 13], flipped answer (40 vs 41)
+    # Doc 1: unequal prompt length + edited final prompt token (21 vs [22, 23]), flipped answer (50 vs 51)
+    toks_a = np.array([10, 11, 12, 13, 14, 40, 1, 20, 21, 50, 1, 0, 0, 0, 0, 0, 0], dtype=np.uint16)
+    roles_a = np.array([1, 1, 1, 1, 1, 2, 3, 1, 1, 2, 3, 0, 0, 0, 0, 0, 0], dtype=np.uint8)
+    toks_b = np.array([10, 14, 11, 12, 13, 41, 1, 20, 22, 23, 51, 1, 0, 0, 0, 0, 0], dtype=np.uint16)
+    roles_b = np.array([1, 1, 1, 1, 1, 2, 3, 1, 1, 1, 2, 3, 0, 0, 0, 0, 0], dtype=np.uint8)
+    assert len(toks_a) == stride and len(toks_b) == stride
+
+    ea0, eb0 = compute_pair_prompt_edits(toks_a[:7], roles_a[:7], toks_b[:7], roles_b[:7])
+    ea1, eb1 = compute_pair_prompt_edits(toks_a[7:11], roles_a[7:11], toks_b[7:12], roles_b[7:12])
+    edits_a = np.zeros(stride, dtype=np.uint8)
+    edits_b = np.zeros(stride, dtype=np.uint8)
+    edits_a[:7], edits_a[7:11] = ea0, ea1
+    edits_b[:7], edits_b[7:12] = eb0, eb1
+
+    def write_pool(root: Path, with_edit_sidecar: bool) -> None:
+        base = root / "twins" / "train"
+        for side, tk, rl, ed in (("twin_a", toks_a, roles_a, edits_a), ("twin_b", toks_b, roles_b, edits_b)):
+            sdir = base / side
+            sdir.mkdir(parents=True, exist_ok=True)
+            np.tile(tk, 4).tofile(sdir / f"{side}_0000.bin")
+            np.tile(rl, 4).tofile(sdir / f"{side}_0000.role.bin")
+            shard_entry: dict[str, object] = {
+                "file": f"{side}_0000.bin",
+                "tokens": 4 * stride,
+                "role_file": f"{side}_0000.role.bin",
+            }
+            if with_edit_sidecar:
+                np.tile(ed, 4).tofile(sdir / f"{side}_0000.edit.bin")
+                shard_entry["edit_file"] = f"{side}_0000.edit.bin"
+            man = {
+                "domain": side,
+                "dtype": "uint16",
+                "vocab_size": 256,
+                "eos_id": 1,
+                "pad_id": 0,
+                "pack_mode": "binpack",
+                "block_size": seq_len,
+                "block_stride": stride,
+                "has_roles": True,
+                "has_edits": with_edit_sidecar,
+                "total_tokens": 4 * stride,
+                "total_docs": 8,
+                "total_blocks": 4,
+                "shards": [shard_entry],
+            }
+            (sdir / "manifest.json").write_text(json.dumps(man))
+        (base / "paired_manifest.json").write_text(
+            json.dumps(
+                {
+                    "domain": "twins",
+                    "pack_mode": "binpack",
+                    "block_size": seq_len,
+                    "block_stride": stride,
+                    "eos_id": 1,
+                    "pad_id": 0,
+                    "has_roles": True,
+                    "has_edits": with_edit_sidecar,
+                    "total_blocks": 4,
+                    "twin_a": "twin_a",
+                    "twin_b": "twin_b",
+                }
+            )
+        )
+
+    write_pool(tmp_path / "with_sidecar", True)
+    write_pool(tmp_path / "legacy_no_sidecar", False)
+
+    mb_sidecar = MultiDomainDataLoader(
+        tmp_path / "with_sidecar", seq_len=seq_len, micro_batch_size=2, global_batch_seqs=2, weights={"twins": 1.0}
+    ).next_step_batch(device="cpu").microbatches[0]
+    mb_legacy = MultiDomainDataLoader(
+        tmp_path / "legacy_no_sidecar", seq_len=seq_len, micro_batch_size=2, global_batch_seqs=2, weights={"twins": 1.0}
+    ).next_step_batch(device="cpu").microbatches[0]
+
+    assert mb_sidecar.edit_mask is not None and mb_legacy.edit_mask is not None
+    assert torch.equal(mb_sidecar.edit_mask, mb_legacy.edit_mask)
+    # Twin A: pos 4 (moved 14) and pos 8 (final prompt token 21 whose target role is ROLE_ANSWER!)
+    assert mb_sidecar.edit_mask[0].nonzero(as_tuple=False).flatten().tolist() == [4, 8]
+    assert int(mb_sidecar.roles[0, 8].item()) == ROLE_ANSWER
+    # Twin B: pos 1 (moved 14) and pos 8, 9 (edited prompt tokens 22, 23; pos 9 has target role ROLE_ANSWER!)
+    assert mb_sidecar.edit_mask[1].nonzero(as_tuple=False).flatten().tolist() == [1, 8, 9]
+    assert int(mb_sidecar.roles[1, 9].item()) == ROLE_ANSWER

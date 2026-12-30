@@ -191,7 +191,12 @@ def _gradients(cfg, model, opt, batch, cycles, *, fp32=False, diagnose=False):
         for s0 in range(0, bsz, step):
             sub_slices.append((index, mb, slice(s0, min(bsz, s0 + step))))
     n_mbs = max(1, len(sub_slices))
-    for index, mb, sl in sub_slices:
+    step_aux_kwargs: list[dict[str, object]] | None = None
+    step_aux_pre_normalized = uses_global_aux_norm
+    if uses_mb_aux and hasattr(model, "prepare_step_aux"):
+        step_aux_kwargs = model.prepare_step_aux(sub_slices)
+        step_aux_pre_normalized = True
+    for slice_idx, (index, mb, sl) in enumerate(sub_slices):
         inp = mb.input_ids[sl]
         tgt = mb.targets[sl]
         tw = mb.token_weights[sl]
@@ -210,6 +215,8 @@ def _gradients(cfg, model, opt, batch, cycles, *, fp32=False, diagnose=False):
                 extra_fwd["aux_token_weights"] = tw
             if uses_global_aux_norm:
                 extra_fwd["aux_weight_denom"] = float(weights)
+            if step_aux_kwargs is not None:
+                extra_fwd.update(step_aux_kwargs[slice_idx])
         with torch.autocast(
             device, dtype=torch.bfloat16, enabled=device == "cuda" and not fp32
         ):
@@ -245,7 +252,7 @@ def _gradients(cfg, model, opt, batch, cycles, *, fp32=False, diagnose=False):
         if uses_mb_aux:
             mb_aux = model.consume_microbatch_aux_loss()
             if mb_aux is not None:
-                objective = objective + (mb_aux if uses_global_aux_norm else mb_aux / n_mbs)
+                objective = objective + (mb_aux if step_aux_pre_normalized else mb_aux / n_mbs)
         if diagnose:
             print(f"Diagnostic microbatch {index} | {doms_sl}", flush=True)
             with torch.autograd.set_detect_anomaly(True):
