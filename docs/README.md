@@ -2,9 +2,11 @@
 
 Documentation is organized by purpose. Active plans, roadmaps, experiment runbooks, and proposals live in **[`../plans/`](../plans/)**.
 
-[How much pretraining can a spectral graft save?](results/spectral_graft_findings.md) summarizes the Qwen and Gemma trials on Kestrel-25M, the 300M-position runs on Kestrel-50M and the remaining questions. [Two-page PDF](../output/pdf/spectral-graft-findings.pdf)
+**[Spectral Grafting Hub](../spectral-grafting/README.md)** collects Project Hula's full spectral grafting program—from early checkpoint edits and Kestrel embedding/FFN studies through the tied-embedding Loop30 Stage-0 v2 (`G_v2_wide_rsmuon`) 100M and 300M breakthroughs (`+3.18%` Prose+Lua BPB and `+60%` relative Lua execution lift over matched Scratch NorMuon at 300M).
 
-[Gemma feed-forward grafts](results/kestrel25_gemma_ffn.md) compares Prelude, Prelude plus Sync and a shuffled control against the Kestrel-25M embedding baseline.
+- [How much pretraining can a spectral graft save?](results/spectral_graft_findings.md) — Updated cross-architecture research note covering Kestrel-25M/50M and Loop30 Stage-0 v1/v2 (`100M` & `300M`). [Earlier two-page PDF](../output/pdf/spectral-graft-findings.pdf)
+- [Loop30 Stage-0 v2 at 300M](results/loop30_stage0_300m_v2.md) · [Loop30 Stage-0 v2 at 100M](results/loop30_stage0_v2_screen.md) · [Loop30 Stage-0 v1 at 100M](results/loop30_stage0_screen.md)
+- [PrOntoQA metric audit](results/kestrel25_prontoqa.md) · [Gemma feed-forward grafts](results/kestrel25_gemma_ffn.md)
 
 ## Directory Layout
 
