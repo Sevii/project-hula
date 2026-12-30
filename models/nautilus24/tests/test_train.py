@@ -337,3 +337,40 @@ def test_registry_model_api_and_posttrain_probe(recipe, monkeypatch):
     assert "probe_expert_entropy_norm" in stats
     assert "probe_lane_mean_offdiag_cos" in stats
     assert "probe_burrow_last_rel_delta" in stats
+
+
+def test_custom_kernel_config_and_cpu_parity():
+    from models.nautilus24.train import nautilus24_custom_kernels
+    from shared.kernels.registry import KernelConfig
+
+    kcfg = nautilus24_custom_kernels()
+    expected_ops = {
+        "nautilus_stack_read_top",
+        "nautilus_stack_update",
+        "nautilus_moe_decode",
+        "nautilus_qnorm_partial_rope_pack",
+        "nautilus_dual_rms_cat",
+        "nautilus_convex_anchor_blend",
+        "nautilus_rms_free",
+    }
+    assert set(kcfg.overrides.keys()) == expected_ops
+    assert all(v == "custom" for v in kcfg.overrides.values())
+
+    torch.manual_seed(17)
+    cfg = tiny()
+    m_ref = Nautilus24Transformer(cfg, KernelConfig())
+    m_cus = Nautilus24Transformer(cfg, kcfg)
+    m_cus.load_state_dict(m_ref.state_dict())
+    ids = torch.randint(2, cfg.vocab_size, (2, 12))
+    for mode in ("normal", "flat_register", "fifo_corrupt", "max_depth_2"):
+        for ste in (False, True):
+            yr = m_ref(ids, cycles=4, stack_mode=mode, ste_ops=ste)[0]
+            yc = m_cus(ids, cycles=4, stack_mode=mode, ste_ops=ste)[0]
+            torch.testing.assert_close(yc, yr, rtol=1e-5, atol=1e-5)
+    m_ref.zero_grad(set_to_none=True)
+    m_cus.zero_grad(set_to_none=True)
+    m_ref(ids, cycles=4)[0].sum().backward()
+    m_cus(ids, cycles=4)[0].sum().backward()
+    for (n1, p1), (n2, p2) in zip(m_ref.named_parameters(), m_cus.named_parameters()):
+        assert n1 == n2
+        torch.testing.assert_close(p2.grad, p1.grad, rtol=1e-4, atol=1e-4)

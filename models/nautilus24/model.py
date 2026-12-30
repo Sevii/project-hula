@@ -25,13 +25,17 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
+import models.nautilus24.kernels  # noqa: F401
 import models.trapdoor24.kernels  # noqa: F401
 from models.mantis50.model import Mantis50Transformer
 from models.mantis_turbo.model import _switch_rate, exit_boundary
 from models.nautilus24.config import NAUTILUS24_ARCH, Nautilus24ModelConfig
+from models.nautilus24.kernels.reference import STACK_MODE_TO_ID
 from models.trapdoor24.model import (
     ConvexAnchorGate,
     Trapdoor24KVCache,
+    _cached_causal_sdpa,
+    intra_doc_sdpa,
     parameter_free_rms,
 )
 from shared.blocks import build_intra_doc_dense_mask, compute_doc_ids
@@ -132,16 +136,49 @@ class DualStackPushdownController(nn.Module):
         alpha[..., 0] = 1.0
         return chambers, alpha
 
-    def read_top(self, chambers: torch.Tensor, alpha: torch.Tensor) -> torch.Tensor:
+    def read_top(
+        self, chambers: torch.Tensor, alpha: torch.Tensor, *, read_top_backend: str = "torch"
+    ) -> torch.Tensor:
         """Read Top-of-Stack `[B, T, d_model]` in strict FP32 via pointer distribution `alpha`."""
-        b, t = chambers.shape[:2]
-        with torch.autocast(device_type=chambers.device.type, enabled=False):
-            return torch.einsum("btsd,btsdc->btsc", alpha.float(), chambers.float()).reshape(b, t, self.d_model)
+        read_fn = get_op("nautilus_stack_read_top", read_top_backend)  # type: ignore[arg-type]
+        return read_fn(chambers, alpha)
 
-    def query_from_top(self, top_fp32: torch.Tensor, h_sync: torch.Tensor) -> torch.Tensor:
-        h_proj = self.w_top_proj(parameter_free_rms(top_fp32, self.eps).to(h_sync.dtype))
-        h_q, _ = self.top_anchor(h_proj, h_sync)
-        return h_q
+    def _run_anchor(
+        self,
+        anchor_mod: ConvexAnchorGate,
+        h: torch.Tensor,
+        anchor: torch.Tensor,
+        *,
+        dual_rms_cat_backend: str = "torch",
+        convex_anchor_backend: str = "torch",
+    ) -> torch.Tensor:
+        if dual_rms_cat_backend == "torch" and convex_anchor_backend == "torch":
+            out, _ = anchor_mod(h, anchor)
+            return out
+        dual_fn = get_op("nautilus_dual_rms_cat", dual_rms_cat_backend)  # type: ignore[arg-type]
+        blend_fn = get_op("nautilus_convex_anchor_blend", convex_anchor_backend)  # type: ignore[arg-type]
+        gate_in = dual_fn(h, anchor, anchor_mod.rmsnorm_eps, out_dtype=h.dtype)
+        g_logits = anchor_mod.w_up(F.silu(anchor_mod.w_down(gate_in)))
+        return blend_fn(h, anchor, g_logits)
+
+    def query_from_top(
+        self,
+        top_fp32: torch.Tensor,
+        h_sync: torch.Tensor,
+        *,
+        rms_free_backend: str = "torch",
+        dual_rms_cat_backend: str = "torch",
+        convex_anchor_backend: str = "torch",
+    ) -> torch.Tensor:
+        rms_fn = get_op("nautilus_rms_free", rms_free_backend)  # type: ignore[arg-type]
+        h_proj = self.w_top_proj(rms_fn(top_fp32, self.eps, out_dtype=h_sync.dtype))
+        return self._run_anchor(
+            self.top_anchor,
+            h_proj,
+            h_sync,
+            dual_rms_cat_backend=dual_rms_cat_backend,
+            convex_anchor_backend=convex_anchor_backend,
+        )
 
     def update_stacks(
         self,
@@ -152,86 +189,38 @@ class DualStackPushdownController(nn.Module):
         *,
         stack_mode: StackMode,
         ste_ops: bool | None = None,
+        dual_rms_cat_backend: str = "torch",
+        stack_update_backend: str = "torch",
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Apply differentiable O(D) chambered pushdown op and return `(chambers, alpha, probs)`."""
-        b, t, ns, depth, ds = chambers.shape
+        b, t, ns, _depth, ds = chambers.shape
         use_ste = self.ste_ops if ste_ops is None else bool(ste_ops)
 
         # Compute payload under active autocast (BF16 Tensor Cores on CUDA, FP32 outside autocast)
         v_new_proj = self.w_push_val(u_moe).view(b, t, ns, ds)
 
+        dual_fn = get_op("nautilus_dual_rms_cat", dual_rms_cat_backend)  # type: ignore[arg-type]
+        ctrl_in = dual_fn(u_moe, top_fp32, self.eps, out_dtype=torch.float32)
+
         with torch.autocast(device_type=u_moe.device.type, enabled=False):
-            alpha_f = alpha.float()
-            ctrl_in = torch.cat(
-                (parameter_free_rms(u_moe.float(), self.eps), parameter_free_rms(top_fp32.float(), self.eps)),
-                dim=-1,
-            )
             hidden = F.silu(F.linear(ctrl_in, self.w_op_down.weight.float()))
             logits = F.linear(hidden, self.w_op_up.weight.float(), self.w_op_up.bias.float()).view(b, t, ns, 4)
 
-            if stack_mode == "flat_register":
-                # Clamp PUSH & POP to 0 (forces depth-0 REPLACE/NOOP flat register only)
-                logits = logits.clone()
-                logits[..., 0] = -1e9
-                logits[..., 1] = -1e9
+        upd_fn = get_op("nautilus_stack_update", stack_update_backend)  # type: ignore[arg-type]
+        return upd_fn(
+            chambers,
+            alpha,
+            logits,
+            v_new_proj,
+            self.op_tau,
+            mode_id=STACK_MODE_TO_ID[stack_mode],
+            use_ste=use_ste,
+        )
 
-            # Device-side temperature scaling avoids host-device synchronization every cycle
-            tau = self.op_tau.float().clamp_min(1e-3)
-            probs = F.softmax(logits / tau, dim=-1)
-            if use_ste:
-                hard = F.one_hot(probs.argmax(dim=-1), num_classes=4).to(probs.dtype)
-                probs = probs + (hard - probs).detach()
-
-            p_push, p_pop, p_rep, p_noop = probs.unbind(dim=-1)  # each [B, T, ns]
-
-            # Shift pointer distribution FIRST with reflecting ceiling/floor boundaries
-            max_idx = 1 if stack_mode == "max_depth_2" else (depth - 1)
-            alpha_up = F.pad(alpha_f[..., :-1], (1, 0))
-            if max_idx < depth - 1:
-                overflow = alpha_f[..., max_idx:].sum(dim=-1)
-                alpha_up = alpha_up.clone()
-                alpha_up[..., max_idx] = alpha_up[..., max_idx] + overflow
-                alpha_up[..., max_idx + 1 :] = 0.0
-            else:
-                alpha_up = alpha_up.clone()
-                alpha_up[..., max_idx] = alpha_up[..., max_idx] + alpha_f[..., max_idx]
-
-            alpha_dn = F.pad(alpha_f[..., 1:], (0, 1))
-            alpha_dn = alpha_dn.clone()
-            alpha_dn[..., 0] = alpha_dn[..., 0] + alpha_f[..., 0]
-
-            if stack_mode == "fifo_corrupt":
-                # Corrupt LIFO order: POP jumps straight to bottom chamber 0 instead of d-1
-                alpha_pop_target = torch.zeros_like(alpha_f)
-                alpha_pop_target[..., 0] = 1.0
-            else:
-                alpha_pop_target = alpha_dn
-
-            alpha_raw = (
-                p_push.unsqueeze(-1) * alpha_up
-                + p_pop.unsqueeze(-1) * alpha_pop_target
-                + (p_rep + p_noop).unsqueeze(-1) * alpha_f
-            )
-            alpha_next = alpha_raw / alpha_raw.sum(dim=-1, keepdim=True).clamp_min(1e-8)
-
-            # Live chamber occupancy derived from post-op cumulative pointer mass:
-            # popped chambers above the pointer immediately vacate (occ -> 0), eliminating stale
-            # contamination on subsequent pushes while preserving deep shielding (w_addr == 0).
-            occ_next = self.live_occupancy(alpha_raw)
-            w_addr = (p_push.unsqueeze(-1) * alpha_up + p_rep.unsqueeze(-1) * alpha_f).clamp(0.0, 1.0)
-            live = occ_next > 0.0
-            safe_occ = torch.where(live, occ_next.clamp_min(1e-12), torch.ones_like(occ_next))
-            w_eff = torch.where(live, (w_addr / safe_occ).clamp(0.0, 1.0), torch.zeros_like(w_addr))
-
-            v_new = v_new_proj.float()
-            chambers_next = (
-                (1.0 - w_eff.unsqueeze(-1)) * chambers.float() + w_eff.unsqueeze(-1) * v_new.unsqueeze(3)
-            ).to(chambers.dtype)
-
-        return chambers_next, alpha_next, probs
-
-    def exit_readout(self, chambers: torch.Tensor, alpha: torch.Tensor) -> torch.Tensor:
-        top = self.read_top(chambers, alpha).to(self.w_stack_exit.weight.dtype)
+    def exit_readout(
+        self, chambers: torch.Tensor, alpha: torch.Tensor, *, read_top_backend: str = "torch"
+    ) -> torch.Tensor:
+        top = self.read_top(chambers, alpha, read_top_backend=read_top_backend).to(self.w_stack_exit.weight.dtype)
         return self.w_stack_exit(top)
 
 
@@ -372,6 +361,13 @@ class Nautilus24Transformer(Mantis50Transformer):
         sin = m.rope_sin[:, :, start_pos:end_pos, :]
         rmsnorm_b = self.kernels.backend_for("rmsnorm")
         swiglu_b = self.kernels.backend_for("swiglu")
+        read_top_b = self.kernels.backend_for("nautilus_stack_read_top")
+        stack_upd_b = self.kernels.backend_for("nautilus_stack_update")
+        moe_dec_b = self.kernels.backend_for("nautilus_moe_decode")
+        qnorm_rope_b = self.kernels.backend_for("nautilus_qnorm_partial_rope_pack")
+        dual_rms_b = self.kernels.backend_for("nautilus_dual_rms_cat")
+        anchor_b = self.kernels.backend_for("nautilus_convex_anchor_blend")
+        rms_free_b = self.kernels.backend_for("nautilus_rms_free")
         bc = m.burrow_core
 
         use_intra = self.cfg.intra_doc_mask if intra_doc_mask is None else bool(intra_doc_mask)
@@ -400,7 +396,13 @@ class Nautilus24Transformer(Mantis50Transformer):
         h_sync = e
         for r in range(self.cfg.r_sync):
             if r > 0:
-                h_sync, _ = m.sync_anchor(h_sync, e)
+                h_sync = self.stacks._run_anchor(
+                    m.sync_anchor,
+                    h_sync,
+                    e,
+                    dual_rms_cat_backend=dual_rms_b,
+                    convex_anchor_backend=anchor_b,
+                )
             h_sync = self._sync_block(r)(
                 h_sync,
                 cos,
@@ -443,38 +445,75 @@ class Nautilus24Transformer(Mantis50Transformer):
 
         with self._moe_weight_cache(input_ids.device, n_tokens=b * t, cycles=c_req):
             for cyc in range(c_req):
-                prev_top = self.stacks.read_top(chambers, ptr_alpha) if return_diagnostics else None
+                prev_top = (
+                    self.stacks.read_top(chambers, ptr_alpha, read_top_backend=read_top_b)
+                    if return_diagnostics
+                    else None
+                )
                 frozen_for_step = first_idx if (freeze_burrow1_routing and cyc > 0) else None
 
                 def _run_step(ch, al, hs, km, vm, frozen):
-                    top_f = self.stacks.read_top(ch, al)
-                    h_q = self.stacks.query_from_top(top_f, hs)
-                    d_attn = bc._cross_attn(
-                        h_q,
-                        km,
-                        vm,
-                        cos,
-                        sin,
-                        rmsnorm_backend=rmsnorm_b,
-                        block_mask=block_mask,
-                        dense_mask=dense_mask,
-                        is_cached=cache is not None,
-                        start_pos=start_pos,
+                    top_f = self.stacks.read_top(ch, al, read_top_backend=read_top_b)
+                    h_q = self.stacks.query_from_top(
+                        top_f,
+                        hs,
+                        rms_free_backend=rms_free_b,
+                        dual_rms_cat_backend=dual_rms_b,
+                        convex_anchor_backend=anchor_b,
                     )
+                    if qnorm_rope_b != "torch":
+                        z_a = bc.attn_norm(h_q, rmsnorm_b)
+                        q_proj = bc.wq(z_a).view(b, t, bc.n_q_heads, bc.head_dim)
+                        qnorm_fn = get_op("nautilus_qnorm_partial_rope_pack", qnorm_rope_b)  # type: ignore[arg-type]
+                        q = qnorm_fn(q_proj, bc.q_norm.weight, cos, sin, bc.rotary_dim, eps=bc.q_norm.eps)
+                        if cache is not None:
+                            attn_out = _cached_causal_sdpa(q, km, vm, start_pos, dense_mask=dense_mask)
+                        else:
+                            attn_out = intra_doc_sdpa(
+                                q, km, vm, block_mask=block_mask, dense_mask=dense_mask, is_causal=True
+                            )
+                        d_attn = bc.wo(attn_out.transpose(1, 2).contiguous().view(b, t, bc.n_q_heads * bc.head_dim))
+                    else:
+                        d_attn = bc._cross_attn(
+                            h_q,
+                            km,
+                            vm,
+                            cos,
+                            sin,
+                            rmsnorm_backend=rmsnorm_b,
+                            block_mask=block_mask,
+                            dense_mask=dense_mask,
+                            is_cached=cache is not None,
+                            start_pos=start_pos,
+                        )
                     h_mid = h_q + d_attn
                     z_m = bc.mlp_norm(h_mid, rmsnorm_b)
-                    # Routed-only MoE dispatch (n_shared_experts=0, d_expert=240 TC-aligned grouped_mm)
-                    delta_moe = parameter_free_rms(h_mid - hs, self.cfg.rmsnorm_eps)
+                    # Routed-only MoE dispatch (n_shared_experts=0, d_expert=240 TC-aligned grouped_mm / fused decode)
+                    rms_fn = get_op("nautilus_rms_free", rms_free_b)  # type: ignore[arg-type]
+                    delta_moe = rms_fn(h_mid - hs, self.cfg.rmsnorm_eps)
                     ix, w_moe = bc.moe.route(torch.cat((z_m, delta_moe), dim=-1), frozen)
-                    d_moe = bc.moe._dispatch_routed(
-                        z_m.reshape(b * t, self.cfg.d_model),
-                        ix.reshape(b * t, bc.moe.top_k),
-                        w_moe.reshape(b * t, bc.moe.top_k),
-                        swiglu_b,
-                    ).view(b, t, self.cfg.d_model)
+                    z_flat = z_m.reshape(b * t, self.cfg.d_model)
+                    ix_flat = ix.reshape(b * t, bc.moe.top_k)
+                    w_flat = w_moe.reshape(b * t, bc.moe.top_k)
+                    if moe_dec_b != "torch" and b * t <= 8 and not torch.is_grad_enabled():
+                        dec_fn = get_op("nautilus_moe_decode", moe_dec_b)  # type: ignore[arg-type]
+                        d_moe = dec_fn(
+                            z_flat, ix_flat, w_flat, bc.moe.w_gate, bc.moe.w_up, bc.moe.w_down
+                        ).view(b, t, self.cfg.d_model)
+                    else:
+                        d_moe = bc.moe._dispatch_routed(z_flat, ix_flat, w_flat, swiglu_b).view(
+                            b, t, self.cfg.d_model
+                        )
                     u_moe = h_mid + d_moe
                     ch_n, al_n, pr = self.stacks.update_stacks(
-                        ch, al, top_f, u_moe, stack_mode=stack_mode, ste_ops=ste_ops
+                        ch,
+                        al,
+                        top_f,
+                        u_moe,
+                        stack_mode=stack_mode,
+                        ste_ops=ste_ops,
+                        dual_rms_cat_backend=dual_rms_b,
+                        stack_update_backend=stack_upd_b,
                     )
                     return ch_n, al_n, ix, pr
 
@@ -524,7 +563,7 @@ class Nautilus24Transformer(Mantis50Transformer):
 
         # 5. Stack Exit Readout + Normalized Exit Boundary + Token-Wise Coda SwiGLU
         coda = m.coda
-        pooled = self.stacks.exit_readout(chambers, ptr_alpha)
+        pooled = self.stacks.exit_readout(chambers, ptr_alpha, read_top_backend=read_top_b)
         eff_norm = self.cfg.exit_normalize if normalize is None else bool(normalize)
         eff_alpha = self.cfg.exit_sync_alpha if alpha is None else float(alpha)
         x = exit_boundary(pooled, h_sync, normalize=eff_norm, alpha=eff_alpha, eps=self.cfg.rmsnorm_eps)

@@ -13,8 +13,17 @@ from shared.kernels.registry import KernelConfig
 
 
 def nautilus24_custom_kernels() -> KernelConfig:
-    """Nautilus-24M uses PyTorch F.grouped_mm (`d_expert=240` TC-aligned; no mHC or 256-hardcoded MoE decode)."""
-    return KernelConfig()
+    """Blackwell sm_120 custom ops for Nautilus-24M (dual-stack pushdown, d_expert=240 MoE decode, Q-RoPE, anchor)."""
+    ops = (
+        "nautilus_stack_read_top",
+        "nautilus_stack_update",
+        "nautilus_moe_decode",
+        "nautilus_qnorm_partial_rope_pack",
+        "nautilus_dual_rms_cat",
+        "nautilus_convex_anchor_blend",
+        "nautilus_rms_free",
+    )
+    return KernelConfig(overrides={op: "custom" for op in ops})
 
 
 def parse_args(argv=None) -> Nautilus24TrainConfig:

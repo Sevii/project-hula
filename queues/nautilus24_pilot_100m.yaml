@@ -26,4 +26,4 @@ jobs:
       - "2"
       - --no-grad-ckpt
       - --kernels
-      - torch
+      - custom

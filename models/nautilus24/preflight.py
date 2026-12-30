@@ -16,7 +16,7 @@ PILOT_TRAIN_ARGS = (
     "2",
     "--no-grad-ckpt",
     "--kernels",
-    "torch",
+    "custom",
 )
 PREFLIGHT_MAX_DEPTH_UPDATES = 20
 PREFLIGHT_MAX_DEPTH_CYCLES = 16
@@ -62,7 +62,101 @@ def check_kernels(cfg) -> dict:
     if torch.equal(base, flat) or torch.equal(base, fifo) or torch.equal(base, d2):
         raise RuntimeError("Nautilus-24M stack kill-switches had no effect")
 
+    ref_model = Nautilus24Transformer(cfg.model).cuda().eval()
+    ref_model.load_state_dict(model.state_dict())
+
+    # 1. Strict FP32 end-to-end parity (free routing)
+    with torch.no_grad():
+        fp32_cus = model(ids, cycles=cycles, intra_doc_mask=False)[0]
+        fp32_ref = ref_model(ids, cycles=cycles, intra_doc_mask=False)[0]
+    fp32_err = (fp32_cus.float() - fp32_ref.float()).abs().max().item()
+    if fp32_err > 1e-4:
+        raise RuntimeError(f"Torch vs custom backend FP32 mismatch: max_err={fp32_err}")
+
+    # 2. BF16 parity (identical top-3 MoE routing + free-routing mean error)
+    ref_routes: list[torch.Tensor] = []
+    orig_ref_route = ref_model.base.burrow_core.moe.route
+    orig_cus_route = model.base.burrow_core.moe.route
+
+    def _cap_route(*a, **kw):
+        idx, w = orig_ref_route(*a, **kw)
+        ref_routes.append(idx.clone())
+        return idx, w
+
+    ref_model.base.burrow_core.moe.route = _cap_route
+    try:
+        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+            ref_out = ref_model(ids, cycles=cycles, intra_doc_mask=False)[0]
+    finally:
+        ref_model.base.burrow_core.moe.route = orig_ref_route
+
+    step_i = [0]
+
+    def _replay_route(feat, frozen_idx=None):
+        i = step_i[0]
+        step_i[0] += 1
+        logits = model.base.burrow_core.moe.router(feat).float()
+        idx = ref_routes[i]
+        return idx, torch.softmax(logits.gather(-1, idx), dim=-1)
+
+    model.base.burrow_core.moe.route = _replay_route
+    try:
+        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+            matched_out = model(ids, cycles=cycles, intra_doc_mask=False)[0]
+    finally:
+        model.base.burrow_core.moe.route = orig_cus_route
+
+    backend_err = (matched_out.float() - ref_out.float()).abs().max().item()
+    free_mean_err = (base.float() - ref_out.float()).abs().mean().item()
+    if backend_err > 5e-2 or free_mean_err > 1e-2:
+        raise RuntimeError(
+            f"Torch vs custom backend BF16 mismatch: matched_max_err={backend_err}, free_mean_err={free_mean_err}"
+        )
+
+    # 3. Single-token cached decode parity (exercises nautilus_moe_decode custom kernel)
+    c_cus = model.make_cache(1, 64, device=ids.device, dtype=torch.bfloat16)
+    c_ref = ref_model.make_cache(1, 64, device=ids.device, dtype=torch.bfloat16)
+    dec_routes: list[torch.Tensor] = []
+
+    def _cap_dec_route(*a, **kw):
+        idx, w = orig_ref_route(*a, **kw)
+        dec_routes.append(idx.clone())
+        return idx, w
+
+    ref_model.base.burrow_core.moe.route = _cap_dec_route
+    try:
+        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+            ref_model(ids[:, :-1], cycles=0, cache=c_ref, prefix_only=True)
+            dec_ref = ref_model(ids[:, -1:], cycles=cycles, cache=c_ref)[0]
+    finally:
+        ref_model.base.burrow_core.moe.route = orig_ref_route
+
+    dec_i = [0]
+
+    def _replay_dec_route(feat, frozen_idx=None):
+        i = dec_i[0]
+        dec_i[0] += 1
+        logits = model.base.burrow_core.moe.router(feat).float()
+        idx = dec_routes[i]
+        return idx, torch.softmax(logits.gather(-1, idx), dim=-1)
+
+    model.base.burrow_core.moe.route = _replay_dec_route
+    try:
+        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+            model(ids[:, :-1], cycles=0, cache=c_cus, prefix_only=True)
+            dec_cus = model(ids[:, -1:], cycles=cycles, cache=c_cus)[0]
+    finally:
+        model.base.burrow_core.moe.route = orig_cus_route
+
+    decode_err = (dec_cus.float() - dec_ref.float()).abs().max().item()
+    if decode_err > 5e-2:
+        raise RuntimeError(f"Torch vs custom single-token decode BF16 mismatch: max_err={decode_err}")
+
     return {
+        "custom_vs_torch_fp32_max_err": fp32_err,
+        "custom_vs_torch_bf16_max_err": backend_err,
+        "custom_vs_torch_bf16_free_mean_err": free_mean_err,
+        "custom_decode_vs_torch_bf16_max_err": decode_err,
         "flat_register_max_diff": (base.float() - flat.float()).abs().max().item(),
         "fifo_corrupt_max_diff": (base.float() - fifo.float()).abs().max().item(),
         "max_depth_2_max_diff": (base.float() - d2.float()).abs().max().item(),
