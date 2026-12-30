@@ -51,19 +51,23 @@ def project(cache, original):
     return wide
 
 
-def stage(cache):
+def stage(cache, *, gemma_project=None):
     folder = stage_bc()
-    wide = project(cache, folder / "qwen.pt")
-    torch.save(wide, folder / "qwen512.pt")
-    for name in (*EXTRA, LAUNCHER):
-        shutil.copyfile(name, folder / name)
     stage_file = folder / "stage.json"
     pins = json.loads(stage_file.read_text())
-    pins["files"].update(
-        {name: digest(folder / name) for name in (*EXTRA, "qwen512.pt")}
-    )
+    if gemma_project is None:
+        source = "qwen512.pt"
+        wide = project(cache, folder / "qwen.pt")
+        pins["projection_sha256"] = tensor_hash(wide)
+        torch.save(wide, folder / source)
+    else:
+        source = "gemma512.pt"
+        projected, pins["gemma"] = gemma_project(cache)
+        torch.save(projected, folder / source)
+    for name in (*EXTRA, LAUNCHER):
+        shutil.copyfile(name, folder / name)
+    pins["files"].update({name: digest(folder / name) for name in (*EXTRA, source)})
     pins["launcher"] = digest(folder / LAUNCHER)
-    pins["projection_sha256"] = tensor_hash(wide)
     stage_file.write_text(json.dumps(pins, indent=2) + "\n")
     return folder
 

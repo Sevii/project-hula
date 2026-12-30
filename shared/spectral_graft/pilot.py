@@ -22,6 +22,8 @@ STARTER_RANKS = {"S": 64, "Q": 128, "Qs": 128, "RE": 64, "RF": 64, "ME": 64}
 BC_FORMAT = "kestrel-spectral-bc-v1"
 WIDTH_FORMAT = "kestrel-spectral-width-v1"
 WIDTH_RANKS = {"S": 64, "Q64": 64, "Q": 128, "Q256": 256, "Q512": 512}
+GEMMA_FORMAT = "kestrel-spectral-gemma-base-v1"
+GEMMA_RANKS = {"S": 64, "G128": 128, "G512": 512}
 BC_RANKS = {
     "S": 64,
     "Q": 128,
@@ -41,6 +43,7 @@ LAYOUTS = {
     "ME": (EMB,),
     **{arm: (EMB,) for arm in BC_RANKS if arm not in STARTER_RANKS},
     **{arm: (EMB,) for arm in WIDTH_RANKS if arm not in BC_RANKS},
+    **{arm: (EMB,) for arm in GEMMA_RANKS if arm != "S"},
 }
 
 
@@ -123,6 +126,7 @@ class Pilot:
             STARTER_FORMAT: STARTER_RANKS,
             BC_FORMAT: BC_RANKS,
             WIDTH_FORMAT: WIDTH_RANKS,
+            GEMMA_FORMAT: GEMMA_RANKS,
         }.get(artifact["format"])
         if (
             (

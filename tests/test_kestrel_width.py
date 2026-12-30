@@ -9,7 +9,7 @@ import torch
 
 from scripts import kestrel_bc as bc
 from scripts import kestrel_width as width
-from scripts.modal_kestrel_width import ACTIONS
+from scripts.modal_kestrel_width import ACTIONS, GEMMA_ACTIONS
 from shared.spectral_graft.cohorts import bits_per_byte, document_lengths, pack
 from shared.spectral_graft.initialization import rms
 from shared.spectral_graft.pilot import install, make_patch
@@ -58,6 +58,69 @@ def test_nested_widths_and_untouched_weights():
     wide[0, -1] += 1
     with pytest.raises(ValueError, match="original Qwen"):
         bc.width_tables(w, q, wide)
+
+
+def test_gemma_uses_one_projection_and_the_archived_mask():
+    base = torch.randn(8192, 512)
+    q = {"ids": torch.arange(8, 6858), "fit": 5480}
+    ids = torch.cat((q["ids"][:5365], q["ids"][5480:6817]))
+    wide = torch.randn(len(ids), 512)
+    donor = {"ids": ids, "fit": 5365, "wide": wide}
+    pin = {
+        "donor": "google/gemma-4-E2B",
+        "fit": 5365,
+        "check": 1337,
+        "hula_ids_sha256": bc.tensor_hash(ids),
+        "projection_sha256": bc.tensor_hash(wide),
+    }
+    tables = bc.gemma_tables(base, q, donor, pin)
+    unmatched = ~torch.isin(torch.arange(len(base)), ids)
+    for name, rank in (("G128", 128), ("G512", 512)):
+        assert tables[name].shape == (8192, rank)
+        assert torch.equal(tables[name][unmatched], base[unmatched, :rank])
+        src = wide[:, -rank:]
+        scale = (
+            base[ids[:5365], :rank].double().norm() / src[:5365].double().norm()
+        ).float()
+        assert torch.equal(tables[name][ids], src * scale)
+    for bad in ({"ids": ids.roll(1)}, {"fit": 5366}, {"wide": -wide}):
+        with pytest.raises(ValueError, match="Wrong Gemma"):
+            bc.gemma_tables(base, q, donor | bad, pin)
+    with pytest.raises(ValueError, match="Wrong Gemma"):
+        bc.gemma_tables(base, q, donor, pin | {"donor": "google/gemma-4-E2B-it"})
+
+
+def test_gemma_qualification_and_budget(tmp_path):
+    assert GEMMA_ACTIONS == ("prepare", "G128", "G512", "compare")
+    (tmp_path / "init").mkdir()
+    bc.write(tmp_path / "init/manifest.json", {"format": bc.GEMMA_FORMAT})
+    for budget, name in ((100, "S"), (90, "G128"), (100, "Q512")):
+        with pytest.raises(ValueError, match="two 100M Gemma"):
+            bc.train(tmp_path, tmp_path, budget, name)
+
+    lua = {"ci95_pp": [-1, 1]}
+
+    def arm(x):
+        return {
+            "raw_bpb": x,
+            "weighted_loss": x,
+            "domain_bpb": dict.fromkeys(bc.DOMAINS, x),
+            "document_bits": {d: [x, 2 * x] for d in bc.DOMAINS},
+            "lua_vs_reference": lua,
+        }
+
+    ref = arm(1.0)
+    arms = {"G128": arm(0.99), "G512": arm(0.98)}
+    assert width.gemma_decision(ref, arms, lua)["choice"] == "G512"
+    negative = {"ci95_pp": [-2, -0.2]}
+    assert width.gemma_decision(ref, arms, negative)["choice"] == "G128"
+    arms["G512"]["domain_bpb"]["prontoqa"] = 1.005
+    assert width.gemma_decision(ref, arms, lua)["choice"] == "G128"
+    arms["G128"]["weighted_loss"] = 1.02
+    assert width.gemma_decision(ref, arms, lua)["choice"] == "S"
+    arms = {"G128": arm(0.99), "G512": arm(0.989)}
+    arms["G512"]["document_bits"]["prose"] = [0.5, 2.467]
+    assert width.gemma_decision(ref, arms, lua)["choice"] == "G128"
 
 
 def test_document_partition_matches_bpb():

@@ -35,6 +35,8 @@ from shared.spectral_graft.comparison import read_curve
 from shared.spectral_graft.pilot import (
     BC_FORMAT,
     BC_RANKS,
+    GEMMA_FORMAT,
+    GEMMA_RANKS,
     WIDTH_FORMAT,
     WIDTH_RANKS,
     Pilot,
@@ -205,8 +207,25 @@ def verify_stage():
     return baseline
 
 
-def width_tables(base, original_q, wide):
+def projected_tables(base, ids, wide, fit, ranks, *, precise_scale=False):
     """PCA eigenvalues are ascending. Each width retains the leading components."""
+    if wide.shape != (len(ids), 512) or base.shape[1] != 512:
+        raise ValueError("Unexpected projection size")
+    result = {}
+    for arm, rank in ranks.items():
+        if arm == "S":
+            continue
+        rows = original.aligned_table(
+            base, ids, wide[:, -rank:], fit, precise_scale=precise_scale
+        )
+        changed = (rows != base[:, :rank]).any(dim=1).nonzero().flatten()
+        if not torch.equal(changed, ids.sort().values):
+            raise ValueError("Embedding mask changed")
+        result[arm] = rows
+    return result
+
+
+def width_tables(base, original_q, wide):
     ids = original_q["ids"]
     if (
         wide.shape != (len(ids), 512)
@@ -214,22 +233,31 @@ def width_tables(base, original_q, wide):
         or base.shape[1] != 512
     ):
         raise ValueError("Projection does not extend the original Qwen basis")
-    tables = {}
-    for arm, rank in WIDTH_RANKS.items():
-        if arm == "S":
-            continue
-        rows, _ = original.qwen_pair(
-            base, ids, wide[:, -rank:], original_q["perm"], original_q["fit"]
-        )
-        changed = (rows != base[:, :rank]).any(dim=1).nonzero().flatten()
-        if not torch.equal(changed, ids.sort().values):
-            raise ValueError("Embedding mask changed")
-        tables[arm] = rows
-    return tables
+    return projected_tables(base, ids, wide, original_q["fit"], WIDTH_RANKS)
+
+
+def gemma_tables(base, q, gemma, pin):
+    ids, wide, fit = gemma["ids"], gemma["wide"], gemma["fit"]
+    mask = torch.isin(q["ids"], ids)
+    if (
+        pin["donor"] != "google/gemma-4-E2B"
+        or pin["fit"] != fit
+        or fit != 5365
+        or pin["check"] != 1337
+        or len(ids) != fit + pin["check"]
+        or not torch.equal(q["ids"][mask], ids)
+        or int(mask[: q["fit"]].sum()) != fit
+        or tensor_hash(ids) != pin["hula_ids_sha256"]
+        or tensor_hash(wide) != pin["projection_sha256"]
+    ):
+        raise ValueError("Wrong Gemma donor, token order, split or projection")
+    return projected_tables(base, ids, wide, fit, GEMMA_RANKS, precise_scale=True)
 
 
 @torch.no_grad()
-def prepare(root, data, *, cpu=False, seed=1729, reference_budget=100, wide=None):
+def prepare(
+    root, data, *, cpu=False, seed=1729, reference_budget=100, wide=None, gemma=None
+):
     if reference_budget not in (100, 300) or (reference_budget == 300 and seed == 1729):
         raise ValueError("Use a fresh confirmation seed for the 300M comparison")
     baseline = verify_stage()
@@ -261,17 +289,26 @@ def prepare(root, data, *, cpu=False, seed=1729, reference_budget=100, wide=None
     torch.manual_seed(seed)
     base = Kestrel25Transformer(cfg.model, cfg.kernels).eval()
     start = time.monotonic()
-    if wide is not None:
+    if wide is not None or gemma is not None:
         if seed != 1729 or reference_budget != 100:
             raise ValueError("Width screen requires the original 100M recipe")
-        ranks, budgets = WIDTH_RANKS, (100,)
-        values = width_tables(base.tok_emb.weight, q, wide)
+        budgets = (100,)
+        if gemma is not None:
+            if wide is not None:
+                raise ValueError("Expected exactly one donor")
+            fmt, ranks = GEMMA_FORMAT, GEMMA_RANKS
+            values = gemma_tables(
+                base.tok_emb.weight, q, gemma, read(Path("stage.json"))["gemma"]
+            )
+        else:
+            fmt, ranks = WIDTH_FORMAT, WIDTH_RANKS
+            values = width_tables(base.tok_emb.weight, q, wide)
     else:
-        ranks = BC_RANKS
+        fmt, ranks = BC_FORMAT, BC_RANKS
         budgets = LONG_BUDGETS if reference_budget == 300 else BUDGETS
         values = tables(base.tok_emb.weight, q, seed)
     common = {
-        "format": WIDTH_FORMAT if wide is not None else BC_FORMAT,
+        "format": fmt,
         "seed": seed,
         "manifest_sha256": baseline["manifest_sha256"],
         "cohort_hash": baseline["cohort_sha256"],
@@ -406,10 +443,12 @@ def assess(root, folder, meta, cfg, arm, curve, patch_hash, *, reference=False):
         raise ValueError("Scoring cohort changed")
     sets = torch.load(path, weights_only=True, map_location="cpu")
     bpb = curve["curve"][str(last)]["bits_per_byte"]
-    width_screen = meta.get("format") == WIDTH_FORMAT
+    width_screen = meta.get("format") in (WIDTH_FORMAT, GEMMA_FORMAT)
     docs = {d: [] for d in DOMAINS}
     scores = {
-        d: bits_per_byte(model, sets[d], document_bits=docs[d] if width_screen else None)
+        d: bits_per_byte(
+            model, sets[d], document_bits=docs[d] if width_screen else None
+        )
         for d in DOMAINS
     }
     combined = sum(scores[d] * sets[d]["bytes"] for d in DOMAINS) / sets["all"]["bytes"]
@@ -504,6 +543,10 @@ def screen(scores, ref, *, reference_budget=100):
 
 def train(root, data, budget, arm):
     meta = read(root / "init/manifest.json")
+    if meta.get("format") == GEMMA_FORMAT and (
+        budget != 100 or arm not in ("G128", "G512")
+    ):
+        raise ValueError("Only the two 100M Gemma arms may train")
     if meta.get("format") == WIDTH_FORMAT and (
         budget != 100 or arm not in ("Q256", "Q512")
     ):

@@ -1,4 +1,4 @@
-"""Sequential Qwen 256/512 experiment. Launch only from scripts.stage_kestrel_width."""
+"""Run the staged Qwen or Gemma width experiment on a single H100."""
 
 import json
 import tempfile
@@ -11,13 +11,14 @@ import modal
 from scripts import modal_kestrel_bc as bc
 from scripts.modal_mantis import gpu_options
 
-app = modal.App("hula-kestrel25-qwen-width")
-VOLUME = "hula-kestrel25-graft-width"
+GEMMA = Path("gemma512.pt").is_file()
+app = modal.App("hula-kestrel25-gemma-base" if GEMMA else "hula-kestrel25-qwen-width")
+VOLUME = "hula-kestrel25-gemma-base" if GEMMA else "hula-kestrel25-graft-width"
 runs = modal.Volume.from_name(VOLUME, create_if_missing=True, version=2)
 image = bc.image
 for source in (
     "scripts/modal_kestrel_bc.py",
-    "qwen512.pt",
+    "gemma512.pt" if GEMMA else "qwen512.pt",
     "scripts/kestrel_width.py",
     "docs/audits/kestrel25_h100_bc_v1.json",
 ):
@@ -25,7 +26,8 @@ for source in (
 options = gpu_options(image, "H100!", bc.data, runs)
 options["volumes"]["/starter"] = bc.old.with_mount_options(read_only=True)
 LIMIT = 40 * 60
-ACTIONS = ("prepare", "Q256", "Q512", "compare")
+GEMMA_ACTIONS = ("prepare", "G128", "G512", "compare")
+ACTIONS = GEMMA_ACTIONS if GEMMA else ("prepare", "Q256", "Q512", "compare")
 
 
 def stage_data(pin):
@@ -103,6 +105,8 @@ def run(batch: str, checked: dict):
     try:
         publish("running", "stage")
         stage_data(checked["stage"])
+        if GEMMA != ("gemma" in bc.read(Path("stage.json"))):
+            raise ValueError("Donor mismatch")
         for action in ACTIONS:
             publish("running", action)
             t = time.time()
@@ -123,6 +127,8 @@ def run(batch: str, checked: dict):
 @app.local_entrypoint()
 def main(check_only: bool = False):
     pin = bc.preflight()
+    if GEMMA != ("gemma" in bc.read(Path("stage.json"))):
+        raise ValueError("Wrong staged donor")
     if (
         bc.sha(Path("scripts/modal_kestrel_width.py"))
         != bc.read(Path("stage.json"))["launcher"]

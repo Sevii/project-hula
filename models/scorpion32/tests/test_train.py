@@ -417,3 +417,57 @@ def test_auxiliary_gradients_invariant_to_microbatch_partitioning(recipe):
     for (n2, p2), (n4, p4) in zip(m_mb2.named_parameters(), m_mb4.named_parameters(), strict=True):
         assert n2 == n4 and p2.grad is not None and p4.grad is not None
         torch.testing.assert_close(p2.grad, p4.grad, atol=1e-5, rtol=1e-4)
+
+
+def test_custom_kernel_config_and_cpu_parity():
+    from models.scorpion32.train import scorpion32_custom_kernels
+
+    kc = scorpion32_custom_kernels()
+    expected_ops = (
+        "trapdoor_sinkhorn",
+        "trapdoor_mhc_scatter_combine",
+        "trapdoor_mhc_mix_writeback",
+        "trapdoor_moe_decode",
+        "scorpion_mhc_read_norm",
+        "scorpion_q_norm_rope",
+        "scorpion_belief_orth_norm",
+        "scorpion_mlp_norm_delta_cat",
+        "scorpion_moe_permute",
+        "scorpion_swiglu_interleaved",
+        "scorpion_moe_unpermute_add",
+        "scorpion_referee_rms_cat",
+        "scorpion_referee_merge_delta",
+        "scorpion_lane_pool",
+        "scorpion_belief_probe_orth_decode",
+        "scorpion_skeptic_moe_decode",
+        "scorpion_referee_decode",
+    )
+    for op in expected_ops:
+        assert kc.backend_for(op) == "custom", f"Expected {op} to use custom backend"
+
+    torch.manual_seed(107)
+    cfg = tiny(max_seq_len=32)
+    m_torch = Scorpion32Transformer(cfg).train()
+    m_cus = Scorpion32Transformer(cfg, kc).train()
+    m_cus.load_state_dict(m_torch.state_dict())
+
+    ids = torch.randint(2, cfg.vocab_size, (2, 16))
+    targets = torch.randint(2, cfg.vocab_size, (2, 16))
+    roles = torch.full_like(ids, ROLE_ANSWER, dtype=torch.uint8)
+    for mode in ("normal", "off", "echo_chamber", "always_veto"):
+        out_t, lt, _ = m_torch(ids, targets=targets, cycles=4, skeptic_mode=mode, aux_roles=roles)
+        out_c, lc, _ = m_cus(ids, targets=targets, cycles=4, skeptic_mode=mode, aux_roles=roles)
+        torch.testing.assert_close(out_c, out_t, rtol=1e-5, atol=1e-5)
+        torch.testing.assert_close(lc, lt, rtol=1e-5, atol=1e-5)
+
+    m_torch.zero_grad()
+    m_cus.zero_grad()
+    _, lt, _ = m_torch(ids, targets=targets, cycles=4, aux_roles=roles)
+    _, lc, _ = m_cus(ids, targets=targets, cycles=4, aux_roles=roles)
+    lt.backward()
+    lc.backward()
+    for (n, pt), (_, pc) in zip(m_torch.named_parameters(), m_cus.named_parameters(), strict=True):
+        if pt.grad is None:
+            assert pc.grad is None, f"Unexpected grad on {n}"
+        else:
+            torch.testing.assert_close(pc.grad, pt.grad, rtol=1e-5, atol=1e-5)

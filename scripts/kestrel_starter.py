@@ -80,8 +80,8 @@ def recipe(data):
     return cfg
 
 
-def qwen_pair(base, ids, projection, permutation, n_fit):
-    """Change only the shared rows and keep the two arms' exact row multiset."""
+def aligned_table(base, ids, projection, n_fit, *, precise_scale=False):
+    """Scale on the fit rows only. Preserve every unmatched row."""
     n, rank = projection.shape
     if (
         ids.shape != (n,)
@@ -91,17 +91,39 @@ def qwen_pair(base, ids, projection, permutation, n_fit):
         or not 0 < n_fit < n
         or not 0 < rank <= base.shape[1]
         or not torch.isfinite(projection).all()
-        or not torch.equal(permutation.sort().values, torch.arange(n))
-        or (permutation == torch.arange(n)).any()
     ):
         raise ValueError("Invalid vocabulary mapping, projection or shuffle")
     target = base[:, :rank]
-    rows = projection * (rms(target[ids[:n_fit]]) / rms(projection[:n_fit]))
+    student_fit, donor_fit = target[ids[:n_fit]], projection[:n_fit]
+    if precise_scale:
+        # Different CPU reduction kernels can disagree by an FP32 ulp. Round
+        # only once after taking the RMS ratio in double precision.
+        power = (
+            student_fit.double().square().mean() / donor_fit.double().square().mean()
+        )
+        scale = power.sqrt().to(projection.dtype)
+    else:
+        # Keep the archived Qwen and shuffled control initializations exact.
+        scale = rms(student_fit) / rms(donor_fit)
+    rows = projection * scale
     if not torch.isfinite(rows).all() or rms(rows) == 0:
         raise ValueError("Degenerate projected rows")
-    aligned, sham = target.clone(), target.clone()
+    aligned = target.clone()
     aligned[ids] = rows
-    sham[ids] = rows[permutation]
+    return aligned
+
+
+def qwen_pair(base, ids, projection, permutation, n_fit):
+    """Change only the shared rows and keep the two arms' exact row multiset."""
+    order = torch.arange(len(ids))
+    if (
+        not torch.equal(permutation.sort().values, order)
+        or (permutation == order).any()
+    ):
+        raise ValueError("Invalid vocabulary mapping, projection or shuffle")
+    aligned = aligned_table(base, ids, projection, n_fit)
+    sham = aligned.clone()
+    sham[ids] = aligned[ids[permutation]]
     return aligned, sham
 
 

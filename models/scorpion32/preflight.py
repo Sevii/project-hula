@@ -68,14 +68,42 @@ def check_kernels(cfg) -> dict:
 
     ref_model = Scorpion32Transformer(cfg.model).cuda().eval()
     ref_model.load_state_dict(model.state_dict())
+    # 1. Strict FP32 parity across all custom ops (9 full adversarial cycles)
+    with torch.no_grad():
+        f32_cus = model(ids, cycles=cycles, intra_doc_mask=False)[0]
+        f32_ref = ref_model(ids, cycles=cycles, intra_doc_mask=False)[0]
+    fp32_err = (f32_cus - f32_ref).abs().max().item()
+    if fp32_err > 1e-4:
+        raise RuntimeError(f"Torch vs custom backend FP32 mismatch: max_err={fp32_err}")
+
+    # 2. Free-routing BF16 parity (mean & p99 guard against single-token MoE/top-1 BF16 tie-flips)
     with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
         ref_out = ref_model(ids, cycles=cycles, intra_doc_mask=False)[0]
-    backend_err = (base.float() - ref_out.float()).abs().max().item()
-    if backend_err > 5e-2:
-        raise RuntimeError(f"Torch vs custom backend BF16 mismatch: max_err={backend_err}")
+    bf16_diff = (base.float() - ref_out.float()).abs()
+    backend_mean_err = bf16_diff.mean().item()
+    backend_p99_err = bf16_diff.quantile(0.99).item()
+    if backend_mean_err > 2e-2 or backend_p99_err > 5e-2:
+        raise RuntimeError(
+            f"Torch vs custom backend BF16 mismatch: mean_err={backend_mean_err}, p99_err={backend_p99_err}"
+        )
+
+    # 3. B=1 cached decode BF16 parity (exercises 1-wave belief_probe, skeptic_moe, referee decode kernels)
+    with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+        c_cus = model.make_cache(batch_size=1, max_seq_len=64, dtype=torch.bfloat16, device="cuda")
+        c_ref = ref_model.make_cache(batch_size=1, max_seq_len=64, dtype=torch.bfloat16, device="cuda")
+        model(ids[:, :-1], cycles=0, cache=c_cus, prefix_only=True, intra_doc_mask=False)
+        ref_model(ids[:, :-1], cycles=0, cache=c_ref, prefix_only=True, intra_doc_mask=False)
+        d_cus = model(ids[:, -1:], cycles=cycles, cache=c_cus, intra_doc_mask=False)[0]
+        d_ref = ref_model(ids[:, -1:], cycles=cycles, cache=c_ref, intra_doc_mask=False)[0]
+    decode_err = (d_cus.float() - d_ref.float()).abs().max().item()
+    if not torch.isfinite(d_cus).all() or decode_err > 5e-2:
+        raise RuntimeError(f"Torch vs custom B=1 decode BF16 mismatch: max_err={decode_err}")
 
     return {
-        "custom_vs_torch_bf16_max_err": backend_err,
+        "custom_vs_torch_fp32_max_err": fp32_err,
+        "custom_vs_torch_bf16_mean_err": backend_mean_err,
+        "custom_vs_torch_bf16_p99_err": backend_p99_err,
+        "custom_vs_torch_decode_bf16_max_err": decode_err,
         "off_max_diff": (base.float() - off.float()).abs().max().item(),
         "echo_chamber_max_diff": (base.float() - echo.float()).abs().max().item(),
         "always_veto_max_diff": (base.float() - veto.float()).abs().max().item(),

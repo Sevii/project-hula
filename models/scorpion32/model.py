@@ -30,6 +30,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
+import models.scorpion32.kernels  # noqa: F401
 import models.trapdoor24.kernels  # noqa: F401
 from models.mantis50.model import Mantis50Transformer
 from models.mantis_turbo.model import _switch_rate, exit_boundary
@@ -92,6 +93,13 @@ class SkepticBranch(nn.Module):
         *,
         rmsnorm_backend: str,
         swiglu_backend: str,
+        q_rope_backend: str = "torch",
+        mlp_ndc_backend: str = "torch",
+        moe_perm_backend: str = "torch",
+        swiglu_int_backend: str = "torch",
+        moe_unperm_backend: str = "torch",
+        skeptic_moe_dec_backend: str = "torch",
+        z_a_pre: torch.Tensor | None = None,
         block_mask: Any,
         dense_mask: torch.Tensor | None,
         is_cached: bool,
@@ -100,9 +108,15 @@ class SkepticBranch(nn.Module):
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Return `(u_neg [B,T,D], idx_neg [B,T,top_k], q_neg [B,H,T,head_dim])`."""
         b, t, _ = u_orth.shape
-        z_a = self.attn_norm(u_orth, rmsnorm_backend)
-        q = self.wq(z_a).view(b, t, self.n_q_heads, self.head_dim).transpose(1, 2)
-        q = apply_partial_rope_single(self.q_norm(q), cos, sin, self.rotary_dim)
+        z_a = z_a_pre if z_a_pre is not None else self.attn_norm(u_orth, rmsnorm_backend)
+        if q_rope_backend == "custom" and z_a.is_cuda and self.head_dim == 64:
+            q_p = self.wq(z_a).view(b, t, self.n_q_heads, self.head_dim)
+            q = get_op("scorpion_q_norm_rope", q_rope_backend)(  # type: ignore[arg-type]
+                q_p, self.q_norm.weight, cos, sin, self.rotary_dim, self.q_norm.eps
+            )
+        else:
+            q = self.wq(z_a).view(b, t, self.n_q_heads, self.head_dim).transpose(1, 2)
+            q = apply_partial_rope_single(self.q_norm(q), cos, sin, self.rotary_dim)
 
         if is_cached:
             attn_out = _cached_causal_sdpa(q, k_mem, v_mem, start_pos, dense_mask=dense_mask)
@@ -111,6 +125,86 @@ class SkepticBranch(nn.Module):
 
         d_attn = self.wo(attn_out.transpose(1, 2).contiguous().view(b, t, self.n_q_heads * self.head_dim))
         e_neg = u_orth + d_attn
+
+        n_tok = b * t
+        # Fast B=1, T=1 decode path: single 1-wave 64-CTA kernel
+        if (
+            not torch.is_grad_enabled()
+            and n_tok == 1
+            and e_neg.is_cuda
+            and skeptic_moe_dec_backend == "custom"
+            and self.d_model == 512
+            and self.moe.n_routed_experts == 16
+            and self.moe.top_k == 1
+            and self.moe.d_expert == 256
+        ):
+            fe = int(frozen_idx.item()) if frozen_idx is not None else -1
+            u_neg_2d, idx_2d = get_op("scorpion_skeptic_moe_decode", skeptic_moe_dec_backend)(  # type: ignore[arg-type]
+                e_neg.view(1, 512),
+                h_sync.view(1, 512),
+                self.mlp_norm.weight,
+                self.moe.router.weight,
+                self.moe.load_balance_bias,
+                self.moe.w_gate,
+                self.moe.w_up,
+                self.moe.w_down,
+                fe,
+                self.mlp_norm.eps,
+            )
+            return u_neg_2d.view(1, 1, 512), idx_2d.view(1, 1, 1), q
+
+        # Batched training / prefill custom path
+        if (
+            mlp_ndc_backend == "custom"
+            and moe_perm_backend == "custom"
+            and moe_unperm_backend == "custom"
+            and e_neg.is_cuda
+            and n_tok > 8
+            and self.d_model == 512
+            and self.moe.top_k in (1, 2)
+            and self.moe.n_routed_experts <= 32
+        ):
+            z_m, router_in = get_op("scorpion_mlp_norm_delta_cat", mlp_ndc_backend)(  # type: ignore[arg-type]
+                e_neg, h_sync, self.mlp_norm.weight, self.mlp_norm.eps
+            )
+            router_logits = self.moe.router(router_in).float()
+            idx_neg = (
+                frozen_idx
+                if frozen_idx is not None
+                else torch.topk(router_logits + self.moe.load_balance_bias, k=self.moe.top_k, dim=-1).indices
+            )
+            if self.moe.top_k == 1:
+                w_neg = F.softmax(router_logits, dim=-1).gather(-1, idx_neg)
+            else:
+                w_neg = F.softmax(router_logits.gather(-1, idx_neg), dim=-1)
+            mm_dtype = torch.get_autocast_dtype("cuda") if torch.is_autocast_enabled("cuda") else z_m.dtype
+            if hasattr(F, "grouped_mm") and mm_dtype in (torch.bfloat16, torch.float16):
+                sorted_z, offs, sorted_tok, t2s = get_op("scorpion_moe_permute", moe_perm_backend)(  # type: ignore[arg-type]
+                    z_m.reshape(n_tok, 512).to(mm_dtype),
+                    idx_neg.reshape(n_tok, self.moe.top_k),
+                    self.moe.n_routed_experts,
+                )
+                w_d_t, w_gu_t, _, _ = self.moe._resolve_grouped_weights(mm_dtype, has_up_flat=False)
+                assert w_gu_t is not None
+                gu_all = F.grouped_mm(sorted_z, w_gu_t, offs=offs)
+                act_all = get_op("scorpion_swiglu_interleaved", swiglu_int_backend)(gu_all)  # type: ignore[arg-type]
+                sorted_out = F.grouped_mm(act_all, w_d_t, offs=offs).to(e_neg.dtype)
+                u_neg = get_op("scorpion_moe_unpermute_add", moe_unperm_backend)(  # type: ignore[arg-type]
+                    sorted_out,
+                    w_neg.reshape(n_tok, self.moe.top_k),
+                    t2s,
+                    sorted_tok,
+                    e_neg.reshape(n_tok, 512),
+                    None,
+                ).view(b, t, 512)
+                return u_neg, idx_neg, q
+            d_moe = self.moe._dispatch_routed(
+                z_m.reshape(n_tok, self.d_model),
+                idx_neg.reshape(n_tok, self.moe.top_k),
+                w_neg.reshape(n_tok, self.moe.top_k),
+                swiglu_backend,
+            ).view(b, t, self.d_model)
+            return e_neg + d_moe, idx_neg, q
 
         z_m = self.mlp_norm(e_neg, rmsnorm_backend)
         delta_moe = parameter_free_rms(e_neg - h_sync, self.eps)
@@ -321,6 +415,69 @@ def _count_eligible_edit_queries(
         has_edit = (allowed & prompt_edit.unsqueeze(0)).any(dim=-1)
         total += int(has_edit.sum().item())
     return total
+
+
+def _precompute_twin_edit_rows(
+    targets: torch.Tensor,
+    roles: torch.Tensor,
+    domains: list[str] | None,
+    doc_ids: torch.Tensor | None,
+    valid_mask: torch.Tensor | None,
+    edit_mask: torch.Tensor,
+) -> tuple[list[tuple[int, torch.Tensor, torch.Tensor, torch.Tensor]], int]:
+    """Precompute per-row `(row_i, q_sel_pos, allow_mask, edit_hit_f)` once across all cycles."""
+    b, t = targets.shape
+    if domains is not None and len(domains) != b:
+        return [], 0
+    pos_idx = torch.arange(t, device=targets.device)
+    rows: list[tuple[int, torch.Tensor, torch.Tensor, torch.Tensor]] = []
+    total_queries = 0
+    for row_i in range(b):
+        if domains is not None and domains[row_i] not in TWIN_DOMAINS:
+            continue
+        prompt_edit = edit_mask[row_i]
+        if not bool(prompt_edit.any().item()):
+            continue
+        ans_row = (roles[row_i] == ROLE_ANSWER) & (targets[row_i] != -100)
+        if valid_mask is not None:
+            ans_row = ans_row & valid_mask[row_i]
+        q_pos = ans_row.nonzero(as_tuple=False).flatten()
+        if q_pos.numel() == 0:
+            continue
+        allowed = pos_idx.unsqueeze(0) <= q_pos.unsqueeze(1)
+        if doc_ids is not None:
+            d_row = doc_ids[row_i]
+            allowed = allowed & (d_row.unsqueeze(0) == d_row[q_pos].unsqueeze(1))
+        edit_hit = allowed & prompt_edit.unsqueeze(0)
+        has_edit = edit_hit.any(dim=-1)
+        n_hit = int(has_edit.sum().item())
+        if n_hit == 0:
+            continue
+        rows.append((row_i, q_pos[has_edit], (~allowed[has_edit]).unsqueeze(0), edit_hit[has_edit].unsqueeze(0).float()))
+        total_queries += n_hit
+    return rows, total_queries
+
+
+def _twin_edit_span_loss_from_precomp(
+    q_neg: torch.Tensor,
+    k_mem_exp: torch.Tensor,
+    precomp_rows: list[tuple[int, torch.Tensor, torch.Tensor, torch.Tensor]],
+) -> torch.Tensor | None:
+    if not precomp_rows:
+        return None
+    scale = q_neg.shape[-1] ** -0.5
+    loss_sum: torch.Tensor | None = None
+    with torch.autocast(device_type=q_neg.device.type, enabled=False):
+        for row_i, q_sel_pos, disallow_mask, edit_hit_f in precomp_rows:
+            q_sel = q_neg[row_i, :, q_sel_pos, :].float()
+            k_row = k_mem_exp[row_i]
+            scores = torch.matmul(q_sel, k_row.transpose(-2, -1)) * scale
+            scores = scores.masked_fill(disallow_mask, float("-inf"))
+            probs = F.softmax(scores, dim=-1)
+            mass_edit = (probs * edit_hit_f).sum(dim=-1)
+            row_sum = (-torch.log(mass_edit.clamp_min(1e-6))).mean(dim=0).sum()
+            loss_sum = row_sum if loss_sum is None else (loss_sum + row_sum)
+    return loss_sum
 
 
 def _twin_edit_span_loss_sum(
@@ -556,6 +713,19 @@ class Scorpion32Transformer(Mantis50Transformer):
         mhc_scatter_backend: str,
         mhc_mix_backend: str,
         moe_decode_backend: str,
+        mhc_read_norm_backend: str = "torch",
+        q_rope_backend: str = "torch",
+        belief_orth_backend: str = "torch",
+        mlp_ndc_backend: str = "torch",
+        moe_perm_backend: str = "torch",
+        swiglu_int_backend: str = "torch",
+        moe_unperm_backend: str = "torch",
+        ref_rms_backend: str = "torch",
+        ref_merge_backend: str = "torch",
+        belief_dec_backend: str = "torch",
+        skeptic_moe_dec_backend: str = "torch",
+        ref_dec_backend: str = "torch",
+        return_gate: bool = False,
         block_mask: Any,
         dense_mask: torch.Tensor | None,
         is_cached: bool,
@@ -572,6 +742,11 @@ class Scorpion32Transformer(Mantis50Transformer):
         aux_edit_denom: float | None = None,
         valid_mask: torch.Tensor | None = None,
         compute_aux: bool = False,
+        conf_mask_pre: torch.Tensor | None = None,
+        conf_count_pre: int = 0,
+        edit_precomp_rows: list[tuple[int, torch.Tensor, torch.Tensor, torch.Tensor]] | None = None,
+        edit_precomp_count: int = 0,
+        k_mem_exp_pre: torch.Tensor | None = None,
     ) -> tuple[
         torch.Tensor,
         torch.Tensor,
@@ -586,60 +761,148 @@ class Scorpion32Transformer(Mantis50Transformer):
         """
         bc = self.base.burrow_core
         assert bc is not None and bc.mhc is not None
+        b, t = lanes.shape[0], lanes.shape[1]
+        n_tok = b * t
 
         # 1. Thesis Branch (exact Trapdoor-24M Fetch + 32+1 top-2 Micro-MoE)
         m_mat, alpha_a, beta_a, alpha_m, beta_m, gamma = bc.mhc(
             lanes, h_sync, collapse_lanes=collapse_lanes, sinkhorn_backend=sinkhorn_backend
         )
-        u_a = (lanes.float() * alpha_a.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
-        d_attn_pos = bc._cross_attn(
-            u_a,
-            k_mem,
-            v_mem,
-            cos,
-            sin,
-            rmsnorm_backend=rmsnorm_backend,
-            block_mask=block_mask,
-            dense_mask=dense_mask,
-            is_cached=is_cached,
-            start_pos=start_pos,
-        )
+        if (
+            mhc_read_norm_backend == "custom"
+            and q_rope_backend == "custom"
+            and lanes.is_cuda
+            and bc.head_dim == 64
+            and self.cfg.d_model == 512
+            and bc.slots is None
+        ):
+            z_a = get_op("scorpion_mhc_read_norm", mhc_read_norm_backend)(  # type: ignore[arg-type]
+                lanes, alpha_a, bc.attn_norm.weight, bc.attn_norm.eps
+            )
+            q_pos = get_op("scorpion_q_norm_rope", q_rope_backend)(  # type: ignore[arg-type]
+                bc.wq(z_a).view(b, t, bc.n_q_heads, bc.head_dim),
+                bc.q_norm.weight,
+                cos,
+                sin,
+                bc.rotary_dim,
+                bc.q_norm.eps,
+            )
+            if is_cached:
+                attn_out = _cached_causal_sdpa(q_pos, k_mem, v_mem, start_pos, dense_mask=dense_mask)
+            else:
+                attn_out = intra_doc_sdpa(q_pos, k_mem, v_mem, block_mask=block_mask, dense_mask=dense_mask, is_causal=True)
+            d_attn_pos = bc.wo(attn_out.transpose(1, 2).contiguous().view(b, t, bc.n_q_heads * bc.head_dim))
+        else:
+            u_a = (lanes.float() * alpha_a.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
+            d_attn_pos = bc._cross_attn(
+                u_a,
+                k_mem,
+                v_mem,
+                cos,
+                sin,
+                rmsnorm_backend=rmsnorm_backend,
+                block_mask=block_mask,
+                dense_mask=dense_mask,
+                is_cached=is_cached,
+                start_pos=start_pos,
+            )
         sc_fn = get_op("trapdoor_mhc_scatter_combine", mhc_scatter_backend)  # type: ignore[arg-type]
         lanes_mid, u_m = sc_fn(lanes, d_attn_pos, beta_a, alpha_m)
-        z_m = bc.mlp_norm(u_m, rmsnorm_backend)
-        d_moe_pos, idx_pos = bc.moe(
-            z_m,
-            u_m - h_sync,
-            swiglu_backend=swiglu_backend,
-            moe_decode_backend=moe_decode_backend,
-            frozen_idx=frozen_pos,
-            track_load=False,
-        )
-        u_pos = u_m + d_moe_pos
         zero_aux = torch.zeros((), dtype=torch.float32, device=lanes.device)
-
         mw_fn = get_op("trapdoor_mhc_mix_writeback", mhc_mix_backend)  # type: ignore[arg-type]
-        if skeptic_mode == "off":
-            lanes_next = mw_fn(lanes_mid, m_mat, h_sync, d_moe_pos, gamma, beta_m)
-            g_one = torch.ones_like(u_pos, dtype=torch.float32)
-            conf_zero = torch.zeros(u_pos.shape[:2], dtype=torch.float32, device=lanes.device)
-            return lanes_next, idx_pos, None, g_one, conf_zero, zero_aux
 
-        # 2. Extract provisional top-1 belief direction WITHOUT full softmax graph
-        with torch.no_grad():
-            h_probe = self.base.final_norm(u_pos, rmsnorm_backend)
-            top1_ids = F.linear(h_probe, self.tok_emb.weight).argmax(dim=-1)  # [B, T]
-            v_belief = F.normalize(self.tok_emb.weight[top1_ids].float(), dim=-1, eps=1e-6)  # [B, T, D] FP32
-
-        with torch.autocast(device_type=lanes.device.type, enabled=False):
-            up_f = u_pos.float()
-            proj = (up_f * v_belief).sum(dim=-1, keepdim=True) * v_belief
-            if skeptic_mode == "echo_chamber":
-                # Kill-switch: feed ONLY the confirming belief projection into the Skeptic
-                u_orth = proj.to(u_pos.dtype)
+        if (
+            skeptic_mode != "off"
+            and mlp_ndc_backend == "custom"
+            and moe_perm_backend == "custom"
+            and moe_unperm_backend == "custom"
+            and u_m.is_cuda
+            and n_tok > 8
+            and self.cfg.d_model == 512
+            and bc.moe.top_k == 2
+            and bc.moe.n_routed_experts <= 32
+            and bc.moe.n_shared_experts == 1
+        ):
+            z_m, router_in = get_op("scorpion_mlp_norm_delta_cat", mlp_ndc_backend)(  # type: ignore[arg-type]
+                u_m, h_sync, bc.mlp_norm.weight, bc.mlp_norm.eps
+            )
+            idx_pos, w_pos = bc.moe.route(router_in, frozen_pos)
+            sw_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
+            y_shared = bc.moe.shared_w_down(sw_fn(bc.moe.shared_w_gate(z_m), bc.moe.shared_w_up(z_m)))
+            mm_dtype = torch.get_autocast_dtype("cuda") if torch.is_autocast_enabled("cuda") else z_m.dtype
+            if hasattr(F, "grouped_mm") and mm_dtype in (torch.bfloat16, torch.float16):
+                sz, offs, st, t2s = get_op("scorpion_moe_permute", moe_perm_backend)(  # type: ignore[arg-type]
+                    z_m.reshape(n_tok, 512).to(mm_dtype), idx_pos.reshape(n_tok, 2), bc.moe.n_routed_experts
+                )
+                w_d_t, w_gu_t, _, _ = bc.moe._resolve_grouped_weights(mm_dtype, has_up_flat=False)
+                assert w_gu_t is not None
+                gu_all = F.grouped_mm(sz, w_gu_t, offs=offs)
+                act_all = get_op("scorpion_swiglu_interleaved", swiglu_int_backend)(gu_all)  # type: ignore[arg-type]
+                so = F.grouped_mm(act_all, w_d_t, offs=offs).to(u_m.dtype)
+                u_pos = get_op("scorpion_moe_unpermute_add", moe_unperm_backend)(  # type: ignore[arg-type]
+                    so, w_pos.reshape(n_tok, 2), t2s, st, u_m.reshape(n_tok, 512), y_shared.reshape(n_tok, 512)
+                ).view(b, t, 512)
             else:
-                # Project top-1 belief direction OUT so Skeptic searches for disconfirming evidence
-                u_orth = (up_f - proj).to(u_pos.dtype)
+                y_rt = bc.moe._dispatch_routed(
+                    z_m.reshape(n_tok, 512), idx_pos.reshape(n_tok, 2), w_pos.reshape(n_tok, 2), swiglu_backend
+                ).view(b, t, 512)
+                u_pos = u_m + y_shared + y_rt
+        else:
+            z_m = bc.mlp_norm(u_m, rmsnorm_backend)
+            d_moe_pos, idx_pos = bc.moe(
+                z_m,
+                u_m - h_sync,
+                swiglu_backend=swiglu_backend,
+                moe_decode_backend=moe_decode_backend,
+                frozen_idx=frozen_pos,
+                track_load=False,
+            )
+            if skeptic_mode == "off":
+                lanes_next = mw_fn(lanes_mid, m_mat, h_sync, d_moe_pos, gamma, beta_m)
+                g_one = torch.ones_like(u_m, dtype=torch.float32) if return_gate else zero_aux
+                conf_zero = torch.zeros(u_m.shape[:2], dtype=torch.float32, device=lanes.device) if return_gate else zero_aux
+                return lanes_next, idx_pos, None, g_one, conf_zero, zero_aux
+            u_pos = u_m + d_moe_pos
+
+        # 2. Provisional top-1 belief direction + orthogonal/echo projection + Skeptic attn_norm
+        mode_id = 1 if skeptic_mode == "echo_chamber" else 0
+        z_a_neg: torch.Tensor | None = None
+        if (
+            not torch.is_grad_enabled()
+            and n_tok == 1
+            and u_pos.is_cuda
+            and belief_dec_backend == "custom"
+            and self.cfg.d_model == 512
+        ):
+            uo_2d, za_2d, top1_1d = get_op("scorpion_belief_probe_orth_decode", belief_dec_backend)(  # type: ignore[arg-type]
+                u_pos.view(1, 512),
+                self.base.final_norm.weight,
+                self.tok_emb.weight,
+                self.skeptic.attn_norm.weight,
+                mode_id,
+                self.skeptic.attn_norm.eps,
+            )
+            u_orth, z_a_neg, top1_ids = uo_2d.view(1, 1, 512), za_2d.view(1, 1, 512), top1_1d.view(1, 1)
+        elif belief_orth_backend == "custom" and u_pos.is_cuda and self.cfg.d_model == 512:
+            with torch.no_grad():
+                h_probe = self.base.final_norm(u_pos, rmsnorm_backend)
+                top1_ids = F.linear(h_probe, self.tok_emb.weight).argmax(dim=-1)
+            u_orth, z_a_neg = get_op("scorpion_belief_orth_norm", belief_orth_backend)(  # type: ignore[arg-type]
+                u_pos, self.tok_emb.weight, top1_ids, self.skeptic.attn_norm.weight, mode_id, self.skeptic.attn_norm.eps
+            )
+        else:
+            with torch.no_grad():
+                h_probe = self.base.final_norm(u_pos, rmsnorm_backend)
+                top1_ids = F.linear(h_probe, self.tok_emb.weight).argmax(dim=-1)  # [B, T]
+                v_belief = F.normalize(self.tok_emb.weight[top1_ids].float(), dim=-1, eps=1e-6)  # [B, T, D] FP32
+
+            with torch.autocast(device_type=lanes.device.type, enabled=False):
+                up_f = u_pos.float()
+                proj = (up_f * v_belief).sum(dim=-1, keepdim=True) * v_belief
+                if skeptic_mode == "echo_chamber":
+                    u_orth = proj.to(u_pos.dtype)
+                else:
+                    u_orth = (up_f - proj).to(u_pos.dtype)
 
         # 3. Skeptic Branch (Latch Cross-Attention from orthogonalized subspace + 16-expert top-1 MoE)
         u_neg, idx_neg, q_neg = self.skeptic(
@@ -651,6 +914,13 @@ class Scorpion32Transformer(Mantis50Transformer):
             sin,
             rmsnorm_backend=rmsnorm_backend,
             swiglu_backend=swiglu_backend,
+            q_rope_backend=q_rope_backend,
+            mlp_ndc_backend=mlp_ndc_backend,
+            moe_perm_backend=moe_perm_backend,
+            swiglu_int_backend=swiglu_int_backend,
+            moe_unperm_backend=moe_unperm_backend,
+            skeptic_moe_dec_backend=skeptic_moe_dec_backend,
+            z_a_pre=z_a_neg,
             block_mask=block_mask,
             dense_mask=dense_mask,
             is_cached=is_cached,
@@ -659,18 +929,55 @@ class Scorpion32Transformer(Mantis50Transformer):
         )
 
         # 4. Referee Reconciliation Gate -> write reconciled delta `u_merged - u_m` via mHC
-        u_merged, g_thesis, conflict_logit = self.referee(u_pos, u_neg, skeptic_mode=skeptic_mode)
-        d_write = u_merged - u_m
+        veto = skeptic_mode == "always_veto"
+        if (
+            not torch.is_grad_enabled()
+            and not return_gate
+            and n_tok == 1
+            and u_pos.is_cuda
+            and ref_dec_backend == "custom"
+            and self.cfg.d_model == 512
+            and self.referee.hidden == 256
+        ):
+            d_write = get_op("scorpion_referee_decode", ref_dec_backend)(  # type: ignore[arg-type]
+                u_pos.view(1, 512),
+                u_neg.view(1, 512),
+                u_m.view(1, 512),
+                self.referee.w_ref_down.weight,
+                self.referee.w_ref_up.weight,
+                self.referee.w_ref_up.bias,
+                veto,
+                self.referee.eps,
+            ).view(1, 1, 512)
+            g_thesis = zero_aux
+            conflict_logit = zero_aux
+        elif ref_rms_backend == "custom" and ref_merge_backend == "custom" and u_pos.is_cuda and self.cfg.d_model == 512:
+            ref_in = get_op("scorpion_referee_rms_cat", ref_rms_backend)(u_pos, u_neg, self.referee.eps)  # type: ignore[arg-type]
+            z_ref = F.silu(self.referee.w_ref_down(ref_in))
+            gate_raw = self.referee.w_ref_up(z_ref)
+            conflict_logit = self.referee.w_conf(z_ref).squeeze(-1).float()
+            d_write = get_op("scorpion_referee_merge_delta", ref_merge_backend)(gate_raw, u_pos, u_neg, u_m, veto)  # type: ignore[arg-type]
+            if return_gate:
+                with torch.no_grad():
+                    g_thesis = torch.full_like(u_pos, 0.5, dtype=torch.float32) if veto else torch.sigmoid(gate_raw.float())
+            else:
+                g_thesis = zero_aux
+        else:
+            u_merged, g_thesis, conflict_logit = self.referee(u_pos, u_neg, skeptic_mode=skeptic_mode)
+            d_write = u_merged - u_m
         lanes_next = mw_fn(lanes_mid, m_mat, h_sync, d_write, gamma, beta_m)
 
         # 5. Mandatory pretraining auxiliary losses (Conflict BCE on role == 2 + Twin Edit-Span Discovery)
         aux_loss = zero_aux
         if compute_aux and aux_targets is not None and aux_roles is not None:
             if self.cfg.conflict_loss_coeff > 0.0:
-                conf_mask = (aux_roles == ROLE_ANSWER) & (aux_targets != -100)
-                if valid_mask is not None:
-                    conf_mask = conf_mask & valid_mask
-                conf_count = int(conf_mask.sum().item())
+                if conf_mask_pre is not None:
+                    conf_mask, conf_count = conf_mask_pre, conf_count_pre
+                else:
+                    conf_mask = (aux_roles == ROLE_ANSWER) & (aux_targets != -100)
+                    if valid_mask is not None:
+                        conf_mask = conf_mask & valid_mask
+                    conf_count = int(conf_mask.sum().item())
                 if conf_count > 0:
                     denom_conf = float(aux_conflict_denom) if aux_conflict_denom is not None else float(conf_count)
                     if denom_conf > 0.0:
@@ -684,16 +991,20 @@ class Scorpion32Transformer(Mantis50Transformer):
                         aux_loss = aux_loss + float(self.cfg.conflict_loss_coeff) * (conf_bce_sum / denom_conf)
 
             if self.cfg.edit_span_loss_coeff > 0.0 and aux_edit_mask is not None and not is_cached:
-                edit_sum, edit_count = _twin_edit_span_loss_sum(
-                    q_neg,
-                    k_mem,
-                    aux_targets,
-                    aux_roles,
-                    aux_domains,
-                    doc_ids,
-                    valid_mask,
-                    aux_edit_mask,
-                )
+                if edit_precomp_rows is not None and k_mem_exp_pre is not None:
+                    edit_sum = _twin_edit_span_loss_from_precomp(q_neg, k_mem_exp_pre, edit_precomp_rows)
+                    edit_count = edit_precomp_count
+                else:
+                    edit_sum, edit_count = _twin_edit_span_loss_sum(
+                        q_neg,
+                        k_mem,
+                        aux_targets,
+                        aux_roles,
+                        aux_domains,
+                        doc_ids,
+                        valid_mask,
+                        aux_edit_mask,
+                    )
                 if edit_sum is not None and edit_count > 0:
                     denom_edit = float(aux_edit_denom) if aux_edit_denom is not None else float(edit_count)
                     if denom_edit > 0.0:
@@ -740,7 +1051,8 @@ class Scorpion32Transformer(Mantis50Transformer):
             valid_bool = active_mask.to(device=input_ids.device, dtype=torch.bool)
             if valid_bool.shape != (b, t):
                 raise ValueError(f"Expected active_mask shape {(b, t)}, got {tuple(valid_bool.shape)}")
-            diag_mask = valid_bool if bool(valid_bool.any().item()) else None
+            if return_diagnostics:
+                diag_mask = valid_bool if bool(valid_bool.any().item()) else None
 
         start_pos = 0 if cache is None else cache.seq_len
         end_pos = start_pos + t
@@ -766,6 +1078,19 @@ class Scorpion32Transformer(Mantis50Transformer):
         mhc_sc_b = self.kernels.backend_for("trapdoor_mhc_scatter_combine")
         mhc_mw_b = self.kernels.backend_for("trapdoor_mhc_mix_writeback")
         moe_dec_b = self.kernels.backend_for("trapdoor_moe_decode")
+        mhc_rn_b = self.kernels.backend_for("scorpion_mhc_read_norm")
+        q_rope_b = self.kernels.backend_for("scorpion_q_norm_rope")
+        belief_orth_b = self.kernels.backend_for("scorpion_belief_orth_norm")
+        mlp_ndc_b = self.kernels.backend_for("scorpion_mlp_norm_delta_cat")
+        moe_perm_b = self.kernels.backend_for("scorpion_moe_permute")
+        swiglu_int_b = self.kernels.backend_for("scorpion_swiglu_interleaved")
+        moe_unperm_b = self.kernels.backend_for("scorpion_moe_unpermute_add")
+        ref_rms_b = self.kernels.backend_for("scorpion_referee_rms_cat")
+        ref_merge_b = self.kernels.backend_for("scorpion_referee_merge_delta")
+        lane_pool_b = self.kernels.backend_for("scorpion_lane_pool")
+        belief_dec_b = self.kernels.backend_for("scorpion_belief_probe_orth_decode")
+        sk_moe_dec_b = self.kernels.backend_for("scorpion_skeptic_moe_decode")
+        ref_dec_b = self.kernels.backend_for("scorpion_referee_decode")
         bc = m.burrow_core
 
         use_intra = self.cfg.intra_doc_mask if intra_doc_mask is None else bool(intra_doc_mask)
@@ -855,6 +1180,29 @@ class Scorpion32Transformer(Mantis50Transformer):
                 )
         use_ckpt = self.cfg.grad_checkpoint_burrow and self.training and torch.is_grad_enabled() and not return_diagnostics
 
+        # Precompute conflict mask and twin edit-span masks ONCE outside the C-cycle loop!
+        conf_mask_pre: torch.Tensor | None = None
+        conf_count_pre = 0
+        edit_precomp_rows: list[tuple[int, torch.Tensor, torch.Tensor, torch.Tensor]] | None = None
+        edit_precomp_count = 0
+        k_mem_exp_pre: torch.Tensor | None = None
+        if compute_aux and aux_targets is not None and aux_roles is not None:
+            if self.cfg.conflict_loss_coeff > 0.0:
+                conf_mask_pre = (aux_roles == ROLE_ANSWER) & (aux_targets != -100)
+                if valid_bool is not None:
+                    conf_mask_pre = conf_mask_pre & valid_bool
+                conf_count_pre = int(conf_mask_pre.sum().item())
+            if self.cfg.edit_span_loss_coeff > 0.0 and eff_edit_mask is not None and cache is None:
+                edit_precomp_rows, edit_precomp_count = _precompute_twin_edit_rows(
+                    aux_targets, aux_roles, aux_domains, doc_ids, valid_bool, eff_edit_mask
+                )
+                if edit_precomp_count > 0:
+                    n_rep = self.cfg.n_q_heads // self.cfg.n_kv_heads
+                    with torch.autocast(device_type=input_ids.device.type, enabled=False):
+                        k_mem_exp_pre = (
+                            k_mem_full.float().repeat_interleave(n_rep, dim=1) if n_rep > 1 else k_mem_full.float()
+                        )
+
         first_pos_idx: torch.Tensor | None = None
         first_neg_idx: torch.Tensor | None = None
         prev_pos_idx: torch.Tensor | None = None
@@ -888,6 +1236,19 @@ class Scorpion32Transformer(Mantis50Transformer):
                         mhc_scatter_backend=mhc_sc_b,
                         mhc_mix_backend=mhc_mw_b,
                         moe_decode_backend=moe_dec_b,
+                        mhc_read_norm_backend=mhc_rn_b,
+                        q_rope_backend=q_rope_b,
+                        belief_orth_backend=belief_orth_b,
+                        mlp_ndc_backend=mlp_ndc_b,
+                        moe_perm_backend=moe_perm_b,
+                        swiglu_int_backend=swiglu_int_b,
+                        moe_unperm_backend=moe_unperm_b,
+                        ref_rms_backend=ref_rms_b,
+                        ref_merge_backend=ref_merge_b,
+                        belief_dec_backend=belief_dec_b,
+                        skeptic_moe_dec_backend=sk_moe_dec_b,
+                        ref_dec_backend=ref_dec_b,
+                        return_gate=return_diagnostics,
                         block_mask=block_mask,
                         dense_mask=dense_mask,
                         is_cached=cache is not None,
@@ -904,6 +1265,11 @@ class Scorpion32Transformer(Mantis50Transformer):
                         aux_edit_denom=aux_edit_denom,
                         valid_mask=valid_bool,
                         compute_aux=compute_aux,
+                        conf_mask_pre=conf_mask_pre,
+                        conf_count_pre=conf_count_pre,
+                        edit_precomp_rows=edit_precomp_rows,
+                        edit_precomp_count=edit_precomp_count,
+                        k_mem_exp_pre=k_mem_exp_pre,
                     )
 
                 if use_ckpt:
@@ -962,11 +1328,14 @@ class Scorpion32Transformer(Mantis50Transformer):
         # 5. Weighted 4-Lane Readout + Normalized Exit Boundary + Token-Wise Coda SwiGLU
         coda = m.coda
         assert coda.w_ro is not None and coda.b_ro is not None
-        with torch.autocast(device_type=lanes.device.type, enabled=False):
-            normed = parameter_free_rms(lanes.float(), self.cfg.rmsnorm_eps)
-            scores = torch.einsum("btkd,kd->btk", normed, coda.w_ro.float()) + coda.b_ro.float()
-            w_out = F.softmax(scores, dim=-1)
-            pooled = (lanes.float() * w_out.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
+        if lane_pool_b == "custom" and lanes.is_cuda and self.cfg.k_lanes == 4 and self.cfg.d_model == 512:
+            pooled = get_op("scorpion_lane_pool", lane_pool_b)(lanes, coda.w_ro, coda.b_ro, self.cfg.rmsnorm_eps)  # type: ignore[arg-type]
+        else:
+            with torch.autocast(device_type=lanes.device.type, enabled=False):
+                normed = parameter_free_rms(lanes.float(), self.cfg.rmsnorm_eps)
+                scores = torch.einsum("btkd,kd->btk", normed, coda.w_ro.float()) + coda.b_ro.float()
+                w_out = F.softmax(scores, dim=-1)
+                pooled = (lanes.float() * w_out.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
 
         eff_norm = self.cfg.exit_normalize if normalize is None else bool(normalize)
         eff_alpha = self.cfg.exit_sync_alpha if alpha is None else float(alpha)

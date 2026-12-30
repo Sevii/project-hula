@@ -12,12 +12,25 @@ from shared.kernels.registry import KernelConfig
 
 
 def scorpion32_custom_kernels() -> KernelConfig:
-    """Blackwell sm_120 custom ops reused by Scorpion-32M (Trapdoor24 mHC + Thesis Micro-MoE decode)."""
+    """Blackwell sm_120 custom ops for Scorpion-32M (Trapdoor24 mHC/MoE + Adversarial Thesis/Skeptic/Referee)."""
     ops = (
         "trapdoor_sinkhorn",
         "trapdoor_mhc_scatter_combine",
         "trapdoor_mhc_mix_writeback",
         "trapdoor_moe_decode",
+        "scorpion_mhc_read_norm",
+        "scorpion_q_norm_rope",
+        "scorpion_belief_orth_norm",
+        "scorpion_mlp_norm_delta_cat",
+        "scorpion_moe_permute",
+        "scorpion_swiglu_interleaved",
+        "scorpion_moe_unpermute_add",
+        "scorpion_referee_rms_cat",
+        "scorpion_referee_merge_delta",
+        "scorpion_lane_pool",
+        "scorpion_belief_probe_orth_decode",
+        "scorpion_skeptic_moe_decode",
+        "scorpion_referee_decode",
     )
     return KernelConfig(overrides={op: "custom" for op in ops})
 
