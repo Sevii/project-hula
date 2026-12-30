@@ -1,6 +1,6 @@
 # Kestrel-25M spectral initialization on one H100
 
-**Completed in about 57 minutes on one H100.** All six Kestrel-25M pilots finished 100,007,936 positions on seed 1729. [Results and next runs](external_spectral_initialization.md#next-six-runs) · [Recorded curves](../docs/audits/kestrel25_h100_graft_starter_v1.json). The commands here repeat the original 100M screen. The shorter-budget tests require different schedules.
+**Completed in about 57 minutes on one H100.** All six Kestrel-25M pilots finished 100,007,936 positions on seed 1729. [Starter results](external_spectral_initialization.md#what-the-completed-h100-screen-showed) · [Recorded curves](../docs/audits/kestrel25_h100_graft_starter_v1.json) · [Shorter-budget results](../docs/results/kestrel25_graft_bc.md). The commands here repeat the original 100M screen.
 
 ## Run order and decisions
 

@@ -2,6 +2,8 @@
 
 Documentation is organized by purpose. Active plans, roadmaps, experiment runbooks, and proposals live in **[`../plans/`](../plans/)**.
 
+[How much pretraining can a spectral graft save?](results/spectral_graft_findings.md) summarizes the Kestrel-25M experiments, controls and remaining questions.
+
 ## Directory Layout
 
 | Folder | Contents |

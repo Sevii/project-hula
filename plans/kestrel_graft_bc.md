@@ -1,5 +1,7 @@
 # Kestrel-25M on one Modal H100 — Experiments B and C
 
+**Completed.** All ten admitted runs finished. [Results](../docs/results/kestrel25_graft_bc.md) · [Measurements and hashes](../docs/audits/kestrel25_h100_bc_v1.json). Qwen at 90M cleared the screening criteria. At 80M it missed the target and two retention limits. The next confirmation budget is 90M.
+
 [Modal run](https://modal.com/apps/nicksledgian/main/ap-UW4FYphpyXGPLE7ePCRNE3) · Batch `3e28fb07f9cc42c387beced6a3c6a39e` on volume `hula-kestrel25-graft-bc` · 115 minutes from dispatch · one seed (1729)
 
 ## Comparisons

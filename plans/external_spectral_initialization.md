@@ -1,6 +1,6 @@
 # Experiment A — Can spectral initialization replace part of pretraining?
 
-**Experiments B and C — can Qwen match 100M scratch after 90M or 80M positions, and why did the shuffle help?** The [single-H100 screen](kestrel_graft_starter.md) finished all six arms in about 57 minutes. Its scratch result is the seed-1729 target. The [B/C runbook](kestrel_graft_bc.md) describes the next Modal batch.
+**Next step — confirm 90M on seeds 1730 and 1731.** The [B/C screen](../docs/results/kestrel25_graft_bc.md) found that Qwen beat 100M scratch at 90M but missed at 80M. The [single-H100 starter](kestrel_graft_starter.md) supplied the seed-1729 target. See the [B/C runbook](kestrel_graft_bc.md) for the confirmation procedure.
 
 **Full donor panel** · Five of the nine original 100M arms are complete. Nemotron and Inkling each need a real and shuffled arm. The starter also tested post-trained Raptor. These four outstanding donor runs can proceed independently of the shorter Qwen experiments.
 
@@ -12,7 +12,7 @@ The decisive comparison is a **finished shorter run** against a finished scratch
 | What makes a donor compatible? | Each real donor against its shuffled version, plus Raptor with and without a fitted front end | Whether token identity matters, and what fitting additional layers buys |
 | Do some models receive grafts better? | Give the same external donors to fresh Kestrel-25M, Kestrel-50M and Raptor-50M models | How much each recipient improves over its own controls |
 
-## Next six runs
+## Shorter schedules tested on seed 1729
 
 Start each arm from its original initialization, seed 1729, with fresh optimizer and EMA state. Scale the entire v3 schedule, including warmup, depth growth, data mix transitions and cooldown. Match the token stream and training depths within each budget. Keep the original 12-cycle scoring set fixed. Freeze a separate confirmation set before starting.
 

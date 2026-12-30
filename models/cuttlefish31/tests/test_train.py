@@ -342,3 +342,42 @@ def test_registry_model_api_and_posttrain_probe(recipe, monkeypatch):
     assert "probe_expert_entropy_norm" in stats
     assert "probe_lane_mean_offdiag_cos" in stats
     assert "probe_burrow_last_rel_delta" in stats
+
+
+def test_custom_kernel_config_and_cpu_parity():
+    from models.cuttlefish31.train import cuttlefish31_custom_kernels
+    from shared.kernels.registry import KernelConfig
+
+    kcfg = cuttlefish31_custom_kernels()
+    expected_ops = {
+        "cuttlefish_householder_step",
+        "cuttlefish_lane_pool",
+        "cuttlefish_lane_scatter_add",
+        "cuttlefish_comp_rms_cat",
+        "cuttlefish_rms_free",
+        "cuttlefish_swiglu",
+        "trapdoor_sinkhorn",
+        "trapdoor_mhc_scatter_combine",
+        "trapdoor_mhc_mix_writeback",
+        "trapdoor_moe_decode",
+    }
+    assert set(kcfg.overrides.keys()) == expected_ops
+    assert all(v == "custom" for v in kcfg.overrides.values())
+
+    torch.manual_seed(17)
+    cfg = tiny()
+    m_ref = Cuttlefish31Transformer(cfg, KernelConfig())
+    m_cus = Cuttlefish31Transformer(cfg, kcfg)
+    m_cus.load_state_dict(m_ref.state_dict())
+    ids = torch.randint(2, cfg.vocab_size, (2, 10))
+    for mode in ("normal", "diagonal", "freeze_c1", "no_square"):
+        yr = m_ref(ids, cycles=4, op_mode=mode)[0]
+        yc = m_cus(ids, cycles=4, op_mode=mode)[0]
+        torch.testing.assert_close(yc, yr, rtol=1e-5, atol=1e-5)
+    m_ref.zero_grad(set_to_none=True)
+    m_cus.zero_grad(set_to_none=True)
+    m_ref(ids, cycles=4)[0].sum().backward()
+    m_cus(ids, cycles=4)[0].sum().backward()
+    for (n1, p1), (n2, p2) in zip(m_ref.named_parameters(), m_cus.named_parameters()):
+        assert n1 == n2
+        torch.testing.assert_close(p2.grad, p1.grad, rtol=1e-4, atol=1e-4)

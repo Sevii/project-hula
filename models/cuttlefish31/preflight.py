@@ -84,14 +84,59 @@ def check_kernels(cfg) -> dict:
 
     ref_model = Cuttlefish31Transformer(cfg.model).cuda().eval()
     ref_model.load_state_dict(model.state_dict())
-    with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
-        ref_out = ref_model(ids, cycles=cycles, intra_doc_mask=False)[0]
-    backend_err = (base.float() - ref_out.float()).abs().max().item()
-    if backend_err > 5e-2:
-        raise RuntimeError(f"Torch vs custom backend BF16 mismatch: max_err={backend_err}")
+
+    # 1. Strict FP32 end-to-end parity (free routing)
+    with torch.no_grad():
+        fp32_cus = model(ids, cycles=cycles, intra_doc_mask=False)[0]
+        fp32_ref = ref_model(ids, cycles=cycles, intra_doc_mask=False)[0]
+    fp32_err = (fp32_cus.float() - fp32_ref.float()).abs().max().item()
+    if fp32_err > 1e-4:
+        raise RuntimeError(f"Torch vs custom backend FP32 mismatch: max_err={fp32_err}")
+
+    # 2. BF16 parity (identical top-2 MoE routing + free-routing mean error)
+    ref_routes: list[torch.Tensor] = []
+    orig_ref_route = ref_model.base.burrow_core.moe.route
+    orig_cus_route = model.base.burrow_core.moe.route
+
+    def _cap_route(*a, **kw):
+        idx, w = orig_ref_route(*a, **kw)
+        ref_routes.append(idx.clone())
+        return idx, w
+
+    ref_model.base.burrow_core.moe.route = _cap_route
+    try:
+        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+            ref_out = ref_model(ids, cycles=cycles, intra_doc_mask=False)[0]
+    finally:
+        ref_model.base.burrow_core.moe.route = orig_ref_route
+
+    step_i = [0]
+
+    def _replay_route(feat, frozen_idx=None):
+        i = step_i[0]
+        step_i[0] += 1
+        logits = model.base.burrow_core.moe.router(feat).float()
+        idx = ref_routes[i]
+        return idx, torch.softmax(logits.gather(-1, idx), dim=-1)
+
+    model.base.burrow_core.moe.route = _replay_route
+    try:
+        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+            matched_out = model(ids, cycles=cycles, intra_doc_mask=False)[0]
+    finally:
+        model.base.burrow_core.moe.route = orig_cus_route
+
+    backend_err = (matched_out.float() - ref_out.float()).abs().max().item()
+    free_mean_err = (base.float() - ref_out.float()).abs().mean().item()
+    if backend_err > 5e-2 or free_mean_err > 1e-2:
+        raise RuntimeError(
+            f"Torch vs custom backend BF16 mismatch: matched_max_err={backend_err}, free_mean_err={free_mean_err}"
+        )
 
     return {
+        "custom_vs_torch_fp32_max_err": fp32_err,
         "custom_vs_torch_bf16_max_err": backend_err,
+        "custom_vs_torch_bf16_free_mean_err": free_mean_err,
         "op_spec_norm_max": float(base_diag["op_spec_norm_max"]),
         "op_spec_norm_max_deep": float(deep_diag["op_spec_norm_max"]),
         "diagonal_max_diff": (base.float() - diag_m.float()).abs().max().item(),

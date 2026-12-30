@@ -13,8 +13,14 @@ from shared.kernels.registry import KernelConfig
 
 
 def cuttlefish31_custom_kernels() -> KernelConfig:
-    """Blackwell sm_120 custom ops reused by Cuttlefish-31M (Trapdoor24 mHC + Micro-MoE decode)."""
+    """Blackwell sm_120 custom ops for Cuttlefish-31M (damped Householder/lane ops/SwiGLU + donor Trapdoor24 ops)."""
     ops = (
+        "cuttlefish_householder_step",
+        "cuttlefish_lane_pool",
+        "cuttlefish_lane_scatter_add",
+        "cuttlefish_comp_rms_cat",
+        "cuttlefish_rms_free",
+        "cuttlefish_swiglu",
         "trapdoor_sinkhorn",
         "trapdoor_mhc_scatter_combine",
         "trapdoor_mhc_mix_writeback",

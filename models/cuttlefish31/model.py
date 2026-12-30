@@ -28,8 +28,15 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
+import models.cuttlefish31.kernels  # noqa: F401
 import models.trapdoor24.kernels  # noqa: F401
 from models.cuttlefish31.config import CUTTLEFISH31_ARCH, Cuttlefish31ModelConfig
+from models.cuttlefish31.kernels.reference import (
+    OP_MODE_DIAGONAL,
+    OP_MODE_FREEZE,
+    OP_MODE_NO_SQUARE,
+    OP_MODE_NORMAL,
+)
 from models.mantis50.model import Mantis50Transformer
 from models.mantis_turbo.model import _switch_rate, exit_boundary
 from models.trapdoor24.model import (
@@ -151,6 +158,11 @@ class FastWeightOperatorGear(nn.Module):
         op_mode: OpMode,
         rmsnorm_backend: str,
         swiglu_backend: str,
+        householder_backend: str = "torch",
+        comp_rms_cat_backend: str = "torch",
+        rms_free_backend: str = "torch",
+        lane_scatter_backend: str = "torch",
+        op_swiglu_backend: str | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Compile rank-R damped Householder operator update, execute `M^2 z_0`, and update 4 lanes.
 
@@ -159,71 +171,43 @@ class FastWeightOperatorGear(nn.Module):
         b, t, _ = p_a.shape
         g, m_dim, r = self.n_op_groups, self.op_dim, self.op_rank
         per_group = r * (2 * m_dim + 1)
-        vec_dim = 2 * r * m_dim
 
         # 1. Compile rank-R damped Householder parameters (linear maps under active autocast)
         p_norm = self.op_in_norm(p_a, rmsnorm_backend)
-        with torch.autocast(device_type=p_a.device.type, enabled=False):
-            comp_in_f = torch.cat(
-                (
-                    parameter_free_rms(p_a.float(), self.eps),
-                    parameter_free_rms(p_a.float() - h_sync.float(), self.eps),
-                ),
-                dim=-1,
-            )
-        raw_comp = self.w_comp_up(F.silu(self.w_comp_down(comp_in_f.to(p_a.dtype))))
-        z0_proj = self.w_sub_in(p_norm)
+        comp_fn = get_op("cuttlefish_comp_rms_cat", comp_rms_cat_backend)  # type: ignore[arg-type]
+        comp_in = comp_fn(p_a, h_sync, self.eps)
+        raw_comp = self.w_comp_up(F.silu(self.w_comp_down(comp_in))).view(b, t, g, per_group)
+        z0_proj = self.w_sub_in(p_norm).view(b, t, g, m_dim)
 
         # 2. Strict FP32 Householder operator composition & execution (`||M||_op <= 1`)
-        with torch.autocast(device_type=p_a.device.type, enabled=False):
-            raw = raw_comp.float().view(b, t, g, per_group)
-            vecs = raw[..., :vec_dim].chunk(2 * r, dim=-1)
-            betas = torch.sigmoid(raw[..., vec_dim:])  # [B, T, G, r] in (0, 1)
+        if op_mode == "freeze_c1" and cycle_idx >= 1:
+            mode_id = OP_MODE_FREEZE
+        elif op_mode == "diagonal":
+            mode_id = OP_MODE_DIAGONAL
+        elif op_mode == "no_square":
+            mode_id = OP_MODE_NO_SQUARE
+        else:
+            mode_id = OP_MODE_NORMAL
 
-            m_f = m_ops.float()
-            freeze_update = op_mode == "freeze_c1" and cycle_idx >= 1
-            if freeze_update:
-                beta_eff = torch.zeros_like(betas)
-            else:
-                beta_eff = betas
-                for k_idx in range(r):
-                    u_k = F.normalize(vecs[2 * k_idx], dim=-1, eps=1e-6)
-                    v_k = F.normalize(vecs[2 * k_idx + 1], dim=-1, eps=1e-6)
-                    b_k = betas[..., k_idx : k_idx + 1]
-                    m_f = self.damped_householder_update(m_f, u_k, v_k, b_k)
-
-            if op_mode == "diagonal":
-                eye = self._eye.to(device=m_f.device, dtype=torch.float32)
-                m_f = m_f * eye.view(1, 1, 1, m_dim, m_dim)
-            m_exec = m_f
-
-            z0 = z0_proj.float().view(b, t, g, m_dim)
-            z1 = torch.einsum("btgij,btgj->btgi", m_exec, z0)
-            if op_mode == "no_square":
-                z_exec = z1.reshape(b, t, self.op_subspace_dim)
-            else:
-                z2 = torch.einsum("btgij,btgj->btgi", m_exec, z1)
-                z_exec = z2.reshape(b, t, self.op_subspace_dim)
-
-            z_exec_norm = parameter_free_rms(z_exec, self.eps).to(p_a.dtype)
-            m_next = m_f
-            beta_mean = beta_eff.mean(dim=(-2, -1))  # [B, T] FP32
+        hh_fn = get_op("cuttlefish_householder_step", householder_backend)  # type: ignore[arg-type]
+        m_next, z_exec_g, beta_grp = hh_fn(m_ops, raw_comp, z0_proj, op_rank=r, mode_id=mode_id)
+        z_exec = z_exec_g.reshape(b, t, self.op_subspace_dim)
+        rms_fn = get_op("cuttlefish_rms_free", rms_free_backend)  # type: ignore[arg-type]
+        z_exec_norm = rms_fn(z_exec, self.eps, out_dtype=p_a.dtype)
+        beta_mean = beta_grp.mean(dim=-1)  # [B, T] FP32
 
         # 3. Project back, run Post-Operator SwiGLU under active autocast, and write signed residual to 4 lanes
         h_op = self.w_sub_out(z_exec_norm)
-        swiglu_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
+        if op_swiglu_backend is not None and op_swiglu_backend != "torch":
+            swiglu_fn = get_op("cuttlefish_swiglu", op_swiglu_backend)  # type: ignore[arg-type]
+        else:
+            swiglu_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
         u_op = self.w_down(swiglu_fn(self.w_gate(h_op), self.w_up(p_norm)))
 
-        with torch.autocast(device_type=p_a.device.type, enabled=False):
-            w_write = torch.tanh(
-                F.linear(
-                    parameter_free_rms(h_op.float(), self.eps),
-                    self.w_lane_write.weight.float(),
-                    self.w_lane_write.bias.float(),
-                )
-            )  # [B, T, K]
-            lanes_next = (lanes.float() + w_write.unsqueeze(-1) * u_op.float().unsqueeze(-2)).to(lanes.dtype)
-
+        scatter_fn = get_op("cuttlefish_lane_scatter_add", lane_scatter_backend)  # type: ignore[arg-type]
+        lanes_next = scatter_fn(
+            lanes, h_op, u_op, self.w_lane_write.weight, self.w_lane_write.bias, self.eps
+        )
         return lanes_next, m_next, beta_mean
 
 
@@ -312,14 +296,11 @@ class Cuttlefish31Transformer(Mantis50Transformer):
         groups.append({"params": adam_nodecay, "use_muon": False, "weight_decay": 0.0, "lr_mult": 1.0})
         return groups
 
-    def _pool_lanes(self, lanes: torch.Tensor) -> torch.Tensor:
+    def _pool_lanes(self, lanes: torch.Tensor, *, lane_pool_backend: str = "torch") -> torch.Tensor:
         coda = self.base.coda
         assert coda is not None and coda.w_ro is not None and coda.b_ro is not None
-        with torch.autocast(device_type=lanes.device.type, enabled=False):
-            normed = parameter_free_rms(lanes.float(), self.cfg.rmsnorm_eps)
-            scores = torch.einsum("btkd,kd->btk", normed, coda.w_ro.float()) + coda.b_ro.float()
-            w_out = F.softmax(scores, dim=-1)
-            return (lanes.float() * w_out.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
+        pool_fn = get_op("cuttlefish_lane_pool", lane_pool_backend)  # type: ignore[arg-type]
+        return pool_fn(lanes, coda.w_ro, coda.b_ro, self.cfg.rmsnorm_eps)
 
     def _gear_b_step(
         self,
@@ -331,8 +312,14 @@ class Cuttlefish31Transformer(Mantis50Transformer):
         op_mode: OpMode,
         rmsnorm_backend: str,
         swiglu_backend: str,
+        lane_pool_backend: str = "torch",
+        householder_backend: str = "torch",
+        comp_rms_cat_backend: str = "torch",
+        rms_free_backend: str = "torch",
+        lane_scatter_backend: str = "torch",
+        op_swiglu_backend: str | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        p_a = self._pool_lanes(lanes)
+        p_a = self._pool_lanes(lanes, lane_pool_backend=lane_pool_backend)
         return self.fast_op.step(
             lanes,
             p_a,
@@ -342,6 +329,11 @@ class Cuttlefish31Transformer(Mantis50Transformer):
             op_mode=op_mode,
             rmsnorm_backend=rmsnorm_backend,
             swiglu_backend=swiglu_backend,
+            householder_backend=householder_backend,
+            comp_rms_cat_backend=comp_rms_cat_backend,
+            rms_free_backend=rms_free_backend,
+            lane_scatter_backend=lane_scatter_backend,
+            op_swiglu_backend=op_swiglu_backend,
         )
 
     def forward_hidden(
@@ -400,6 +392,12 @@ class Cuttlefish31Transformer(Mantis50Transformer):
         mhc_sc_b = self.kernels.backend_for("trapdoor_mhc_scatter_combine")
         mhc_mw_b = self.kernels.backend_for("trapdoor_mhc_mix_writeback")
         moe_dec_b = self.kernels.backend_for("trapdoor_moe_decode")
+        cf_hh_b = self.kernels.backend_for("cuttlefish_householder_step")
+        cf_pool_b = self.kernels.backend_for("cuttlefish_lane_pool")
+        cf_scatter_b = self.kernels.backend_for("cuttlefish_lane_scatter_add")
+        cf_comp_b = self.kernels.backend_for("cuttlefish_comp_rms_cat")
+        cf_rms_b = self.kernels.backend_for("cuttlefish_rms_free")
+        cf_swiglu_b = self.kernels.backend_for("cuttlefish_swiglu")
         bc = m.burrow_core
 
         use_intra = self.cfg.intra_doc_mask if intra_doc_mask is None else bool(intra_doc_mask)
@@ -519,6 +517,12 @@ class Cuttlefish31Transformer(Mantis50Transformer):
                         op_mode=op_mode,
                         rmsnorm_backend=rmsnorm_b,
                         swiglu_backend=swiglu_b,
+                        lane_pool_backend=cf_pool_b,
+                        householder_backend=cf_hh_b,
+                        comp_rms_cat_backend=cf_comp_b,
+                        rms_free_backend=cf_rms_b,
+                        lane_scatter_backend=cf_scatter_b,
+                        op_swiglu_backend=cf_swiglu_b,
                     )
 
                 def _run_cycle(ln, mo, hs, km, vm, frozen, _cyc=cyc):
@@ -578,12 +582,15 @@ class Cuttlefish31Transformer(Mantis50Transformer):
 
         # 5. Weighted 4-Lane Readout + Normalized Exit Boundary + Token-Wise Coda SwiGLU
         coda = m.coda
-        pooled = self._pool_lanes(lanes)
+        pooled = self._pool_lanes(lanes, lane_pool_backend=cf_pool_b)
         eff_norm = self.cfg.exit_normalize if normalize is None else bool(normalize)
         eff_alpha = self.cfg.exit_sync_alpha if alpha is None else float(alpha)
         x = exit_boundary(pooled, h_sync, normalize=eff_norm, alpha=eff_alpha, eps=self.cfg.rmsnorm_eps)
         z = coda.coda_norm(x, rmsnorm_b)
-        swiglu_fn = get_op("swiglu", swiglu_b)  # type: ignore[arg-type]
+        if cf_swiglu_b != "torch":
+            swiglu_fn = get_op("cuttlefish_swiglu", cf_swiglu_b)  # type: ignore[arg-type]
+        else:
+            swiglu_fn = get_op("swiglu", swiglu_b)  # type: ignore[arg-type]
         h_coda = x + coda.w_down(swiglu_fn(coda.w_gate(z), coda.w_up(z)))
         h_out = m.final_norm(h_coda, rmsnorm_b)
 
