@@ -340,4 +340,15 @@ def load_model_from_ckpt(
         model.eval()
         return model, ckpt
 
+    if arch == "gemma48":
+        from models.gemma48.config import Gemma48ModelConfig
+        from models.gemma48.model import Gemma48Transformer
+
+        mcfg_dict = {k: v for k, v in ckpt["model_config"].items() if k != "arch"}
+        mcfg = Gemma48ModelConfig(**mcfg_dict)
+        model = Gemma48Transformer(mcfg, kernels).to(device)
+        model.load_state_dict(ckpt["model_state_dict"], strict=True)
+        model.eval()
+        return model, ckpt
+
     raise ValueError(f"Unknown model architecture in checkpoint {ckpt_path}: {arch}")

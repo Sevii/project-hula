@@ -93,6 +93,8 @@ def resolve_depth_kwargs(model: Any, depth: int | None = None) -> dict[str, Any]
         return {**base, "n_passes": int(depth)}
     if arch == "probeloop50":
         return {**base, "n_rounds": int(depth)}
+    if arch == "gemma48":
+        return {**base, "passes": int(depth)}
     raise ValueError(f"--depth override is not supported for architecture {arch!r}")
 
 

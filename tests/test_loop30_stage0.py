@@ -297,3 +297,87 @@ def test_worker_and_modal_imports_and_lua_scoring(tmp_path):
     cross = worker._iso_loss_crossing(curve, "bpb", 1.1)
     assert cross is not None and cross["tokens"] == 75_000_000 and cross["ratio_vs_100m"] == 1.333
 
+
+def test_stage0_v2_equalized_readout_wide_emb_fit_only_and_live_free_grads():
+    cfg = _mini_loop30_cfg()
+    t_ids_list, data = _synthetic_donors(cfg, r_fit=32)
+    device = torch.device("cpu")
+
+    cons = build_fitwide_consensus(["donorA", "donorB"], data, t_ids_list, cfg.n_distinct_blocks, 32, 12, device)
+    cons_wide = build_fitwide_consensus(["donorA", "donorB"], data, t_ids_list, cfg.n_distinct_blocks, 32, 32, device)
+    v2_kw = dict(
+        b0=4.0,
+        univ_scale_end=4.0,
+        dial_emb_std=0.05,
+        out_emb_std=None,
+        bias_emb_std=None,
+        equalize_final_norm=True,
+        free_out_std=0.005,
+        n_proto=32,
+        seed=1729,
+    )
+    m1, lay1, _ = compile_loop30_stage0(
+        cfg, cons, t_ids_list, rank=12, device=device, wide_tok_emb_u=cons_wide["tok_emb_u"], **v2_kw
+    )
+    assert lay1.b0 == 4.0
+
+    # Strict fit-only invariance: corrupt validation activations by 200x; v2 weights must stay bit-identical.
+    data2 = copy.deepcopy(data)
+    val_mask = cons["val_mask"]
+    for mk in data2:
+        for s in range(len(data2[mk]["Z_pca"])):
+            data2[mk]["Z_pca"][s][val_mask] = 200.0
+        data2[mk]["H_last_svd_u"][val_mask] = -200.0
+    cons2 = build_fitwide_consensus(["donorA", "donorB"], data2, t_ids_list, cfg.n_distinct_blocks, 32, 12, device)
+    cons_wide2 = build_fitwide_consensus(["donorA", "donorB"], data2, t_ids_list, cfg.n_distinct_blocks, 32, 32, device)
+    m2, _, _ = compile_loop30_stage0(
+        cfg, cons2, t_ids_list, rank=12, device=device, wide_tok_emb_u=cons_wide2["tok_emb_u"], **v2_kw
+    )
+    for k, v in m1.state_dict().items():
+        torch.testing.assert_close(v, m2.state_dict()[k], atol=0.0, rtol=0.0)
+
+    # Verify equalized final_norm across readout and free dims.
+    fn = m1.final_norm.weight.detach()
+    torch.testing.assert_close(fn[lay1.free_slice].mean(), fn[lay1.readout_slice].mean(), atol=1e-5, rtol=1e-5)
+    assert float(fn[lay1.free_slice].mean()) > 0.3
+
+    # Verify Step-1 gradients reach BOTH free w_down rows AND unused MLP neurons (w_gate tail).
+    batch = torch.tensor([t_ids_list[0][:16], t_ids_list[1][:16]], dtype=torch.long)
+    _, loss, _ = m1(batch[:, :-1], targets=batch[:, 1:], intra_doc_mask=True, use_flex_mask=False)
+    loss.backward()
+    last_blk = m1.all_blocks()[-1]
+    assert float(last_blk.w_down.weight.grad[lay1.free_slice].abs().max()) > 1e-6
+    assert float(last_blk.w_gate.weight.grad[-32:].abs().max()) > 0.0
+
+    # Verify matched v_perm shuffle produces finite, distinct weights with exact param count.
+    cons_sh = shuffle_consensus_targets(cons, t_ids_list, None, seed=777)
+    assert "v_perm" in cons_sh
+    m_sh, _, _ = compile_loop30_stage0(
+        cfg,
+        cons_sh,
+        t_ids_list,
+        rank=12,
+        device=device,
+        wide_tok_emb_u=cons_wide["tok_emb_u"][cons_sh["v_perm"]],
+        **v2_kw,
+    )
+    assert m_sh.count_parameters() == m1.count_parameters()
+
+    # Verify rail_freeze_steps keeps d_star frozen for steps 1..2 and unlocks at step 3.
+    m_u = copy.deepcopy(m1)
+    m_u.zero_grad(set_to_none=True)
+    groups = build_loop30_rail_safe_param_groups(
+        m_u, rail_start=lay1.rail_start, d_star=lay1.d_star, spine_end=lay1.readout_slice.stop
+    )
+    opt = RailSafeNorMuonAdamW(groups, muon_lr=0.003, adam_lr=1e-3, freeze_ballast_rail=True, rail_freeze_steps=2)
+    rail0 = m_u.tok_emb.weight[:, lay1.d_star].detach().clone()
+    for step in range(1, 4):
+        opt.zero_grad(set_to_none=True)
+        _, l_u, _ = m_u(batch[:, :-1], targets=batch[:, 1:], intra_doc_mask=True, use_flex_mask=False)
+        l_u.backward()
+        opt.step()
+        if step <= 2:
+            torch.testing.assert_close(m_u.tok_emb.weight[:, lay1.d_star], rail0, atol=0.0, rtol=0.0)
+    # After step 3, ballast rail is unlocked (grad on tok_emb[:, d_star] may be nonzero -> allow update).
+    assert not opt._ballast_frozen()
+

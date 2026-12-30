@@ -26,13 +26,13 @@ import modal
 
 from scripts.modal_mantis import gpu_options, training_image
 
-# Pinned ungated external base/open donors across 3 distinct architecture families.
+# Pinned ungated native-transformers external donors across 3 distinct labs & architectures.
 EXTERNAL_DONORS = [
     {
-        "key": "lfm3_17b_base",
-        "repo": "LiquidAI/LFM3-1.7B-Base",
+        "key": "smollm3_3b_base",
+        "repo": "HuggingFaceTB/SmolLM3-3B-Base",
         "revision": None,
-        "family": "ShortConv+SWA+Attn 1.7B Base",
+        "family": "NoPE+RoPE Dense 3B Base",
     },
     {
         "key": "gemma4_e2b_base",
@@ -53,6 +53,8 @@ DONOR_VOL_NAME = "hula-stage0-donor-bundles"
 RUNS_VOL_NAME = "hula-loop30-stage0-screen"
 DATA_VOL_NAME = "hula-kestrel-v3-2f623c4b"
 DEFAULT_ARMS = ("S_adamw", "E_adamw", "G_adamw", "S_rsmuon", "G_rsmuon", "Gs_rsmuon")
+V2_ARMS = ("S_rsmuon", "E384_rsmuon", "G_v2_rsmuon", "G_v2_wide_rsmuon", "Gs_v2_wide_rsmuon")
+V2_300M_ARMS = ("S_rsmuon", "E384_rsmuon", "G_v2_wide_rsmuon")
 
 app = modal.App("hula-loop30-stage0-screen")
 data_vol = modal.Volume.from_name(DATA_VOL_NAME)
@@ -118,6 +120,7 @@ capture_img = (
     .workdir("/root")
 )
 for rel in (
+    "scripts/modal_mantis.py",
     "data/lua_sft/tokenizer.json",
     "models/__init__.py",
     "models/loop30/__init__.py",
@@ -125,6 +128,8 @@ for rel in (
     "models/loop30/model.py",
     "shared/__init__.py",
     "shared/blocks.py",
+    "shared/model_api.py",
+    "shared/provenance.py",
     "shared/optim.py",
     "shared/muon.py",
     "shared/spectral_graft/__init__.py",
@@ -332,7 +337,7 @@ def cpu_check(
         return json.loads((root / "init/manifest.json").read_text())
 
 
-@app.function(**train_opts, timeout=4500, retries=0)
+@app.function(**train_opts, timeout=6300, retries=0)
 def run_screen(
     batch: str,
     bundle_tag: str = BUNDLE_TAG,
@@ -342,7 +347,8 @@ def run_screen(
     seed: int = 1729,
     budget_m: int = 100,
     arms: list[str] | None = None,
-    minutes_limit: int = 70,
+    rail_freeze_steps: int | None = None,
+    minutes_limit: int = 95,
 ):
     """Execute the complete matched Loop30 Stage-1 100M screen sequentially on one H100."""
     if uuid.UUID(batch).hex != batch:
@@ -409,20 +415,20 @@ def run_screen(
 
         for arm in arm_list:
             publish("running", arm)
-            invoke(
-                [
-                    "train",
-                    "--root",
-                    str(root),
-                    "--data",
-                    "/tmp/shards_8k_kestrel_v3",
-                    "--lua",
-                    str(lua_path),
-                    "--arm",
-                    arm,
-                ],
+            train_cmd = [
+                "train",
+                "--root",
+                str(root),
+                "--data",
+                "/tmp/shards_8k_kestrel_v3",
+                "--lua",
+                str(lua_path),
+                "--arm",
                 arm,
-            )
+            ]
+            if rail_freeze_steps is not None:
+                train_cmd.extend(["--rail-freeze-steps", str(rail_freeze_steps)])
+            invoke(train_cmd, arm)
             runs_vol.commit()
 
         publish("running", "compare")
@@ -446,9 +452,18 @@ def main(
     seed: int = 1729,
     budget_m: int = 100,
     arms: str = ",".join(DEFAULT_ARMS),
-    minutes_limit: int = 70,
+    preset: str = "",
+    rail_freeze_steps: int = -1,
+    minutes_limit: int = 95,
 ):
-    arm_list = [a.strip() for a in arms.split(",") if a.strip()]
+    if preset == "v2":
+        arm_list = list(V2_ARMS)
+    elif preset == "v2_300m":
+        arm_list = list(V2_300M_ARMS)
+        budget_m = 300
+    else:
+        arm_list = [a.strip() for a in arms.split(",") if a.strip()]
+    rfs = None if rail_freeze_steps < 0 else int(rail_freeze_steps)
     if mode == "capture":
         res = capture_donors.remote(r_fit=r_fit, rank=rank, bundle_tag=bundle_tag)
         print("Capture complete:", json.dumps(res, indent=2))
@@ -474,6 +489,7 @@ def main(
             seed=seed,
             budget_m=budget_m,
             arms=arm_list,
+            rail_freeze_steps=rfs,
             minutes_limit=minutes_limit,
         )
         print("Screen finished:", res.get("status"), f"{RUNS_VOL_NAME}/{batch}")

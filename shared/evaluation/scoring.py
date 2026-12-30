@@ -60,7 +60,11 @@ def decode(model, tok, ids, kind, device, override=None, *, cap=None, stops=None
     start = time.perf_counter()
     for step in range(cap):
         hidden, _ = _call_forward_hidden(model, x, cache=cache, override=override, inference=settings)
-        scores = F.linear(hidden[:, -1], model.tok_emb.weight)
+        scores = (
+            model.project_logits(hidden[:, -1])
+            if hasattr(model, "project_logits")
+            else F.linear(hidden[:, -1], model.tok_emb.weight)
+        )
         index = int(scores.argmax().item())
         if step == 0:
             prefilled = time.perf_counter()
@@ -98,7 +102,11 @@ def nll(model, ids, target, device, override=None, *, inference=None):
     if supports_kwarg(model.forward_hidden, "prompt_end") and "prompt_end" not in inf_kw:
         inf_kw["prompt_end"] = len(ids) - 1
     hidden, _ = _call_forward_hidden(model, x, override=override, inference=inf_kw)
-    logits = F.linear(hidden[0, len(ids) - 1 :], model.tok_emb.weight)
+    logits = (
+        model.project_logits(hidden[0, len(ids) - 1 :])
+        if hasattr(model, "project_logits")
+        else F.linear(hidden[0, len(ids) - 1 :], model.tok_emb.weight)
+    )
     return F.cross_entropy(logits.float(), torch.tensor(target, device=device), reduction="sum").item()
 
 

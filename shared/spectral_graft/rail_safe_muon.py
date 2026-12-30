@@ -131,6 +131,7 @@ class RailSafeNorMuonAdamW(torch.optim.Optimizer):
         adam_eps: float = 1e-8,
         adam_weight_decay: float = 0.1,
         freeze_ballast_rail: bool = True,
+        rail_freeze_steps: int | None = None,
         rail_lr_scale: float | None = None,
         spine_warmup_steps: int = 0,
         spine_warmup_mult: float = 0.1,
@@ -164,10 +165,18 @@ class RailSafeNorMuonAdamW(torch.optim.Optimizer):
             normalized.append(g)
         super().__init__(normalized, defaults={})
         self.freeze_ballast_rail = bool(freeze_ballast_rail)
+        self.rail_freeze_steps = int(rail_freeze_steps) if rail_freeze_steps is not None else None
         self.rail_lr_scale = rail_lr_scale
         self.spine_warmup_steps = int(spine_warmup_steps)
         self.spine_warmup_mult = float(spine_warmup_mult)
         self._global_step = 0
+
+    def _ballast_frozen(self) -> bool:
+        if not self.freeze_ballast_rail:
+            return False
+        if self.rail_freeze_steps is not None and self._global_step > self.rail_freeze_steps:
+            return False
+        return True
 
     def set_lrs(self, *, adam_lr: float, muon_lr: float) -> None:
         for g in self.param_groups:
@@ -372,7 +381,7 @@ class RailSafeNorMuonAdamW(torch.optim.Optimizer):
                         )
                         rail_p = p[rail_start:, :]
                         rail_g = g[rail_start:, :].clone()
-                        if self.freeze_ballast_rail and d_star is not None and d_star >= rail_start:
+                        if self._ballast_frozen() and d_star is not None and d_star >= rail_start:
                             rail_g[d_star - rail_start, :].zero_()
                         self._adam_update_tensor(
                             rail_p,
@@ -417,7 +426,7 @@ class RailSafeNorMuonAdamW(torch.optim.Optimizer):
                             step=st,
                         )
                         rail_g = g[:, rail_start:].clone()
-                        if self.freeze_ballast_rail and d_star is not None and d_star >= rail_start:
+                        if self._ballast_frozen() and d_star is not None and d_star >= rail_start:
                             rail_g[:, d_star - rail_start].zero_()
                         self._adam_update_tensor(
                             p[:, rail_start:],

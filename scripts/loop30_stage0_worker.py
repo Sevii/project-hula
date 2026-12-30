@@ -79,7 +79,31 @@ from shared.spectral_graft.stage0_loop30 import (
 
 TOKENIZER_PATH = Path("data/lua_sft/tokenizer.json")
 DEFAULT_ARMS = ("S_adamw", "E_adamw", "G_adamw", "S_rsmuon", "G_rsmuon", "Gs_rsmuon")
-ALL_ARMS = (*DEFAULT_ARMS, "Gs_adamw")
+V2_ARMS = (
+    "S_rsmuon",
+    "E384_rsmuon",
+    "G_v2_rsmuon",
+    "G_v2_wide_rsmuon",
+    "Gs_v2_wide_rsmuon",
+)
+V2_300M_ARMS = (
+    "S_rsmuon",
+    "E384_rsmuon",
+    "G_v2_wide_rsmuon",
+)
+ALL_ARMS = (
+    *DEFAULT_ARMS,
+    "Gs_adamw",
+    "E_rsmuon",
+    "E384_rsmuon",
+    "G_v2_rsmuon",
+    "Gs_v2_rsmuon",
+    "G_v2_wide_rsmuon",
+    "Gs_v2_wide_rsmuon",
+)
+RAIL_FAMILIES = frozenset(
+    {"stage0", "shuffled", "stage0_v2", "shuffled_v2", "stage0_v2_wide", "shuffled_v2_wide"}
+)
 MILESTONE_TOKENS = (
     3_000_000,
     10_000_000,
@@ -93,6 +117,38 @@ MILESTONE_TOKENS = (
     90_000_000,
 )
 SPINE_DIAG_TOKENS = {0, 3_000_000, 20_000_000, 50_000_000, 80_000_000}
+
+
+def _milestones_for_budget(budget_m: int) -> tuple[tuple[int, ...], set[int]]:
+    """Return evaluation token milestones & spine-diagnostic milestones covering `budget_m`."""
+    if budget_m <= 100:
+        return MILESTONE_TOKENS, set(SPINE_DIAG_TOKENS)
+    if budget_m == 300:
+        ms = (
+            9_000_000,
+            20_000_000,
+            30_000_000,
+            50_000_000,
+            75_000_000,
+            100_000_000,
+            125_000_000,
+            150_000_000,
+            175_000_000,
+            200_000_000,
+            215_000_000,
+            230_000_000,
+            240_000_000,
+            255_000_000,
+            270_000_000,
+            285_000_000,
+        )
+        sp = {0, 9_000_000, 50_000_000, 100_000_000, 150_000_000, 200_000_000, 240_000_000}
+        return ms, sp
+    total = budget_m * 1_000_000
+    fracs = (0.03, 0.10, 0.20, 0.30, 0.50, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95)
+    ms = tuple(int(round(total * f)) for f in fracs)
+    sp = {0, ms[0], ms[2], ms[4], ms[6], ms[8]}
+    return ms, sp
 
 
 def write_json(path: Path, data: Any) -> None:
@@ -232,6 +288,7 @@ def prepare_arms(
     tok = Tokenizer.from_file(str(TOKENIZER_PATH))
     cfg_data = v3_data_cfg(data_dir, budget_m=budget_m, seed=seed)
     manifest_sha = verify_manifest(cfg_data)
+    budget_plan(cfg_data)  # verify pool capacities for target budget before GPU work
     cohorts, reserved_roster = build_eval_cohorts(cfg_data, tok)
 
     mcfg = loop30_model_cfg()
@@ -250,7 +307,32 @@ def prepare_arms(
 
     t0 = time.perf_counter()
     cons = build_fitwide_consensus(donor_keys, donor_data, t_ids_list, n_layers, r_fit, rank, device)
-    cons_sh = shuffle_consensus_targets(cons, t_ids_list, tok, seed=seed + 901)
+
+    arm_family = {
+        "S_adamw": "scratch",
+        "S_rsmuon": "scratch",
+        "E_adamw": "emb_only",
+        "E_rsmuon": "emb_only",
+        "E384_rsmuon": "emb_only_wide",
+        "G_adamw": "stage0",
+        "G_rsmuon": "stage0",
+        "Gs_adamw": "shuffled",
+        "Gs_rsmuon": "shuffled",
+        "G_v2_rsmuon": "stage0_v2",
+        "Gs_v2_rsmuon": "shuffled_v2",
+        "G_v2_wide_rsmuon": "stage0_v2_wide",
+        "Gs_v2_wide_rsmuon": "shuffled_v2_wide",
+    }
+    needed_families = {arm_family[a] for a in arms}
+    need_shuf = bool(needed_families & {"shuffled", "shuffled_v2", "shuffled_v2_wide"})
+    need_wide = bool(needed_families & {"emb_only_wide", "stage0_v2_wide", "shuffled_v2_wide"})
+    cons_sh = shuffle_consensus_targets(cons, t_ids_list, tok, seed=seed + 901) if need_shuf else None
+    wide_rank = min(int(cons["r_fit_used"]), mcfg.d_model - 2)
+    cons_wide = (
+        build_fitwide_consensus(donor_keys, donor_data, t_ids_list, n_layers, r_fit, wide_rank, device)
+        if need_wide
+        else None
+    )
 
     init_dir = root / "init"
     init_dir.mkdir(parents=True, exist_ok=True)
@@ -265,36 +347,110 @@ def prepare_arms(
         init_dir / "spine_probe.pt",
     )
 
-    layout = make_layout(mcfg.d_model, rank, readout_mode)
-    # Compile the unique initial weight families once, then share identically across AdamW/RailSafe arms.
-    torch.manual_seed(seed)
-    m_scratch = Loop30Transformer(mcfg).to(device).float()
-    assert m_scratch.count_parameters() == LOOP30_STAGE1_EXACT_PARAMS
+    v1_layout = make_layout(mcfg.d_model, rank, readout_mode)
+    v2_kwargs = dict(
+        b0=5.0,
+        univ_scale_end=4.0,
+        dial_emb_std=0.05,
+        out_emb_std=None,
+        bias_emb_std=None,
+        equalize_final_norm=True,
+        free_out_std=0.005,
+    )
 
-    m_emb = compile_loop30_emb_only(mcfg, cons, rank=rank, seed=seed).to(device)
-    m_graft, layout, lms_graft = compile_loop30_stage0(
-        mcfg, cons, t_ids_list, rank=rank, device=device, readout_mode=readout_mode, seed=seed
-    )
-    m_shuf, _, lms_shuf = compile_loop30_stage0(
-        mcfg, cons_sh, t_ids_list, rank=rank, device=device, readout_mode=readout_mode, seed=seed
-    )
+    # Compile only the unique initial weight families requested by `arms`.
+    families: dict[str, Loop30Transformer] = {}
+    family_layouts: dict[str, Stage0Layout] = {}
+    layer_metrics_by_family: dict[str, list[dict[str, Any]]] = {}
+
+    if "scratch" in needed_families:
+        torch.manual_seed(seed)
+        m_scratch = Loop30Transformer(mcfg).to(device).float()
+        assert m_scratch.count_parameters() == LOOP30_STAGE1_EXACT_PARAMS
+        families["scratch"] = m_scratch
+        family_layouts["scratch"] = v1_layout
+
+    if "emb_only" in needed_families:
+        families["emb_only"] = compile_loop30_emb_only(mcfg, cons, rank=rank, seed=seed).to(device)
+        family_layouts["emb_only"] = v1_layout
+
+    if "emb_only_wide" in needed_families:
+        assert cons_wide is not None
+        families["emb_only_wide"] = compile_loop30_emb_only(mcfg, cons_wide, rank=wide_rank, seed=seed).to(device)
+        family_layouts["emb_only_wide"] = v1_layout
+
+    if "stage0" in needed_families:
+        m_g, lay_g, lms_g = compile_loop30_stage0(
+            mcfg, cons, t_ids_list, rank=rank, device=device, readout_mode=readout_mode, seed=seed
+        )
+        families["stage0"] = m_g
+        family_layouts["stage0"] = lay_g
+        layer_metrics_by_family["stage0"] = lms_g
+
+    if "shuffled" in needed_families:
+        assert cons_sh is not None
+        m_s, lay_s, lms_s = compile_loop30_stage0(
+            mcfg, cons_sh, t_ids_list, rank=rank, device=device, readout_mode=readout_mode, seed=seed
+        )
+        families["shuffled"] = m_s
+        family_layouts["shuffled"] = lay_s
+        layer_metrics_by_family["shuffled"] = lms_s
+
+    if "stage0_v2" in needed_families:
+        m_g2, lay_g2, lms_g2 = compile_loop30_stage0(
+            mcfg, cons, t_ids_list, rank=rank, device=device, readout_mode=readout_mode, seed=seed, **v2_kwargs
+        )
+        families["stage0_v2"] = m_g2
+        family_layouts["stage0_v2"] = lay_g2
+        layer_metrics_by_family["stage0_v2"] = lms_g2
+
+    if "shuffled_v2" in needed_families:
+        assert cons_sh is not None
+        m_s2, lay_s2, lms_s2 = compile_loop30_stage0(
+            mcfg, cons_sh, t_ids_list, rank=rank, device=device, readout_mode=readout_mode, seed=seed, **v2_kwargs
+        )
+        families["shuffled_v2"] = m_s2
+        family_layouts["shuffled_v2"] = lay_s2
+        layer_metrics_by_family["shuffled_v2"] = lms_s2
+
+    if "stage0_v2_wide" in needed_families:
+        assert cons_wide is not None
+        m_gw, lay_gw, lms_gw = compile_loop30_stage0(
+            mcfg,
+            cons,
+            t_ids_list,
+            rank=rank,
+            device=device,
+            readout_mode=readout_mode,
+            seed=seed,
+            wide_tok_emb_u=cons_wide["tok_emb_u"],
+            **v2_kwargs,
+        )
+        families["stage0_v2_wide"] = m_gw
+        family_layouts["stage0_v2_wide"] = lay_gw
+        layer_metrics_by_family["stage0_v2_wide"] = lms_gw
+
+    if "shuffled_v2_wide" in needed_families:
+        assert cons_sh is not None and cons_wide is not None
+        # Permute wide consensus embeddings with the EXACT same length-matched vocab permutation `v_perm`.
+        wide_shuf_u = cons_wide["tok_emb_u"][cons_sh["v_perm"]].copy()
+        m_sw, lay_sw, lms_sw = compile_loop30_stage0(
+            mcfg,
+            cons_sh,
+            t_ids_list,
+            rank=rank,
+            device=device,
+            readout_mode=readout_mode,
+            seed=seed,
+            wide_tok_emb_u=wide_shuf_u,
+            **v2_kwargs,
+        )
+        families["shuffled_v2_wide"] = m_sw
+        family_layouts["shuffled_v2_wide"] = lay_sw
+        layer_metrics_by_family["shuffled_v2_wide"] = lms_sw
+
     compile_s = time.perf_counter() - t0
-
-    families = {
-        "scratch": m_scratch,
-        "emb_only": m_emb,
-        "stage0": m_graft,
-        "shuffled": m_shuf,
-    }
-    arm_family = {
-        "S_adamw": "scratch",
-        "S_rsmuon": "scratch",
-        "E_adamw": "emb_only",
-        "G_adamw": "stage0",
-        "G_rsmuon": "stage0",
-        "Gs_adamw": "shuffled",
-        "Gs_rsmuon": "shuffled",
-    }
+    primary_layout = next(iter(family_layouts.values()))
 
     val_list = sorted(cons["val_idx"])
     step0_summary: dict[str, Any] = {}
@@ -312,9 +468,11 @@ def prepare_arms(
             bpb_doms["prose"] * cohorts["prose"]["bytes"]
             + bpb_doms["lua_starcoder"] * cohorts["lua_starcoder"]["bytes"]
         ) / (cohorts["prose"]["bytes"] + cohorts["lua_starcoder"]["bytes"])
-        diag = measure_spine_diagnostics(model, layout, t_ids_list, val_list, cons["H_cons"][-1], cons["val_mask"], device)
+        flay = family_layouts[fname]
+        diag = measure_spine_diagnostics(model, flay, t_ids_list, val_list, cons["H_cons"][-1], cons["val_mask"], device)
         step0_summary[fname] = {
             "weights_sha256": h,
+            "b0": flay.b0,
             "anchor_val": anc_val,
             "cohort_bpb": round(bpb_all, 5),
             "prose_code_bpb": round(bpb_pc, 5),
@@ -322,19 +480,21 @@ def prepare_arms(
             "spine_diag": diag,
         }
         print(
-            f"[Step-0 {fname:8s}] cohort_bpb={bpb_all:.4f} | prose+lua={bpb_pc:.4f} | "
+            f"[Step-0 {fname:16s}] cohort_bpb={bpb_all:.4f} | prose+lua={bpb_pc:.4f} | "
             f"anchor_ppl={anc_val['ppl']:.1f} | spine_cos={diag['spine_cos']:.4f}",
             flush=True,
         )
 
     meta = {
-        "format": "loop30-stage0-screen-v1",
+        "format": "loop30-stage0-screen-v2" if any("v2" in f for f in needed_families) else "loop30-stage0-screen-v1",
         "seed": seed,
         "budget_m": budget_m,
         "rank": rank,
+        "wide_rank": wide_rank if need_wide else None,
         "r_fit": cons["r_fit_used"],
         "readout_mode": readout_mode,
-        "layout": layout.to_dict(),
+        "layout": primary_layout.to_dict(),
+        "family_layouts": {k: v.to_dict() for k, v in family_layouts.items()},
         "donors": donor_keys,
         "shared_var_pct": cons["shared_var_pct"],
         "ceiling_ppl": cons["ceiling_ppl"],
@@ -346,10 +506,18 @@ def prepare_arms(
         "bytes": {d: cohorts[d]["bytes"] for d in DOMAINS},
         "total_bytes": cohorts["all"]["bytes"],
         "compile_seconds": round(compile_s, 2),
-        "layer_metrics_stage0": lms_graft,
-        "layer_metrics_shuffled": lms_shuf,
+        "layer_metrics_by_family": layer_metrics_by_family,
+        "layer_metrics_stage0": layer_metrics_by_family.get("stage0", layer_metrics_by_family.get("stage0_v2_wide", [])),
+        "layer_metrics_shuffled": layer_metrics_by_family.get("shuffled", layer_metrics_by_family.get("shuffled_v2_wide", [])),
         "step0": step0_summary,
-        "arms": {a: {"family": arm_family[a], "weights_sha256": family_hashes[arm_family[a]]} for a in arms},
+        "arms": {
+            a: {
+                "family": arm_family[a],
+                "weights_sha256": family_hashes[arm_family[a]],
+                "b0": family_layouts[arm_family[a]].b0,
+            }
+            for a in arms
+        },
         "cpu_check": cpu_check,
         "param_count": LOOP30_STAGE1_EXACT_PARAMS,
     }
@@ -436,6 +604,7 @@ def train_arm(
     peak_muon_lr: float = 0.003,
     micro_batch_size: int = 8,
     compile_model: bool = True,
+    rail_freeze_steps: int | None = None,
 ) -> dict[str, Any]:
     """Train one Loop30 Stage-1 arm on the exact pinned v3 100M stream."""
     meta = read_json(root / "init/manifest.json")
@@ -469,7 +638,8 @@ def train_arm(
     if fingerprint(inventory(raw_model)) != meta["arms"][arm]["weights_sha256"]:
         raise ValueError(f"Initial weight hash mismatch for {arm}")
 
-    layout = make_layout(mcfg.d_model, int(meta["rank"]), meta["readout_mode"])
+    arm_b0 = meta["arms"][arm].get("b0")
+    layout = make_layout(mcfg.d_model, int(meta["rank"]), meta["readout_mode"], b0=arm_b0)
     cohorts = torch.load(root / "init/cohorts.pt", map_location="cpu", weights_only=True)
     probe = torch.load(root / "init/spine_probe.pt", map_location="cpu", weights_only=False)
 
@@ -485,7 +655,7 @@ def train_arm(
 
     # Build optimizer.
     use_rsmuon = arm.endswith("_rsmuon")
-    has_rails = family in ("stage0", "shuffled")
+    has_rails = family in RAIL_FAMILIES
     if use_rsmuon:
         # Warm up spine LR across the exact same 3M warmup window (~92 steps).
         spine_warmup_steps = max(1, warmup_tokens // cfg_data.initial_batch_tokens) if has_rails else 0
@@ -504,6 +674,7 @@ def train_arm(
             muon_weight_decay=0.05,
             adam_weight_decay=0.1,
             freeze_ballast_rail=has_rails,
+            rail_freeze_steps=rail_freeze_steps if has_rails else None,
             spine_warmup_steps=spine_warmup_steps,
             spine_warmup_mult=0.1,
         )
@@ -548,6 +719,7 @@ def train_arm(
         )
 
     # Step 0 milestone
+    milestone_tokens, spine_diag_tokens = _milestones_for_budget(budget_m)
     record_milestone(0, 0, 0.0, want_spine=True)
 
     tokens_seen = 0
@@ -624,9 +796,9 @@ def train_arm(
         prev_seen = tokens_seen
         tokens_seen += batch_tokens
 
-        hit_ms = [m for m in MILESTONE_TOKENS if prev_seen < m <= tokens_seen]
+        hit_ms = [m for m in milestone_tokens if prev_seen < m <= tokens_seen]
         if hit_ms or step == total_updates:
-            want_sp = (step == total_updates) or any(m in SPINE_DIAG_TOKENS for m in hit_ms)
+            want_sp = (step == total_updates) or any(m in spine_diag_tokens for m in hit_ms)
             record_milestone(step, tokens_seen, training_s, want_spine=want_sp)
 
     # Final evaluation (raw + EMA, original + reserved + weighted loss w/o PrOntoQA + 588-pair PrOntoQA + knockout + Lua exec).
@@ -776,6 +948,19 @@ def compare_arms(root: Path) -> dict[str, Any]:
         ("G_rsmuon", "Gs_rsmuon"),
         ("Gs_rsmuon", "S_rsmuon"),
         ("G_adamw", "Gs_adamw"),
+        # Stage-0 v2 & Emb-Only NorMuon contrasts
+        ("E_rsmuon", "S_rsmuon"),
+        ("E384_rsmuon", "S_rsmuon"),
+        ("E384_rsmuon", "E_rsmuon"),
+        ("G_v2_rsmuon", "S_rsmuon"),
+        ("G_v2_rsmuon", "E384_rsmuon"),
+        ("G_v2_rsmuon", "Gs_v2_rsmuon"),
+        ("Gs_v2_rsmuon", "S_rsmuon"),
+        ("G_v2_wide_rsmuon", "S_rsmuon"),
+        ("G_v2_wide_rsmuon", "E384_rsmuon"),
+        ("G_v2_wide_rsmuon", "G_v2_rsmuon"),
+        ("G_v2_wide_rsmuon", "Gs_v2_wide_rsmuon"),
+        ("Gs_v2_wide_rsmuon", "S_rsmuon"),
     ]
     contrasts: dict[str, Any] = {}
     for trial, ref in pairs_to_compare:
@@ -807,14 +992,14 @@ def compare_arms(root: Path) -> dict[str, Any]:
         contrasts[f"{trial}_vs_{ref}"] = entry
 
     iso_crossings: dict[str, Any] = {}
-    if "S_adamw" in metrics:
-        s_final_bpb = metrics["S_adamw"]["raw_bpb"]
-        s_final_pc = metrics["S_adamw"]["prose_code_bpb"]
+    for ref_arm in ("S_adamw", "S_rsmuon"):
+        if ref_arm not in metrics:
+            continue
+        s_final_bpb = metrics[ref_arm]["raw_bpb"]
+        s_final_pc = metrics[ref_arm]["prose_code_bpb"]
         for a in arms_done:
-            iso_crossings[a] = {
-                "vs_S_adamw_final_bpb": _iso_loss_crossing(curves[a], "bpb", s_final_bpb),
-                "vs_S_adamw_final_prose_code": _iso_loss_crossing(curves[a], "prose_code_bpb", s_final_pc),
-            }
+            iso_crossings.setdefault(a, {})[f"vs_{ref_arm}_final_bpb"] = _iso_loss_crossing(curves[a], "bpb", s_final_bpb)
+            iso_crossings[a][f"vs_{ref_arm}_final_prose_code"] = _iso_loss_crossing(curves[a], "prose_code_bpb", s_final_pc)
 
     summary = {
         "manifest": meta,
@@ -849,6 +1034,7 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=1729)
     ap.add_argument("--budget", type=int, default=100)
     ap.add_argument("--micro-batch-size", type=int, default=8)
+    ap.add_argument("--rail-freeze-steps", type=int, default=None)
     ap.add_argument("--no-compile", action="store_true")
     args = ap.parse_args()
 
@@ -873,6 +1059,7 @@ def main() -> None:
             lua_path=args.lua,
             micro_batch_size=args.micro_batch_size,
             compile_model=not args.no_compile,
+            rail_freeze_steps=args.rail_freeze_steps,
         )
     else:
         compare_arms(args.root)

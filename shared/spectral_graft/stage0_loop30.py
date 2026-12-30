@@ -81,6 +81,7 @@ def make_layout(
     d_model: int = 512,
     rank: int = 96,
     readout_mode: ReadoutMode = "dual_tied",
+    b0: float | None = None,
 ) -> Stage0Layout:
     d_star = d_model - 1
     d_bias = d_model - 2
@@ -93,7 +94,7 @@ def make_layout(
         readout_mode=readout_mode,
         d_bias=d_bias,
         d_star=d_star,
-        b0=math.sqrt(float(d_model)),
+        b0=math.sqrt(float(d_model)) if b0 is None else float(b0),
     )
 
 
@@ -684,6 +685,8 @@ def shuffle_consensus_targets(
     out["lm_bias_u"] = cons["lm_bias_u"][v_perm].copy()
     out["H_cons"] = [h[t_perm].copy() for h in cons["H_cons"]]
     out["H_readout_shared"] = cons["H_readout_shared"][t_perm].copy()
+    out["v_perm"] = v_perm.copy()
+    out["t_perm"] = t_perm.copy()
     out["shuffled"] = True
     return out
 
@@ -737,14 +740,19 @@ def compile_loop30_stage0(
     device: torch.device = torch.device("cpu"),
     *,
     readout_mode: ReadoutMode = "dual_tied",
+    b0: float | None = None,
+    univ_scale_end: float = 8.0,
     dial_emb_std: float = 0.02,
-    out_emb_std: float = 0.10,
-    bias_emb_std: float = 0.25,
+    out_emb_std: float | None = 0.10,
+    bias_emb_std: float | None = 0.25,
+    equalize_final_norm: bool = False,
+    free_final_norm_scale: float = 0.05,
+    free_out_std: float = 0.0,
+    wide_tok_emb_u: np.ndarray | None = None,
     n_proto: int = 384,
     attn_strength: float = 2.0,
     ridge_attn: float = 40.0,
     ridge_mlp: float = 25.0,
-    free_final_norm_scale: float = 0.05,
     prototype_mode: Literal["error_weighted", "random"] = "error_weighted",
     seed: int = 1729,
 ) -> Tuple[Loop30Transformer, Stage0Layout, List[dict[str, Any]]]:
@@ -752,7 +760,7 @@ def compile_loop30_stage0(
     if cfg.mode != "one_pass":
         raise ValueError("Stage-0 compiler targets Loop30 Stage 1 (mode='one_pass')")
 
-    layout = make_layout(cfg.d_model, rank, readout_mode)
+    layout = make_layout(cfg.d_model, rank, readout_mode, b0=b0)
     d_m, d_h = cfg.d_model, cfg.head_dim
     h_q, h_kv = cfg.n_q_heads, cfg.n_kv_heads
     n_layers = cfg.n_distinct_blocks
@@ -769,41 +777,96 @@ def compile_loop30_stage0(
         raise ValueError("Unexpected Loop30 Stage-1 parameter count")
 
     rng = np.random.default_rng(seed + 42)
-    b0 = layout.b0
+    b0_val = layout.b0
     d_bias, d_star = layout.d_bias, layout.d_star
     free_lo, free_hi = layout.free_slice.start, layout.free_slice.stop
+    n_free = free_hi - free_lo
+
+    # Optionally rescale consensus trajectory target norms (`linspace(1.0, univ_scale_end)`).
+    h_cons_orig = cons["H_cons"]
+    if abs(float(univ_scale_end) - 8.0) > 1e-6:
+        orig_scales = np.linspace(1.0, 8.0, n_layers + 1)
+        new_scales = np.linspace(1.0, float(univ_scale_end), n_layers + 1)
+        h_cons = [h_cons_orig[s] * float(new_scales[s] / orig_scales[s]) for s in range(n_layers + 1)]
+    else:
+        h_cons = h_cons_orig
+
+    # Keep unigram bias rail proportional to b0 so it does not crowd RMSNorm when b0 is small.
+    c_bias_target = min(4.0, 0.25 * b0_val) if (b0 is not None or equalize_final_norm) else 4.0
+
+    lm_head_u = cons["lm_head_u"]
+    lm_bias_u = cons["lm_bias_u"]
+    lm_head_rms = float(np.sqrt(np.mean(lm_head_u * lm_head_u))) + 1e-8
+    lm_bias_rms = float(np.sqrt(np.mean(lm_bias_u * lm_bias_u))) + 1e-8
+    rg_init = float(cons["readout_gain"]) if readout_mode == "dual_tied" else float(cons["readout_gain_shared"])
+
+    # Pre-estimate Layer-7 RMS so `equalize_final_norm=True` picks `out_emb_std` & `bias_emb_std`
+    # yielding `final_norm[readout] ≈ 1.0` naturally BEFORE compiling Layers 0..7.
+    if equalize_final_norm and readout_mode == "dual_tied":
+        est_fin_sq = (
+            2.0 * (float(univ_scale_end) ** 2)
+            + b0_val ** 2
+            + c_bias_target ** 2
+            + n_free * (float(dial_emb_std) ** 2)
+        )
+        est_rms_d = math.sqrt(est_fin_sq / float(d_m) + cfg.rmsnorm_eps)
+        est_rms_r = float(univ_scale_end) / math.sqrt(float(rank))
+        out_std_use = (
+            float(np.clip(rg_init * lm_head_rms * (est_rms_d / max(1e-6, est_rms_r)), 0.04, 0.25))
+            if out_emb_std is None
+            else float(out_emb_std)
+        )
+        bias_std_use = (
+            float(np.clip(rg_init * lm_bias_rms * (est_rms_d / max(1e-6, c_bias_target)), 0.05, 0.40))
+            if bias_emb_std is None
+            else float(bias_emb_std)
+        )
+    else:
+        out_std_use = 0.10 if out_emb_std is None else float(out_emb_std)
+        bias_std_use = 0.25 if bias_emb_std is None else float(bias_emb_std)
 
     # 1. Build strictly tied token embedding matrix [V, d_model].
     tok_emb = np.zeros((cfg.vocab_size, d_m), dtype=np.float32)
     tok_emb[:, :rank] = cons["tok_emb_u"]
 
-    lm_head_u = cons["lm_head_u"]
-    lm_bias_u = cons["lm_bias_u"]
-    lm_bias_rms = float(np.sqrt(np.mean(lm_bias_u * lm_bias_u))) + 1e-8
-    bias_scale = lm_bias_rms / float(bias_emb_std)
+    bias_scale = lm_bias_rms / bias_std_use
     tok_emb[:, d_bias] = lm_bias_u / bias_scale
 
     out_emb_scale = 1.0
     if readout_mode == "dual_tied":
-        lm_head_rms = float(np.sqrt(np.mean(lm_head_u * lm_head_u))) + 1e-8
-        out_emb_scale = lm_head_rms / float(out_emb_std)
+        out_emb_scale = lm_head_rms / out_std_use
         tok_emb[:, rank : 2 * rank] = lm_head_u / out_emb_scale
 
     tok_emb[:, free_lo:free_hi] = rng.normal(
-        0.0, dial_emb_std, size=(cfg.vocab_size, free_hi - free_lo)
+        0.0, dial_emb_std, size=(cfg.vocab_size, n_free)
     ).astype(np.float32)
-    tok_emb[:, d_star] = b0
+    if wide_tok_emb_u is not None and wide_tok_emb_u.shape[1] > rank and n_free > 0:
+        extra = wide_tok_emb_u[:, rank:].astype(np.float32, copy=True)
+        n_use = min(n_free, extra.shape[1])
+        extra = extra[:, :n_use]
+        extra -= extra.mean(axis=0, keepdims=True)
+        # Row-normalize so every token has uniform L2 norm across free consensus dims (zero self-norm logit bias).
+        row_rms = np.sqrt(np.mean(extra * extra, axis=1, keepdims=True) + 1e-12)
+        extra *= float(dial_emb_std) / row_rms
+        tok_emb[:, free_lo : free_lo + n_use] = extra
 
-    # Clean stream carries spine + (actual readout/bias init slots for exact cancellation in final layer) + ballast rail.
+    tok_emb[:, d_star] = b0_val
+
+    # Clean stream carries exact full initial embedding in v2 (`equalize_final_norm` / `free_out_std` / `wide_tok_emb_u`)
+    # so every layer's RMSNorm matches inference exactly; preserves exact v1 zero-free stream otherwise.
+    propagate_full_stream = bool(equalize_final_norm or free_out_std > 0.0 or wide_tok_emb_u is not None or b0 is not None)
     x_clean: List[np.ndarray] = []
     for ids in t_ids_list:
         arr_ids = np.array(ids, dtype=np.int64)
-        xs = np.zeros((len(ids), d_m), dtype=np.float32)
-        xs[:, :rank] = tok_emb[arr_ids, :rank]
-        if readout_mode == "dual_tied":
-            xs[:, rank : 2 * rank] = tok_emb[arr_ids, rank : 2 * rank]
-        xs[:, d_bias] = tok_emb[arr_ids, d_bias]
-        xs[:, d_star] = b0
+        if propagate_full_stream:
+            xs = tok_emb[arr_ids].copy()
+        else:
+            xs = np.zeros((len(ids), d_m), dtype=np.float32)
+            xs[:, :rank] = tok_emb[arr_ids, :rank]
+            if readout_mode == "dual_tied":
+                xs[:, rank : 2 * rank] = tok_emb[arr_ids, rank : 2 * rank]
+            xs[:, d_bias] = tok_emb[arr_ids, d_bias]
+            xs[:, d_star] = b0_val
         x_clean.append(xs)
 
     fit_mask = cons["fit_mask"]
@@ -825,7 +888,6 @@ def compile_loop30_stage0(
 
     blocks = model.all_blocks()
     layer_metrics: List[dict[str, Any]] = []
-    c_bias_target = 4.0
 
     for n, blk in enumerate(blocks):
         is_last = n == (n_layers - 1)
@@ -835,7 +897,7 @@ def compile_loop30_stage0(
         # Strictly fit-only input RMS & ballast rail post-RMSNorm value.
         rms_in_fit = np.sqrt(np.mean(x_in_cat[fit_mask] ** 2, axis=1) + cfg.rmsnorm_eps)
         rms_in_mean = float(np.mean(rms_in_fit))
-        z_rail_in = float(np.mean(b0 / rms_in_fit))
+        z_rail_in = float(np.mean(b0_val / rms_in_fit))
 
         wq = np.zeros((h_q * d_h, d_m), dtype=np.float32)
         wk = np.zeros((h_kv * d_h, d_m), dtype=np.float32)
@@ -848,9 +910,10 @@ def compile_loop30_stage0(
             r0 = head_idx * d_h
             for p in range(flo, fhi):
                 ang = -delta * inv_freq[p]
-                wq[r0 + 2 * p, d_star] = (mult * c_rot * math.cos(ang)) / z_rail_in
-                wq[r0 + 2 * p + 1, d_star] = (mult * c_rot * math.sin(ang)) / z_rail_in
+                wq[r0 + 2 * p, d_star] = (mult * c_rot * math.cos(ang)) / max(1e-6, z_rail_in)
+                wq[r0 + 2 * p + 1, d_star] = (mult * c_rot * math.sin(ang)) / max(1e-6, z_rail_in)
 
+        free_v_cols: List[int] = []
         for kv_h in range(h_kv):
             r_lo = kv_h * chunk
             r_hi = min(rank, (kv_h + 1) * chunk)
@@ -859,7 +922,7 @@ def compile_loop30_stage0(
 
             # Key positional beacon in channels [0 : pos_dim)
             for p in range(n_pos_pairs):
-                wk[kv_r0 + 2 * p, d_star] = c_rot / z_rail_in
+                wk[kv_r0 + 2 * p, d_star] = c_rot / max(1e-6, z_rail_in)
 
             if n_r > 0:
                 # Fit-only RMS of spine chunk after RMSNorm.
@@ -879,6 +942,9 @@ def compile_loop30_stage0(
                 wv[kv_r0 + n_r : kv_r0 + d_h, free_lo:free_hi] = rng.normal(
                     0.0, cfg.init_std, size=(d_h - n_r, free_hi - free_lo)
                 ).astype(np.float32)
+                for q_off in range(group):
+                    q_h = kv_h * group + q_off
+                    free_v_cols.extend(range(q_h * d_h + n_r, q_h * d_h + d_h))
 
             # Query head 0: sharp delta=1.0 (previous token across all 4 KV heads => full spine h_{t-1}).
             h0 = kv_h * group
@@ -921,11 +987,22 @@ def compile_loop30_stage0(
         if is_last and readout_mode == "shared_tied":
             y_attn_tgt = cons["H_readout_shared"] - xu
         else:
-            y_attn_tgt = cons["H_cons"][n + 1] - xu
+            y_attn_tgt = h_cons[n + 1] - xu
 
-        wo_u = _fit_ridge(c_cat[fit_mask], y_attn_tgt[fit_mask], ridge=ridge_attn)
         wo = np.zeros((d_m, h_q * d_h), dtype=np.float32)
-        wo[:rank, :] = wo_u.T
+        if propagate_full_stream and free_v_cols:
+            # Regress spine rows strictly onto spine value channels so random free channels don't leak into ridge fit.
+            free_set = set(free_v_cols)
+            spine_v_cols = [c for c in range(h_q * d_h) if c not in free_set]
+            wo_u = _fit_ridge(c_cat[fit_mask][:, spine_v_cols], y_attn_tgt[fit_mask], ridge=ridge_attn)
+            wo[:rank, spine_v_cols] = wo_u.T
+            if free_out_std > 0.0:
+                wo[free_lo:free_hi, free_v_cols] = rng.normal(
+                    0.0, free_out_std, size=(n_free, len(free_v_cols))
+                ).astype(np.float32)
+        else:
+            wo_u = _fit_ridge(c_cat[fit_mask], y_attn_tgt[fit_mask], ridge=ridge_attn)
+            wo[:rank, :] = wo_u.T
         with torch.no_grad():
             blk.wo.weight.copy_(torch.from_numpy(wo))
 
@@ -937,7 +1014,7 @@ def compile_loop30_stage0(
         if is_last and readout_mode == "shared_tied":
             y_mlp = cons["H_readout_shared"] - u_pa
         else:
-            y_mlp = cons["H_cons"][n + 1] - u_pa
+            y_mlp = h_cons[n + 1] - u_pa
 
         # SwiGLU MLP compilation (strictly fit-only moments).
         gate = np.zeros((cfg.d_ff, d_m), dtype=np.float32)
@@ -946,17 +1023,17 @@ def compile_loop30_stage0(
 
         rms_pa_fit = np.sqrt(np.mean(xpa_cat[fit_mask] ** 2, axis=1) + cfg.rmsnorm_eps)
         rms_pa_mean = float(np.mean(rms_pa_fit))
-        z_rail_pa = float(np.mean(b0 / rms_pa_fit))
+        z_rail_pa = float(np.mean(b0_val / rms_pa_fit))
 
         # Linear pass-through block: [0]=constant, [1 : 1+rank]=spine [0:rank)
         # Use s_lin=3.0 (c_lin = silu(3.0) ≈ 2.858) rather than 10.0 to keep w_up
         # ballast-column gradients ~3.5x better conditioned at Step 1.
         s_lin = 3.0
         c_lin = s_lin / (1.0 + math.exp(-s_lin))
-        gate[0, d_star] = s_lin / z_rail_pa
-        up[0, d_star] = 1.0 / (z_rail_pa * c_lin)
+        gate[0, d_star] = s_lin / max(1e-6, z_rail_pa)
+        up[0, d_star] = 1.0 / (max(1e-6, z_rail_pa) * c_lin)
         for j in range(rank):
-            gate[1 + j, d_star] = s_lin / z_rail_pa
+            gate[1 + j, d_star] = s_lin / max(1e-6, z_rail_pa)
             up[1 + j, j] = 1.0 / c_lin
 
         # Prototype SwiGLU neurons on [0:rank)
@@ -971,9 +1048,9 @@ def compile_loop30_stage0(
         for p in range(n_p_act):
             row = 1 + rank + p
             gate[row, :rank] = beta_g * c_p[p] * (rms_pa_mean / u_mean_n)
-            gate[row, d_star] = -0.35 * beta_g / z_rail_pa
+            gate[row, d_star] = -0.35 * beta_g / max(1e-6, z_rail_pa)
             up[row, :rank] = c_p[p] * (rms_pa_mean / u_mean_n)
-            up[row, d_star] = 0.20 / z_rail_pa
+            up[row, d_star] = 0.20 / max(1e-6, z_rail_pa)
 
         p_spine_end = 1 + rank + n_p_act
 
@@ -990,20 +1067,20 @@ def compile_loop30_stage0(
         if is_last:
             # Final layer writes constant `c_bias_target` into D_BIAS while cancelling x_0[:, D_BIAS].
             cancel_bias_row = cur_end
-            gate[cancel_bias_row, d_star] = s_lin / z_rail_pa
+            gate[cancel_bias_row, d_star] = s_lin / max(1e-6, z_rail_pa)
             up[cancel_bias_row, d_bias] = 1.0 / c_lin
             down[d_bias, cancel_bias_row] = -rms_pa_mean
             down[d_bias, 0] = c_bias_target
             cur_end += 1
 
             if readout_mode == "dual_tied":
-                # Also write exact target H_cons[n_layers] into [rank : 2*rank) while cancelling x_0[:, rank:2*rank).
-                y_dual_total = cons["H_cons"][n + 1]
+                # Also write exact target h_cons[n_layers] into [rank : 2*rank) while cancelling x_0[:, rank:2*rank).
+                y_dual_total = h_cons[n + 1]
                 w_dn_dual = _fit_ridge(phi_m[fit_mask], y_dual_total[fit_mask], ridge=ridge_mlp)
                 down[rank : 2 * rank, :p_spine_end] = w_dn_dual.T
                 for j in range(rank):
                     row = cur_end + j
-                    gate[row, d_star] = s_lin / z_rail_pa
+                    gate[row, d_star] = s_lin / max(1e-6, z_rail_pa)
                     up[row, rank + j] = 1.0 / c_lin
                     down[rank + j, row] = -rms_pa_mean
                 cur_end += rank
@@ -1016,7 +1093,10 @@ def compile_loop30_stage0(
             up[cur_end:, :d_bias] = rng.normal(0.0, cfg.init_std, size=(cfg.d_ff - cur_end, d_bias)).astype(
                 np.float32
             )
-            # Keep `down[:, cur_end:] = 0` so random MLP neurons do not pollute Step-0 logits while receiving immediate gradients.
+            if free_out_std > 0.0 and n_free > 0:
+                down[free_lo:free_hi, cur_end:] = rng.normal(
+                    0.0, free_out_std, size=(n_free, cfg.d_ff - cur_end)
+                ).astype(np.float32)
 
         with torch.no_grad():
             blk.w_gate.weight.copy_(torch.from_numpy(gate))
@@ -1037,13 +1117,13 @@ def compile_loop30_stage0(
         xo_cat = np.concatenate(x_clean, axis=0)
         if is_last and readout_mode == "dual_tied":
             xo_eval = xo_cat[:, rank : 2 * rank]
-            tgt = cons["H_cons"][n + 1]
+            tgt = h_cons[n + 1]
         elif is_last and readout_mode == "shared_tied":
             xo_eval = xo_cat[:, :rank]
             tgt = cons["H_readout_shared"]
         else:
             xo_eval = xo_cat[:, :rank]
-            tgt = cons["H_cons"][n + 1]
+            tgt = h_cons[n + 1]
 
         vc = float(
             np.sum(xo_eval[val_mask] * tgt[val_mask])
@@ -1057,13 +1137,15 @@ def compile_loop30_stage0(
 
     # 2. Exact fit-only final_norm calibration for strictly tied readout.
     x_fin_fit = np.concatenate(x_clean, axis=0)[fit_mask]
-    dial_var_est = (free_hi - free_lo) * (dial_emb_std ** 2)
-    rms_d_mean = float(
-        np.mean(np.sqrt((np.sum(x_fin_fit ** 2, axis=1) + dial_var_est) / float(d_m) + cfg.rmsnorm_eps))
-    )
+    if propagate_full_stream:
+        rms_d_mean = float(np.mean(np.sqrt(np.mean(x_fin_fit ** 2, axis=1) + cfg.rmsnorm_eps)))
+    else:
+        dial_var_est = n_free * (dial_emb_std ** 2)
+        rms_d_mean = float(
+            np.mean(np.sqrt((np.sum(x_fin_fit ** 2, axis=1) + dial_var_est) / float(d_m) + cfg.rmsnorm_eps))
+        )
 
     norm_final = np.zeros((d_m,), dtype=np.float32)
-    norm_final[free_lo:free_hi] = float(free_final_norm_scale)
     norm_final[d_star] = 0.0  # Zeroes constant ballast rail at readout => zero Z-loss / softmax shift!
 
     if readout_mode == "dual_tied":
@@ -1076,6 +1158,10 @@ def compile_loop30_stage0(
         rg = float(cons["readout_gain_shared"])
         norm_final[:rank] = rg * rms_d_mean
         norm_final[d_bias] = rg * bias_scale * (rms_d_mean / c_bias_target)
+
+    norm_final[free_lo:free_hi] = (
+        float(norm_final[layout.readout_slice].mean()) if equalize_final_norm else float(free_final_norm_scale)
+    )
 
     with torch.no_grad():
         model.tok_emb.weight.copy_(torch.from_numpy(tok_emb))
@@ -1099,15 +1185,32 @@ def compile_loop30_stage0(
         if h_fit_list:
             h_cat_f = torch.cat(h_fit_list, dim=0)
             y_cat_f = torch.cat(y_fit_list, dim=0)
-            lg_base = F.linear(h_cat_f, model.tok_emb.weight)
-            alpha = golden_section_min(
-                lambda g: float(F.cross_entropy(lg_base * g, y_cat_f).item()),
-                lo=0.25,
-                hi=2.5,
-                iters=28,
-            )
-            model.final_norm.weight[layout.readout_slice].mul_(alpha)
-            model.final_norm.weight[d_bias].mul_(alpha)
+            if equalize_final_norm:
+                mask_rb = torch.zeros(d_m, device=device)
+                mask_rb[layout.readout_slice] = 1.0
+                mask_rb[d_bias] = 1.0
+                lg_rb = F.linear(h_cat_f * mask_rb[None, :], model.tok_emb.weight)
+                lg_free = F.linear(h_cat_f * (1.0 - mask_rb)[None, :], model.tok_emb.weight)
+                alpha = golden_section_min(
+                    lambda g: float(F.cross_entropy(lg_rb * g + lg_free, y_cat_f).item()),
+                    lo=0.25,
+                    hi=2.5,
+                    iters=28,
+                )
+                model.final_norm.weight[layout.readout_slice].mul_(alpha)
+                model.final_norm.weight[d_bias].mul_(alpha)
+                fn_r = float(model.final_norm.weight[layout.readout_slice].mean().item())
+                model.final_norm.weight[layout.free_slice].fill_(fn_r)
+            else:
+                lg_base = F.linear(h_cat_f, model.tok_emb.weight)
+                alpha = golden_section_min(
+                    lambda g: float(F.cross_entropy(lg_base * g, y_cat_f).item()),
+                    lo=0.25,
+                    hi=2.5,
+                    iters=28,
+                )
+                model.final_norm.weight[layout.readout_slice].mul_(alpha)
+                model.final_norm.weight[d_bias].mul_(alpha)
 
     return model, layout, layer_metrics
 
@@ -1285,7 +1388,7 @@ def capture_hf_donor(
     hf_cfg = AutoConfig.from_pretrained(repo_id, revision=revision, trust_remote_code=False)
     arch_str = " ".join(getattr(hf_cfg, "architectures", None) or [])
     load_kw: dict[str, Any] = {
-        "torch_dtype": torch.bfloat16 if device.type == "cuda" else torch.float32,
+        "dtype": torch.bfloat16 if device.type == "cuda" else torch.float32,
         "low_cpu_mem_usage": True,
         "trust_remote_code": False,
     }
@@ -1299,7 +1402,14 @@ def capture_hf_donor(
         if ("ConditionalGeneration" in arch_str or "ImageTextToText" in arch_str)
         else AutoModelForCausalLM
     )
-    model = loader_cls.from_pretrained(repo_id, **load_kw)
+    try:
+        model = loader_cls.from_pretrained(repo_id, use_kernels=False, **load_kw)
+    except TypeError:
+        try:
+            model = loader_cls.from_pretrained(repo_id, **load_kw)
+        except TypeError:
+            load_kw["torch_dtype"] = load_kw.pop("dtype")
+            model = loader_cls.from_pretrained(repo_id, **load_kw)
     for attr in ("vision_tower", "visual", "vision_model", "audio_tower", "multi_modal_projector"):
         for obj in (model, getattr(model, "model", None)):
             if obj is not None and hasattr(obj, attr):

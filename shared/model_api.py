@@ -346,6 +346,8 @@ def evaluation_kwargs(model: Any) -> dict[str, Any]:
         return {"cycles": model.cfg.default_eval_cycles, "intra_doc_mask": False}
     if arch == "kestrel25":
         return {"r_burrow": model.cfg.default_eval_burrow, "intra_doc_mask": False}
+    if arch == "gemma48":
+        return {"passes": model.cfg.n_passes, "intra_doc_mask": False}
     return {}
 
 

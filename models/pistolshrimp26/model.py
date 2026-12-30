@@ -111,8 +111,15 @@ def _build_segment_plan(
         `generate_asymmetric(x)` bit-for-bit without affecting any earlier position `< seq_len-1`!
     """
     segments: list[_FoldSegment] = []
-    docs_cpu = doc_ids.detach().cpu().tolist() if doc_ids is not None else None
-    roles_cpu = aux_roles.detach().cpu().tolist() if aux_roles is not None else None
+    if doc_ids is not None and aux_roles is not None and doc_ids.device == aux_roles.device:
+        # Single fused GPU->CPU transfer instead of two sequential sync round-trips
+        both_cpu = torch.stack(
+            (doc_ids.detach().to(torch.int32), aux_roles.detach().to(torch.int32)), dim=0
+        ).cpu().tolist()
+        docs_cpu, roles_cpu = both_cpu[0], both_cpu[1]
+    else:
+        docs_cpu = doc_ids.detach().cpu().tolist() if doc_ids is not None else None
+        roles_cpu = aux_roles.detach().cpu().tolist() if aux_roles is not None else None
     prompt_ends: list[int] | None = None
     if prompt_end is not None:
         if isinstance(prompt_end, int):
@@ -708,6 +715,7 @@ class FastAnswerDecoder(nn.Module):
         use_flex_mask: bool = True,
         world_xattn_backend: str = "torch",
         pistol_swiglu_backend: str = "torch",
+        prebuilt_seg_meta: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None,
     ) -> torch.Tensor:
         """Full-sequence Stage-3 decode with 128-tok local sliding window & per-segment 32-piston cross-attn."""
         b, t, d = y_emb.shape
@@ -746,20 +754,26 @@ class FastAnswerDecoder(nn.Module):
             kp_all, vp_all = self.project_pistons_kv(p_stack)
             if world_xattn_backend == "custom" and y.is_cuda:
                 seg_grid = [[-1] * t for _ in range(b)]
-                sb_list: list[int] = []
-                sc0_list: list[int] = []
-                sc1_list: list[int] = []
-                for seg_idx, seg in enumerate(segments):
-                    c0, c1 = seg.cons_start, seg.cons_end + 1
-                    sb_list.append(seg.batch_idx)
-                    sc0_list.append(c0)
-                    sc1_list.append(c1)
-                    if c0 < c1:
-                        seg_grid[seg.batch_idx][c0:c1] = [seg_idx] * (c1 - c0)
+                if prebuilt_seg_meta is not None:
+                    seg_b, seg_c0, seg_c1 = prebuilt_seg_meta
+                    for seg_idx, seg in enumerate(segments):
+                        c0, c1 = seg.cons_start, seg.cons_end + 1
+                        if c0 < c1:
+                            seg_grid[seg.batch_idx][c0:c1] = [seg_idx] * (c1 - c0)
+                else:
+                    sb_list: list[int] = []
+                    sc0_list: list[int] = []
+                    sc1_list: list[int] = []
+                    for seg_idx, seg in enumerate(segments):
+                        c0, c1 = seg.cons_start, seg.cons_end + 1
+                        sb_list.append(seg.batch_idx)
+                        sc0_list.append(c0)
+                        sc1_list.append(c1)
+                        if c0 < c1:
+                            seg_grid[seg.batch_idx][c0:c1] = [seg_idx] * (c1 - c0)
+                    meta_t = torch.tensor((sb_list, sc0_list, sc1_list), dtype=torch.int32, device=device)
+                    seg_b, seg_c0, seg_c1 = meta_t[0].contiguous(), meta_t[1].contiguous(), meta_t[2].contiguous()
                 seg_of_tok = torch.tensor(seg_grid, dtype=torch.int32, device=device)
-                seg_b = torch.tensor(sb_list, dtype=torch.int32, device=device)
-                seg_c0 = torch.tensor(sc0_list, dtype=torch.int32, device=device)
-                seg_c1 = torch.tensor(sc1_list, dtype=torch.int32, device=device)
                 qw_p = self.world_wq(z2).view(b, t, self.n_q_heads, self.head_dim)
                 world_fn = get_op("pistol_world_cross_attn", world_xattn_backend)  # type: ignore[arg-type]
                 world_ctx = world_fn(
@@ -1291,16 +1305,55 @@ class PistolShrimp26Transformer(nn.Module):
             else self._moe_weight_cache(p_state.device, n_tokens=n_rows, cycles=r_piston)
         )
         with moe_ctx:
-            for r in range(r_piston):
-                p_prev = p_state if return_diagnostics else None
-                frozen = first_idx if (freeze_burrow1_routing and r > 0) else None
+            if use_ckpt:
+                # Checkpoint all r_piston cycles of the wave in ONE frame (16x less Python checkpoint overhead)
+                def _run_wave_cycles(ps_in, p_anc, kr, vr):
+                    ps = ps_in
+                    f_idx = None
+                    idxs: list[torch.Tensor] = []
+                    for r_i in range(r_piston):
+                        ps, idx_i = self.piston_core.forward_step(
+                            ps,
+                            p_anc,
+                            kr,
+                            vr,
+                            attn_mask=attn_mask,
+                            k_valid=k_valid,
+                            rmsnorm_backend=rmsnorm_b,
+                            swiglu_backend=swiglu_b,
+                            moe_decode_backend=moe_dec_b,
+                            rms_pair_backend=rms_pair_b,
+                            sigmoid_blend_backend=sig_blend_b,
+                            piston_sa_backend=piston_sa_b,
+                            xattn_backend=xattn_b,
+                            small_moe_backend=small_moe_b,
+                            pistol_swiglu_backend=p_swiglu_b,
+                            cached_small_w=cached_small_w,
+                            frozen_idx=f_idx if (freeze_burrow1_routing and r_i > 0) else None,
+                        )
+                        if r_i == 0:
+                            f_idx = idx_i.detach()
+                        if track_load:
+                            idxs.append(idx_i.detach())
+                    if track_load:
+                        return ps, torch.stack(idxs, dim=0)
+                    return ps, ps.new_empty((0,), dtype=torch.long)
 
-                def _step(ps, p_anc, kr, vr, f_idx):
-                    return self.piston_core.forward_step(
-                        ps,
-                        p_anc,
-                        kr,
-                        vr,
+                p_state, idx_stack = checkpoint(
+                    _run_wave_cycles, p_state, p0, k_raw, v_raw, use_reentrant=False
+                )
+                if track_load:
+                    for r_i in range(r_piston):
+                        self.piston_core.moe.record_load(idx_stack[r_i], active_mask=load_mask)
+            else:
+                for r in range(r_piston):
+                    p_prev = p_state if return_diagnostics else None
+                    frozen = first_idx if (freeze_burrow1_routing and r > 0) else None
+                    p_state, idx = self.piston_core.forward_step(
+                        p_state,
+                        p0,
+                        k_raw,
+                        v_raw,
                         attn_mask=attn_mask,
                         k_valid=k_valid,
                         rmsnorm_backend=rmsnorm_b,
@@ -1313,39 +1366,34 @@ class PistolShrimp26Transformer(nn.Module):
                         small_moe_backend=small_moe_b,
                         pistol_swiglu_backend=p_swiglu_b,
                         cached_small_w=cached_small_w,
-                        frozen_idx=f_idx,
+                        frozen_idx=frozen,
                     )
 
-                if use_ckpt:
-                    p_state, idx = checkpoint(_step, p_state, p0, k_raw, v_raw, frozen, use_reentrant=False)
-                else:
-                    p_state, idx = _step(p_state, p0, k_raw, v_raw, frozen)
-
-                if track_load:
-                    self.piston_core.moe.record_load(idx, active_mask=load_mask)
-                if r == 0:
-                    first_idx = idx.detach()
-                if return_diagnostics:
-                    with torch.no_grad():
-                        if prev_idx is not None:
-                            same = (prev_idx.unsqueeze(-1) == idx.unsqueeze(-2)).any(dim=-1)
-                            changed = ~same
-                            if load_mask is not None:
-                                changed = changed[load_mask.bool()]
-                            if changed.numel() > 0:
-                                switch_rates.append(float(changed.float().mean().item()))
-                        prev_idx = idx.detach()
-                        if p_prev is not None:
-                            cur_f = p_state.detach().float()
-                            prev_f = p_prev.detach().float()
-                            if load_mask is not None:
-                                mask_b = load_mask.bool()
-                                cur_f = cur_f[mask_b]
-                                prev_f = prev_f[mask_b]
-                            if cur_f.numel() > 0:
-                                d_rms = (cur_f - prev_f).pow(2).mean().sqrt()
-                                c_rms = cur_f.pow(2).mean().sqrt().clamp_min(1e-6)
-                                rel_deltas.append(float((d_rms / c_rms).item()))
+                    if track_load:
+                        self.piston_core.moe.record_load(idx, active_mask=load_mask)
+                    if r == 0:
+                        first_idx = idx.detach()
+                    if return_diagnostics:
+                        with torch.no_grad():
+                            if prev_idx is not None:
+                                same = (prev_idx.unsqueeze(-1) == idx.unsqueeze(-2)).any(dim=-1)
+                                changed = ~same
+                                if load_mask is not None:
+                                    changed = changed[load_mask.bool()]
+                                if changed.numel() > 0:
+                                    switch_rates.append(float(changed.float().mean().item()))
+                            prev_idx = idx.detach()
+                            if p_prev is not None:
+                                cur_f = p_state.detach().float()
+                                prev_f = p_prev.detach().float()
+                                if load_mask is not None:
+                                    mask_b = load_mask.bool()
+                                    cur_f = cur_f[mask_b]
+                                    prev_f = prev_f[mask_b]
+                                if cur_f.numel() > 0:
+                                    d_rms = (cur_f - prev_f).pow(2).mean().sqrt()
+                                    c_rms = cur_f.pow(2).mean().sqrt().clamp_min(1e-6)
+                                    rel_deltas.append(float((d_rms / c_rms).item()))
 
         return p_state, switch_rates, rel_deltas
 
@@ -1360,21 +1408,19 @@ class PistolShrimp26Transformer(nn.Module):
         """Zero-extra-param Stage-1 auxiliary LM loss via tied `tok_emb.weight`."""
         b, t, _ = h_enc.shape
         device = h_enc.device
-        mask = valid_mask.to(device=device, dtype=torch.bool) if valid_mask is not None else targets.ne(-100)
+        valid_y = targets.ne(-100)
+        mask = (valid_mask.to(device=device, dtype=torch.bool) & valid_y) if valid_mask is not None else valid_y
         w_tok = (
             token_weights.to(device=device, dtype=torch.float32) * mask.float()
             if token_weights is not None
             else mask.float()
         )
-        if not bool((w_tok.sum() > 0).item()):
-            return None
         z_enc = F.linear(parameter_free_rms(h_enc, self.cfg.rmsnorm_eps), self.tok_emb.weight)
         with torch.autocast(device_type=device.type, enabled=False):
-            flat_mask = (w_tok > 0).reshape(-1)
-            flat_w = w_tok.reshape(-1)[flat_mask]
-            flat_z = z_enc.float().reshape(b * t, -1)[flat_mask]
-            flat_y = targets.reshape(-1)[flat_mask].long()
-            ce = (F.cross_entropy(flat_z, flat_y, reduction="none") * flat_w).sum() / flat_w.sum().clamp_min(1e-6)
+            flat_w = w_tok.reshape(-1)
+            flat_y = torch.where(valid_y, targets, torch.zeros_like(targets)).reshape(-1).long()
+            ce_per = F.cross_entropy(z_enc.float().reshape(b * t, -1), flat_y, reduction="none")
+            ce = (ce_per * flat_w).sum() / flat_w.sum().clamp_min(1e-6)
         return float(self.cfg.stage1_aux_loss_coeff) * ce
 
     def forward_hidden(
@@ -1412,7 +1458,8 @@ class PistolShrimp26Transformer(nn.Module):
             valid_bool = active_mask.to(device=device, dtype=torch.bool)
             if valid_bool.shape != (b, t):
                 raise ValueError(f"Expected active_mask shape {(b, t)}, got {tuple(valid_bool.shape)}")
-            diag_mask = valid_bool if bool(valid_bool.any().item()) else None
+            if return_diagnostics:
+                diag_mask = valid_bool if bool(valid_bool.any().item()) else None
 
         r_req = 0 if piston_mode == "zero_loops" else (self.cfg.default_eval_cycles if cycles is None else int(cycles))
         if r_req < 0:
@@ -1519,7 +1566,30 @@ class PistolShrimp26Transformer(nn.Module):
         switch_rates: list[float] = []
         rel_deltas: list[float] = []
 
+        prebuilt_seg_meta: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None
         if segments and not mask_pistons:
+            # Build segment metadata [3, N_seg] in ONE H2D transfer (reused by both on-GPU load masks and Stage 3)
+            meta_t = torch.tensor(
+                (
+                    [seg.batch_idx for seg in segments],
+                    [seg.cons_start for seg in segments],
+                    [seg.cons_end + 1 for seg in segments],
+                ),
+                dtype=torch.int32,
+                device=device,
+            )
+            seg_b_t = meta_t[0].contiguous()
+            seg_c0_t = meta_t[1].contiguous()
+            seg_c1_t = meta_t[2].contiguous()
+            prebuilt_seg_meta = (seg_b_t, seg_c0_t, seg_c1_t)
+
+            # Compute per-segment active-token flags 100% on GPU (eliminates 28-109 .item() syncs per microbatch!)
+            seg_has_valid: torch.Tensor | None = None
+            if valid_bool is not None and (track_load or return_diagnostics):
+                valid_prefix = F.pad(valid_bool.to(torch.int32).cumsum(dim=1), (1, 0))
+                sb_l = seg_b_t.long()
+                seg_has_valid = (valid_prefix[sb_l, seg_c1_t.long()] - valid_prefix[sb_l, seg_c0_t.long()]) > 0
+
             # Compute topological wave depth for each segment
             wave_of: list[int] = [0] * len(segments)
             max_wave = 0
@@ -1551,22 +1621,44 @@ class PistolShrimp26Transformer(nn.Module):
                     if not wave_ids:
                         continue
                     n_w = len(wave_ids)
-                    max_len_w = max(segments[i].fold_end - segments[i].fold_start + 1 for i in wave_ids)
-                    k_batch = torch.zeros(
-                        (n_w, self.cfg.n_kv_heads, max_len_w, self.cfg.head_dim),
-                        device=device,
-                        dtype=k_raw.dtype,
-                    )
-                    v_batch = torch.zeros_like(k_batch)
-                    k_valid = torch.zeros((n_w, max_len_w), device=device, dtype=torch.bool)
-                    p_base_list: list[torch.Tensor] = []
+                    seg_lens = [segments[i].fold_end - segments[i].fold_start + 1 for i in wave_ids]
+                    max_len_w = max(seg_lens)
+                    all_full_len = all(sl == max_len_w for sl in seg_lens)
 
-                    for local_i, seg_id in enumerate(wave_ids):
+                    # Fast contiguous slice when all rows share identical aligned chunk bounds (plain streams!)
+                    first_seg = segments[wave_ids[0]]
+                    aligned_plain = (
+                        all_full_len
+                        and n_w == b
+                        and all(
+                            segments[sid].batch_idx == li
+                            and segments[sid].fold_start == first_seg.fold_start
+                            for li, sid in enumerate(wave_ids)
+                        )
+                    )
+                    if aligned_plain:
+                        k_batch = k_raw[:, :, first_seg.fold_start : first_seg.fold_end + 1, :].contiguous()
+                        v_batch = v_raw[:, :, first_seg.fold_start : first_seg.fold_end + 1, :].contiguous()
+                        k_valid_w: torch.Tensor | None = None
+                    else:
+                        k_batch = torch.zeros(
+                            (n_w, self.cfg.n_kv_heads, max_len_w, self.cfg.head_dim),
+                            device=device,
+                            dtype=k_raw.dtype,
+                        )
+                        v_batch = torch.zeros_like(k_batch)
+                        k_valid_w = None if all_full_len else torch.zeros((n_w, max_len_w), device=device, dtype=torch.bool)
+                        for local_i, seg_id in enumerate(wave_ids):
+                            seg = segments[seg_id]
+                            seg_len = seg_lens[local_i]
+                            k_batch[local_i, :, :seg_len, :] = k_raw[seg.batch_idx, :, seg.fold_start : seg.fold_end + 1, :]
+                            v_batch[local_i, :, :seg_len, :] = v_raw[seg.batch_idx, :, seg.fold_start : seg.fold_end + 1, :]
+                            if k_valid_w is not None:
+                                k_valid_w[local_i, :seg_len] = True
+
+                    p_base_list: list[torch.Tensor] = []
+                    for seg_id in wave_ids:
                         seg = segments[seg_id]
-                        seg_len = seg.fold_end - seg.fold_start + 1
-                        k_batch[local_i, :, :seg_len, :] = k_raw[seg.batch_idx, :, seg.fold_start : seg.fold_end + 1, :]
-                        v_batch[local_i, :, :seg_len, :] = v_raw[seg.batch_idx, :, seg.fold_start : seg.fold_end + 1, :]
-                        k_valid[local_i, :seg_len] = True
                         if seg.carry_from is not None:
                             prev_p = piston_states[seg.carry_from]
                             assert prev_p is not None
@@ -1576,22 +1668,14 @@ class PistolShrimp26Transformer(nn.Module):
                             p_base_list.append(p_seed_row)
 
                     p_init_batch = torch.cat(p_base_list, dim=0)  # [n_w, M, D]
-                    k_valid_w = None if bool(k_valid.all().item()) else k_valid
 
-                    # Per-segment mask expanded across pistons so inactive segments never pollute MoE load or diagnostics
+                    # Per-segment mask expanded across pistons (100% on GPU, zero .item() syncs!)
                     load_mask_w: torch.Tensor | None = None
-                    seg_track = track_load
-                    if valid_bool is not None and (track_load or return_diagnostics):
-                        seg_flags = [
-                            bool(valid_bool[segments[sid].batch_idx, segments[sid].cons_start : segments[sid].cons_end + 1].any().item())
-                            for sid in wave_ids
-                        ]
-                        load_mask_w = (
-                            torch.tensor(seg_flags, dtype=torch.bool, device=device)
-                            .unsqueeze(1)
-                            .expand(n_w, self.cfg.n_pistons)
+                    if seg_has_valid is not None:
+                        wave_idx_t = torch.tensor(wave_ids, dtype=torch.long, device=device)
+                        load_mask_w = seg_has_valid.index_select(0, wave_idx_t).unsqueeze(1).expand(
+                            n_w, self.cfg.n_pistons
                         )
-                        seg_track = track_load and any(seg_flags)
 
                     p_out_batch, sr_w, rd_w = self._run_piston_loop(
                         p_init_batch,
@@ -1601,7 +1685,7 @@ class PistolShrimp26Transformer(nn.Module):
                         attn_mask=None,
                         k_valid=k_valid_w,
                         freeze_burrow1_routing=freeze_burrow1_routing,
-                        track_load=seg_track,
+                        track_load=track_load,
                         load_mask=load_mask_w,
                         return_diagnostics=return_diagnostics,
                         use_outer_moe_cache=True,
@@ -1631,6 +1715,7 @@ class PistolShrimp26Transformer(nn.Module):
             use_flex_mask=use_flex_mask,
             world_xattn_backend=self.kernels.backend_for("pistol_world_cross_attn"),
             pistol_swiglu_backend=self.kernels.backend_for("pistol_swiglu"),
+            prebuilt_seg_meta=prebuilt_seg_meta,
         )
 
         # Stage-1 Auxiliary LM Loss during training (plan binding fix: trains Stage-1 directly on all tokens!)
