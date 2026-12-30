@@ -4,6 +4,8 @@
 
 **A Qwen graft let Kestrel-25M beat the baseline with 9.96% fewer training positions.** On one seed, 90M positions with the graft beat 100M from scratch. At 80M the graft fell short. We have yet to measure net savings in GPU time or dollars.
 
+**Follow-up on model selection.** The [PrOntoQA audit](kestrel25_prontoqa.md) found that all 105 PrOntoQA documents in the BPB sample had true answers. The 90M result holds on prose and Lua alone. On that measure Qwen 512 leads Qwen 128, and the random-direction control recovers 14% of Qwen 128's advantage over scratch.
+
 ## What we transferred
 
 We matched tokens that represent the same bytes in both models. We used principal component analysis to compress Qwen3.5-4B’s embeddings, then copied 128 values into each of 6,850 matched rows in Kestrel’s shared input and output table. That initialized 876,800 weights, about 3.5% of Kestrel-25M. We trained the entire model from step zero.

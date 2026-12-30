@@ -64,7 +64,11 @@ def pack(docs, length, eos=1, pad=2):
 
 
 def build_cohorts(cfg, tokenizer, *, fit=65536, check=8192, val_per_domain=8192):
-    """Omit pilot training blocks. Use an independent stream and the audited validation IDs."""
+    """Build calibration data and the historical BPB roster.
+
+    The frozen validation mask includes only twin A. Keep it for legacy BPB
+    comparisons. Use prontoqa.validation_documents for reasoning evaluation.
+    """
     # Hold the calibration roster fixed even if the two confirmation seeds are run.
     loaders = [
         training_loader(replace(cfg, seed=seed), {})
@@ -75,7 +79,7 @@ def build_cohorts(cfg, tokenizer, *, fit=65536, check=8192, val_per_domain=8192)
     frozen = json.loads((root / "MANIFEST.json").read_text())["validation_blocks"]
     special = set(tokenizer.get_added_tokens_decoder())
     seen = set()
-    # One twin per block keeps paired examples together. All arms share this same roster.
+    # Keep the original selection and hashes unchanged for historical replays.
     docs = {s: [] for s in ("fit", "check", "val")}
     roster = {s: [] for s in docs}
     counts = {}
@@ -181,7 +185,9 @@ def measure_at(step, previous, current, kind, *, total=100_000_000):
 
 
 @torch.no_grad()
-def bits_per_byte(model, cohort, *, depth=12, batch_size=2, document_bits=None):
+def bits_per_byte(
+    model, cohort, *, depth=12, batch_size=2, document_bits=None, forward_kwargs=None
+):
     x, mask, nbytes = cohort["tokens"], cohort["mask"], cohort["bytes"]
     if (
         x.shape != mask.shape
@@ -193,7 +199,7 @@ def bits_per_byte(model, cohort, *, depth=12, batch_size=2, document_bits=None):
         or ((x[:, :-1] == model.cfg.eos_id) & mask[:, 1:]).any()
     ):
         raise ValueError("Invalid BPB cohort")
-    device = model.tok_emb.weight.device
+    device = next(model.parameters()).device
     was_training = model.training
     nll = torch.zeros((), device=device, dtype=torch.float64)
     model.eval()
@@ -206,13 +212,23 @@ def bits_per_byte(model, cohort, *, depth=12, batch_size=2, document_bits=None):
             with torch.autocast(
                 device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"
             ):
-                h = model.forward_hidden(
-                    ids[:, :-1],
-                    r_burrow=depth,
-                    intra_doc_mask=True,
-                    use_flex_mask=False,
-                )[0]
-                logits = F.linear(h[valid], model.tok_emb.weight)
+                if forward_kwargs is not None or getattr(model, "ARCH", None) in (
+                    "loop30",
+                    "gemma48",
+                ):
+                    # Recipient heads may scale or cap logits after the tied projection.
+                    kwargs = dict(
+                        forward_kwargs or {}, intra_doc_mask=True, use_flex_mask=False
+                    )
+                    logits = model(ids[:, :-1], **kwargs)[0][valid]
+                else:
+                    h = model.forward_hidden(
+                        ids[:, :-1],
+                        r_burrow=depth,
+                        intra_doc_mask=True,
+                        use_flex_mask=False,
+                    )[0]
+                    logits = F.linear(h[valid], model.tok_emb.weight)
             losses = F.cross_entropy(
                 logits.float(), ids[:, 1:][valid], reduction="none"
             ).double()

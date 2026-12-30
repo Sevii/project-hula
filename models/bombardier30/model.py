@@ -138,7 +138,10 @@ def _build_aligned_twin_neg_ids(
     """
     b, t = targets.shape
     neg_ids = torch.full((b, t), -1, dtype=torch.long, device=targets.device)
-    if b < 2 or domains is None or len(domains) != b:
+    if b < 2 or domains is None or len(domains) != b or not any(
+        domains[2 * p] == domains[2 * p + 1] and domains[2 * p] in TWIN_DOMAINS
+        for p in range(b // 2)
+    ):
         return neg_ids
 
     tgt_cpu = targets.detach().cpu().tolist()
@@ -786,7 +789,7 @@ class Bombardier30Transformer(Mantis50Transformer):
     def prepare_step_aux(self, sub_slices: list[tuple[int, Any, slice]]) -> list[dict[str, Any]]:
         """Build document-aligned counterfactual twin negatives before splitting microbatches & global sup denom."""
         mb_neg_cache: dict[int, torch.Tensor] = {}
-        global_sup_valid = 0
+        global_sup_t: torch.Tensor | None = None
         slice_neg_ids: list[torch.Tensor | None] = []
         need_aux = self.cfg.contrast_loss_coeff > 0.0 or self.cfg.monotone_loss_coeff > 0.0
         cap = int(self.cfg.n_sup_train)
@@ -831,17 +834,17 @@ class Bombardier30Transformer(Mantis50Transformer):
                 if pos_idx.shape[1] > 0:
                     y_sub = tgt_sl.gather(1, pos_idx)
                     sup_valid = pos_mask & y_sub.ne(-100) & active_sl.gather(1, pos_idx)
-                    global_sup_valid += int(sup_valid.sum().item())
+                    cnt_t = sup_valid.sum(dtype=torch.float32)
+                    global_sup_t = cnt_t if global_sup_t is None else (global_sup_t + cnt_t)
             slice_neg_ids.append(neg_sl)
 
-        sup_denom = float(global_sup_valid) if global_sup_valid > 0 else None
         out: list[dict[str, Any]] = []
         for neg_sl in slice_neg_ids:
             kw: dict[str, Any] = {}
             if neg_sl is not None:
                 kw["aux_neg_ids"] = neg_sl
-            if sup_denom is not None:
-                kw["aux_sup_denom"] = sup_denom
+            if global_sup_t is not None:
+                kw["aux_sup_denom"] = global_sup_t
             out.append(kw)
         return out
 
@@ -1297,7 +1300,7 @@ class Bombardier30Transformer(Mantis50Transformer):
         aux_domains: list[str] | None = None,
         aux_neg_ids: torch.Tensor | None = None,
         aux_neg_emb: torch.Tensor | None = None,
-        aux_sup_denom: float | None = None,
+        aux_sup_denom: float | torch.Tensor | None = None,
     ) -> tuple[torch.Tensor | None, None, dict[str, Any] | None]:
         """Run Bombardier-30M returning `(final_hidden, None, diagnostics)` (or `(None, None, None)` if `prefix_only`)."""
         del normalize, alpha
@@ -1319,7 +1322,8 @@ class Bombardier30Transformer(Mantis50Transformer):
             valid_bool = active_mask.to(device=device, dtype=torch.bool)
             if valid_bool.shape != (b, t):
                 raise ValueError(f"Expected active_mask shape {(b, t)}, got {tuple(valid_bool.shape)}")
-            diag_mask = valid_bool if bool(valid_bool.any().item()) else None
+            if return_diagnostics:
+                diag_mask = valid_bool if bool(valid_bool.any().item()) else None
 
         start_pos = 0 if cache is None else cache.seq_len
         end_pos = start_pos + t
@@ -1417,17 +1421,12 @@ class Bombardier30Transformer(Mantis50Transformer):
 
                     if not is_subset:
                         h_refined = h_sub_ref
-                    elif b == 1 or bool(pos_mask.all().item()):
-                        h_refined = h_0.clone()
-                        h_refined.scatter_(1, pos_idx.unsqueeze(-1).expand_as(h_sub_ref), h_sub_ref)
                     else:
-                        # Batched subset with heterogeneous active lengths: write ONLY unique valid indices!
-                        h_refined = h_0.clone()
-                        for bi in range(b):
-                            n_b = int(pos_mask[bi].sum().item())
-                            if n_b > 0:
-                                idx_b = pos_idx[bi, :n_b]
-                                h_refined[bi, idx_b] = h_sub_ref[bi, :n_b]
+                        # Branchless exact scatter: invalid padded slots write to dummy scratch column `t`
+                        safe_scatter_idx = torch.where(pos_mask, pos_idx, torch.full_like(pos_idx, t))
+                        buf = F.pad(h_0, (0, 0, 0, 1))
+                        buf.scatter_(1, safe_scatter_idx.unsqueeze(-1).expand_as(h_sub_ref), h_sub_ref)
+                        h_refined = buf[:, :t]
 
                     # Contrastive Basin + Full-Step Strict Monotone Descent auxiliary losses during training
                     if is_train_grad and aux_targets is not None and (
@@ -1437,147 +1436,153 @@ class Bombardier30Transformer(Mantis50Transformer):
                         sup_valid = pos_mask & y_sub.ne(-100)
                         if valid_bool is not None:
                             sup_valid = sup_valid & valid_bool.gather(1, pos_idx)
-                        local_valid_cnt = int(sup_valid.sum().item())
-                        if local_valid_cnt > 0:
-                            denom_sup = float(aux_sup_denom) if aux_sup_denom is not None else float(local_valid_cnt)
-                            assert k_exp is not None and v_exp is not None
-                            km_d, vm_d = k_exp.detach(), v_exp.detach()
-                            kv_raw_d = (k_mem_full.detach(), v_mem_full.detach())
-                            inv_snap = self.critic.snapshot_inv_sigmas()
+                        sup_m = sup_valid.float()
+                        if aux_sup_denom is not None:
+                            denom_sup = (
+                                aux_sup_denom.to(device=device, dtype=torch.float32).clamp_min(1.0)
+                                if isinstance(aux_sup_denom, torch.Tensor)
+                                else max(float(aux_sup_denom), 1.0)
+                            )
+                        else:
+                            denom_sup = sup_m.sum().clamp_min(1.0)
+                        assert k_exp is not None and v_exp is not None
+                        km_d, vm_d = k_exp.detach(), v_exp.detach()
+                        kv_raw_d = (k_mem_full.detach(), v_mem_full.detach())
+                        inv_snap = self.critic.snapshot_inv_sigmas()
 
-                            def _critic_1st_order(h_in: torch.Tensor) -> torch.Tensor:
-                                if is_energy_patched:
-                                    return self.critic.energy(h_in, km_d, vm_d, q_cos, q_sin, attn_mask)
-                                return self.critic.energy(
-                                    h_in,
-                                    km_d,
-                                    vm_d,
-                                    q_cos,
-                                    q_sin,
-                                    attn_mask,
-                                    k_bounds=k_bounds,
-                                    kv_raw=kv_raw_d,
-                                    allow_custom_1st_order=True,
-                                    kernels=self.kernels,
-                                    inv_sigmas_per_blk=inv_snap,
+                        def _critic_1st_order(h_in: torch.Tensor) -> torch.Tensor:
+                            if is_energy_patched:
+                                return self.critic.energy(h_in, km_d, vm_d, q_cos, q_sin, attn_mask)
+                            return self.critic.energy(
+                                h_in,
+                                km_d,
+                                vm_d,
+                                q_cos,
+                                q_sin,
+                                attn_mask,
+                                k_bounds=k_bounds,
+                                kv_raw=kv_raw_d,
+                                allow_custom_1st_order=True,
+                                kernels=self.kernels,
+                                inv_sigmas_per_blk=inv_snap,
+                            )
+
+                        with torch.autocast(device_type=device.type, enabled=False):
+                            aux_total = torch.zeros((), device=device, dtype=torch.float32)
+                            do_contrast = self.cfg.contrast_loss_coeff > 0.0
+                            do_mono = self.cfg.monotone_loss_coeff > 0.0 and len(e_trace) >= 2
+                            use_mono_ckpt = self.cfg.grad_checkpoint_burrow
+
+                            c_inputs: list[torch.Tensor] = []
+                            if do_contrast:
+                                y_safe = y_sub.clamp(min=0, max=self.cfg.vocab_size - 1)
+                                h_pos = parameter_free_rms(
+                                    self.base.tok_emb.weight[y_safe].detach().float(), self.cfg.rmsnorm_eps
+                                )
+                                h_neg1 = h_sub_0.detach().float()
+                                h_neg2 = parameter_free_rms(
+                                    h_neg1 + float(self.cfg.neg_noise_std) * torch.randn_like(h_neg1),
+                                    self.cfg.rmsnorm_eps,
                                 )
 
-                            with torch.autocast(device_type=device.type, enabled=False):
-                                aux_total = torch.zeros((), device=device, dtype=torch.float32)
-                                do_contrast = self.cfg.contrast_loss_coeff > 0.0
-                                do_mono = self.cfg.monotone_loss_coeff > 0.0 and len(e_trace) >= 2
-                                use_mono_ckpt = self.cfg.grad_checkpoint_burrow
-
-                                c_inputs: list[torch.Tensor] = []
-                                if do_contrast:
-                                    y_safe = y_sub.clamp(min=0, max=self.cfg.vocab_size - 1)
-                                    h_pos = parameter_free_rms(
-                                        self.base.tok_emb.weight[y_safe].detach().float(), self.cfg.rmsnorm_eps
+                                # Third negative: aligned counterfactual twin wrong-answer embedding when available!
+                                eff_neg_ids = aux_neg_ids
+                                if eff_neg_ids is None and b >= 2 and aux_domains is not None:
+                                    eff_neg_ids = _build_aligned_twin_neg_ids(
+                                        input_ids, aux_targets, aux_roles, aux_domains, doc_ids, valid_bool
                                     )
-                                    h_neg1 = h_sub_0.detach().float()
-                                    h_neg2 = parameter_free_rms(
-                                        h_neg1 + float(self.cfg.neg_noise_std) * torch.randn_like(h_neg1),
-                                        self.cfg.rmsnorm_eps,
+                                y_roll = torch.roll(y_safe, shifts=1, dims=-1)
+                                y_roll = torch.where(y_roll == y_safe, (y_safe + 1) % self.cfg.vocab_size, y_roll)
+                                if eff_neg_ids is not None:
+                                    neg_sub = eff_neg_ids.to(device=device, dtype=torch.long).gather(1, pos_idx)
+                                    has_twin_neg = (neg_sub >= 0) & (neg_sub < self.cfg.vocab_size) & (neg_sub != y_safe)
+                                    y_wrong = torch.where(has_twin_neg, neg_sub.clamp(min=0, max=self.cfg.vocab_size - 1), y_roll)
+                                else:
+                                    y_wrong = y_roll
+                                h_neg3 = parameter_free_rms(
+                                    self.base.tok_emb.weight[y_wrong].detach().float(), self.cfg.rmsnorm_eps
+                                )
+                                if aux_neg_emb is not None:
+                                    emb_sub = aux_neg_emb.to(device=device, dtype=torch.float32).detach().gather(
+                                        1, pos_idx.unsqueeze(-1).expand(b, pos_idx.shape[1], self.cfg.d_model)
                                     )
-
-                                    # Third negative: aligned counterfactual twin wrong-answer embedding when available!
-                                    eff_neg_ids = aux_neg_ids
-                                    if eff_neg_ids is None and b >= 2 and aux_domains is not None:
-                                        eff_neg_ids = _build_aligned_twin_neg_ids(
-                                            input_ids, aux_targets, aux_roles, aux_domains, doc_ids, valid_bool
-                                        )
-                                    y_roll = torch.roll(y_safe, shifts=1, dims=-1)
-                                    y_roll = torch.where(y_roll == y_safe, (y_safe + 1) % self.cfg.vocab_size, y_roll)
-                                    if eff_neg_ids is not None:
-                                        neg_sub = eff_neg_ids.to(device=device, dtype=torch.long).gather(1, pos_idx)
-                                        has_twin_neg = (neg_sub >= 0) & (neg_sub < self.cfg.vocab_size) & (neg_sub != y_safe)
-                                        y_wrong = torch.where(has_twin_neg, neg_sub.clamp(min=0, max=self.cfg.vocab_size - 1), y_roll)
-                                    else:
-                                        y_wrong = y_roll
-                                    h_neg3 = parameter_free_rms(
-                                        self.base.tok_emb.weight[y_wrong].detach().float(), self.cfg.rmsnorm_eps
+                                    has_emb = emb_sub.pow(2).sum(dim=-1, keepdim=True) > 0.0
+                                    h_neg3 = torch.where(
+                                        has_emb, parameter_free_rms(emb_sub, self.cfg.rmsnorm_eps), h_neg3
                                     )
-                                    if aux_neg_emb is not None:
-                                        emb_sub = aux_neg_emb.to(device=device, dtype=torch.float32).detach().gather(
-                                            1, pos_idx.unsqueeze(-1).expand(b, pos_idx.shape[1], self.cfg.d_model)
-                                        )
-                                        has_emb = emb_sub.pow(2).sum(dim=-1, keepdim=True) > 0.0
-                                        h_neg3 = torch.where(
-                                            has_emb, parameter_free_rms(emb_sub, self.cfg.rmsnorm_eps), h_neg3
-                                        )
-                                    c_inputs = [h_pos, h_neg1, h_neg2, h_neg3]
+                                c_inputs = [h_pos, h_neg1, h_neg2, h_neg3]
 
-                                if use_custom_critic and not is_energy_patched:
-                                    # Batch all independent 1st-order critic calls sharing (K_mem, V_mem, k_bounds) into ONE pass!
-                                    e_mono_pre: list[torch.Tensor] = []
-                                    if do_contrast and do_mono and prefix_states and not use_mono_ckpt:
-                                        all_in = torch.cat(c_inputs + prefix_states, dim=0)
-                                        all_e = _critic_1st_order(all_in).split(b, dim=0)
-                                        e_pos, e_n1, e_n2, e_n3 = all_e[0], all_e[1], all_e[2], all_e[3]
-                                        e_mono_pre = list(all_e[4:])
-                                    else:
-                                        if do_contrast:
-                                            e_pos, e_n1, e_n2, e_n3 = _critic_1st_order(torch.cat(c_inputs, dim=0)).split(b, dim=0)
-                                        if do_mono and prefix_states:
-                                            if use_mono_ckpt:
-                                                e_mono_pre = list(
-                                                    checkpoint(_critic_1st_order, torch.cat(prefix_states, dim=0), use_reentrant=False).split(b, dim=0)
-                                                )
-                                            else:
-                                                e_mono_pre = list(_critic_1st_order(torch.cat(prefix_states, dim=0)).split(b, dim=0))
-
-                                    if do_contrast:
-                                        m_c = float(self.cfg.contrast_margin)
-                                        l_c_tok = e_pos + (
-                                            F.relu(m_c - e_n1 + e_pos)
-                                            + F.relu(m_c - e_n2 + e_pos)
-                                            + F.relu(m_c - e_n3 + e_pos)
-                                        ) / 3.0
-                                        aux_total = aux_total + float(self.cfg.contrast_loss_coeff) * (
-                                            l_c_tok[sup_valid].sum() / denom_sup
-                                        )
-                                    if do_mono:
-                                        e_mono = e_mono_pre + list(e_trace[len(prefix_states) :])
-                                        m_m = float(self.cfg.monotone_margin)
-                                        mono_tok = torch.zeros_like(e_mono[0])
-                                        for ri in range(1, len(e_mono)):
-                                            mono_tok = mono_tok + F.relu(e_mono[ri] - e_mono[ri - 1] + m_m)
-                                        aux_total = aux_total + float(self.cfg.monotone_loss_coeff) * (
-                                            mono_tok[sup_valid].sum() / denom_sup
-                                        )
+                            if use_custom_critic and not is_energy_patched:
+                                # Batch all independent 1st-order critic calls sharing (K_mem, V_mem, k_bounds) into ONE pass!
+                                e_mono_pre: list[torch.Tensor] = []
+                                if do_contrast and do_mono and prefix_states and not use_mono_ckpt:
+                                    all_in = torch.cat(c_inputs + prefix_states, dim=0)
+                                    all_e = _critic_1st_order(all_in).split(b, dim=0)
+                                    e_pos, e_n1, e_n2, e_n3 = all_e[0], all_e[1], all_e[2], all_e[3]
+                                    e_mono_pre = list(all_e[4:])
                                 else:
                                     if do_contrast:
-                                        e_pos = _critic_1st_order(c_inputs[0])
-                                        e_n1 = _critic_1st_order(c_inputs[1])
-                                        e_n2 = _critic_1st_order(c_inputs[2])
-                                        e_n3 = _critic_1st_order(c_inputs[3])
-                                        m_c = float(self.cfg.contrast_margin)
-                                        l_c_tok = e_pos + (
-                                            F.relu(m_c - e_n1 + e_pos)
-                                            + F.relu(m_c - e_n2 + e_pos)
-                                            + F.relu(m_c - e_n3 + e_pos)
-                                        ) / 3.0
-                                        aux_total = aux_total + float(self.cfg.contrast_loss_coeff) * (
-                                            l_c_tok[sup_valid].sum() / denom_sup
-                                        )
+                                        e_pos, e_n1, e_n2, e_n3 = _critic_1st_order(torch.cat(c_inputs, dim=0)).split(b, dim=0)
+                                    if do_mono and prefix_states:
+                                        if use_mono_ckpt:
+                                            e_mono_pre = list(
+                                                checkpoint(_critic_1st_order, torch.cat(prefix_states, dim=0), use_reentrant=False).split(b, dim=0)
+                                            )
+                                        else:
+                                            e_mono_pre = list(_critic_1st_order(torch.cat(prefix_states, dim=0)).split(b, dim=0))
 
-                                    if do_mono:
-                                        e_mono = []
-                                        for h_pre in prefix_states:
-                                            if use_mono_ckpt:
-                                                e_pre = checkpoint(_critic_1st_order, h_pre, use_reentrant=False)
-                                            else:
-                                                e_pre = _critic_1st_order(h_pre)
-                                            e_mono.append(e_pre)
-                                        e_mono.extend(e_trace[len(prefix_states) :])
-                                        m_m = float(self.cfg.monotone_margin)
-                                        mono_tok = torch.zeros_like(e_mono[0])
-                                        for ri in range(1, len(e_mono)):
-                                            mono_tok = mono_tok + F.relu(e_mono[ri] - e_mono[ri - 1] + m_m)
-                                        aux_total = aux_total + float(self.cfg.monotone_loss_coeff) * (
-                                            mono_tok[sup_valid].sum() / denom_sup
-                                        )
-                                self._last_microbatch_aux = aux_total
+                                if do_contrast:
+                                    m_c = float(self.cfg.contrast_margin)
+                                    l_c_tok = e_pos + (
+                                        F.relu(m_c - e_n1 + e_pos)
+                                        + F.relu(m_c - e_n2 + e_pos)
+                                        + F.relu(m_c - e_n3 + e_pos)
+                                    ) / 3.0
+                                    aux_total = aux_total + float(self.cfg.contrast_loss_coeff) * (
+                                        (l_c_tok * sup_m).sum() / denom_sup
+                                    )
+                                if do_mono:
+                                    e_mono = e_mono_pre + list(e_trace[len(prefix_states) :])
+                                    m_m = float(self.cfg.monotone_margin)
+                                    mono_tok = torch.zeros_like(e_mono[0])
+                                    for ri in range(1, len(e_mono)):
+                                        mono_tok = mono_tok + F.relu(e_mono[ri] - e_mono[ri - 1] + m_m)
+                                    aux_total = aux_total + float(self.cfg.monotone_loss_coeff) * (
+                                        (mono_tok * sup_m).sum() / denom_sup
+                                    )
+                            else:
+                                if do_contrast:
+                                    e_pos = _critic_1st_order(c_inputs[0])
+                                    e_n1 = _critic_1st_order(c_inputs[1])
+                                    e_n2 = _critic_1st_order(c_inputs[2])
+                                    e_n3 = _critic_1st_order(c_inputs[3])
+                                    m_c = float(self.cfg.contrast_margin)
+                                    l_c_tok = e_pos + (
+                                        F.relu(m_c - e_n1 + e_pos)
+                                        + F.relu(m_c - e_n2 + e_pos)
+                                        + F.relu(m_c - e_n3 + e_pos)
+                                    ) / 3.0
+                                    aux_total = aux_total + float(self.cfg.contrast_loss_coeff) * (
+                                        (l_c_tok * sup_m).sum() / denom_sup
+                                    )
+
+                                if do_mono:
+                                    e_mono = []
+                                    for h_pre in prefix_states:
+                                        if use_mono_ckpt:
+                                            e_pre = checkpoint(_critic_1st_order, h_pre, use_reentrant=False)
+                                        else:
+                                            e_pre = _critic_1st_order(h_pre)
+                                        e_mono.append(e_pre)
+                                    e_mono.extend(e_trace[len(prefix_states) :])
+                                    m_m = float(self.cfg.monotone_margin)
+                                    mono_tok = torch.zeros_like(e_mono[0])
+                                    for ri in range(1, len(e_mono)):
+                                        mono_tok = mono_tok + F.relu(e_mono[ri] - e_mono[ri - 1] + m_m)
+                                    aux_total = aux_total + float(self.cfg.monotone_loss_coeff) * (
+                                        (mono_tok * sup_m).sum() / denom_sup
+                                    )
+                            self._last_microbatch_aux = aux_total
 
             if return_diagnostics and len(e_trace) >= 2:
                 with torch.no_grad():
@@ -1644,7 +1649,7 @@ class Bombardier30Transformer(Mantis50Transformer):
         aux_domains: list[str] | None = None,
         aux_neg_ids: torch.Tensor | None = None,
         aux_neg_emb: torch.Tensor | None = None,
-        aux_sup_denom: float | None = None,
+        aux_sup_denom: float | torch.Tensor | None = None,
     ) -> tuple[torch.Tensor | None, torch.Tensor | None, dict[str, Any] | None]:
         """Forward pass returning `(logits, loss_or_None, diagnostics)`."""
         standalone_aux = self.training and torch.is_grad_enabled() and targets is not None and aux_targets is None

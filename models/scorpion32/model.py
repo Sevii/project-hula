@@ -323,7 +323,10 @@ def _infer_twin_edit_mask(
     """
     b, t = input_ids.shape
     out = torch.zeros((b, t), dtype=torch.bool, device=input_ids.device)
-    if b < 2 or len(domains) != b:
+    if b < 2 or len(domains) != b or not any(
+        domains[2 * p] == domains[2 * p + 1] and domains[2 * p] in TWIN_DOMAINS
+        for p in range(b // 2)
+    ):
         return out
 
     inp_cpu = input_ids.detach().cpu().tolist()
@@ -575,9 +578,10 @@ class Scorpion32Transformer(Mantis50Transformer):
 
     def prepare_step_aux(self, sub_slices: list[tuple[int, Any, slice]]) -> list[dict[str, Any]]:
         """Compute separate global eligible denominators for conflict BCE and twin edit-span loss across all slices."""
-        global_conf_tokens = 0
+        global_conf_t: torch.Tensor | None = None
         global_edit_queries = 0
         slice_edit_masks: list[torch.Tensor | None] = []
+        slice_edit_precomp: list[tuple[list[tuple[int, torch.Tensor, torch.Tensor, torch.Tensor]], int] | None] = []
 
         need_conf = self.cfg.conflict_loss_coeff > 0.0
         need_edit = self.cfg.edit_span_loss_coeff > 0.0
@@ -593,31 +597,39 @@ class Scorpion32Transformer(Mantis50Transformer):
 
             if need_conf and roles_sl is not None:
                 conf_mask = (roles_sl == ROLE_ANSWER) & active & (tgt != -100)
-                global_conf_tokens += int(conf_mask.sum().item())
+                cnt_t = conf_mask.sum(dtype=torch.float32)
+                global_conf_t = cnt_t if global_conf_t is None else (global_conf_t + cnt_t)
 
             em_sl: torch.Tensor | None = None
+            precomp_sl: tuple[list[tuple[int, torch.Tensor, torch.Tensor, torch.Tensor]], int] | None = None
             if need_edit and roles_sl is not None and doms_sl is not None:
-                doc_ids = compute_doc_ids(inp, eos_id=self.cfg.eos_id) if self.cfg.intra_doc_mask else None
                 raw_em = getattr(mb, "edit_mask", None)
-                if raw_em is not None:
-                    em_sl = raw_em[sl].to(device=inp.device, dtype=torch.bool)
-                elif any(d in TWIN_DOMAINS for d in doms_sl):
-                    em_sl = _infer_twin_edit_mask(inp, tgt, roles_sl, doms_sl, doc_ids, active)
-                if em_sl is not None:
-                    global_edit_queries += _count_eligible_edit_queries(
-                        tgt, roles_sl, doms_sl, doc_ids, active, em_sl
-                    )
+                has_twins = any(d in TWIN_DOMAINS for d in doms_sl)
+                if raw_em is not None or has_twins:
+                    doc_ids = compute_doc_ids(inp, eos_id=self.cfg.eos_id) if self.cfg.intra_doc_mask else None
+                    if raw_em is not None:
+                        em_sl = raw_em[sl].to(device=inp.device, dtype=torch.bool)
+                    else:
+                        em_sl = _infer_twin_edit_mask(inp, tgt, roles_sl, doms_sl, doc_ids, active)
+                    if em_sl is not None:
+                        rows_sl, count_sl = _precompute_twin_edit_rows(
+                            tgt, roles_sl, doms_sl, doc_ids, active, em_sl
+                        )
+                        precomp_sl = (rows_sl, count_sl)
+                        global_edit_queries += count_sl
             slice_edit_masks.append(em_sl)
+            slice_edit_precomp.append(precomp_sl)
 
-        conf_denom = float(global_conf_tokens) if global_conf_tokens > 0 else None
         edit_denom = float(global_edit_queries) if global_edit_queries > 0 else None
         out: list[dict[str, Any]] = []
-        for em_sl in slice_edit_masks:
+        for em_sl, precomp_sl in zip(slice_edit_masks, slice_edit_precomp, strict=True):
             kw: dict[str, Any] = {}
             if em_sl is not None:
                 kw["aux_edit_mask"] = em_sl
-            if conf_denom is not None:
-                kw["aux_conflict_denom"] = conf_denom
+            if precomp_sl is not None:
+                kw["aux_edit_precomp"] = precomp_sl
+            if global_conf_t is not None:
+                kw["aux_conflict_denom"] = global_conf_t
             if edit_denom is not None:
                 kw["aux_edit_denom"] = edit_denom
             out.append(kw)
@@ -738,7 +750,7 @@ class Scorpion32Transformer(Mantis50Transformer):
         aux_roles: torch.Tensor | None = None,
         aux_domains: list[str] | None = None,
         aux_edit_mask: torch.Tensor | None = None,
-        aux_conflict_denom: float | None = None,
+        aux_conflict_denom: float | torch.Tensor | None = None,
         aux_edit_denom: float | None = None,
         valid_mask: torch.Tensor | None = None,
         compute_aux: bool = False,
@@ -977,8 +989,26 @@ class Scorpion32Transformer(Mantis50Transformer):
                     conf_mask = (aux_roles == ROLE_ANSWER) & (aux_targets != -100)
                     if valid_mask is not None:
                         conf_mask = conf_mask & valid_mask
-                    conf_count = int(conf_mask.sum().item())
-                if conf_count > 0:
+                    conf_count = -1 if aux_conflict_denom is not None else int(conf_mask.sum().item())
+                if conf_count < 0:
+                    # Branchless masked GPU BCE (zero host syncs when global aux_conflict_denom is supplied)
+                    with torch.autocast(device_type=lanes.device.type, enabled=False):
+                        conf_m = conf_mask.float()
+                        conf_tgt = (top1_ids != aux_targets).float()
+                        conf_bce_sum = (
+                            F.binary_cross_entropy_with_logits(
+                                conflict_logit.float(), conf_tgt, reduction="none"
+                            )
+                            * conf_m
+                        ).sum()
+                        if isinstance(aux_conflict_denom, torch.Tensor):
+                            denom_safe = aux_conflict_denom.to(
+                                device=lanes.device, dtype=torch.float32
+                            ).clamp_min(1.0)
+                        else:
+                            denom_safe = max(float(aux_conflict_denom), 1.0)  # type: ignore[arg-type]
+                        aux_loss = aux_loss + float(self.cfg.conflict_loss_coeff) * (conf_bce_sum / denom_safe)
+                elif conf_count > 0:
                     denom_conf = float(aux_conflict_denom) if aux_conflict_denom is not None else float(conf_count)
                     if denom_conf > 0.0:
                         with torch.autocast(device_type=lanes.device.type, enabled=False):
@@ -1034,7 +1064,8 @@ class Scorpion32Transformer(Mantis50Transformer):
         aux_roles: torch.Tensor | None = None,
         aux_domains: list[str] | None = None,
         aux_edit_mask: torch.Tensor | None = None,
-        aux_conflict_denom: float | None = None,
+        aux_edit_precomp: tuple[list[tuple[int, torch.Tensor, torch.Tensor, torch.Tensor]], int] | None = None,
+        aux_conflict_denom: float | torch.Tensor | None = None,
         aux_edit_denom: float | None = None,
     ) -> tuple[torch.Tensor | None, None, dict[str, Any] | None]:
         """Forward pass returning `(final_hidden, None, diagnostics)` (or `(None, None, None)` if `prefix_only`)."""
@@ -1191,11 +1222,15 @@ class Scorpion32Transformer(Mantis50Transformer):
                 conf_mask_pre = (aux_roles == ROLE_ANSWER) & (aux_targets != -100)
                 if valid_bool is not None:
                     conf_mask_pre = conf_mask_pre & valid_bool
-                conf_count_pre = int(conf_mask_pre.sum().item())
+                # Use branchless masked GPU path (-1 sentinel) when global denom is supplied (zero host syncs!)
+                conf_count_pre = -1 if aux_conflict_denom is not None else int(conf_mask_pre.sum().item())
             if self.cfg.edit_span_loss_coeff > 0.0 and eff_edit_mask is not None and cache is None:
-                edit_precomp_rows, edit_precomp_count = _precompute_twin_edit_rows(
-                    aux_targets, aux_roles, aux_domains, doc_ids, valid_bool, eff_edit_mask
-                )
+                if aux_edit_precomp is not None:
+                    edit_precomp_rows, edit_precomp_count = aux_edit_precomp
+                else:
+                    edit_precomp_rows, edit_precomp_count = _precompute_twin_edit_rows(
+                        aux_targets, aux_roles, aux_domains, doc_ids, valid_bool, eff_edit_mask
+                    )
                 if edit_precomp_count > 0:
                     n_rep = self.cfg.n_q_heads // self.cfg.n_kv_heads
                     with torch.autocast(device_type=input_ids.device.type, enabled=False):
@@ -1409,7 +1444,8 @@ class Scorpion32Transformer(Mantis50Transformer):
         aux_roles: torch.Tensor | None = None,
         aux_domains: list[str] | None = None,
         aux_edit_mask: torch.Tensor | None = None,
-        aux_conflict_denom: float | None = None,
+        aux_edit_precomp: tuple[list[tuple[int, torch.Tensor, torch.Tensor, torch.Tensor]], int] | None = None,
+        aux_conflict_denom: float | torch.Tensor | None = None,
         aux_edit_denom: float | None = None,
     ) -> tuple[torch.Tensor | None, torch.Tensor | None, dict[str, Any] | None]:
         eff_aux_targets = aux_targets if aux_targets is not None else targets
@@ -1433,6 +1469,7 @@ class Scorpion32Transformer(Mantis50Transformer):
             aux_roles=aux_roles,
             aux_domains=aux_domains,
             aux_edit_mask=aux_edit_mask,
+            aux_edit_precomp=aux_edit_precomp,
             aux_conflict_denom=aux_conflict_denom,
             aux_edit_denom=aux_edit_denom,
         )

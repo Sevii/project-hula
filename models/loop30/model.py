@@ -18,7 +18,16 @@ import torch.nn.functional as F
 import models.loop30.kernels  # noqa: F401  # Ensure Loop30 ops are registered
 from models.loop30.config import Loop30ModelConfig
 from models.loop30.kernels.reference import measure_pass2_local_mass_chunked
-from shared.blocks import RMSNorm, TransformerBlock, build_rope_cache, tensor_rms
+from shared.blocks import (
+    RMSNorm,
+    TransformerBlock,
+    build_intra_doc_block_mask,
+    build_intra_doc_dense_mask,
+    build_rope_cache,
+    compute_doc_ids,
+    intra_doc_sdpa,
+    tensor_rms,
+)
 from shared.kernels.registry import KernelConfig, get_op
 
 
@@ -224,6 +233,10 @@ class Loop30Transformer(nn.Module):
     def count_parameters(self) -> int:
         return sum(p.numel() for p in self.parameters())
 
+    def all_blocks(self) -> list[TransformerBlock]:
+        """Return all distinct transformer blocks in Stage-1 sequential order."""
+        return [*self.input_blocks, *self.core_blocks, *self.output_blocks]
+
     def param_groups(
         self,
         weight_decay: float,
@@ -288,6 +301,8 @@ class Loop30Transformer(nn.Module):
         global_layer_idx: int = 0,
         start_pos: int = 0,
         return_kv: bool = False,
+        block_mask: Any = None,
+        dense_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor] | None]:
         rmsnorm_b = self.kernels.backend_for("rmsnorm")
         rope_b = self.kernels.backend_for("rope")
@@ -299,6 +314,8 @@ class Loop30Transformer(nn.Module):
             k_att, v_att = cache.update_global(global_layer_idx, k, v, start_pos)
             is_causal = q.shape[2] > 1 and start_pos == 0
             attn_out = F.scaled_dot_product_attention(q, k_att, v_att, is_causal=is_causal, enable_gqa=True)
+        elif block_mask is not None or dense_mask is not None:
+            attn_out = intra_doc_sdpa(q, k, v, block_mask=block_mask, dense_mask=dense_mask, is_causal=True)
         else:
             attn_out = F.scaled_dot_product_attention(q, k, v, is_causal=True, enable_gqa=True)
         x = x + blk.attn_out_proj(attn_out)
@@ -432,6 +449,8 @@ class Loop30Transformer(nn.Module):
         cache: Loop30KVCache | None = None,
         gate_override: dict[str, Any] | None = None,
         collect_diagnostics: bool = False,
+        intra_doc_mask: bool | None = None,
+        use_flex_mask: bool = True,
     ) -> tuple[torch.Tensor, dict[str, Any] | None]:
         b, t = input_ids.shape
         start_pos = 0 if cache is None else cache.seq_len
@@ -442,6 +461,18 @@ class Loop30Transformer(nn.Module):
         cos = self.rope_cos[:, :, start_pos:end_pos, :]
         sin = self.rope_sin[:, :, start_pos:end_pos, :]
 
+        use_intra = self.cfg.intra_doc_mask if intra_doc_mask is None else bool(intra_doc_mask)
+        block_mask = None
+        dense_mask = None
+        if cache is None and use_intra:
+            if self.cfg.mode != "one_pass":
+                raise ValueError("intra_doc_mask is only supported in one_pass mode")
+            doc_ids = compute_doc_ids(input_ids, eos_id=self.cfg.eos_id)
+            if input_ids.is_cuda and t >= 128 and use_flex_mask:
+                block_mask = build_intra_doc_block_mask(doc_ids)
+            else:
+                dense_mask = build_intra_doc_dense_mask(doc_ids)
+
         diag: dict[str, Any] | None = {"gates": {}, "resid_rms": {}} if collect_diagnostics else None
         p1_updates: dict[str, torch.Tensor] | None = {} if collect_diagnostics else None
 
@@ -450,7 +481,17 @@ class Loop30Transformer(nn.Module):
             diag["resid_rms"]["embed"] = tensor_rms(x)
 
         for i, blk in enumerate(self.input_blocks):
-            x, _ = self._causal_block_forward(blk, x, cos, sin, cache=cache, global_layer_idx=i, start_pos=start_pos)
+            x, _ = self._causal_block_forward(
+                blk,
+                x,
+                cos,
+                sin,
+                cache=cache,
+                global_layer_idx=i,
+                start_pos=start_pos,
+                block_mask=block_mask,
+                dense_mask=dense_mask,
+            )
             if diag is not None:
                 diag["resid_rms"][f"in{i}"] = tensor_rms(x)
 
@@ -464,6 +505,8 @@ class Loop30Transformer(nn.Module):
                     cache=cache,
                     global_layer_idx=self.cfg.n_input_blocks + c_idx,
                     start_pos=start_pos,
+                    block_mask=block_mask,
+                    dense_mask=dense_mask,
                 )
                 if diag is not None:
                     diag["resid_rms"][f"c{c_idx}_p1"] = tensor_rms(x)
@@ -507,7 +550,15 @@ class Loop30Transformer(nn.Module):
         out_base = self.cfg.n_input_blocks + self.cfg.n_core_blocks
         for o_idx, blk in enumerate(self.output_blocks):
             x, _ = self._causal_block_forward(
-                blk, x, cos, sin, cache=cache, global_layer_idx=out_base + o_idx, start_pos=start_pos
+                blk,
+                x,
+                cos,
+                sin,
+                cache=cache,
+                global_layer_idx=out_base + o_idx,
+                start_pos=start_pos,
+                block_mask=block_mask,
+                dense_mask=dense_mask,
             )
             if diag is not None:
                 diag["resid_rms"][f"out{o_idx}"] = tensor_rms(x)
@@ -528,12 +579,16 @@ class Loop30Transformer(nn.Module):
         cache: Loop30KVCache | None = None,
         gate_override: dict[str, Any] | None = None,
         collect_diagnostics: bool = False,
+        intra_doc_mask: bool | None = None,
+        use_flex_mask: bool = True,
     ) -> tuple[torch.Tensor | None, torch.Tensor | None, dict[str, Any] | None]:
         hidden, diag = self.forward_hidden(
             input_ids,
             cache=cache,
             gate_override=gate_override,
             collect_diagnostics=collect_diagnostics,
+            intra_doc_mask=intra_doc_mask,
+            use_flex_mask=use_flex_mask,
         )
         if targets is not None:
             ce_backend = self.kernels.backend_for("cross_entropy")

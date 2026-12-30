@@ -89,82 +89,79 @@ def _build_training_block_plan(
     w = int(canvas_width)
     eff_u = 0 if t < w else (int(phase_u) % w)
     m_cap = max(1, t // w)
-    doc_cpu = doc_ids.detach().cpu().tolist() if doc_ids is not None else None
-    roles_cpu = aux_roles.detach().cpu().tolist() if aux_roles is not None else None
+    ar = torch.arange(t, dtype=torch.long, device=device)
+    ar_b = ar.unsqueeze(0).expand(b, t)
 
-    per_row_blocks: list[list[tuple[int, int]]] = []
-    inv_rows: list[list[int]] = []
+    # 1. Forced cuts: position 0, document boundaries, and exact ROLE_ANSWER starts (100% on-device, zero syncs)
+    is_cut = torch.zeros((b, t), dtype=torch.bool, device=device)
+    is_cut[:, 0] = True
+    if doc_ids is not None and t > 1:
+        is_cut[:, 1:] |= doc_ids[:, 1:] != doc_ids[:, :-1]
+    is_ans_tok: torch.Tensor | None = None
+    if aux_roles is not None:
+        is_ans_tok = aux_roles == ROLE_ANSWER
+        is_cut[:, 0] |= is_ans_tok[:, 0]
+        if t > 1:
+            is_cut[:, 1:] |= is_ans_tok[:, 1:] & (~is_ans_tok[:, :-1])
 
-    for bi in range(b):
-        d_row = doc_cpu[bi] if doc_cpu is not None else None
-        r_row = roles_cpu[bi] if roles_cpu is not None else None
+    # 2. Segment [seg_start, seg_end) for every position p in [0, T)
+    seg_start = torch.cummax(torch.where(is_cut, ar_b, -1), dim=1).values
+    if t > 1:
+        next_cut_pos = torch.where(is_cut[:, 1:], ar_b[:, 1:], t)
+        seg_end_tail = torch.cummin(next_cut_pos.flip(1), dim=1).values.flip(1)
+        seg_end = torch.cat((seg_end_tail, torch.full((b, 1), t, dtype=torch.long, device=device)), dim=1)
+    else:
+        seg_end = torch.full((b, 1), t, dtype=torch.long, device=device)
 
-        # Forced cut points: document starts & exact ROLE_ANSWER starts
-        cuts = {0}
-        if d_row is not None:
-            for p in range(1, t):
-                if d_row[p] != d_row[p - 1]:
-                    cuts.add(p)
-        if r_row is not None:
-            for p in range(t):
-                if r_row[p] == ROLE_ANSWER and (p == 0 or r_row[p - 1] != ROLE_ANSWER):
-                    cuts.add(p)
+    # 3. Block anchors & block lengths (random phase eff_u on plain spans, pinned start on ROLE_ANSWER spans)
+    offset_in_seg = ar_b - seg_start
+    if is_ans_tok is not None:
+        seg_is_ans = is_ans_tok.gather(1, seg_start)
+        adj_off = torch.where(seg_is_ans, offset_in_seg, offset_in_seg - eff_u)
+    else:
+        adj_off = offset_in_seg - eff_u
+    is_anchor = (adj_off >= 0) & ((adj_off % w) == 0)
+    blk_len_all = (seg_end - ar_b).clamp(max=w)
 
-        sorted_cuts = sorted(cuts)
-        sorted_cuts.append(t)
+    # 4. Priority selection up to m_cap (prioritizing blocks containing any ROLE_ANSWER token, then causal order)
+    if is_ans_tok is not None:
+        ans_prefix = torch.cat(
+            (torch.zeros((b, 1), dtype=torch.long, device=device), is_ans_tok.long().cumsum(dim=1)), dim=1
+        )
+        blk_end_all = (ar_b + blk_len_all).clamp(max=t)
+        blk_is_ans = (ans_prefix.gather(1, blk_end_all) - ans_prefix.gather(1, ar_b)) > 0
+        prio = torch.where(is_anchor, torch.where(blk_is_ans, ar_b, t + ar_b), 2 * t + ar_b)
+    else:
+        prio = torch.where(is_anchor, t + ar_b, 2 * t + ar_b)
 
-        raw_blocks: list[tuple[int, int, bool]] = []
-        for seg_idx in range(len(sorted_cuts) - 1):
-            seg_start = sorted_cuts[seg_idx]
-            seg_end = sorted_cuts[seg_idx + 1]
-            # Apply random phase u to every plain/non-answer segment (never shift pinned ROLE_ANSWER starts!)
-            is_ans_start = r_row is not None and r_row[seg_start] == ROLE_ANSWER
-            cur = seg_start if is_ans_start else (seg_start + eff_u)
-            while cur < seg_end:
-                blk_len = min(w, seg_end - cur)
-                blk_is_ans = r_row is not None and any(r_row[p] == ROLE_ANSWER for p in range(cur, cur + blk_len))
-                raw_blocks.append((cur, blk_len, blk_is_ans))
-                cur += blk_len
+    k_sel = min(m_cap, t)
+    top_vals, top_pos = torch.topk(prio, k=k_sel, dim=1, largest=False)
+    kept = top_vals < (2 * t)
+    sort_key = torch.where(kept, top_pos, t + top_pos)
+    order = torch.argsort(sort_key, dim=1)
+    kept_sorted = kept.gather(1, order)
+    pos_sorted = top_pos.gather(1, order)
 
-        if len(raw_blocks) > m_cap:
-            ans_indices = [idx for idx, (_, _, is_ans) in enumerate(raw_blocks) if is_ans]
-            keep_indices = ans_indices[:m_cap]
-            if len(keep_indices) < m_cap:
-                need = m_cap - len(keep_indices)
-                other_indices = [idx for idx, (_, _, is_ans) in enumerate(raw_blocks) if not is_ans]
-                keep_indices.extend(other_indices[:need])
-            keep_indices.sort()
-            blocks = [(raw_blocks[idx][0], raw_blocks[idx][1]) for idx in keep_indices]
-        else:
-            blocks = [(a, blen) for a, blen, _ in raw_blocks]
+    anchor_t = torch.where(kept_sorted, pos_sorted, torch.zeros_like(pos_sorted))
+    blen_t = torch.where(kept_sorted, blk_len_all.gather(1, pos_sorted), torch.zeros_like(pos_sorted))
+    if k_sel < m_cap:
+        pad = m_cap - k_sel
+        anchor_t = F.pad(anchor_t, (0, pad))
+        blen_t = F.pad(blen_t, (0, pad))
 
-        inv = [-1] * t
-        for m_idx, (a, blk_len) in enumerate(blocks):
-            for off in range(blk_len):
-                inv[a + off] = m_idx * w + off
-
-        per_row_blocks.append(blocks)
-        inv_rows.append(inv)
-
-    m_max = max(1, max((len(blks) for blks in per_row_blocks), default=0))
-    anchor_rows: list[list[int]] = []
-    blen_rows: list[list[int]] = []
-    for blks in per_row_blocks:
-        a_row = [a for a, _ in blks]
-        l_row = [blen for _, blen in blks]
-        if len(a_row) < m_max:
-            pad = m_max - len(a_row)
-            a_row.extend([0] * pad)
-            l_row.extend([0] * pad)
-        anchor_rows.append(a_row)
-        blen_rows.append(l_row)
-
-    anchor_t = torch.tensor(anchor_rows, dtype=torch.long, device=device)
-    blen_t = torch.tensor(blen_rows, dtype=torch.long, device=device)
     w_ar = torch.arange(w, dtype=torch.long, device=device).view(1, 1, w)
     pos_t = anchor_t.unsqueeze(-1) + w_ar
     valid_t = w_ar < blen_t.unsqueeze(-1)
-    inv_t = torch.tensor(inv_rows, dtype=torch.long, device=device)
+
+    # 5. Build inverse map inv_t: [B, T] -> flat slot m*W + w (-1 if uncovered) via scratch column t
+    m_cnt = anchor_t.shape[1]
+    flat_pos = pos_t.reshape(b, m_cnt * w)
+    flat_val = valid_t.reshape(b, m_cnt * w)
+    flat_slot = torch.arange(m_cnt * w, dtype=torch.long, device=device).unsqueeze(0).expand(b, m_cnt * w)
+    inv_buf = torch.full((b, t + 1), -1, dtype=torch.long, device=device)
+    scatter_pos = torch.where(flat_val, flat_pos, torch.full_like(flat_pos, t))
+    inv_buf.scatter_(1, scatter_pos, flat_slot)
+    inv_t = inv_buf[:, :t]
     return anchor_t, pos_t, valid_t, inv_t
 
 
@@ -808,7 +805,8 @@ class Portia28Transformer(Mantis50Transformer):
             valid_bool = active_mask.to(device=input_ids.device, dtype=torch.bool)
             if valid_bool.shape != (b, t):
                 raise ValueError(f"Expected active_mask shape {(b, t)}, got {tuple(valid_bool.shape)}")
-            diag_mask = valid_bool if bool(valid_bool.any().item()) else None
+            if return_diagnostics:
+                diag_mask = valid_bool if bool(valid_bool.any().item()) else None
 
         start_pos = 0 if cache is None else cache.seq_len
         end_pos = start_pos + t
@@ -928,16 +926,12 @@ class Portia28Transformer(Mantis50Transformer):
             lanes_for_diag = lanes_slots.reshape(b, m_cnt * w, k_l, d).gather(
                 1, safe_inv.view(b, t, 1, 1).expand(b, t, k_l, d)
             )
-            if not bool(tok_covered.all().item()):
-                pooled = torch.where(tok_covered.unsqueeze(-1), pooled, h_sync)
-                h_exit_sync = torch.where(tok_covered.unsqueeze(-1), h_exit_sync, h_sync)
+            pooled = torch.where(tok_covered.unsqueeze(-1), pooled, h_sync)
+            h_exit_sync = torch.where(tok_covered.unsqueeze(-1), h_exit_sync, h_sync)
 
             # Horizon discount weights `gamma ** w` (0 on uncovered budget-trimmed/phase-skipped tokens)
             horizon_off = (safe_inv % w).to(torch.float32)
-            hw = torch.pow(
-                torch.tensor(float(self.cfg.horizon_gamma), dtype=torch.float32, device=input_ids.device),
-                horizon_off,
-            )
+            hw = torch.pow(float(self.cfg.horizon_gamma), horizon_off)
             self._last_horizon_weights = torch.where(tok_covered, hw, torch.zeros_like(hw))
         else:
             # Eval / cached inference / dense-anchor SFT: each position `p` is an anchor opening a full W=8 canvas
@@ -1028,16 +1022,17 @@ class Portia28Transformer(Mantis50Transformer):
             if tok_covered is not None:
                 acc_mask = acc_mask & tok_covered
             acc_mask = acc_mask & (aux_targets != -100)
-            if bool(acc_mask.any().item()):
-                with torch.no_grad():
-                    pred_ids = F.linear(h_out, self.tok_emb.weight).argmax(dim=-1)
-                    match_tgt = (pred_ids == aux_targets).float()
-                with torch.autocast(device_type=h_out.device.type, enabled=False):
-                    acc_logits = F.linear(
-                        h_out.float(), self.canvas.w_accept.weight.float(), self.canvas.w_accept.bias.float()
-                    ).squeeze(-1)
-                    acc_bce = F.binary_cross_entropy_with_logits(acc_logits[acc_mask], match_tgt[acc_mask])
-                self._last_microbatch_aux = float(self.cfg.accept_loss_coeff) * acc_bce
+            with torch.no_grad():
+                pred_ids = F.linear(h_out, self.tok_emb.weight).argmax(dim=-1)
+                match_tgt = (pred_ids == aux_targets).float()
+            with torch.autocast(device_type=h_out.device.type, enabled=False):
+                acc_logits = F.linear(
+                    h_out.float(), self.canvas.w_accept.weight.float(), self.canvas.w_accept.bias.float()
+                ).squeeze(-1)
+                acc_m = acc_mask.float()
+                acc_per = F.binary_cross_entropy_with_logits(acc_logits, match_tgt, reduction="none")
+                acc_bce = (acc_per * acc_m).sum() / acc_m.sum().clamp_min(1.0)
+            self._last_microbatch_aux = float(self.cfg.accept_loss_coeff) * acc_bce
 
         diag: dict[str, Any] | None = None
         if return_diagnostics:
@@ -1147,15 +1142,12 @@ class Portia28Transformer(Mantis50Transformer):
                 safe_t = torch.where(valid_t, targets, torch.zeros_like(targets))
                 eff_w = hw.to(device=logits.device, dtype=torch.float32) * valid_t.float()
                 denom = eff_w.sum()
-                if float(denom.item()) > 0.0:
-                    per_tok_ce = F.cross_entropy(
-                        logits.float().reshape(-1, logits.shape[-1]),
-                        safe_t.reshape(-1),
-                        reduction="none",
-                    ).view_as(targets)
-                    loss = (per_tok_ce * eff_w).sum() / denom
-                else:
-                    loss = logits.float().sum() * 0.0
+                per_tok_ce = F.cross_entropy(
+                    logits.float().reshape(-1, logits.shape[-1]),
+                    safe_t.reshape(-1),
+                    reduction="none",
+                ).view_as(targets)
+                loss = (per_tok_ce * eff_w).sum() / denom.clamp_min(1.0)
             else:
                 ce_fn = get_op("cross_entropy", self.kernels.backend_for("cross_entropy"))  # type: ignore[arg-type]
                 loss = ce_fn(h_out, self.tok_emb.weight, targets)

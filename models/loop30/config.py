@@ -33,6 +33,8 @@ class Loop30ModelConfig:
     max_seq_len: int = 4_096
     rope_base: float = 10_000.0
     rmsnorm_eps: float = 1e-6
+    eos_id: int = 1
+    intra_doc_mask: bool = False
     local_window: int = 256
     dropout: float = 0.0
     mode: ModelMode = "one_pass"
