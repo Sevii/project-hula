@@ -1,0 +1,96 @@
+# Overnight 1B pretraining batch on nextgen_1b_v1 for PistolShrimp-26M and Nautilus-24M.
+# Runs both GPU preflight gates first (custom sm_120 kernels, <=12 GiB VRAM, isolation & decode parity),
+# then chains each model's fresh 1B pretraining (19,837 updates, ckpt_stable.pt saved at 800M) behind its
+# own preflight so either model can proceed independently if the other gate fails.
+batch: nextgen_1b_v1_pistolshrimp_nautilus_1b
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 30
+
+jobs:
+  - name: pistolshrimp26_nextgen1b_preflight_v1
+    description: "PistolShrimp-26M BF16 preflight on nextgen_1b_v1 (custom sm_120 kernels, mb=4, 20x 65K R=16 <=12 GiB VRAM, isolation & 0-loop decode)"
+    est_min: 6
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    artifact: runs/pistolshrimp26/preflight_nextgen_1b_v1.json
+    cmd:
+      - python
+      - -m
+      - models.pistolshrimp26.preflight
+      - --data-recipe
+      - nextgen_1b_v1
+      - --output
+      - runs/pistolshrimp26/preflight_nextgen_1b_v1.json
+
+  - name: nautilus24_nextgen1b_preflight_v1
+    description: "Nautilus-24M BF16 preflight on nextgen_1b_v1 (custom sm_120 kernels, mb=2, 20x 65K R=16 <=12 GiB VRAM, isolation & cached decode)"
+    est_min: 6
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    artifact: runs/nautilus24/preflight_nextgen_1b_v1.json
+    cmd:
+      - python
+      - -m
+      - models.nautilus24.preflight
+      - --data-recipe
+      - nextgen_1b_v1
+      - --output
+      - runs/nautilus24/preflight_nextgen_1b_v1.json
+
+  - name: pistolshrimp26_nextgen1b_1b_v1
+    description: "Fresh 1B PistolShrimp-26M pretrain on nextgen_1b_v1 (BF16 Muon, pretrain_v2 progressive R=8/12/16, mb=4, custom sm_120 kernels)"
+    depends_on:
+      - pistolshrimp26_nextgen1b_preflight_v1
+    est_min: 330
+    run_dir: runs/pistolshrimp26/pistolshrimp26_nextgen1b_1b_v1
+    artifact: runs/pistolshrimp26/pistolshrimp26_nextgen1b_1b_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.pistolshrimp26.train
+      - --stage
+      - 1b
+      - --data-recipe
+      - nextgen_1b_v1
+      - --run-name
+      - pistolshrimp26_nextgen1b_1b_v1
+      - --pretrain-v2
+      - --micro-batch-size
+      - "4"
+      - --no-grad-ckpt
+      - --kernels
+      - custom
+
+  - name: nautilus24_nextgen1b_1b_v1
+    description: "Fresh 1B Nautilus-24M pretrain on nextgen_1b_v1 (BF16 Muon, pretrain_v2 progressive R=8/12/16, mb=2, custom sm_120 kernels)"
+    depends_on:
+      - nautilus24_nextgen1b_preflight_v1
+    est_min: 390
+    run_dir: runs/nautilus24/nautilus24_nextgen1b_1b_v1
+    artifact: runs/nautilus24/nautilus24_nextgen1b_1b_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.nautilus24.train
+      - --stage
+      - 1b
+      - --data-recipe
+      - nextgen_1b_v1
+      - --run-name
+      - nautilus24_nextgen1b_1b_v1
+      - --pretrain-v2
+      - --micro-batch-size
+      - "2"
+      - --no-grad-ckpt
+      - --kernels
+      - custom

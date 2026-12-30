@@ -1,0 +1,50 @@
+# Nautilus-24M preflight + fresh 1B pretraining on nextgen_1b_v1 with custom sm_120 kernels.
+batch: nautilus24_nextgen1b_1b
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 20
+
+jobs:
+  - name: nautilus24_nextgen1b_preflight_v1
+    description: "Nautilus-24M BF16 preflight on nextgen_1b_v1 (custom sm_120 kernels, mb=2, 20x 65K R=16 <=12 GiB VRAM, isolation & cached decode)"
+    est_min: 5
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    artifact: runs/nautilus24/preflight_nextgen_1b_v1.json
+    cmd:
+      - python
+      - -m
+      - models.nautilus24.preflight
+      - --data-recipe
+      - nextgen_1b_v1
+      - --output
+      - runs/nautilus24/preflight_nextgen_1b_v1.json
+
+  - name: nautilus24_nextgen1b_1b_v1
+    description: "Fresh 1B Nautilus-24M pretrain on nextgen_1b_v1 (BF16 Muon, pretrain_v2 progressive R=8/12/16, mb=2, custom sm_120 kernels)"
+    depends_on:
+      - nautilus24_nextgen1b_preflight_v1
+    est_min: 360
+    run_dir: runs/nautilus24/nautilus24_nextgen1b_1b_v1
+    artifact: runs/nautilus24/nautilus24_nextgen1b_1b_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.nautilus24.train
+      - --stage
+      - 1b
+      - --data-recipe
+      - nextgen_1b_v1
+      - --run-name
+      - nautilus24_nextgen1b_1b_v1
+      - --pretrain-v2
+      - --micro-batch-size
+      - "2"
+      - --no-grad-ckpt
+      - --kernels
+      - custom

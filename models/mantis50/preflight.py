@@ -99,6 +99,7 @@ def exercise(
     check_gradients,
     measure,
     *,
+    check_isolation=None,
     max_depth_updates=0,
     max_depth_cycles=12,
     max_reserved_gib=None,
@@ -215,7 +216,7 @@ def exercise(
     model.eval()
     if check_decode:
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            isolation(model)
+            (check_isolation or isolation)(model)
             if measure is not None:
                 ids, _, valid = next(iter(batches.values()))[0]
                 report.update(measure(model, ids, valid))
@@ -231,6 +232,7 @@ def profile_trials(
     check_gradients,
     measure,
     *,
+    check_isolation=None,
     max_depth_updates=0,
     max_depth_cycles=12,
     max_reserved_gib=None,
@@ -256,7 +258,14 @@ def profile_trials(
             if selected and max_reserved_gib is not None:
                 extra["max_reserved_gib"] = max_reserved_gib
             trial = exercise(
-                settings, selected, model_cls, parameters, check_gradients, measure, **extra
+                settings,
+                selected,
+                model_cls,
+                parameters,
+                check_gradients,
+                measure,
+                check_isolation=check_isolation,
+                **extra,
             )
             if selected:
                 target_passed = True
@@ -289,6 +298,7 @@ def run_preflight(
     check_gradients,
     *,
     check_kernels=None,
+    check_isolation=None,
     measure=None,
     controls=None,
     train_args=(),
@@ -359,6 +369,7 @@ def run_preflight(
             parameters,
             check_gradients,
             measure,
+            check_isolation=check_isolation,
             max_depth_updates=args.max_depth_updates,
             max_depth_cycles=eff_max_depth_cycles,
             max_reserved_gib=args.max_reserved_gib,

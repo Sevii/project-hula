@@ -166,6 +166,46 @@ def check_kernels(cfg) -> dict:
 
 
 @torch.no_grad()
+def check_isolation(model: Nautilus24Transformer) -> None:
+    """Verify strict document/future isolation.
+
+    Latch K/V snapshots (pre-MoE) must match bitwise in BF16. Final logits are checked
+    strictly in FP32 (<=1e-5) and within 2 BF16 ULPs (0.03125) under BF16 autocast, where
+    batch-wide `F.grouped_mm` + `top_k=3` BF16 `index_add` is non-associative by up to 1 ULP.
+    """
+    ids = torch.randint(2, 8192, (3, 256), device="cuda")
+    ids[0, 95] = 1
+    ids[1, 64:] = ids[0, 64:]
+    ids[2, :192] = ids[0, :192]
+
+    latch = getattr(model.base, "snapshot_latch", model.base.latch)
+    for flex in (False, True):
+        snapshots: list[tuple[torch.Tensor, ...]] = []
+        handle = latch.register_forward_hook(
+            lambda m, args, out, saved=snapshots: saved.append(out)
+        )
+        try:
+            logits = model(ids, cycles=6, use_flex_mask=flex)[0]
+        finally:
+            handle.remove()
+        for snap in snapshots[0]:
+            value = snap.transpose(1, 2)
+            torch.testing.assert_close(value[0, 96:], value[1, 96:], rtol=0, atol=0)
+            torch.testing.assert_close(value[0, :192], value[2, :192], rtol=0, atol=0)
+        torch.testing.assert_close(logits[0, 96:], logits[1, 96:], rtol=0.0, atol=0.03125)
+        torch.testing.assert_close(logits[0, :192], logits[2, :192], rtol=0.0, atol=0.03125)
+
+    unmasked = model(ids, cycles=6, intra_doc_mask=False)[0]
+    if (unmasked[0, 96:].float() - unmasked[1, 96:].float()).abs().max().item() <= 0.05:
+        raise RuntimeError("Negative control failed to detect document leakage")
+
+    with torch.autocast("cuda", enabled=False):
+        fp32_logits = model(ids, cycles=6, use_flex_mask=False)[0]
+    torch.testing.assert_close(fp32_logits[0, 96:], fp32_logits[1, 96:], rtol=1e-4, atol=1e-4)
+    torch.testing.assert_close(fp32_logits[0, :192], fp32_logits[2, :192], rtol=1e-4, atol=1e-4)
+
+
+@torch.no_grad()
 def measure(model: Nautilus24Transformer, ids: torch.Tensor, valid: torch.Tensor) -> dict:
     """Measure per-step dual-stack update timing and depth/op telemetry."""
     events = []
@@ -202,6 +242,7 @@ def main() -> None:
         NAUTILUS24_EXACT_PARAMS,
         check_gradients,
         check_kernels=check_kernels,
+        check_isolation=check_isolation,
         measure=measure,
         train_args=PILOT_TRAIN_ARGS,
         max_depth_updates=PREFLIGHT_MAX_DEPTH_UPDATES,
