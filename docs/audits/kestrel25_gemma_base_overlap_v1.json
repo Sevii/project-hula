@@ -1,0 +1,40 @@
+{
+  "purpose": "CPU tokenizer compatibility only. No Gemma training or embedding values evaluated.",
+  "donor": "google/gemma-4-E2B",
+  "revision": "433813a669639fd7eaa83155828e9000ed357d53",
+  "tokenizer_sha256": "9cad58a1ba9824a35574be51e8c9dcc2164a662cdfe56b1b008e06a231f80f0b",
+  "hula_tokenizer_sha256": "de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d",
+  "source_ids_sha256": "214433a60b1109c1fc548f4076b7835ef059071a0f952364f4dcca6d30447e97",
+  "header_length": 263952,
+  "header_sha256": "12740d6fe7a66b316040fa4d77471a8e1809498a71992b3364a6d5417d10662e",
+  "tensor_name": "model.language_model.embed_tokens.weight",
+  "tensor": {
+    "dtype": "BF16",
+    "shape": [
+      262144,
+      1536
+    ],
+    "data_offsets": [
+      616728064,
+      1422034432
+    ]
+  },
+  "tensor_bytes": 805306368,
+  "absolute_byte_range_inclusive": [
+    616992024,
+    1422298391
+  ],
+  "method": "Keep the archived Hula ID order. Decode each ByteLevel piece to bytes. Match unique ordinary Gemma pieces after replacing U+2581 by space, excluding added, unused, multimodal and byte fallback entries. Verify exact decoded bytes in both tokenizers and one matching Gemma token with add_special_tokens=False.",
+  "all_hula_ordinary": 8184,
+  "all_hula_strict_matches": 7642,
+  "all_hula_including_fallback": 7788,
+  "archived_rows": 6850,
+  "archived_strict_matches": 6702,
+  "archived_fallback_only": 133,
+  "archived_missing": 15,
+  "fit_rows": 5365,
+  "check_rows": 1337,
+  "row_hash_format": "SHA-256 over little-endian signed int64 IDs in original order",
+  "matched_hula_sha256": "26de27b7718c3ecdc6463fd1b94989a516d37775f972452cde05f2fb67e053ab",
+  "matched_gemma_sha256": "ec4c07f4cb1df3ad43ff08036c12b595603f47c0cf8a9610d2e53f45f4777aca"
+}

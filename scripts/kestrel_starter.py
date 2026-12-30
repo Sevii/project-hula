@@ -89,7 +89,7 @@ def qwen_pair(base, ids, projection, permutation, n_fit):
         or ids.min() < 8
         or ids.max() >= len(base)
         or not 0 < n_fit < n
-        or rank >= base.shape[1]
+        or not 0 < rank <= base.shape[1]
         or not torch.isfinite(projection).all()
         or not torch.equal(permutation.sort().values, torch.arange(n))
         or (permutation == torch.arange(n)).any()

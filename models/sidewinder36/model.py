@@ -28,6 +28,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
+import models.sidewinder36.kernels  # noqa: F401
 from models.sidewinder36.config import SIDEWINDER36_ARCH, Sidewinder36ModelConfig
 from models.trapdoor24.model import (
     BurrowMicroMoEFFN,
@@ -38,6 +39,7 @@ from models.trapdoor24.model import (
     parameter_free_rms,
 )
 from shared.blocks import (
+    CompiledFlexAttention,
     RMSNorm,
     apply_partial_rope_single,
     build_intra_doc_block_mask,
@@ -184,6 +186,17 @@ class SidewinderCoreBlock(nn.Module):
         rmsnorm_backend: str,
         swiglu_backend: str,
         moe_decode_backend: str,
+        sw_rmsnorm_backend: str = "torch",
+        sw_swiglu_backend: str = "torch",
+        sw_swiglu_int_backend: str = "torch",
+        qk_rope_backend: str = "torch",
+        mlp_norm_delta_backend: str = "torch",
+        moe_perm_backend: str = "torch",
+        moe_unperm_backend: str = "torch",
+        wf_attn_backend: str = "torch",
+        wf_moe_backend: str = "torch",
+        rope_cos_full: torch.Tensor | None = None,
+        rope_sin_full: torch.Tensor | None = None,
         block_mask: Any = None,
         dense_mask: torch.Tensor | None = None,
         cache: Sidewinder36KVCache | None = None,
@@ -192,13 +205,74 @@ class SidewinderCoreBlock(nn.Module):
         frozen_idx: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         b, t, d = h.shape
-        z = self.attn_norm(h, rmsnorm_backend)
-        q = self.wq(z).view(b, t, self.n_q_heads, self.head_dim).transpose(1, 2)
-        k = self.wk(z).view(b, t, self.n_kv_heads, self.head_dim).transpose(1, 2)
-        v = self.wv(z).view(b, t, self.n_kv_heads, self.head_dim).transpose(1, 2)
+        # Fast B=1, T=1 cached decode path matching forward_wavefront bit-for-bit!
+        if (
+            cache is not None
+            and b == 1
+            and t == 1
+            and dense_mask is None
+            and frozen_idx is None
+            and not torch.is_grad_enabled()
+            and h.is_cuda
+            and wf_attn_backend == "custom"
+            and wf_moe_backend == "custom"
+            and rope_cos_full is not None
+            and rope_sin_full is not None
+        ):
+            h2 = get_op("sidewinder_wavefront_attn_decode", wf_attn_backend)(  # type: ignore[arg-type]
+                h.view(1, d),
+                self.attn_norm.weight,
+                self.wq.weight,
+                self.wk.weight,
+                self.wv.weight,
+                self.wo.weight,
+                self.q_norm.weight,
+                self.k_norm.weight,
+                rope_cos_full,
+                rope_sin_full,
+                cache.k_banks,
+                cache.v_banks,
+                [bank_idx],
+                [start_pos],
+                self.n_q_heads,
+                self.n_kv_heads,
+                self.rotary_dim,
+                self.attn_norm.eps,
+            )
+            h_out, idx = get_op("sidewinder_wavefront_moe_decode", wf_moe_backend)(  # type: ignore[arg-type]
+                h2,
+                anchor.view(1, d),
+                self.mlp_norm.weight,
+                self.moe.router.weight,
+                self.moe.load_balance_bias,
+                self.moe.shared_w_gate.weight,
+                self.moe.shared_w_up.weight,
+                self.moe.shared_w_down.weight,
+                self.moe.w_gate,
+                self.moe.w_up,
+                self.moe.w_down,
+                self.mlp_norm.eps,
+            )
+            return h_out.view(1, 1, d), idx.view(1, 1, -1)
 
-        q = apply_partial_rope_single(self.q_norm(q), cos, sin, self.rotary_dim)
-        k = apply_partial_rope_single(self.k_norm(k), cos, sin, self.rotary_dim)
+        if sw_rmsnorm_backend == "custom" and h.is_cuda:
+            z = get_op("sidewinder_rmsnorm", sw_rmsnorm_backend)(h, self.attn_norm.weight, self.attn_norm.eps)  # type: ignore[arg-type]
+        else:
+            z = self.attn_norm(h, rmsnorm_backend)
+
+        if qk_rope_backend == "custom" and z.is_cuda and self.head_dim == 64:
+            q_p = self.wq(z).view(b, t, self.n_q_heads, self.head_dim)
+            k_p = self.wk(z).view(b, t, self.n_kv_heads, self.head_dim)
+            v = self.wv(z).view(b, t, self.n_kv_heads, self.head_dim).transpose(1, 2)
+            q, k = get_op("sidewinder_qk_norm_rope", qk_rope_backend)(  # type: ignore[arg-type]
+                q_p, k_p, self.q_norm.weight, self.k_norm.weight, cos, sin, self.rotary_dim, self.q_norm.eps
+            )
+        else:
+            q = self.wq(z).view(b, t, self.n_q_heads, self.head_dim).transpose(1, 2)
+            k = self.wk(z).view(b, t, self.n_kv_heads, self.head_dim).transpose(1, 2)
+            v = self.wv(z).view(b, t, self.n_kv_heads, self.head_dim).transpose(1, 2)
+            q = apply_partial_rope_single(self.q_norm(q), cos, sin, self.rotary_dim)
+            k = apply_partial_rope_single(self.k_norm(k), cos, sin, self.rotary_dim)
 
         if cache is not None:
             k_full, v_full = cache.update(bank_idx, k, v, start_pos)
@@ -207,7 +281,65 @@ class SidewinderCoreBlock(nn.Module):
             attn_out = intra_doc_sdpa(q, k, v, block_mask=block_mask, dense_mask=dense_mask, is_causal=True)
 
         h = h + self.wo(attn_out.transpose(1, 2).contiguous().view(b, t, d))
-        zm = self.mlp_norm(h, rmsnorm_backend)
+
+        n_tok = b * t
+        if (
+            mlp_norm_delta_backend == "custom"
+            and moe_perm_backend == "custom"
+            and moe_unperm_backend == "custom"
+            and h.is_cuda
+            and n_tok > 8
+            and d == 512
+            and self.moe.top_k == 2
+            and self.moe.n_routed_experts <= 32
+            and self.moe.n_shared_experts == 1
+        ):
+            zm, router_in = get_op("sidewinder_mlp_norm_delta_cat", mlp_norm_delta_backend)(  # type: ignore[arg-type]
+                h, anchor, self.mlp_norm.weight, self.mlp_norm.eps
+            )
+            idx, weights = self.moe.route(router_in, frozen_idx)
+            sw_fn = (
+                get_op("sidewinder_swiglu", sw_swiglu_backend)  # type: ignore[arg-type]
+                if sw_swiglu_backend == "custom"
+                else get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
+            )
+            y_shared = self.moe.shared_w_down(sw_fn(self.moe.shared_w_gate(zm), self.moe.shared_w_up(zm)))
+            mm_dtype = (
+                torch.get_autocast_dtype("cuda") if torch.is_autocast_enabled("cuda") else zm.dtype
+            )
+            if hasattr(F, "grouped_mm") and mm_dtype in (torch.bfloat16, torch.float16):
+                z_flat = zm.reshape(n_tok, d).to(mm_dtype)
+                idx_flat = idx.reshape(n_tok, 2)
+                w_flat = weights.reshape(n_tok, 2)
+                sorted_z, offs, sorted_tok, tok_to_sorted = get_op(
+                    "sidewinder_moe_permute", moe_perm_backend
+                )(  # type: ignore[arg-type]
+                    z_flat, idx_flat, self.moe.n_routed_experts
+                )
+                w_d_t, w_gu_t, _, _ = self.moe._resolve_grouped_weights(mm_dtype, has_up_flat=False)
+                assert w_gu_t is not None
+                gu_all = F.grouped_mm(sorted_z, w_gu_t, offs=offs)
+                act_all = get_op("sidewinder_swiglu_interleaved", sw_swiglu_int_backend)(gu_all)  # type: ignore[arg-type]
+                sorted_out = F.grouped_mm(act_all, w_d_t, offs=offs).to(h.dtype)
+                out_flat = get_op("sidewinder_moe_unpermute_add", moe_unperm_backend)(  # type: ignore[arg-type]
+                    sorted_out,
+                    w_flat,
+                    tok_to_sorted,
+                    sorted_tok,
+                    h.reshape(n_tok, d),
+                    y_shared.reshape(n_tok, d),
+                )
+                return out_flat.view(b, t, d), idx
+            # FP32 path: reuse already-computed zm, idx, weights, y_shared
+            y_routed = self.moe._dispatch_routed(
+                zm.reshape(n_tok, d), idx.reshape(n_tok, 2), weights.reshape(n_tok, 2), swiglu_backend
+            ).view(b, t, d)
+            return h + y_shared + y_routed, idx
+
+        if sw_rmsnorm_backend == "custom" and h.is_cuda:
+            zm = get_op("sidewinder_rmsnorm", sw_rmsnorm_backend)(h, self.mlp_norm.weight, self.mlp_norm.eps)  # type: ignore[arg-type]
+        else:
+            zm = self.mlp_norm(h, rmsnorm_backend)
         d_moe, idx = self.moe(
             zm,
             h - anchor,
@@ -231,6 +363,10 @@ class SidewinderCoreBlock(nn.Module):
         rmsnorm_backend: str,
         swiglu_backend: str,
         moe_decode_backend: str,
+        wf_attn_backend: str = "torch",
+        wf_moe_backend: str = "torch",
+        rope_cos_full: torch.Tensor | None = None,
+        rope_sin_full: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Advance `M <= 4` staggered diagonal wavefront rows in one packed batch (`B = 1` decode).
 
@@ -242,6 +378,49 @@ class SidewinderCoreBlock(nn.Module):
             positions: length-`M` list of absolute token positions `[tau, tau-1, ...]`
         """
         m, d = h_pack.shape
+        if (
+            wf_attn_backend == "custom"
+            and wf_moe_backend == "custom"
+            and h_pack.is_cuda
+            and not torch.is_grad_enabled()
+            and rope_cos_full is not None
+            and rope_sin_full is not None
+        ):
+            h_pack = get_op("sidewinder_wavefront_attn_decode", wf_attn_backend)(  # type: ignore[arg-type]
+                h_pack,
+                self.attn_norm.weight,
+                self.wq.weight,
+                self.wk.weight,
+                self.wv.weight,
+                self.wo.weight,
+                self.q_norm.weight,
+                self.k_norm.weight,
+                rope_cos_full,
+                rope_sin_full,
+                cache.k_banks,
+                cache.v_banks,
+                bank_indices,
+                positions,
+                self.n_q_heads,
+                self.n_kv_heads,
+                self.rotary_dim,
+                self.attn_norm.eps,
+            )
+            return get_op("sidewinder_wavefront_moe_decode", wf_moe_backend)(  # type: ignore[arg-type]
+                h_pack,
+                anchor_pack,
+                self.mlp_norm.weight,
+                self.moe.router.weight,
+                self.moe.load_balance_bias,
+                self.moe.shared_w_gate.weight,
+                self.moe.shared_w_up.weight,
+                self.moe.shared_w_down.weight,
+                self.moe.w_gate,
+                self.moe.w_up,
+                self.moe.w_down,
+                self.mlp_norm.eps,
+            )
+
         z = self.attn_norm(h_pack, rmsnorm_backend)  # [M, D]
         q = self.wq(z).view(m, 1, self.n_q_heads, self.head_dim).transpose(1, 2)  # [M, H_q, 1, hd]
         k = self.wk(z).view(m, 1, self.n_kv_heads, self.head_dim).transpose(1, 2)  # [M, H_kv, 1, hd]
@@ -325,10 +504,54 @@ class SidewinderCoda(nn.Module):
         nn.init.normal_(self.w_down.weight, mean=0.0, std=cfg.residual_init_std)
         nn.init.ones_(self.final_norm.weight)
 
-    def forward(self, h: torch.Tensor, *, rmsnorm_backend: str, swiglu_backend: str) -> torch.Tensor:
-        z = self.coda_norm(h, rmsnorm_backend)
-        swiglu_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
-        return self.final_norm(h + self.w_down(swiglu_fn(self.w_gate(z), self.w_up(z))), rmsnorm_backend)
+    def forward(
+        self,
+        h: torch.Tensor,
+        *,
+        rmsnorm_backend: str,
+        swiglu_backend: str,
+        sw_rmsnorm_backend: str = "torch",
+        sw_swiglu_backend: str = "torch",
+        dense_swiglu_backend: str = "torch",
+    ) -> torch.Tensor:
+        if (
+            dense_swiglu_backend == "custom"
+            and h.is_cuda
+            and not torch.is_grad_enabled()
+            and h.ndim == 3
+            and h.shape[0] == 1
+            and h.shape[1] == 1
+            and h.shape[2] == 512
+            and self.w_gate.weight.shape[0] <= 1280
+            and self.w_gate.weight.shape[0] % 16 == 0
+        ):
+            return get_op("sidewinder_dense_swiglu_decode", dense_swiglu_backend)(  # type: ignore[arg-type]
+                h.view(1, 512),
+                self.coda_norm.weight,
+                self.w_gate.weight,
+                self.w_up.weight,
+                self.w_down.weight,
+                self.final_norm.weight,
+                None,
+                None,
+                -1,
+                self.coda_norm.eps,
+            ).view(1, 1, 512)
+        if sw_rmsnorm_backend == "custom" and h.is_cuda:
+            rn = get_op("sidewinder_rmsnorm", sw_rmsnorm_backend)  # type: ignore[arg-type]
+            z = rn(h, self.coda_norm.weight, self.coda_norm.eps)
+        else:
+            rn = None
+            z = self.coda_norm(h, rmsnorm_backend)
+        swiglu_fn = (
+            get_op("sidewinder_swiglu", sw_swiglu_backend)  # type: ignore[arg-type]
+            if (sw_swiglu_backend == "custom" and h.is_cuda)
+            else get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
+        )
+        out = h + self.w_down(swiglu_fn(self.w_gate(z), self.w_up(z)))
+        if rn is not None:
+            return rn(out, self.final_norm.weight, self.final_norm.eps)
+        return self.final_norm(out, rmsnorm_backend)
 
 
 class Sidewinder36Transformer(nn.Module):
@@ -429,7 +652,134 @@ class Sidewinder36Transformer(nn.Module):
     def _document_mask(self, doc_ids: torch.Tensor):
         if self._block_mask_fn is None:
             self._block_mask_fn = torch.compile(build_intra_doc_block_mask)
-        return self._block_mask_fn(doc_ids)
+        return CompiledFlexAttention(self._block_mask_fn(doc_ids))
+
+    def _run_prelude(
+        self,
+        x: torch.Tensor,
+        cos: torch.Tensor,
+        sin: torch.Tensor,
+        *,
+        rmsnorm_b: str,
+        swiglu_b: str,
+        sw_rmsnorm_b: str,
+        sw_swiglu_b: str,
+        qk_rope_b: str,
+        wf_attn_b: str,
+        dense_swiglu_b: str = "torch",
+        block_mask: Any = None,
+        dense_mask: torch.Tensor | None = None,
+        cache: Sidewinder36KVCache | None = None,
+        start_pos: int = 0,
+    ) -> torch.Tensor:
+        b, t, d = x.shape
+        pre = self.prelude
+        # B=1, T=1 cached decode fast path (matches both _prelude_step and serial_stage4 bit-exact!)
+        if (
+            cache is not None
+            and b == 1
+            and t == 1
+            and dense_mask is None
+            and not torch.is_grad_enabled()
+            and x.is_cuda
+            and wf_attn_b == "custom"
+        ):
+            h2 = get_op("sidewinder_wavefront_attn_decode", wf_attn_b)(  # type: ignore[arg-type]
+                x.view(1, d),
+                pre.attn_norm.weight,
+                pre.wq.weight,
+                pre.wk.weight,
+                pre.wv.weight,
+                pre.wo.weight,
+                pre.q_norm.weight,
+                pre.k_norm.weight,
+                self.rope_cos,
+                self.rope_sin,
+                cache.k_banks,
+                cache.v_banks,
+                [0],
+                [start_pos],
+                pre.n_q_heads,
+                pre.n_kv_heads,
+                pre.rotary_dim,
+                pre.attn_norm.eps,
+            )
+            if (
+                dense_swiglu_b == "custom"
+                and d == 512
+                and pre.w_gate.weight.shape[0] <= 1280
+                and pre.w_gate.weight.shape[0] % 16 == 0
+            ):
+                return get_op("sidewinder_dense_swiglu_decode", dense_swiglu_b)(  # type: ignore[arg-type]
+                    h2,
+                    pre.mlp_norm.weight,
+                    pre.w_gate.weight,
+                    pre.w_up.weight,
+                    pre.w_down.weight,
+                    None,
+                    None,
+                    None,
+                    -1,
+                    pre.mlp_norm.eps,
+                ).view(1, 1, d)
+            h = h2.view(1, 1, d)
+            if sw_rmsnorm_b == "custom":
+                zm = get_op("sidewinder_rmsnorm", sw_rmsnorm_b)(h, pre.mlp_norm.weight, pre.mlp_norm.eps)  # type: ignore[arg-type]
+            else:
+                zm = pre.mlp_norm(h, rmsnorm_b)
+            sw_fn = (
+                get_op("sidewinder_swiglu", sw_swiglu_b)  # type: ignore[arg-type]
+                if sw_swiglu_b == "custom"
+                else get_op("swiglu", swiglu_b)  # type: ignore[arg-type]
+            )
+            return h + pre.w_down(sw_fn(pre.w_gate(zm), pre.w_up(zm)))
+
+        if x.is_cuda and (qk_rope_b == "custom" or sw_rmsnorm_b == "custom" or sw_swiglu_b == "custom"):
+            if sw_rmsnorm_b == "custom":
+                rn = get_op("sidewinder_rmsnorm", sw_rmsnorm_b)  # type: ignore[arg-type]
+                z = rn(x, pre.attn_norm.weight, pre.attn_norm.eps)
+            else:
+                rn = None
+                z = pre.attn_norm(x, rmsnorm_b)
+            if qk_rope_b == "custom" and pre.head_dim == 64:
+                q_p = pre.wq(z).view(b, t, pre.n_q_heads, pre.head_dim)
+                k_p = pre.wk(z).view(b, t, pre.n_kv_heads, pre.head_dim)
+                v = pre.wv(z).view(b, t, pre.n_kv_heads, pre.head_dim).transpose(1, 2)
+                q, k = get_op("sidewinder_qk_norm_rope", qk_rope_b)(  # type: ignore[arg-type]
+                    q_p, k_p, pre.q_norm.weight, pre.k_norm.weight, cos, sin, pre.rotary_dim, pre.q_norm.eps
+                )
+            else:
+                q = pre.wq(z).view(b, t, pre.n_q_heads, pre.head_dim).transpose(1, 2)
+                k = pre.wk(z).view(b, t, pre.n_kv_heads, pre.head_dim).transpose(1, 2)
+                v = pre.wv(z).view(b, t, pre.n_kv_heads, pre.head_dim).transpose(1, 2)
+                q = apply_partial_rope_single(pre.q_norm(q), cos, sin, pre.rotary_dim)
+                k = apply_partial_rope_single(pre.k_norm(k), cos, sin, pre.rotary_dim)
+            if cache is not None:
+                k_full, v_full = cache.update(0, k, v, start_pos)
+                attn_out = _cached_causal_sdpa(q, k_full, v_full, start_pos, dense_mask=dense_mask)
+            else:
+                attn_out = intra_doc_sdpa(q, k, v, block_mask=block_mask, dense_mask=dense_mask, is_causal=True)
+            h = x + pre.wo(attn_out.transpose(1, 2).contiguous().view(b, t, d))
+            zm = rn(h, pre.mlp_norm.weight, pre.mlp_norm.eps) if rn is not None else pre.mlp_norm(h, rmsnorm_b)
+            sw_fn = (
+                get_op("sidewinder_swiglu", sw_swiglu_b)  # type: ignore[arg-type]
+                if sw_swiglu_b == "custom"
+                else get_op("swiglu", swiglu_b)  # type: ignore[arg-type]
+            )
+            return h + pre.w_down(sw_fn(pre.w_gate(zm), pre.w_up(zm)))
+
+        return pre(
+            x,
+            cos,
+            sin,
+            rmsnorm_backend=rmsnorm_b,
+            swiglu_backend=swiglu_b,
+            block_mask=block_mask,
+            dense_mask=dense_mask,
+            cache=cache,
+            bank_idx=0,
+            start_pos=start_pos,
+        )
 
     def _moe_weight_cache(self, device: torch.device, *, n_tokens: int, stages: int):
         if stages <= 0 or n_tokens <= 1 or not (device.type == "cuda" and hasattr(F, "grouped_mm")):
@@ -559,6 +909,7 @@ class Sidewinder36Transformer(nn.Module):
         weight_denom: float | None = None,
         rmsnorm_b: str,
         swiglu_b: str,
+        z4_logits: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor | None, dict[str, float]]:
         """Compute `w_s1 * CE(z_1, y) + w_kl * T^2 * KL(softmax(z_4.detach()/T) || softmax(z_1/T))`."""
         b, t, _ = h_stage1.shape
@@ -571,17 +922,64 @@ class Sidewinder36Transformer(nn.Module):
             w_tok = token_weights.to(device=device, dtype=torch.float32) * mask.float()
         else:
             w_tok = mask.float()
+
+        sw_rmsnorm_b = self.kernels.backend_for("sidewinder_rmsnorm")
+        sw_swiglu_b = self.kernels.backend_for("sidewinder_swiglu")
+        dual_loss_b = self.kernels.backend_for("sidewinder_dual_ce_kl_loss")
+
+        if dual_loss_b == "custom" and h_stage1.is_cuda:
+            h_draft = h_stage1 + self.draft_adapter(h_stage1)
+            h_draft_out = self.coda(
+                h_draft,
+                rmsnorm_backend=rmsnorm_b,
+                swiglu_backend=swiglu_b,
+                sw_rmsnorm_backend=sw_rmsnorm_b,
+                sw_swiglu_backend=sw_swiglu_b,
+            )
+            emb_w = self.tok_emb.weight
+            z1 = F.linear(h_draft_out, emb_w)
+            if z4_logits is not None:
+                z4_det = z4_logits.detach()
+            else:
+                with torch.no_grad():
+                    z4_det = F.linear(h_stage4_out.detach(), emb_w)
+            eff_denom = (
+                float(weight_denom)
+                if weight_denom is not None
+                else float(w_tok.sum().clamp_min(1e-6).item())
+            )
+            aux, _ce1, _kl, _agree = get_op("sidewinder_dual_ce_kl_loss", dual_loss_b)(  # type: ignore[arg-type]
+                z1,
+                z4_det,
+                targets,
+                w_tok,
+                eff_denom,
+                float(self.cfg.loss_w_stage1),
+                float(self.cfg.loss_w_kl),
+                float(self.cfg.kl_temp),
+            )
+            return aux, {}
+
         w_sum = w_tok.sum()
         if not bool((w_sum > 0).item()):
             return None, {}
 
         h_draft = h_stage1 + self.draft_adapter(h_stage1)
-        h_draft_out = self.coda(h_draft, rmsnorm_backend=rmsnorm_b, swiglu_backend=swiglu_b)
+        h_draft_out = self.coda(
+            h_draft,
+            rmsnorm_backend=rmsnorm_b,
+            swiglu_backend=swiglu_b,
+            sw_rmsnorm_backend=sw_rmsnorm_b,
+            sw_swiglu_backend=sw_swiglu_b,
+        )
         emb_w = self.tok_emb.weight
 
         z1 = F.linear(h_draft_out, emb_w)
-        with torch.no_grad():
-            z4_det = F.linear(h_stage4_out.detach(), emb_w)
+        if z4_logits is not None:
+            z4_det = z4_logits.detach()
+        else:
+            with torch.no_grad():
+                z4_det = F.linear(h_stage4_out.detach(), emb_w)
 
         with torch.autocast(device_type=device.type, enabled=False):
             z1_f = z1.float()
@@ -637,6 +1035,7 @@ class Sidewinder36Transformer(nn.Module):
         aux_domains: list[str] | None = None,
         aux_token_weights: torch.Tensor | None = None,
         aux_weight_denom: float | None = None,
+        _defer_dual_aux: bool = False,
     ) -> tuple[torch.Tensor | None, torch.Tensor | None, dict[str, Any] | None]:
         """Run Sidewinder-36M returning `(final_hidden, stage1_hidden_or_None, diagnostics)`."""
         del aux_roles, aux_domains
@@ -653,7 +1052,8 @@ class Sidewinder36Transformer(nn.Module):
             valid_bool = active_mask.to(device=input_ids.device, dtype=torch.bool)
             if valid_bool.shape != (b, t):
                 raise ValueError(f"Expected active_mask shape {(b, t)}, got {tuple(valid_bool.shape)}")
-            diag_mask = valid_bool if bool(valid_bool.any().item()) else None
+            if return_diagnostics:
+                diag_mask = valid_bool if bool(valid_bool.any().item()) else None
 
         if decode_mode == "stage1_only":
             c_req = 1
@@ -679,13 +1079,26 @@ class Sidewinder36Transformer(nn.Module):
         rmsnorm_b = self.kernels.backend_for("rmsnorm")
         swiglu_b = self.kernels.backend_for("swiglu")
         moe_dec_b = self.kernels.backend_for("trapdoor_moe_decode")
+        sw_rmsnorm_b = self.kernels.backend_for("sidewinder_rmsnorm")
+        sw_swiglu_b = self.kernels.backend_for("sidewinder_swiglu")
+        sw_swiglu_int_b = self.kernels.backend_for("sidewinder_swiglu_interleaved")
+        qk_rope_b = self.kernels.backend_for("sidewinder_qk_norm_rope")
+        stage_rms_b = self.kernels.backend_for("sidewinder_stage_rms_pair_cat")
+        sig_blend_b = self.kernels.backend_for("sidewinder_sigmoid_blend")
+        mlp_ndc_b = self.kernels.backend_for("sidewinder_mlp_norm_delta_cat")
+        moe_perm_b = self.kernels.backend_for("sidewinder_moe_permute")
+        moe_unperm_b = self.kernels.backend_for("sidewinder_moe_unpermute_add")
+        wf_sync_b = self.kernels.backend_for("sidewinder_wavefront_sync_anchor_decode")
+        wf_attn_b = self.kernels.backend_for("sidewinder_wavefront_attn_decode")
+        wf_moe_b = self.kernels.backend_for("sidewinder_wavefront_moe_decode")
+        dense_swiglu_b = self.kernels.backend_for("sidewinder_dense_swiglu_decode")
 
         use_intra = self.cfg.intra_doc_mask if intra_doc_mask is None else bool(intra_doc_mask)
         block_mask = None
         dense_mask = None
         if cache is not None:
-            all_doc_ids = cache.update_doc_ids(input_ids, self.cfg.eos_id, start_pos)
             if use_intra:
+                all_doc_ids = cache.update_doc_ids(input_ids, self.cfg.eos_id, start_pos)
                 q_doc = all_doc_ids[:, start_pos:end_pos]
                 same_doc = q_doc[:, :, None] == all_doc_ids[:, None, :]
                 if t == 1:
@@ -694,6 +1107,8 @@ class Sidewinder36Transformer(nn.Module):
                     q_pos = torch.arange(start_pos, end_pos, device=input_ids.device).view(t, 1)
                     k_pos = torch.arange(end_pos, device=input_ids.device).view(1, end_pos)
                     dense_mask = (same_doc & (k_pos <= q_pos))[:, None, :, :]
+            elif cache._doc_ids is not None:
+                cache.update_doc_ids(input_ids, self.cfg.eos_id, start_pos)
         elif use_intra:
             doc_ids = compute_doc_ids(input_ids, eos_id=self.cfg.eos_id)
             if input_ids.is_cuda and t >= 128 and use_flex_mask:
@@ -702,16 +1117,20 @@ class Sidewinder36Transformer(nn.Module):
                 dense_mask = build_intra_doc_dense_mask(doc_ids)
 
         # 1. Prelude (KV bank 0)
-        e_prelude = self.prelude(
+        e_prelude = self._run_prelude(
             self.tok_emb(input_ids),
             cos,
             sin,
-            rmsnorm_backend=rmsnorm_b,
-            swiglu_backend=swiglu_b,
+            rmsnorm_b=rmsnorm_b,
+            swiglu_b=swiglu_b,
+            sw_rmsnorm_b=sw_rmsnorm_b,
+            sw_swiglu_b=sw_swiglu_b,
+            qk_rope_b=qk_rope_b,
+            wf_attn_b=wf_attn_b,
+            dense_swiglu_b=dense_swiglu_b,
             block_mask=block_mask,
             dense_mask=dense_mask,
             cache=cache,
-            bank_idx=0,
             start_pos=start_pos,
         )
 
@@ -723,15 +1142,44 @@ class Sidewinder36Transformer(nn.Module):
         prev_idx: list[torch.Tensor | None] = [None] * self.cfg.n_core_blocks
         switch_rates: list[float] = []
         rel_deltas: list[float] = []
+        use_wf_sync_single = (
+            cache is not None
+            and b == 1
+            and t == 1
+            and not torch.is_grad_enabled()
+            and h.is_cuda
+            and wf_sync_b == "custom"
+        )
 
         with self._moe_weight_cache(input_ids.device, n_tokens=b * t, stages=c_req):
             for s in range(c_req):
                 h_prev = h if return_diagnostics else None
-                stage_tag = self.e_stage[s].to(h.dtype).view(1, 1, self.cfg.d_model)
+                stage_vec = self.e_stage[s]
                 bank_base = 1 + s * self.cfg.n_core_blocks
 
-                def _run_stage(h_in, anchor_in, tag_in, *frozen_blocks):
-                    x_s, _ = self.sync_anchor(h_in + tag_in, anchor_in)
+                def _run_stage(h_in, anchor_in, s_vec, *frozen_blocks):
+                    if use_wf_sync_single:
+                        sa = self.sync_anchor
+                        x_s = get_op("sidewinder_wavefront_sync_anchor_decode", wf_sync_b)(  # type: ignore[arg-type]
+                            h_in.view(1, self.cfg.d_model),
+                            anchor_in.view(1, self.cfg.d_model),
+                            self.e_stage,
+                            sa.w_down.weight,
+                            sa.w_up.weight,
+                            sa.w_up.bias,
+                            [s],
+                            sa.rmsnorm_eps,
+                        ).view(1, 1, self.cfg.d_model)
+                    elif (stage_rms_b == "custom" or sig_blend_b == "custom") and h_in.is_cuda and self.cfg.d_model == 512:
+                        sa = self.sync_anchor
+                        hs, gate_in = get_op("sidewinder_stage_rms_pair_cat", stage_rms_b)(  # type: ignore[arg-type]
+                            h_in, s_vec, anchor_in, sa.rmsnorm_eps
+                        )
+                        raw_g = sa.w_up(F.silu(sa.w_down(gate_in)))
+                        x_s = get_op("sidewinder_sigmoid_blend", sig_blend_b)(raw_g, hs, anchor_in)  # type: ignore[arg-type]
+                    else:
+                        tag_in = s_vec.to(h_in.dtype).view(1, 1, self.cfg.d_model)
+                        x_s, _ = self.sync_anchor(h_in + tag_in, anchor_in)
                     idxs: list[torch.Tensor] = []
                     for bi, blk in enumerate(self.core_blocks):
                         x_s, idx_b = blk(
@@ -742,6 +1190,17 @@ class Sidewinder36Transformer(nn.Module):
                             rmsnorm_backend=rmsnorm_b,
                             swiglu_backend=swiglu_b,
                             moe_decode_backend=moe_dec_b,
+                            sw_rmsnorm_backend=sw_rmsnorm_b,
+                            sw_swiglu_backend=sw_swiglu_b,
+                            sw_swiglu_int_backend=sw_swiglu_int_b,
+                            qk_rope_backend=qk_rope_b,
+                            mlp_norm_delta_backend=mlp_ndc_b,
+                            moe_perm_backend=moe_perm_b,
+                            moe_unperm_backend=moe_unperm_b,
+                            wf_attn_backend=wf_attn_b,
+                            wf_moe_backend=wf_moe_b,
+                            rope_cos_full=self.rope_cos,
+                            rope_sin_full=self.rope_sin,
                             block_mask=block_mask,
                             dense_mask=dense_mask,
                             cache=cache,
@@ -758,10 +1217,10 @@ class Sidewinder36Transformer(nn.Module):
                 ]
                 if use_ckpt and cache is None:
                     stage_out = checkpoint(
-                        _run_stage, h, e_prelude, stage_tag, *frozen_for_stage, use_reentrant=False
+                        _run_stage, h, e_prelude, stage_vec, *frozen_for_stage, use_reentrant=False
                     )
                 else:
-                    stage_out = _run_stage(h, e_prelude, stage_tag, *frozen_for_stage)
+                    stage_out = _run_stage(h, e_prelude, stage_vec, *frozen_for_stage)
                 h = stage_out[0]
                 stage_idxs = stage_out[1:]
 
@@ -801,17 +1260,54 @@ class Sidewinder36Transformer(nn.Module):
         # 3. Shared Exit Coda
         if c_req == 1:
             assert h_stage1 is not None
-            h_out = self.coda(
-                h_stage1 + self.draft_adapter(h_stage1), rmsnorm_backend=rmsnorm_b, swiglu_backend=swiglu_b
-            )
+            if (
+                dense_swiglu_b == "custom"
+                and h_stage1.is_cuda
+                and not torch.is_grad_enabled()
+                and b == 1
+                and t == 1
+                and self.cfg.d_model == 512
+                and self.cfg.d_ff_coda <= 1280
+                and self.cfg.d_ff_coda % 16 == 0
+                and self.draft_adapter.w_d1.weight.shape == (64, 512)
+            ):
+                h_out = get_op("sidewinder_dense_swiglu_decode", dense_swiglu_b)(  # type: ignore[arg-type]
+                    h_stage1.view(1, 512),
+                    self.coda.coda_norm.weight,
+                    self.coda.w_gate.weight,
+                    self.coda.w_up.weight,
+                    self.coda.w_down.weight,
+                    self.coda.final_norm.weight,
+                    self.draft_adapter.w_d1.weight,
+                    self.draft_adapter.w_d2.weight,
+                    0,
+                    self.coda.coda_norm.eps,
+                ).view(1, 1, 512)
+            else:
+                h_out = self.coda(
+                    h_stage1 + self.draft_adapter(h_stage1),
+                    rmsnorm_backend=rmsnorm_b,
+                    swiglu_backend=swiglu_b,
+                    sw_rmsnorm_backend=sw_rmsnorm_b,
+                    sw_swiglu_backend=sw_swiglu_b,
+                    dense_swiglu_backend=dense_swiglu_b,
+                )
             h_mid_out = h_out
         else:
-            h_out = self.coda(h, rmsnorm_backend=rmsnorm_b, swiglu_backend=swiglu_b)
-            h_mid_out = None
+            h_out = self.coda(
+                h,
+                rmsnorm_backend=rmsnorm_b,
+                swiglu_backend=swiglu_b,
+                sw_rmsnorm_backend=sw_rmsnorm_b,
+                sw_swiglu_backend=sw_swiglu_b,
+                dense_swiglu_backend=dense_swiglu_b,
+            )
+            h_mid_out = h_stage1 if _defer_dual_aux else None
 
         # 4. Self-Aligning Stage-1 CE + Forward-KL auxiliary loss (when training through Stage 4)
         if (
-            self.training
+            not _defer_dual_aux
+            and self.training
             and torch.is_grad_enabled()
             and aux_targets is not None
             and h_stage1 is not None
@@ -901,7 +1397,16 @@ class Sidewinder36Transformer(nn.Module):
             and aux_targets is None
         )
         eff_aux_targets = targets if standalone_dual else aux_targets
-        h_out, _, diag = self.forward_hidden(
+        c_eff = 1 if decode_mode == "stage1_only" else (self.cfg.default_eval_cycles if cycles is None else int(cycles))
+        want_dual_aux = (
+            self.training
+            and torch.is_grad_enabled()
+            and eff_aux_targets is not None
+            and c_eff >= self.cfg.n_stages
+            and (self.cfg.loss_w_stage1 > 0.0 or self.cfg.loss_w_kl > 0.0)
+            and not prefix_only
+        )
+        h_out, h_stage1, diag = self.forward_hidden(
             input_ids,
             cycles=cycles,
             cache=cache,
@@ -918,11 +1423,32 @@ class Sidewinder36Transformer(nn.Module):
             aux_domains=aux_domains,
             aux_token_weights=aux_token_weights,
             aux_weight_denom=aux_weight_denom,
+            _defer_dual_aux=want_dual_aux,
         )
         if prefix_only or h_out is None:
             return None, None, diag
 
         logits = F.linear(h_out, self.tok_emb.weight)
+        if want_dual_aux and h_stage1 is not None:
+            valid_bool = (
+                active_mask.to(device=input_ids.device, dtype=torch.bool)
+                if active_mask is not None
+                else None
+            )
+            aux_loss, dual_stats = self._compute_dual_aux_loss(
+                h_stage1,
+                h_out,
+                eff_aux_targets,  # type: ignore[arg-type]
+                valid_mask=valid_bool,
+                token_weights=aux_token_weights,
+                weight_denom=aux_weight_denom,
+                rmsnorm_b=self.kernels.backend_for("rmsnorm"),
+                swiglu_b=self.kernels.backend_for("swiglu"),
+                z4_logits=logits,
+            )
+            self._last_microbatch_aux = aux_loss
+            self._last_dual_stats = dual_stats
+
         loss: torch.Tensor | None = None
         if targets is not None:
             ce4 = F.cross_entropy(logits.float().reshape(-1, logits.shape[-1]), targets.reshape(-1), ignore_index=-100)
@@ -936,17 +1462,21 @@ class Sidewinder36Transformer(nn.Module):
     @torch.no_grad()
     def _prelude_step(self, token_id: int, pos: int, cache: Sidewinder36KVCache) -> torch.Tensor:
         """Execute Prelude on a single token at `pos` (writes KV bank 0), returning `[1, D]`."""
-        tok_t = torch.tensor([[token_id]], dtype=torch.long, device=self.tok_emb.weight.device)
+        x_tok = self.tok_emb.weight[token_id : token_id + 1].unsqueeze(0)
         cos = self.rope_cos[:, :, pos : pos + 1, :]
         sin = self.rope_sin[:, :, pos : pos + 1, :]
-        e = self.prelude(
-            self.tok_emb(tok_t),
+        e = self._run_prelude(
+            x_tok,
             cos,
             sin,
-            rmsnorm_backend=self.kernels.backend_for("rmsnorm"),
-            swiglu_backend=self.kernels.backend_for("swiglu"),
+            rmsnorm_b=self.kernels.backend_for("rmsnorm"),
+            swiglu_b=self.kernels.backend_for("swiglu"),
+            sw_rmsnorm_b=self.kernels.backend_for("sidewinder_rmsnorm"),
+            sw_swiglu_b=self.kernels.backend_for("sidewinder_swiglu"),
+            qk_rope_b=self.kernels.backend_for("sidewinder_qk_norm_rope"),
+            wf_attn_b=self.kernels.backend_for("sidewinder_wavefront_attn_decode"),
+            dense_swiglu_b=self.kernels.backend_for("sidewinder_dense_swiglu_decode"),
             cache=cache,
-            bank_idx=0,
             start_pos=pos,
         )
         return e[0]  # [1, D]
@@ -965,16 +1495,38 @@ class Sidewinder36Transformer(nn.Module):
         rmsnorm_b = self.kernels.backend_for("rmsnorm")
         swiglu_b = self.kernels.backend_for("swiglu")
         moe_dec_b = self.kernels.backend_for("trapdoor_moe_decode")
+        wf_sync_b = self.kernels.backend_for("sidewinder_wavefront_sync_anchor_decode")
+        wf_attn_b = self.kernels.backend_for("sidewinder_wavefront_attn_decode")
+        wf_moe_b = self.kernels.backend_for("sidewinder_wavefront_moe_decode")
+        dense_swiglu_b = self.kernels.backend_for("sidewinder_dense_swiglu_decode")
 
-        stage_idx = torch.tensor(stages, dtype=torch.long, device=device)
-        pos_idx = torch.tensor(positions, dtype=torch.long, device=device)
+        if wf_sync_b == "custom" and h_pack.is_cuda:
+            sa = self.sync_anchor
+            x_pack = get_op("sidewinder_wavefront_sync_anchor_decode", wf_sync_b)(  # type: ignore[arg-type]
+                h_pack,
+                anchor_pack,
+                self.e_stage,
+                sa.w_down.weight,
+                sa.w_up.weight,
+                sa.w_up.bias,
+                stages,
+                sa.rmsnorm_eps,
+            )
+            cos_pack = self.rope_cos
+            sin_pack = self.rope_sin
+        else:
+            stage_idx = torch.tensor(stages, dtype=torch.long, device=device)
+            pos_idx = torch.tensor(positions, dtype=torch.long, device=device)
+            x_in = h_pack + self.e_stage[stage_idx].to(h_pack.dtype)
+            x_pack, _ = self.sync_anchor(x_in, anchor_pack)
+            cos_pack = self.rope_cos[0, 0, pos_idx].view(len(positions), 1, 1, -1)
+            sin_pack = self.rope_sin[0, 0, pos_idx].view(len(positions), 1, 1, -1)
 
-        x_in = h_pack + self.e_stage[stage_idx].to(h_pack.dtype)
-        x_pack, _ = self.sync_anchor(x_in, anchor_pack)
-
-        # Gather staggered RoPE frequencies `[M, 1, 1, rotary_dim // 2]`
-        cos_pack = self.rope_cos[0, 0, pos_idx].view(len(positions), 1, 1, -1)
-        sin_pack = self.rope_sin[0, 0, pos_idx].view(len(positions), 1, 1, -1)
+        if wf_attn_b != "custom" or wf_moe_b != "custom" or not h_pack.is_cuda:
+            if cos_pack is self.rope_cos:
+                pos_idx = torch.tensor(positions, dtype=torch.long, device=device)
+                cos_pack = self.rope_cos[0, 0, pos_idx].view(len(positions), 1, 1, -1)
+                sin_pack = self.rope_sin[0, 0, pos_idx].view(len(positions), 1, 1, -1)
 
         for bi, blk in enumerate(self.core_blocks):
             banks = [1 + s * self.cfg.n_core_blocks + bi for s in stages]
@@ -989,6 +1541,10 @@ class Sidewinder36Transformer(nn.Module):
                 rmsnorm_backend=rmsnorm_b,
                 swiglu_backend=swiglu_b,
                 moe_decode_backend=moe_dec_b,
+                wf_attn_backend=wf_attn_b,
+                wf_moe_backend=wf_moe_b,
+                rope_cos_full=self.rope_cos,
+                rope_sin_full=self.rope_sin,
             )
         return x_pack
 
@@ -1026,13 +1582,37 @@ class Sidewinder36Transformer(nn.Module):
 
         rmsnorm_b = self.kernels.backend_for("rmsnorm")
         swiglu_b = self.kernels.backend_for("swiglu")
+        sw_rmsnorm_b = self.kernels.backend_for("sidewinder_rmsnorm")
+        sw_swiglu_b = self.kernels.backend_for("sidewinder_swiglu")
+        lm_argmax_b = self.kernels.backend_for("sidewinder_lm_head_argmax_decode")
+        dense_swiglu_b = self.kernels.backend_for("sidewinder_dense_swiglu_decode")
+        use_fast_lm = lm_argmax_b == "custom" and device.type == "cuda" and self.cfg.d_model == 512
+        use_fast_coda = (
+            dense_swiglu_b == "custom"
+            and device.type == "cuda"
+            and self.cfg.d_model == 512
+            and self.cfg.d_ff_coda <= 1280
+            and self.cfg.d_ff_coda % 16 == 0
+            and self.draft_adapter.w_d1.weight.shape == (64, 512)
+        )
 
         # 1. Full 4-stage prompt prefill (populates all 9 KV banks for 0..p_len-1)
-        logits_pre, _, _ = self.forward(
-            prompt_ids, cycles=n_stages, cache=cache, intra_doc_mask=False, use_flex_mask=False
-        )
-        assert logits_pre is not None
-        tok0 = int(logits_pre[0, -1].argmax(dim=-1).item())
+        if use_fast_lm:
+            h_pre, _, _ = self.forward_hidden(
+                prompt_ids, cycles=n_stages, cache=cache, intra_doc_mask=False, use_flex_mask=False
+            )
+            assert h_pre is not None
+            tok0 = int(
+                get_op("sidewinder_lm_head_argmax_decode", lm_argmax_b)(  # type: ignore[arg-type]
+                    h_pre[:, -1, :], self.tok_emb.weight
+                )[0].item()
+            )
+        else:
+            logits_pre, _, _ = self.forward(
+                prompt_ids, cycles=n_stages, cache=cache, intra_doc_mask=False, use_flex_mask=False
+            )
+            assert logits_pre is not None
+            tok0 = int(logits_pre[0, -1].argmax(dim=-1).item())
         verified: list[int] = [tok0]
         if max_new_tokens == 1 or (eos_id is not None and tok0 == eos_id) or p_len >= max_len:
             return torch.tensor([verified], dtype=torch.long, device=device), {
@@ -1065,13 +1645,73 @@ class Sidewinder36Transformer(nn.Module):
             out_pack = self._wavefront_step(h_pack, a_pack, pipe_stages, pipe_pos, cache)
             wavefront_ticks += 1
 
+            has_verify = pipe_stages[-1] == last_stage
+            draft_tok_pos = pipe_pos[0] + 1
+            want_draft = (pipe_stages[0] == 0) and (draft_tok_pos <= last_needed_in_pos)
+
+            # In steady state (both verify + draft), load Coda & tok_emb ONCE via fused M=2 kernels!
+            deep_tok: int | None = None
+            draft_tok: int | None = None
+            if use_fast_lm and has_verify and want_draft:
+                if use_fast_coda:
+                    coda_out = get_op("sidewinder_dense_swiglu_decode", dense_swiglu_b)(  # type: ignore[arg-type]
+                        torch.cat((out_pack[-1:], out_pack[0:1]), dim=0),
+                        self.coda.coda_norm.weight,
+                        self.coda.w_gate.weight,
+                        self.coda.w_up.weight,
+                        self.coda.w_down.weight,
+                        self.coda.final_norm.weight,
+                        self.draft_adapter.w_d1.weight,
+                        self.draft_adapter.w_d2.weight,
+                        1,
+                        self.coda.coda_norm.eps,
+                    )
+                else:
+                    h4_out = self.coda(
+                        out_pack[-1:].unsqueeze(0),
+                        rmsnorm_backend=rmsnorm_b,
+                        swiglu_backend=swiglu_b,
+                        sw_rmsnorm_backend=sw_rmsnorm_b,
+                        sw_swiglu_backend=sw_swiglu_b,
+                        dense_swiglu_backend=dense_swiglu_b,
+                    ).view(1, self.cfg.d_model)
+                    h1 = out_pack[0:1].unsqueeze(0)
+                    h_draft = self.coda(
+                        h1 + self.draft_adapter(h1),
+                        rmsnorm_backend=rmsnorm_b,
+                        swiglu_backend=swiglu_b,
+                        sw_rmsnorm_backend=sw_rmsnorm_b,
+                        sw_swiglu_backend=sw_swiglu_b,
+                        dense_swiglu_backend=dense_swiglu_b,
+                    ).view(1, self.cfg.d_model)
+                    coda_out = torch.cat((h4_out, h_draft), dim=0)
+                ids2 = get_op("sidewinder_lm_head_argmax_decode", lm_argmax_b)(  # type: ignore[arg-type]
+                    coda_out, self.tok_emb.weight
+                ).tolist()
+                deep_tok, draft_tok = int(ids2[0]), int(ids2[1])
+
             did_rollback = False
             # Oldest row is at index -1; check Stage-4 verification when it finishes `last_stage`
-            if pipe_stages[-1] == last_stage:
+            if has_verify:
                 v_in_pos = pipe_pos[-1]
                 v_tok_pos = v_in_pos + 1
-                h4_out = self.coda(out_pack[-1:].unsqueeze(0), rmsnorm_backend=rmsnorm_b, swiglu_backend=swiglu_b)
-                deep_tok = int(F.linear(h4_out, self.tok_emb.weight)[0, 0].argmax(dim=-1).item())
+                if deep_tok is None:
+                    h4_out = self.coda(
+                        out_pack[-1:].unsqueeze(0),
+                        rmsnorm_backend=rmsnorm_b,
+                        swiglu_backend=swiglu_b,
+                        sw_rmsnorm_backend=sw_rmsnorm_b,
+                        sw_swiglu_backend=sw_swiglu_b,
+                        dense_swiglu_backend=dense_swiglu_b,
+                    )
+                    if use_fast_lm:
+                        deep_tok = int(
+                            get_op("sidewinder_lm_head_argmax_decode", lm_argmax_b)(  # type: ignore[arg-type]
+                                h4_out.view(1, self.cfg.d_model), self.tok_emb.weight
+                            )[0].item()
+                        )
+                    else:
+                        deep_tok = int(F.linear(h4_out, self.tok_emb.weight)[0, 0].argmax(dim=-1).item())
                 verified.append(deep_tok)
 
                 if len(verified) >= max_new_tokens or (eos_id is not None and deep_tok == eos_id):
@@ -1120,20 +1760,45 @@ class Sidewinder36Transformer(nn.Module):
                     next_anchor.append(pipe_anchor[r])
 
             # Emit Stage-1 fast draft from newest row (s == 0) if another input position is needed
-            if pipe_stages[0] == 0:
-                draft_tok_pos = pipe_pos[0] + 1
-                if draft_tok_pos <= last_needed_in_pos:
-                    h1 = out_pack[0:1].unsqueeze(0)
-                    h_draft = self.coda(
-                        h1 + self.draft_adapter(h1), rmsnorm_backend=rmsnorm_b, swiglu_backend=swiglu_b
-                    )
-                    draft_tok = int(F.linear(h_draft, self.tok_emb.weight)[0, 0].argmax(dim=-1).item())
-                    spec_by_pos[draft_tok_pos] = draft_tok
-                    e_new = self._prelude_step(draft_tok, draft_tok_pos, cache)
-                    next_stages.insert(0, 0)
-                    next_pos.insert(0, draft_tok_pos)
-                    next_h.insert(0, e_new)
-                    next_anchor.insert(0, e_new)
+            if want_draft:
+                if draft_tok is None:
+                    if use_fast_coda:
+                        h_draft = get_op("sidewinder_dense_swiglu_decode", dense_swiglu_b)(  # type: ignore[arg-type]
+                            out_pack[0:1],
+                            self.coda.coda_norm.weight,
+                            self.coda.w_gate.weight,
+                            self.coda.w_up.weight,
+                            self.coda.w_down.weight,
+                            self.coda.final_norm.weight,
+                            self.draft_adapter.w_d1.weight,
+                            self.draft_adapter.w_d2.weight,
+                            0,
+                            self.coda.coda_norm.eps,
+                        ).unsqueeze(0)
+                    else:
+                        h1 = out_pack[0:1].unsqueeze(0)
+                        h_draft = self.coda(
+                            h1 + self.draft_adapter(h1),
+                            rmsnorm_backend=rmsnorm_b,
+                            swiglu_backend=swiglu_b,
+                            sw_rmsnorm_backend=sw_rmsnorm_b,
+                            sw_swiglu_backend=sw_swiglu_b,
+                            dense_swiglu_backend=dense_swiglu_b,
+                        )
+                    if use_fast_lm:
+                        draft_tok = int(
+                            get_op("sidewinder_lm_head_argmax_decode", lm_argmax_b)(  # type: ignore[arg-type]
+                                h_draft.view(1, self.cfg.d_model), self.tok_emb.weight
+                            )[0].item()
+                        )
+                    else:
+                        draft_tok = int(F.linear(h_draft, self.tok_emb.weight)[0, 0].argmax(dim=-1).item())
+                spec_by_pos[draft_tok_pos] = draft_tok
+                e_new = self._prelude_step(draft_tok, draft_tok_pos, cache)
+                next_stages.insert(0, 0)
+                next_pos.insert(0, draft_tok_pos)
+                next_h.insert(0, e_new)
+                next_anchor.insert(0, e_new)
 
             pipe_stages, pipe_pos, pipe_h, pipe_anchor = next_stages, next_pos, next_h, next_anchor
 
@@ -1180,16 +1845,33 @@ class Sidewinder36Transformer(nn.Module):
         max_len = min(self.cfg.max_seq_len, p_len + max_new_tokens)
         cache = self.make_cache(batch_size=b, max_seq_len=max_len, device=device)
 
-        logits, _, _ = self.forward(
-            prompt_ids,
-            cycles=c_ans,
-            cache=cache,
-            decode_mode="stage1_only" if c_ans == 1 else "serial_stage4",
-            intra_doc_mask=False,
-            use_flex_mask=False,
-        )
-        assert logits is not None
-        next_tok = logits[:, -1].argmax(dim=-1, keepdim=True)
+        lm_argmax_b = self.kernels.backend_for("sidewinder_lm_head_argmax_decode")
+        use_fast_lm = lm_argmax_b == "custom" and device.type == "cuda" and b == 1 and self.cfg.d_model == 512
+
+        if use_fast_lm:
+            h_pre, _, _ = self.forward_hidden(
+                prompt_ids,
+                cycles=c_ans,
+                cache=cache,
+                decode_mode="stage1_only" if c_ans == 1 else "serial_stage4",
+                intra_doc_mask=False,
+                use_flex_mask=False,
+            )
+            assert h_pre is not None
+            next_tok = get_op("sidewinder_lm_head_argmax_decode", lm_argmax_b)(  # type: ignore[arg-type]
+                h_pre[:, -1, :], self.tok_emb.weight
+            ).view(1, 1)
+        else:
+            logits, _, _ = self.forward(
+                prompt_ids,
+                cycles=c_ans,
+                cache=cache,
+                decode_mode="stage1_only" if c_ans == 1 else "serial_stage4",
+                intra_doc_mask=False,
+                use_flex_mask=False,
+            )
+            assert logits is not None
+            next_tok = logits[:, -1].argmax(dim=-1, keepdim=True)
         out_tokens = [next_tok]
         finished = torch.zeros(b, dtype=torch.bool, device=device)
         if eos_id is not None:
@@ -1198,16 +1880,30 @@ class Sidewinder36Transformer(nn.Module):
         for _ in range(max_new_tokens - 1):
             if bool(finished.all().item()) or cache.seq_len >= max_len:
                 break
-            step_logits, _, _ = self.forward(
-                next_tok,
-                cycles=c_ans,
-                cache=cache,
-                decode_mode="stage1_only" if c_ans == 1 else "serial_stage4",
-                intra_doc_mask=False,
-                use_flex_mask=False,
-            )
-            assert step_logits is not None
-            next_tok = step_logits[:, -1].argmax(dim=-1, keepdim=True)
+            if use_fast_lm:
+                step_h, _, _ = self.forward_hidden(
+                    next_tok,
+                    cycles=c_ans,
+                    cache=cache,
+                    decode_mode="stage1_only" if c_ans == 1 else "serial_stage4",
+                    intra_doc_mask=False,
+                    use_flex_mask=False,
+                )
+                assert step_h is not None
+                next_tok = get_op("sidewinder_lm_head_argmax_decode", lm_argmax_b)(  # type: ignore[arg-type]
+                    step_h[:, -1, :], self.tok_emb.weight
+                ).view(1, 1)
+            else:
+                step_logits, _, _ = self.forward(
+                    next_tok,
+                    cycles=c_ans,
+                    cache=cache,
+                    decode_mode="stage1_only" if c_ans == 1 else "serial_stage4",
+                    intra_doc_mask=False,
+                    use_flex_mask=False,
+                )
+                assert step_logits is not None
+                next_tok = step_logits[:, -1].argmax(dim=-1, keepdim=True)
             out_tokens.append(next_tok)
             if eos_id is not None:
                 finished |= next_tok.squeeze(-1) == eos_id

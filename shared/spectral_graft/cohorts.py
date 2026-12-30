@@ -181,7 +181,7 @@ def measure_at(step, previous, current, kind, *, total=100_000_000):
 
 
 @torch.no_grad()
-def bits_per_byte(model, cohort, *, depth=12, batch_size=2):
+def bits_per_byte(model, cohort, *, depth=12, batch_size=2, document_bits=None):
     x, mask, nbytes = cohort["tokens"], cohort["mask"], cohort["bytes"]
     if (
         x.shape != mask.shape
@@ -213,14 +213,26 @@ def bits_per_byte(model, cohort, *, depth=12, batch_size=2):
                     use_flex_mask=False,
                 )[0]
                 logits = F.linear(h[valid], model.tok_emb.weight)
-            nll += (
-                F.cross_entropy(logits.float(), ids[:, 1:][valid], reduction="none")
-                .double()
-                .sum()
-            )
+            losses = F.cross_entropy(
+                logits.float(), ids[:, 1:][valid], reduction="none"
+            ).double()
+            nll += losses.sum()
+            if document_bits is not None:
+                # Each document contributes one contiguous run of scored targets.
+                lengths = document_lengths(eligible)
+                document_bits.extend(
+                    float(part.sum()) / math.log(2)
+                    for part in losses.cpu().split(lengths)
+                )
     finally:
         model.train(was_training)
     result = nll.item() / (math.log(2) * nbytes)
     if not math.isfinite(result):
         raise ValueError("Nonfinite validation loss")
     return result
+
+
+def document_lengths(mask):
+    """Lengths of complete scored spans in the order used by boolean indexing."""
+    edges = F.pad(mask.to(torch.int8), (1, 1)).diff(dim=1)
+    return ((edges == -1).nonzero()[:, 1] - (edges == 1).nonzero()[:, 1]).tolist()

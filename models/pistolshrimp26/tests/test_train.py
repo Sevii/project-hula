@@ -389,3 +389,48 @@ def test_packed_validation_preserves_role_trigger(tmp_path):
     expected = F.cross_entropy(logits[0], torch.tensor(y)).item()
     assert report["val_loss"] == pytest.approx(expected, abs=1e-5)
     assert report["routing"]["n_active_segments"] == 1
+
+
+def test_custom_kernel_config_and_cpu_parity():
+    from models.pistolshrimp26.train import pistolshrimp26_custom_kernels
+
+    kc = pistolshrimp26_custom_kernels()
+    expected_ops = (
+        "trapdoor_moe_decode",
+        "pistol_rms_pair_cat",
+        "pistol_sigmoid_blend",
+        "pistol_piston_self_attn",
+        "pistol_q_norm_xattn",
+        "pistol_world_cross_attn",
+        "pistol_swiglu",
+        "pistol_small_moe",
+    )
+    for op in expected_ops:
+        assert kc.backend_for(op) == "custom", f"Expected {op} to use custom backend"
+
+    torch.manual_seed(101)
+    cfg = tiny(chunk_size=8, max_seq_len=32)
+    m_torch = PistolShrimp26Transformer(cfg).train()
+    m_cus = PistolShrimp26Transformer(cfg, kc).train()
+    m_cus.load_state_dict(m_torch.state_dict())
+
+    ids = torch.randint(2, cfg.vocab_size, (2, 24))
+    targets = torch.randint(2, cfg.vocab_size, (2, 24))
+
+    for mode in ("normal", "zero_loops", "mask_pistons"):
+        out_t, loss_t, _ = m_torch(ids, targets=targets, cycles=4, piston_mode=mode)
+        out_c, loss_c, _ = m_cus(ids, targets=targets, cycles=4, piston_mode=mode)
+        torch.testing.assert_close(out_c, out_t, rtol=1e-5, atol=1e-5)
+        torch.testing.assert_close(loss_c, loss_t, rtol=1e-5, atol=1e-5)
+
+    m_torch.zero_grad()
+    m_cus.zero_grad()
+    _, lt, _ = m_torch(ids, targets=targets, cycles=4)
+    _, lc, _ = m_cus(ids, targets=targets, cycles=4)
+    lt.backward()
+    lc.backward()
+    for (n, pt), (_, pc) in zip(m_torch.named_parameters(), m_cus.named_parameters(), strict=True):
+        if pt.grad is None:
+            assert pc.grad is None, f"Unexpected grad on {n}"
+        else:
+            torch.testing.assert_close(pc.grad, pt.grad, rtol=1e-5, atol=1e-5)

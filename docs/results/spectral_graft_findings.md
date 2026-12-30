@@ -2,6 +2,10 @@
 
 *Hula research note · 29 December 2026 · Kestrel-25M · screening seed 1729*
 
+**Graft width on Kestrel-25M.** At 100M positions, 128 columns gave the lowest overall BPB. Replacing all 512 columns improved prose and code BPB by 0.88% relative to 128 but raised PrOntoQA BPB by 13.57%. The [width comparison](kestrel25_qwen_width.md) motivates a [two-run Gemma base test](../../plans/kestrel25_gemma_base_width.md).
+
+**Follow-up on Kestrel-50M.** At equal 300M budgets, Qwen lowered BPB by 4.51% on the original documents and 4.12% on reserved documents. Lua execution fell from 82 to 71 of 600 pairs. The [paired 50M results](kestrel50_qwen_300m.md) cover one seed and leave the amount of training we can skip open.
+
 **Our best result so far is a 9.96% reduction in training positions.** Kestrel initialized from Qwen3.5-4B and trained for 90M positions beat a 100M model trained from scratch. At 80M it fell short. The next decision is whether this result repeats on two fresh seeds.
 
 ## What made the 90M result convincing enough to repeat?

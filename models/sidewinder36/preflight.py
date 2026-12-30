@@ -141,21 +141,75 @@ def check_kernels(cfg) -> dict:
     ref_model.load_state_dict(model.state_dict())
 
     ids = torch.randint(2, cfg.model.vocab_size, (1, 32), device="cuda")
+    with torch.no_grad():
+        fp32_cus = model(ids, cycles=4, intra_doc_mask=False, decode_mode="serial_stage4")[0]
+        fp32_ref = ref_model(ids, cycles=4, intra_doc_mask=False, decode_mode="serial_stage4")[0]
+    fp32_err = (fp32_cus.float() - fp32_ref.float()).abs().max().item()
+    if not torch.isfinite(fp32_cus).all() or fp32_err > 1e-4:
+        raise RuntimeError(f"Torch vs custom backend FP32 mismatch (T=32): max_err={fp32_err}")
+
     with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
         z4 = model(ids, cycles=4, intra_doc_mask=False, decode_mode="serial_stage4")[0]
         z1 = model(ids, cycles=4, intra_doc_mask=False, decode_mode="stage1_only")[0]
-        ref_out = ref_model(ids, cycles=4, intra_doc_mask=False)[0]
 
     if not torch.isfinite(z4).all() or not torch.isfinite(z1).all():
         raise RuntimeError("Nonfinite BF16 output in Sidewinder-36M")
     if torch.equal(z4, z1):
         raise RuntimeError("Sidewinder-36M stage1_only kill-switch had no effect")
 
-    backend_err = (z4.float() - ref_out.float()).abs().max().item()
-    if backend_err > 5e-2:
-        raise RuntimeError(f"Torch vs custom backend BF16 mismatch (T=32): max_err={backend_err}")
+    # Matched top-2 MoE routing BF16 parity (prevents 1-ULP near-tie router flip noise)
+    ref_routes: list[torch.Tensor] = []
+    orig_ref_routes = [blk.moe.route for blk in ref_model.core_blocks]
+    orig_cus_routes = [blk.moe.route for blk in model.core_blocks]
 
-    # Exercise custom trapdoor_moe_decode at its active decode widths (M=4 wavefront & M=1 serial, both <= 8)
+    for i, blk in enumerate(ref_model.core_blocks):
+        orig = orig_ref_routes[i]
+
+        def _make_cap(fn):
+            def _cap(*a, **kw):
+                idx, w = fn(*a, **kw)
+                ref_routes.append(idx.clone())
+                return idx, w
+
+            return _cap
+
+        blk.moe.route = _make_cap(orig)
+    try:
+        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+            ref_out = ref_model(ids, cycles=4, intra_doc_mask=False)[0]
+    finally:
+        for i, blk in enumerate(ref_model.core_blocks):
+            blk.moe.route = orig_ref_routes[i]
+
+    step_i = [0]
+    for i, blk in enumerate(model.core_blocks):
+
+        def _make_replay(m_blk):
+            def _replay(feat, frozen_idx=None):
+                j = step_i[0]
+                step_i[0] += 1
+                logits = m_blk.moe.router(feat).float()
+                idx = ref_routes[j]
+                return idx, torch.softmax(logits.gather(-1, idx), dim=-1)
+
+            return _replay
+
+        blk.moe.route = _make_replay(blk)
+    try:
+        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+            matched_out = model(ids, cycles=4, intra_doc_mask=False)[0]
+    finally:
+        for i, blk in enumerate(model.core_blocks):
+            blk.moe.route = orig_cus_routes[i]
+
+    backend_err = (matched_out.float() - ref_out.float()).abs().max().item()
+    free_mean_err = (z4.float() - ref_out.float()).abs().mean().item()
+    if backend_err > 5e-2 or free_mean_err > 1e-2:
+        raise RuntimeError(
+            f"Torch vs custom backend BF16 mismatch (T=32): matched_max_err={backend_err}, free_mean_err={free_mean_err}"
+        )
+
+    # Exercise custom decode paths (M=4 wavefront & M=1 serial, both cached & uncached)
     decode_errs: dict[str, float] = {}
     for m_tok in (4, 1):
         ids_m = ids[:, :m_tok]
@@ -168,7 +222,9 @@ def check_kernels(cfg) -> dict:
         decode_errs[f"custom_vs_torch_m{m_tok}_bf16_max_err"] = err_m
 
     return {
+        "custom_vs_torch_fp32_max_err": fp32_err,
         "custom_vs_torch_bf16_max_err": backend_err,
+        "custom_vs_torch_bf16_free_mean_err": free_mean_err,
         **decode_errs,
         "stage1_vs_stage4_max_diff": (z4.float() - z1.float()).abs().max().item(),
         "kill_switches_active": True,

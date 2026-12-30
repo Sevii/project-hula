@@ -35,6 +35,8 @@ from shared.spectral_graft.comparison import read_curve
 from shared.spectral_graft.pilot import (
     BC_FORMAT,
     BC_RANKS,
+    WIDTH_FORMAT,
+    WIDTH_RANKS,
     Pilot,
     make_patch,
     tensor_hash,
@@ -203,8 +205,31 @@ def verify_stage():
     return baseline
 
 
+def width_tables(base, original_q, wide):
+    """PCA eigenvalues are ascending. Each width retains the leading components."""
+    ids = original_q["ids"]
+    if (
+        wide.shape != (len(ids), 512)
+        or not torch.equal(wide[:, -128:], original_q["qwen"])
+        or base.shape[1] != 512
+    ):
+        raise ValueError("Projection does not extend the original Qwen basis")
+    tables = {}
+    for arm, rank in WIDTH_RANKS.items():
+        if arm == "S":
+            continue
+        rows, _ = original.qwen_pair(
+            base, ids, wide[:, -rank:], original_q["perm"], original_q["fit"]
+        )
+        changed = (rows != base[:, :rank]).any(dim=1).nonzero().flatten()
+        if not torch.equal(changed, ids.sort().values):
+            raise ValueError("Embedding mask changed")
+        tables[arm] = rows
+    return tables
+
+
 @torch.no_grad()
-def prepare(root, data, *, cpu=False, seed=1729, reference_budget=100):
+def prepare(root, data, *, cpu=False, seed=1729, reference_budget=100, wide=None):
     if reference_budget not in (100, 300) or (reference_budget == 300 and seed == 1729):
         raise ValueError("Use a fresh confirmation seed for the 300M comparison")
     baseline = verify_stage()
@@ -236,9 +261,17 @@ def prepare(root, data, *, cpu=False, seed=1729, reference_budget=100):
     torch.manual_seed(seed)
     base = Kestrel25Transformer(cfg.model, cfg.kernels).eval()
     start = time.monotonic()
-    values = tables(base.tok_emb.weight, q, seed)
+    if wide is not None:
+        if seed != 1729 or reference_budget != 100:
+            raise ValueError("Width screen requires the original 100M recipe")
+        ranks, budgets = WIDTH_RANKS, (100,)
+        values = width_tables(base.tok_emb.weight, q, wide)
+    else:
+        ranks = BC_RANKS
+        budgets = LONG_BUDGETS if reference_budget == 300 else BUDGETS
+        values = tables(base.tok_emb.weight, q, seed)
     common = {
-        "format": BC_FORMAT,
+        "format": WIDTH_FORMAT if wide is not None else BC_FORMAT,
         "seed": seed,
         "manifest_sha256": baseline["manifest_sha256"],
         "cohort_hash": baseline["cohort_sha256"],
@@ -256,14 +289,14 @@ def prepare(root, data, *, cpu=False, seed=1729, reference_budget=100):
         "reserved_sha256": fingerprint(roster),
         "schedules": {},
     }
-    for b in LONG_BUDGETS if reference_budget == 300 else BUDGETS:
+    for b in budgets:
         active = recipe(data, b, seed)
         meta["schedules"][str(b)] = {
             "config": active.to_dict(),
             "milestones": milestones(active),
             "pools": budget_plan(active),
         }
-    for arm, rank in BC_RANKS.items():
+    for arm, rank in ranks.items():
         student = copy.deepcopy(base)
         if arm != "S":
             student.tok_emb.weight[:, :rank].copy_(values[arm])
@@ -293,7 +326,7 @@ def prepare(root, data, *, cpu=False, seed=1729, reference_budget=100):
             "result_hash": patch["result_hash"],
         }
         print("Verified", arm, patch["result_hash"][:12], flush=True)
-    if len({x["result_hash"] for x in meta["arms"].values()}) != len(BC_RANKS):
+    if len({x["result_hash"] for x in meta["arms"].values()}) != len(ranks):
         raise ValueError("Duplicate arm weights")
     write(init / "manifest.json", meta)
     return meta
@@ -373,7 +406,12 @@ def assess(root, folder, meta, cfg, arm, curve, patch_hash, *, reference=False):
         raise ValueError("Scoring cohort changed")
     sets = torch.load(path, weights_only=True, map_location="cpu")
     bpb = curve["curve"][str(last)]["bits_per_byte"]
-    scores = {d: bits_per_byte(model, sets[d]) for d in DOMAINS}
+    width_screen = meta.get("format") == WIDTH_FORMAT
+    docs = {d: [] for d in DOMAINS}
+    scores = {
+        d: bits_per_byte(model, sets[d], document_bits=docs[d] if width_screen else None)
+        for d in DOMAINS
+    }
     combined = sum(scores[d] * sets[d]["bytes"] for d in DOMAINS) / sets["all"]["bytes"]
     if not math.isclose(combined, bpb, abs_tol=0.0002):
         raise ValueError(f"Domain BPB mismatch {combined} vs {bpb}")
@@ -387,7 +425,9 @@ def assess(root, folder, meta, cfg, arm, curve, patch_hash, *, reference=False):
     }
     if meta["seed"] != 1729:
         out["reserved_bpb"] = bits_per_byte(model, sets["reserved"])
-    if reference or arm == "Q" or meta["seed"] != 1729:
+    if width_screen:
+        out["document_bits"] = docs
+    if reference or arm == "Q" or meta["seed"] != 1729 or width_screen:
         stats = score_lua(model, Tokenizer.from_file(str(original.TOKENIZER)))
         out["lua_correct_pairs"] = sum(x["both"] for x in stats)
         if reference:
@@ -464,6 +504,10 @@ def screen(scores, ref, *, reference_budget=100):
 
 def train(root, data, budget, arm):
     meta = read(root / "init/manifest.json")
+    if meta.get("format") == WIDTH_FORMAT and (
+        budget != 100 or arm not in ("Q256", "Q512")
+    ):
+        raise ValueError("Only the two wider arms may train")
     full = meta.get("reference_budget", 100)
     if budget > full or (
         full == 300

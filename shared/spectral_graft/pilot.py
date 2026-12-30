@@ -20,6 +20,8 @@ ARMS = {"A": (), "B": (EMB,), "C": (EMB, *ROWS), "D": (EMB, *ROWS)}
 STARTER_FORMAT = "kestrel-spectral-starter-v1"
 STARTER_RANKS = {"S": 64, "Q": 128, "Qs": 128, "RE": 64, "RF": 64, "ME": 64}
 BC_FORMAT = "kestrel-spectral-bc-v1"
+WIDTH_FORMAT = "kestrel-spectral-width-v1"
+WIDTH_RANKS = {"S": 64, "Q64": 64, "Q": 128, "Q256": 256, "Q512": 512}
 BC_RANKS = {
     "S": 64,
     "Q": 128,
@@ -38,6 +40,7 @@ LAYOUTS = {
     "RF": (EMB, *ROWS),
     "ME": (EMB,),
     **{arm: (EMB,) for arm in BC_RANKS if arm not in STARTER_RANKS},
+    **{arm: (EMB,) for arm in WIDTH_RANKS if arm not in BC_RANKS},
 }
 
 
@@ -90,7 +93,8 @@ def install(model, artifact):
     rank, arm = artifact["rank"], artifact["arm"]
     if (
         arm not in LAYOUTS
-        or not 0 < rank < model.cfg.d_model
+        or not 0 < rank <= model.cfg.d_model
+        or (rank == model.cfg.d_model and LAYOUTS[arm] != (EMB,))
         or set(artifact["patch"]) != set(LAYOUTS[arm])
     ):
         raise ValueError("Unexpected graft layout")
@@ -115,9 +119,11 @@ class Pilot:
             raise ValueError("Pilot artifact changed")
         artifact = torch.load(path, map_location="cpu", weights_only=True)
         arm = artifact["arm"]
-        ranks = {STARTER_FORMAT: STARTER_RANKS, BC_FORMAT: BC_RANKS}.get(
-            artifact["format"]
-        )
+        ranks = {
+            STARTER_FORMAT: STARTER_RANKS,
+            BC_FORMAT: BC_RANKS,
+            WIDTH_FORMAT: WIDTH_RANKS,
+        }.get(artifact["format"])
         if (
             (
                 ranks is not None

@@ -354,3 +354,56 @@ def test_dual_aux_loss_gradient_invariant_to_microbatch_split():
     g_2x2 = grad_for_split(2)
     rel_err = float((g_1x4 - g_2x2).norm() / g_1x4.norm().clamp_min(1e-8))
     assert rel_err < 1e-4, f"Microbatch split gradient drift: {rel_err}"
+
+
+def test_custom_kernel_config_and_cpu_parity():
+    from models.sidewinder36.train import sidewinder36_custom_kernels
+
+    kc = sidewinder36_custom_kernels()
+    expected_ops = (
+        "trapdoor_moe_decode",
+        "sidewinder_rmsnorm",
+        "sidewinder_swiglu",
+        "sidewinder_swiglu_interleaved",
+        "sidewinder_qk_norm_rope",
+        "sidewinder_stage_rms_pair_cat",
+        "sidewinder_sigmoid_blend",
+        "sidewinder_mlp_norm_delta_cat",
+        "sidewinder_moe_permute",
+        "sidewinder_moe_unpermute_add",
+        "sidewinder_dual_ce_kl_loss",
+        "sidewinder_wavefront_sync_anchor_decode",
+        "sidewinder_wavefront_attn_decode",
+        "sidewinder_wavefront_moe_decode",
+        "sidewinder_lm_head_argmax_decode",
+        "sidewinder_dense_swiglu_decode",
+    )
+    for op in expected_ops:
+        assert kc.backend_for(op) == "custom", f"Expected {op} to use custom backend"
+
+    torch.manual_seed(101)
+    cfg = tiny(max_seq_len=32)
+    m_torch = Sidewinder36Transformer(cfg).train()
+    m_cus = Sidewinder36Transformer(cfg, kc).train()
+    m_cus.load_state_dict(m_torch.state_dict())
+
+    ids = torch.randint(2, cfg.vocab_size, (2, 16))
+    targets = torch.randint(2, cfg.vocab_size, (2, 16))
+
+    for mode in ("serial_stage4", "stage1_only"):
+        out_t, loss_t, _ = m_torch(ids, targets=targets, cycles=4, decode_mode=mode)
+        out_c, loss_c, _ = m_cus(ids, targets=targets, cycles=4, decode_mode=mode)
+        torch.testing.assert_close(out_c, out_t, rtol=1e-5, atol=1e-5)
+        torch.testing.assert_close(loss_c, loss_t, rtol=1e-5, atol=1e-5)
+
+    m_torch.zero_grad()
+    m_cus.zero_grad()
+    _, lt, _ = m_torch(ids, targets=targets, cycles=4)
+    _, lc, _ = m_cus(ids, targets=targets, cycles=4)
+    lt.backward()
+    lc.backward()
+    for (n, pt), (_, pc) in zip(m_torch.named_parameters(), m_cus.named_parameters(), strict=True):
+        if pt.grad is None:
+            assert pc.grad is None, f"Unexpected grad on {n}"
+        else:
+            torch.testing.assert_close(pc.grad, pt.grad, rtol=1e-5, atol=1e-5)

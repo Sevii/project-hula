@@ -12,8 +12,26 @@ from shared.kernels.registry import KernelConfig
 
 
 def sidewinder36_custom_kernels() -> KernelConfig:
-    """Blackwell sm_120 custom op reused by Sidewinder-36M (fused `M <= 8` Micro-MoE decode)."""
-    return KernelConfig(overrides={"trapdoor_moe_decode": "custom"})
+    """Blackwell sm_120 custom ops for Sidewinder-36M (training + M<=4 diagonal wavefront decode)."""
+    ops = (
+        "trapdoor_moe_decode",
+        "sidewinder_rmsnorm",
+        "sidewinder_swiglu",
+        "sidewinder_swiglu_interleaved",
+        "sidewinder_qk_norm_rope",
+        "sidewinder_stage_rms_pair_cat",
+        "sidewinder_sigmoid_blend",
+        "sidewinder_mlp_norm_delta_cat",
+        "sidewinder_moe_permute",
+        "sidewinder_moe_unpermute_add",
+        "sidewinder_dual_ce_kl_loss",
+        "sidewinder_wavefront_sync_anchor_decode",
+        "sidewinder_wavefront_attn_decode",
+        "sidewinder_wavefront_moe_decode",
+        "sidewinder_lm_head_argmax_decode",
+        "sidewinder_dense_swiglu_decode",
+    )
+    return KernelConfig(overrides={op: "custom" for op in ops})
 
 
 def parse_args(argv=None) -> Sidewinder36TrainConfig:

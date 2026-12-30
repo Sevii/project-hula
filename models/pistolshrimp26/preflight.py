@@ -145,11 +145,54 @@ def check_kernels(cfg) -> dict:
 
     ref_model = PistolShrimp26Transformer(cfg.model).cuda().eval()
     ref_model.load_state_dict(model.state_dict())
-    with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
-        ref_out = ref_model(ids, cycles=r_eval, intra_doc_mask=False)[0][:, -1:]
-    backend_err = (base.float() - ref_out.float()).abs().max().item()
-    if backend_err > 5e-2:
-        raise RuntimeError(f"Torch vs custom backend BF16 mismatch: max_err={backend_err}")
+
+    # 1. Strict FP32 end-to-end parity (free routing)
+    with torch.no_grad():
+        fp32_cus = model(ids, cycles=r_eval, intra_doc_mask=False)[0][:, -1:]
+        fp32_ref = ref_model(ids, cycles=r_eval, intra_doc_mask=False)[0][:, -1:]
+    fp32_err = (fp32_cus.float() - fp32_ref.float()).abs().max().item()
+    if fp32_err > 1e-4:
+        raise RuntimeError(f"Torch vs custom backend FP32 mismatch: max_err={fp32_err}")
+
+    # 2. BF16 parity (matched top-2 MoE routing + free-routing mean error)
+    ref_routes: list[torch.Tensor] = []
+    orig_ref_route = ref_model.piston_core.moe.route
+    orig_cus_route = model.piston_core.moe.route
+
+    def _cap_route(*a, **kw):
+        idx, w = orig_ref_route(*a, **kw)
+        ref_routes.append(idx.clone())
+        return idx, w
+
+    ref_model.piston_core.moe.route = _cap_route
+    try:
+        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+            ref_out = ref_model(ids, cycles=r_eval, intra_doc_mask=False)[0][:, -1:]
+    finally:
+        ref_model.piston_core.moe.route = orig_ref_route
+
+    step_i = [0]
+
+    def _replay_route(feat, frozen_idx=None):
+        i = step_i[0]
+        step_i[0] += 1
+        logits = model.piston_core.moe.router(feat).float()
+        idx = ref_routes[i]
+        return idx, torch.softmax(logits.gather(-1, idx), dim=-1)
+
+    model.piston_core.moe.route = _replay_route
+    try:
+        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+            matched_out = model(ids, cycles=r_eval, intra_doc_mask=False)[0][:, -1:]
+    finally:
+        model.piston_core.moe.route = orig_cus_route
+
+    backend_err = (matched_out.float() - ref_out.float()).abs().max().item()
+    free_mean_err = (base.float() - ref_out.float()).abs().mean().item()
+    if backend_err > 5e-2 or free_mean_err > 1e-2:
+        raise RuntimeError(
+            f"Torch vs custom backend BF16 mismatch: matched_max_err={backend_err}, free_mean_err={free_mean_err}"
+        )
 
     moe_backend = cfg.kernels.backend_for("trapdoor_moe_decode")
     moe_decode_active = bool(cfg.model.n_pistons <= 8 and moe_backend != "torch")
@@ -179,7 +222,9 @@ def check_kernels(cfg) -> dict:
             raise RuntimeError(f"Custom trapdoor_moe_decode mismatch at M={m_test}: max_err={moe_decode_err}")
 
     return {
+        "custom_vs_torch_fp32_max_err": fp32_err,
         "custom_vs_torch_bf16_max_err": backend_err,
+        "custom_vs_torch_bf16_free_mean_err": free_mean_err,
         "custom_moe_decode_active_at_n_pistons": moe_decode_active,
         "custom_moe_decode_eligible_shape_max_err": moe_decode_err,
         "zero_loops_max_diff": (base.float() - zero_l.float()).abs().max().item(),

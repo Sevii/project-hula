@@ -1,5 +1,7 @@
 # Does Qwen initialization still help Kestrel-50M at 300M?
 
+**Completed.** [Results and learning curves](../docs/results/kestrel50_qwen_300m.md) · [Audit](../docs/audits/kestrel50_qwen_300m_v1.json). Qwen improved BPB on both validation sets. Lua execution declined by 11 pairs, with a paired interval spanning zero.
+
 **Two runs total. One seed (1730). One Modal H100.** The decision is whether the Qwen graft is worth pursuing for Kestrel-50M. Stop after this pair and review the result.
 
 The [25M pilot](../docs/results/kestrel25_graft_bc.md) found a benefit from initializing with Qwen before training. The [earlier 50M screen](../docs/results/external_graft_screen.md) edited checkpoints after training. This test gives the larger Kestrel the full training run to adapt.
