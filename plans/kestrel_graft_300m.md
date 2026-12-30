@@ -4,7 +4,7 @@
 
 [Earlier results](../docs/results/kestrel25_graft_bc.md) · [CPU preflight and hashes](../docs/audits/kestrel25_300m_preflight.json) · [Training and scoring](../scripts/kestrel_bc.py) · [Modal launcher](../scripts/modal_kestrel_bc.py)
 
-The [three-recipient comparison](qwen_graft_recipients_300m.md) shares S300, Q300 and Qs270 with this plan on matching seeds. Reuse verified runs across the two studies.
+The [Kestrel-50M comparison](qwen_graft_recipients_300m.md) is a separate two-run screen. It does not require launching these Kestrel-25M runs.
 
 ## Questions and comparisons
 

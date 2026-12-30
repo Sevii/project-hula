@@ -443,7 +443,7 @@ def validate(model, validation, kind, device, *, depth_triple=None):
     return result
 
 
-def run_training(cfg, model_cls, *, retry_nonfinite=None):
+def run_training(cfg, model_cls, *, retry_nonfinite=None, experiment=None, pause_after=None):
     if cfg.model.arch != model_cls.ARCH:
         raise ValueError("Model config and training architecture disagree")
     retry = (
@@ -452,10 +452,13 @@ def run_training(cfg, model_cls, *, retry_nonfinite=None):
         else bool(retry_nonfinite)
     )
     with locked_run(cfg) as directory:
-        return _train(cfg, model_cls, directory, retry_nonfinite=retry)
+        return _train(
+            cfg, model_cls, directory, retry_nonfinite=retry,
+            experiment=experiment, pause_after=pause_after,
+        )
 
 
-def _train(cfg, model_cls, directory, *, retry_nonfinite=False):
+def _train(cfg, model_cls, directory, *, retry_nonfinite=False, experiment=None, pause_after=None):
     device = torch.device(cfg.device)
     if device.type == "cuda" and (
         not torch.cuda.is_available() or not torch.cuda.is_bf16_supported()
@@ -481,6 +484,8 @@ def _train(cfg, model_cls, directory, *, retry_nonfinite=False):
     model = model_cls(cfg.model, cfg.kernels).to(device)
     if model.count_parameters() != cfg.model.expected_param_count():
         raise RuntimeError("Model size disagrees with the architecture")
+    if experiment is not None and state is None:
+        experiment.initialize(model)
     opt = build_optimizer(cfg, model)
     validation = validation_data(cfg, device)
     start = seen = 0
@@ -580,6 +585,8 @@ def _train(cfg, model_cls, directory, *, retry_nonfinite=False):
 
     saved_pre_growth = start > getattr(schedule, "pre_growth_step", 1 << 30)
     with closing(TelemetryLogger(directory, metadata)) as log:
+        if experiment is not None:
+            experiment.measure(model, loader, schedule, start, seen)
         for i in range(start, len(schedule)):
             if (
                 getattr(cfg, "save_pre_growth_ckpt", False)
@@ -644,11 +651,15 @@ def _train(cfg, model_cls, directory, *, retry_nonfinite=False):
                     f"[{step}/{len(schedule)}] {seen:,} positions | C{cycles} | loss {metrics['loss_weighted']:.4f} | {rate:,.0f} pos/s{expert_str}",
                     flush=True,
                 )
+            if experiment is not None:
+                experiment.measure(model, loader, schedule, step, seen)
             if step < len(schedule):
                 if kind:
                     log_validation(log, kind)
-                if cfg.ckpt_every and step % cfg.ckpt_every == 0:
+                if step == pause_after or (cfg.ckpt_every and step % cfg.ckpt_every == 0):
                     checkpoint(f"ckpt_step_{step}.pt")
+                if step == pause_after:
+                    return directory
         if loader.rows_used != {key: info["rows"] for key, info in plan.items()}:
             raise ValueError("Final row counts differ from the preflight plan")
         if not (directory / "ckpt_final.pt").exists():

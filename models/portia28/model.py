@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import math
 from contextlib import nullcontext
+from functools import cache
 from typing import Any, Literal, get_args
 
 import torch
@@ -32,15 +33,19 @@ import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
 import models.trapdoor24.kernels  # noqa: F401
+import models.portia28.kernels  # noqa: F401
 from models.mantis50.model import Mantis50Transformer
 from models.mantis_turbo.model import exit_boundary
 from models.portia28.config import PORTIA28_ARCH, Portia28ModelConfig
+from models.portia28.kernels.reference import (
+    CANVAS_MODE_CAUSAL,
+    CANVAS_MODE_DIAGONAL_ISOLATED,
+    CANVAS_MODE_NORMAL,
+)
 from models.trapdoor24.model import (
     PerHeadRMSNorm,
     RMSNorm,
     Trapdoor24KVCache,
-    apply_partial_rope_single,
-    parameter_free_rms,
 )
 from shared.blocks import build_intra_doc_dense_mask, compute_doc_ids
 from shared.data import ROLE_ANSWER
@@ -142,24 +147,25 @@ def _build_training_block_plan(
         inv_rows.append(inv)
 
     m_max = max(1, max((len(blks) for blks in per_row_blocks), default=0))
-    anchor_t = torch.zeros((b, m_max), dtype=torch.long)
-    pos_t = torch.zeros((b, m_max, w), dtype=torch.long)
-    valid_t = torch.zeros((b, m_max, w), dtype=torch.bool)
-    for bi, blks in enumerate(per_row_blocks):
-        for mi in range(m_max):
-            if mi < len(blks):
-                a, blen = blks[mi]
-                anchor_t[bi, mi] = a
-                for wi in range(w):
-                    pos_t[bi, mi, wi] = a + wi
-                    if wi < blen:
-                        valid_t[bi, mi, wi] = True
-            else:
-                for wi in range(w):
-                    pos_t[bi, mi, wi] = wi
+    anchor_rows: list[list[int]] = []
+    blen_rows: list[list[int]] = []
+    for blks in per_row_blocks:
+        a_row = [a for a, _ in blks]
+        l_row = [blen for _, blen in blks]
+        if len(a_row) < m_max:
+            pad = m_max - len(a_row)
+            a_row.extend([0] * pad)
+            l_row.extend([0] * pad)
+        anchor_rows.append(a_row)
+        blen_rows.append(l_row)
 
+    anchor_t = torch.tensor(anchor_rows, dtype=torch.long, device=device)
+    blen_t = torch.tensor(blen_rows, dtype=torch.long, device=device)
+    w_ar = torch.arange(w, dtype=torch.long, device=device).view(1, 1, w)
+    pos_t = anchor_t.unsqueeze(-1) + w_ar
+    valid_t = w_ar < blen_t.unsqueeze(-1)
     inv_t = torch.tensor(inv_rows, dtype=torch.long, device=device)
-    return anchor_t.to(device), pos_t.to(device), valid_t.to(device), inv_t
+    return anchor_t, pos_t, valid_t, inv_t
 
 
 class FutureCanvasGear(nn.Module):
@@ -233,6 +239,10 @@ class FutureCanvasGear(nn.Module):
         canvas_mode: CanvasMode,
         rmsnorm_backend: str,
         swiglu_backend: str,
+        canvas_attn_backend: str = "torch",
+        canvas_diff_backend: str = "torch",
+        lane_bcast_backend: str = "torch",
+        portia_swiglu_backend: str = "torch",
     ) -> torch.Tensor:
         """Run Gear B (8x8 Canvas Attention + Acausal Neighbor-Diff SwiGLU) and broadcast update to 4 lanes.
 
@@ -250,48 +260,37 @@ class FutureCanvasGear(nn.Module):
         m_tot, w, d = p_blk.shape
         h_n, hd = self.n_q_heads, self.head_dim
 
-        # 1. 8x8 Canvas Self-Attention (normal=bidirectional, causal=lower-tri, diagonal_isolated=identity)
+        if canvas_mode == "diagonal_isolated":
+            mode_id = CANVAS_MODE_DIAGONAL_ISOLATED
+        elif canvas_mode == "causal":
+            mode_id = CANVAS_MODE_CAUSAL
+        else:
+            mode_id = CANVAS_MODE_NORMAL
+
+        # 1. Fused PerHeadRMSNorm(Q/K) + 8x8 Canvas Self-Attention + B_rel + P@V
         z_a = self.canvas_attn_norm(p_blk, rmsnorm_backend)
-        q = self.q_norm(self.w_q(z_a).view(m_tot, w, h_n, hd).transpose(1, 2))  # [M_tot, H, W, hd]
-        k = self.k_norm(self.w_k(z_a).view(m_tot, w, h_n, hd).transpose(1, 2))
-        v = self.w_v(z_a).view(m_tot, w, h_n, hd).transpose(1, 2)
+        q_p = self.w_q(z_a).view(m_tot, w, h_n, hd)
+        k_p = self.w_k(z_a).view(m_tot, w, h_n, hd)
+        v_p = self.w_v(z_a).view(m_tot, w, h_n, hd)
+        canvas_attn_fn = get_op("portia_canvas_attn", canvas_attn_backend)  # type: ignore[arg-type]
+        attn_out = canvas_attn_fn(
+            q_p, k_p, v_p, self.q_norm.weight, self.k_norm.weight, self.b_rel, self.eps, mode_id
+        )
+        wo_out = self.w_o(attn_out.reshape(m_tot, w, d))
 
-        with torch.autocast(device_type=p_blk.device.type, enabled=False):
-            scale = hd ** -0.5
-            scores = torch.matmul(q.float(), k.float().transpose(-2, -1)) * scale  # [M_tot, H, W, W]
-            scores = scores + self.b_rel.float().view(1, 1, w, w)
-
-            if canvas_mode == "diagonal_isolated":
-                allow = torch.eye(w, dtype=torch.bool, device=p_blk.device)
-                scores = scores.masked_fill(~allow.view(1, 1, w, w), float("-inf"))
-            elif canvas_mode == "causal":
-                allow = torch.tril(torch.ones((w, w), dtype=torch.bool, device=p_blk.device))
-                scores = scores.masked_fill(~allow.view(1, 1, w, w), float("-inf"))
-
-            attn_w = F.softmax(scores, dim=-1)
-            attn_out = torch.matmul(attn_w, v.float()).transpose(1, 2).contiguous().view(m_tot, w, d).to(p_blk.dtype)
-
-        p_mid = p_blk + self.w_o(attn_out)
-
-        # 2. Acausal centered finite difference `p'_{w+1} - p'_{w-1}` over the full W-slot draft canvas
-        with torch.autocast(device_type=p_blk.device.type, enabled=False):
-            if canvas_mode == "diagonal_isolated":
-                diff_fb = torch.zeros_like(p_mid)
-            else:
-                p_pad = F.pad(p_mid.float(), (0, 0, 1, 1))  # [M_tot, W+2, D]
-                if canvas_mode == "causal":
-                    # Causal mode receives ZERO future slot (w+1) information
-                    raw_diff = -p_pad[:, :-2]
-                else:
-                    raw_diff = p_pad[:, 2:] - p_pad[:, :-2]
-                diff_fb = parameter_free_rms(raw_diff, self.eps).to(p_blk.dtype)
+        # 2. Fused residual + canvas_ffn_norm + neighbor finite-diff RMS + concat
+        norm_diff_fn = get_op("portia_canvas_norm_diff_cat", canvas_diff_backend)  # type: ignore[arg-type]
+        z_norm, gate_in = norm_diff_fn(p_blk, wo_out, self.canvas_ffn_norm.weight, self.eps, mode_id)
 
         # 3. Neighbor-Diff SwiGLU broadcast back to all 4 lanes
-        z_norm = self.canvas_ffn_norm(p_mid, rmsnorm_backend)
-        gate_in = torch.cat((z_norm, diff_fb), dim=-1)  # [M_tot, W, 2*D]
-        swiglu_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
+        swiglu_fn = (
+            get_op("portia_swiglu", "custom")
+            if portia_swiglu_backend == "custom"
+            else get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
+        )
         upd = self.w_down(swiglu_fn(self.w_gate(gate_in), self.w_up(z_norm)))
-        return lanes_blk + upd.unsqueeze(-2)
+        bcast_fn = get_op("portia_lane_broadcast_add", lane_bcast_backend)  # type: ignore[arg-type]
+        return bcast_fn(lanes_blk, upd)
 
 
 class Portia28Transformer(Mantis50Transformer):
@@ -390,11 +389,31 @@ class Portia28Transformer(Mantis50Transformer):
     def _pool_lanes(self, lanes: torch.Tensor) -> torch.Tensor:
         coda = self.base.coda
         assert coda is not None and coda.w_ro is not None and coda.b_ro is not None
-        with torch.autocast(device_type=lanes.device.type, enabled=False):
-            normed = parameter_free_rms(lanes.float(), self.cfg.rmsnorm_eps)
-            scores = torch.einsum("...kd,kd->...k", normed, coda.w_ro.float()) + coda.b_ro.float()
-            w_out = F.softmax(scores, dim=-1)
-            return (lanes.float() * w_out.unsqueeze(-1)).sum(dim=-2).to(lanes.dtype)
+        pool_fn = get_op("portia_lane_pool", self.kernels.backend_for("portia_lane_pool"))  # type: ignore[arg-type]
+        return pool_fn(lanes, coda.w_ro, coda.b_ro, self.cfg.rmsnorm_eps)
+
+    @staticmethod
+    @cache
+    def _latch_flex_kernel():
+        from torch.nn.attention.flex_attention import flex_attention
+
+        return torch.compile(flex_attention, dynamic=False)
+
+    @classmethod
+    def _block_causal_latch_mask(
+        cls, a_exp: torch.Tensor, doc_ids: torch.Tensor | None, k_len: int
+    ) -> tuple[Any, Any]:
+        from torch.nn.attention.flex_attention import create_block_mask
+
+        b, n_q = a_exp.shape
+        eff_docs = doc_ids if doc_ids is not None else torch.zeros((b, k_len), dtype=torch.long, device=a_exp.device)
+        a_doc = eff_docs.gather(1, a_exp)
+
+        def mask_mod(bi: Any, _h: Any, qi: Any, ki: Any) -> Any:
+            return (ki <= a_exp[bi, qi]) & (eff_docs[bi, ki] == a_doc[bi, qi])
+
+        bmask = create_block_mask(mask_mod, B=b, H=None, Q_LEN=n_q, KV_LEN=k_len, device=a_exp.device)
+        return cls._latch_flex_kernel(), bmask
 
     def _run_canvas_blocks(
         self,
@@ -405,6 +424,7 @@ class Portia28Transformer(Mantis50Transformer):
         k_mem_full: torch.Tensor,
         v_mem_full: torch.Tensor,
         *,
+        latch_block_mask: Any = None,
         c_req: int,
         canvas_mode: CanvasMode,
         collapse_lanes: bool,
@@ -446,13 +466,21 @@ class Portia28Transformer(Mantis50Transformer):
         q_cos = cos_table[flat_pos].unsqueeze(1)  # [B, 1, n_q, r_half]
         q_sin = sin_table[flat_pos].unsqueeze(1)
 
-        # Pre-expand KV heads for manual block-causal SDPA
-        n_rep = bc.n_q_heads // self.cfg.n_kv_heads
-        k_exp = k_mem_full.repeat_interleave(n_rep, dim=1) if n_rep > 1 else k_mem_full
-        v_exp = v_mem_full.repeat_interleave(n_rep, dim=1) if n_rep > 1 else v_mem_full
+        if latch_block_mask is not None:
+            k_attn, v_attn = k_mem_full, v_mem_full
+        else:
+            n_rep = bc.n_q_heads // self.cfg.n_kv_heads
+            k_attn = k_mem_full.repeat_interleave(n_rep, dim=1) if n_rep > 1 else k_mem_full
+            v_attn = v_mem_full.repeat_interleave(n_rep, dim=1) if n_rep > 1 else v_mem_full
 
         sc_fn = get_op("trapdoor_mhc_scatter_combine", mhc_sc_b)  # type: ignore[arg-type]
         mw_fn = get_op("trapdoor_mhc_mix_writeback", mhc_mw_b)  # type: ignore[arg-type]
+        read_norm_fn = get_op("portia_mhc_read_norm", self.kernels.backend_for("portia_mhc_read_norm"))  # type: ignore[arg-type]
+        q_rope_fn = get_op("portia_q_norm_rope", self.kernels.backend_for("portia_q_norm_rope"))  # type: ignore[arg-type]
+        canvas_attn_b = self.kernels.backend_for("portia_canvas_attn")
+        canvas_diff_b = self.kernels.backend_for("portia_canvas_norm_diff_cat")
+        lane_bcast_b = self.kernels.backend_for("portia_lane_broadcast_add")
+        p_swiglu_b = self.kernels.backend_for("portia_swiglu")
         sv_flat = slot_valid.reshape(b * m_cnt, w)
 
         use_ckpt = self.cfg.grad_checkpoint_burrow and self.training and torch.is_grad_enabled() and not return_diagnostics
@@ -474,13 +502,16 @@ class Portia28Transformer(Mantis50Transformer):
                     m_mat, alpha_a, beta_a, alpha_m, beta_m, gamma = bc.mhc(
                         ln, hs_q, collapse_lanes=collapse_lanes, sinkhorn_backend=sinkhorn_b
                     )
-                    u_a = (ln.float() * alpha_a.unsqueeze(-1)).sum(dim=-2).to(ln.dtype)
-                    z_a = bc.attn_norm(u_a, rmsnorm_b)
-                    q = bc.wq(z_a).view(b, n_q, bc.n_q_heads, bc.head_dim).transpose(1, 2)
-                    q = apply_partial_rope_single(bc.q_norm(q), q_cos, q_sin, bc.rotary_dim)
-                    attn_out = F.scaled_dot_product_attention(
-                        q, km, vm, attn_mask=latch_attn_mask, is_causal=False
-                    )
+                    z_a = read_norm_fn(ln, alpha_a, bc.attn_norm.weight, self.cfg.rmsnorm_eps)
+                    q_proj = bc.wq(z_a).view(b, n_q, bc.n_q_heads, bc.head_dim)
+                    q = q_rope_fn(q_proj, bc.q_norm.weight, q_cos, q_sin, bc.rotary_dim, self.cfg.rmsnorm_eps)
+                    if latch_block_mask is not None:
+                        flex_fn, bmask = latch_block_mask
+                        attn_out = flex_fn(q, km, vm, block_mask=bmask, enable_gqa=(q.shape[1] != km.shape[1]))
+                    else:
+                        attn_out = F.scaled_dot_product_attention(
+                            q, km, vm, attn_mask=latch_attn_mask, is_causal=False
+                        )
                     d_attn = bc.wo(attn_out.transpose(1, 2).contiguous().view(b, n_q, d))
                     lanes_mid, u_m = sc_fn(ln, d_attn, beta_a, alpha_m)
 
@@ -505,6 +536,10 @@ class Portia28Transformer(Mantis50Transformer):
                         canvas_mode=canvas_mode,
                         rmsnorm_backend=rmsnorm_b,
                         swiglu_backend=swiglu_b,
+                        canvas_attn_backend=canvas_attn_b,
+                        canvas_diff_backend=canvas_diff_b,
+                        lane_bcast_backend=lane_bcast_b,
+                        portia_swiglu_backend=p_swiglu_b,
                     ).reshape(b, n_q, k_l, d)
                     return ln_b, ix
 
@@ -513,13 +548,13 @@ class Portia28Transformer(Mantis50Transformer):
                         _run_cycle,
                         lanes,
                         h_anchor_exp,
-                        k_exp,
-                        v_exp,
+                        k_attn,
+                        v_attn,
                         frozen_for_step,
                         use_reentrant=False,
                     )
                 else:
-                    lanes, idx = _run_cycle(lanes, h_anchor_exp, k_exp, v_exp, frozen_for_step)
+                    lanes, idx = _run_cycle(lanes, h_anchor_exp, k_attn, v_attn, frozen_for_step)
 
                 if track_load:
                     bc.moe.record_load(idx, slot_load_mask)
@@ -651,7 +686,11 @@ class Portia28Transformer(Mantis50Transformer):
         eff_alpha = self.cfg.exit_sync_alpha if alpha is None else float(alpha)
         x = exit_boundary(pooled, h_sync, normalize=eff_norm, alpha=eff_alpha, eps=self.cfg.rmsnorm_eps)
         z = m.coda.coda_norm(x, rmsnorm_b)
-        swiglu_fn = get_op("swiglu", swiglu_b)  # type: ignore[arg-type]
+        swiglu_fn = (
+            get_op("portia_swiglu", "custom")
+            if self.kernels.backend_for("portia_swiglu") == "custom"
+            else get_op("swiglu", swiglu_b)  # type: ignore[arg-type]
+        )
         h_coda = x + m.coda.w_down(swiglu_fn(m.coda.w_gate(z), m.coda.w_up(z)))
         return m.final_norm(h_coda, rmsnorm_b)
 
@@ -829,11 +868,17 @@ class Portia28Transformer(Mantis50Transformer):
 
             # Strict block-causal Latch mask: slot (m, w) attends ONLY to j <= a_m within doc_ids[j] == doc_ids[a_m]
             a_exp = anchor_idx.unsqueeze(-1).expand(b, m_cnt, w).reshape(b, m_cnt * w)  # [B, n_q]
-            allow = kv_pos.view(1, 1, k_len) <= a_exp.unsqueeze(-1)  # [B, n_q, T]
-            if doc_ids is not None:
-                a_doc = doc_ids.gather(1, a_exp)  # [B, n_q]
-                allow = allow & (doc_ids.unsqueeze(1) == a_doc.unsqueeze(-1))
-            latch_mask = allow.unsqueeze(1)  # [B, 1, n_q, T]
+            n_q = m_cnt * w
+            latch_block_mask = None
+            latch_mask: torch.Tensor | None = None
+            if use_flex_mask and input_ids.is_cuda and n_q == k_len and n_q >= 128:
+                latch_block_mask = self._block_causal_latch_mask(a_exp, doc_ids, k_len)
+            else:
+                allow = kv_pos.view(1, 1, k_len) <= a_exp.unsqueeze(-1)  # [B, n_q, T]
+                if doc_ids is not None:
+                    a_doc = doc_ids.gather(1, a_exp)  # [B, n_q]
+                    allow = allow & (doc_ids.unsqueeze(1) == a_doc.unsqueeze(-1))
+                latch_mask = allow.unsqueeze(1)  # [B, 1, n_q, T]
 
             # Map per-token active_mask onto flat valid slots so MoE load tracking excludes padding/dummy slots
             slot_load_mask = slot_valid.reshape(b, m_cnt * w)
@@ -848,6 +893,7 @@ class Portia28Transformer(Mantis50Transformer):
                 latch_mask,
                 k_mem_full,
                 v_mem_full,
+                latch_block_mask=latch_block_mask,
                 c_req=c_req,
                 canvas_mode=canvas_mode,
                 collapse_lanes=collapse_lanes,

@@ -12,12 +12,19 @@ from shared.kernels.registry import KernelConfig
 
 
 def portia28_custom_kernels() -> KernelConfig:
-    """Blackwell sm_120 custom ops reused by Portia-28M (Trapdoor24 mHC + Micro-MoE decode)."""
+    """Blackwell sm_120 custom ops for Portia-28M (Trapdoor24 mHC/MoE + Portia W=8 Future-Canvas Gear)."""
     ops = (
         "trapdoor_sinkhorn",
         "trapdoor_mhc_scatter_combine",
         "trapdoor_mhc_mix_writeback",
         "trapdoor_moe_decode",
+        "portia_canvas_attn",
+        "portia_canvas_norm_diff_cat",
+        "portia_lane_pool",
+        "portia_mhc_read_norm",
+        "portia_q_norm_rope",
+        "portia_lane_broadcast_add",
+        "portia_swiglu",
     )
     return KernelConfig(overrides={op: "custom" for op in ops})
 
