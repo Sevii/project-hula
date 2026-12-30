@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -15,6 +16,8 @@ from models.sidewinder36 import (
     Sidewinder36ModelConfig,
     Sidewinder36Transformer,
 )
+from shared.bench import profile_model
+from shared.benchmarks.sampling import decode_batch
 from shared.model_api import (
     MANTIS_ARCHES,
     ZERO_PREFIX_MANTIS_ARCHES,
@@ -271,3 +274,96 @@ def test_checkpoint_roundtrip_and_model_api(tmp_path):
     }
     c_c, intervs = causal_interventions(loaded)
     assert c_c == 4 and intervs == [("stage1_only", {"decode_mode": "stage1_only"})]
+
+
+@torch.no_grad()
+def test_bf16_wavefront_lossless_parity_near_tie_rollbacks_and_lengths():
+    torch.manual_seed(4)
+    model = Sidewinder36Transformer(tiny(init_std=0.08, vocab_size=128)).eval()
+    prompt = torch.randint(2, 128, (1, 9))
+
+    # 1. Exact BF16 parity across multiple lengths (ramp-up, steady-state M=4, drain)
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        for max_new in (1, 2, 3, 4, 5, 10):
+            ser = model.generate_asymmetric(prompt, max_new_tokens=max_new, decode_mode="serial_stage4")
+            wf, _ = model.generate_wavefront(prompt, max_new_tokens=max_new)
+            assert torch.equal(ser, wf), f"BF16 mismatch at max_new={max_new}: {ser.tolist()} vs {wf.tolist()}"
+
+    # 2. Forced frequent retro-splice rollbacks under BF16 (mutate weights outside autocast cache scope!)
+    torch.manual_seed(99)
+    model.draft_adapter.w_d1.weight.normal_(mean=0.0, std=2.0)
+    model.draft_adapter.w_d2.weight.normal_(mean=0.0, std=5.0)
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        ser_rb = model.generate_asymmetric(prompt, max_new_tokens=10, decode_mode="serial_stage4")
+        wf_rb, stats_rb = model.generate_wavefront(prompt, max_new_tokens=10)
+        assert stats_rb["rollbacks"] > 0
+        assert torch.equal(ser_rb, wf_rb), f"BF16 rollback mismatch: {ser_rb.tolist()} vs {wf_rb.tolist()}"
+
+    # 3. Near-tied logits under BF16
+    top_tok = int(ser_rb[0, 1].item())
+    alt_tok = next(tid for tid in range(2, 128) if tid != top_tok and tid not in prompt.tolist())
+    model.tok_emb.weight[alt_tok].copy_(model.tok_emb.weight[top_tok])
+    model.tok_emb.weight[alt_tok, 0] -= 1e-4
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        ser_tie = model.generate_asymmetric(prompt, max_new_tokens=6, decode_mode="serial_stage4")
+        wf_tie, _ = model.generate_wavefront(prompt, max_new_tokens=6)
+        assert torch.equal(ser_tie, wf_tie), f"BF16 near-tie mismatch: {ser_tie.tolist()} vs {wf_tie.tolist()}"
+
+
+@torch.no_grad()
+def test_cached_doc_isolation_shared_cache_api_and_depth_change_guard():
+    torch.manual_seed(42)
+    model = Sidewinder36Transformer(tiny()).eval()
+    cpu = torch.device("cpu")
+    tok = SimpleNamespace(token_to_id=lambda _t: 1, decode=lambda *_a, **_kw: "x")
+
+    # 1. Shared profiler & decode_batch accept make_cache(**eval_kwargs)
+    prof = profile_model(model, cpu, "quick", depth=4)
+    assert "kv_mib" in prof
+    dec = decode_batch(model, tok, [2, 3], "lua", cpu, cap=2)
+    assert dec[0]["new_tokens"] == 2
+
+    # 2. Cached packed-document isolation matches full-sequence eval
+    x = torch.tensor([[5, 6, 7, 1, 8, 9, 10], [40, 41, 42, 1, 8, 9, 10]])
+    full = model(x, intra_doc_mask=True)[0][:, 4:]
+    torch.testing.assert_close(full[0], full[1], atol=1e-5, rtol=1e-5)
+    cache = model.make_cache(batch_size=2)
+    model(x[:, :4], cache=cache, prefix_only=True, intra_doc_mask=True)
+    tail = model(x[:, 4:], cache=cache, intra_doc_mask=True)[0]
+    torch.testing.assert_close(tail[0], tail[1], atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(tail, full, atol=1e-4, rtol=1e-4)
+
+    # 3. Increasing stage depth on a shallowly prefilled cache raises instead of reading uninitialized KV
+    kv_shallow = model.make_cache()
+    kv_shallow.k_banks.fill_(float("nan"))
+    kv_shallow.v_banks.fill_(float("nan"))
+    model(x[:1, :3], cache=kv_shallow, cycles=1, prefix_only=True, intra_doc_mask=False)
+    with pytest.raises(ValueError, match="initialized only through 1 stages"):
+        model(x[:1, 3:4], cache=kv_shallow, cycles=4, intra_doc_mask=False)
+
+    kv_deep = model.make_cache()
+    kv_deep.k_banks.fill_(float("nan"))
+    kv_deep.v_banks.fill_(float("nan"))
+    model(x[:1, :3], cache=kv_deep, cycles=4, prefix_only=True, intra_doc_mask=False)
+    logits = model(x[:1, 3:4], cache=kv_deep, cycles=4, intra_doc_mask=False)[0]
+    assert logits is not None and torch.isfinite(logits).all()
+
+
+def test_generalized_core_block_count_trains_all_blocks():
+    torch.manual_seed(7)
+    model = Sidewinder36Transformer(tiny(n_core_blocks=3)).train()
+    x = torch.randint(2, 64, (2, 8))
+    y = torch.randint(2, 64, (2, 8))
+    _, loss, _ = model(x, targets=y, cycles=4, intra_doc_mask=False)
+    assert loss is not None
+    loss.backward()
+    for bi in range(3):
+        for name, p in model.core_blocks[bi].named_parameters():
+            assert p.grad is not None and torch.isfinite(p.grad).all(), f"Block {bi} missing grad on {name}"
+
+    model.eval()
+    with torch.no_grad():
+        prompt = x[:1, :5]
+        ser = model.generate_asymmetric(prompt, max_new_tokens=6, decode_mode="serial_stage4")
+        wf, _ = model.generate_wavefront(prompt, max_new_tokens=6)
+        assert torch.equal(ser, wf)

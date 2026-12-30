@@ -1,6 +1,6 @@
 # Kestrel-25M spectral initialization on one H100
 
-**Start with 115 minutes, one H100 and one seed.** Each completed pilot trains for 100,007,936 positions. The first three arms test whether correct Qwen token assignments help a fresh Kestrel learn. With time left, test Raptor's front end and whether its post-training changed the value of its embeddings.
+**Completed in about 57 minutes on one H100.** All six Kestrel-25M pilots finished 100,007,936 positions on seed 1729. [Results and next runs](external_spectral_initialization.md#next-six-runs) · [Recorded curves](../docs/audits/kestrel25_h100_graft_starter_v1.json). The commands here repeat the original 100M screen. The shorter-budget tests require different schedules.
 
 ## Run order and decisions
 
@@ -31,7 +31,7 @@ The next command **starts billable training**. Record the printed batch ID and M
 .venv/bin/modal run --detach scripts/modal_kestrel_starter.py --minutes 115
 ```
 
-The [launcher](../scripts/modal_kestrel_starter.py) requests one H100, two CPU cores and 16 GiB of host memory. At [Modal's listed rates](https://modal.com/pricing), 115 minutes at the requested allocation is about **$8.65** before storage, image work or additional resources. Actual charges depend on usage. Kestrel throughput on this H100 has yet to be measured.
+The [launcher](../scripts/modal_kestrel_starter.py) requests one H100, two CPU cores and 16 GiB of host memory. At [Modal's listed rates](https://modal.com/pricing), 115 minutes at the requested allocation is about **$8.65** before storage, image work or additional resources. Actual charges depend on usage. The first pilot took 11.4 minutes including compilation. The next five took 8.2–8.4 minutes each.
 
 - Set `--minutes` from 60 to 120. The deadline starts before remote dispatch. Queueing, staging, kernel checks, evaluation and saves can reduce available training time. The [function timeout](https://modal.com/docs/guide/timeouts) is two hours per attempt. Neither setting caps the invoice.
 - The worker verifies v3 shards, BF16 hardware, kernel parity, the evaluation cohort and all six initializations before training. It runs one arm at a time, saves progress after each one and allows no automatic application retries. An existing batch directory blocks replay.

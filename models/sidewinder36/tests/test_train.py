@@ -3,25 +3,29 @@
 from __future__ import annotations
 
 import json
+import sys
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 import torch
 
 from models import load_model_from_ckpt
 from models.mantis50.tests.fixtures import tiny_recipe
-from models.mantis50.training import build_optimizer, train_step, validate
+from models.mantis50.training import _gradients, build_optimizer, train_step, validate
 from models.mantis_turbo.eval import eval_lua_exec, eval_prontoqa_pairs
 from models.sidewinder36 import Sidewinder36TrainConfig, Sidewinder36Transformer
+from models.sidewinder36 import model as sw_mod
 from models.sidewinder36 import preflight as sw_preflight
 from models.sidewinder36.train import parse_args, run_training
 from models.trapdoor24.icot import _depth_kw
 from scripts.eval_mantis_lua_pairs import score as score_lua_pair_item
 from scripts.eval_maze_cycle_sweep import make_policy as make_maze_policy
 from shared.benchmarks import resolve_depth_kwargs
+from shared.data import Microbatch, StepBatch
 from shared.model_api import causal_interventions, evaluation_kwargs
 from shared.queue.manifest import load_manifest
 
@@ -48,7 +52,7 @@ def test_preflight_and_pilot_queue_manifests():
     cfg = parse_args(job.cmd[3:])
     assert cfg.stage == "pilot" and cfg.run_name == job.name
     assert cfg.recipe == "mantis50_v1" and cfg.seed == 1729
-    assert cfg.micro_batch_size == 4 and not cfg.model.grad_checkpoint_burrow
+    assert cfg.micro_batch_size == 4 and not cfg.model.grad_checkpoint_burrow and not cfg.ckpt_c12_only
     assert cfg.zero_center_balance_bias and cfg.horizon_scaled_ema
     assert cfg.resume_from is None and len(cfg.build_depth_schedule()) == 1984
     assert cfg.depth_triple == (4, 4, 4)
@@ -198,6 +202,63 @@ def test_pilot_resume_and_continue_1b(recipe, monkeypatch):
     assert expected["loader_state"] == actual["loader_state"]
     assert expected["schedule_state"] == actual["schedule_state"]
 
+
+def test_preflight_queue_reaches_manifest_and_pilot_disables_checkpointing(monkeypatch):
+    queues_dir = Path(__file__).parents[3] / "queues"
+
+    class ReachedManifest(Exception):
+        pass
+
+    def capture_manifest(cfg):
+        assert cfg.data_recipe == "mantis50_v1"
+        assert not cfg.model.grad_checkpoint_burrow and not cfg.ckpt_c12_only
+        raise ReachedManifest
+
+    (pjob,) = load_manifest(queues_dir / "sidewinder36_preflight.yaml").jobs
+    monkeypatch.setattr(sys, "argv", list(pjob.cmd[2:]))
+    monkeypatch.setattr(sw_preflight, "check_manifest", capture_manifest)
+    with pytest.raises(ReachedManifest):
+        sw_preflight.main()
+
+    # Pilot flags must not activate gradient checkpointing during S4 train_step
+    (job,) = load_manifest(queues_dir / "sidewinder36_pilot_100m.yaml").jobs
+    cfg = replace(parse_args(job.cmd[3:]), device="cpu")
+    model = Sidewinder36Transformer(tiny()).train()
+    opt = build_optimizer(cfg, model)
+    x = torch.randint(2, 64, (4, 8))
+    y = torch.randint(2, 64, (4, 8))
+    tw = torch.ones_like(x, dtype=torch.float32)
+    batch = StepBatch([Microbatch(x, y, tw, None, ["test"] * 4, tw > 0)], float(tw.sum().item()), x.numel(), {})
+    with patch.object(sw_mod, "checkpoint", wraps=sw_mod.checkpoint) as chk:
+        train_step(cfg, model, opt, batch, 0, 4)
+        assert chk.call_count == 0
+
+
+def test_dual_aux_loss_gradient_invariant_to_microbatch_split():
+    torch.manual_seed(42)
+    queues_dir = Path(__file__).parents[3] / "queues"
+    (job,) = load_manifest(queues_dir / "sidewinder36_pilot_100m.yaml").jobs
+    cfg = replace(parse_args(job.cmd[3:]), device="cpu", grad_clip=1e5)
+    model = Sidewinder36Transformer(tiny()).train()
+    opt = build_optimizer(cfg, model)
+
+    torch.manual_seed(1)
+    x = torch.randint(2, 64, (4, 8))
+    y = torch.randint(2, 64, (4, 8))
+    tw = torch.tensor([[0.25], [0.25], [1.0], [1.0]]).expand_as(x)
+
+    def grad_for_split(mb_size: int) -> torch.Tensor:
+        slices = [slice(i, i + mb_size) for i in range(0, 4, mb_size)]
+        mbs = [Microbatch(x[s], y[s], tw[s], None, ["test"] * mb_size, tw[s] > 0) for s in slices]
+        batch = StepBatch(mbs, float(tw.sum().item()), x.numel(), {})
+        _gradients(cfg, model, opt, batch, 4)
+        return model.draft_adapter.w_d2.weight.grad.clone()
+
+    g_1x4 = grad_for_split(4)
+    g_2x2 = grad_for_split(2)
+    rel_err = float((g_1x4 - g_2x2).norm() / g_1x4.norm().clamp_min(1e-8))
+    assert rel_err < 1e-4, f"Microbatch split gradient drift: {rel_err}"
+
     # Verify load_model_from_ckpt on both final and EMA checkpoints
     m_final, st = load_model_from_ckpt(run / "ckpt_final.pt", torch.device("cpu"))
     m_ema, _ = load_model_from_ckpt(run / "ckpt_final_ema.pt", torch.device("cpu"))
@@ -236,3 +297,60 @@ def test_continue_from_1b_stable_to_2b_and_exact_resume(recipe, monkeypatch):
         torch.testing.assert_close(expected[key], actual[key], rtol=0, atol=0)
     assert expected["loader_state"] == actual["loader_state"]
     assert expected["schedule_state"] == actual["schedule_state"]
+
+
+def test_preflight_queue_reaches_manifest_and_pilot_disables_checkpointing(monkeypatch):
+    queues_dir = Path(__file__).parents[3] / "queues"
+
+    class ReachedManifest(Exception):
+        pass
+
+    def capture_manifest(cfg):
+        assert cfg.data_recipe == "mantis50_v1"
+        assert not cfg.model.grad_checkpoint_burrow and not cfg.ckpt_c12_only
+        raise ReachedManifest
+
+    (pjob,) = load_manifest(queues_dir / "sidewinder36_preflight.yaml").jobs
+    monkeypatch.setattr(sys, "argv", list(pjob.cmd[2:]))
+    monkeypatch.setattr(sw_preflight, "check_manifest", capture_manifest)
+    with pytest.raises(ReachedManifest):
+        sw_preflight.main()
+
+    # Pilot flags must not activate gradient checkpointing during S4 train_step
+    (job,) = load_manifest(queues_dir / "sidewinder36_pilot_100m.yaml").jobs
+    cfg = replace(parse_args(job.cmd[3:]), device="cpu")
+    model = Sidewinder36Transformer(tiny()).train()
+    opt = build_optimizer(cfg, model)
+    x = torch.randint(2, 64, (4, 8))
+    y = torch.randint(2, 64, (4, 8))
+    tw = torch.ones_like(x, dtype=torch.float32)
+    batch = StepBatch([Microbatch(x, y, tw, None, ["test"] * 4, tw > 0)], float(tw.sum().item()), x.numel(), {})
+    with patch.object(sw_mod, "checkpoint", wraps=sw_mod.checkpoint) as chk:
+        train_step(cfg, model, opt, batch, 0, 4)
+        assert chk.call_count == 0
+
+
+def test_dual_aux_loss_gradient_invariant_to_microbatch_split():
+    torch.manual_seed(42)
+    queues_dir = Path(__file__).parents[3] / "queues"
+    (job,) = load_manifest(queues_dir / "sidewinder36_pilot_100m.yaml").jobs
+    cfg = replace(parse_args(job.cmd[3:]), device="cpu", grad_clip=1e5)
+    model = Sidewinder36Transformer(tiny()).train()
+    opt = build_optimizer(cfg, model)
+
+    torch.manual_seed(1)
+    x = torch.randint(2, 64, (4, 8))
+    y = torch.randint(2, 64, (4, 8))
+    tw = torch.tensor([[0.25], [0.25], [1.0], [1.0]]).expand_as(x)
+
+    def grad_for_split(mb_size: int) -> torch.Tensor:
+        slices = [slice(i, i + mb_size) for i in range(0, 4, mb_size)]
+        mbs = [Microbatch(x[s], y[s], tw[s], None, ["test"] * mb_size, tw[s] > 0) for s in slices]
+        batch = StepBatch(mbs, float(tw.sum().item()), x.numel(), {})
+        _gradients(cfg, model, opt, batch, 4)
+        return model.draft_adapter.w_d2.weight.grad.clone()
+
+    g_1x4 = grad_for_split(4)
+    g_2x2 = grad_for_split(2)
+    rel_err = float((g_1x4 - g_2x2).norm() / g_1x4.norm().clamp_min(1e-8))
+    assert rel_err < 1e-4, f"Microbatch split gradient drift: {rel_err}"

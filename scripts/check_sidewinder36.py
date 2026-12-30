@@ -185,15 +185,21 @@ def main() -> None:
         cached_tail = torch.cat(step_logits, dim=1)
         torch.testing.assert_close(cached_tail, full_logits[:, 12:], atol=1e-4, rtol=1e-4)
 
-        # Wavefront lossless vs serial_stage4 bit-exact parity across multiple lengths (including rollbacks!)
-        for max_new in (1, 2, 4, 14):
-            prompt = torch.randint(2, 128, (1, 7))
-            ser = model.generate_asymmetric(prompt, max_new_tokens=max_new, decode_mode="serial_stage4")
-            wf, stats = model.generate_wavefront(prompt, max_new_tokens=max_new)
-            wf_via_api = model.generate_asymmetric(prompt, max_new_tokens=max_new, decode_mode="wavefront_lossless")
-            assert torch.equal(ser, wf), f"Wavefront/serial mismatch for max_new={max_new}: {ser} vs {wf}"
-            assert torch.equal(wf, wf_via_api)
-            assert stats["tokens_emitted"] == ser.shape[1]
+        # Wavefront lossless vs serial_stage4 bit-exact parity across multiple lengths (FP32 & CPU BF16!)
+        for use_bf16 in (False, True):
+            with torch.autocast("cpu", dtype=torch.bfloat16, enabled=use_bf16):
+                for max_new in (1, 2, 4, 14):
+                    prompt = torch.randint(2, 128, (1, 7))
+                    ser = model.generate_asymmetric(prompt, max_new_tokens=max_new, decode_mode="serial_stage4")
+                    wf, stats = model.generate_wavefront(prompt, max_new_tokens=max_new)
+                    wf_via_api = model.generate_asymmetric(
+                        prompt, max_new_tokens=max_new, decode_mode="wavefront_lossless"
+                    )
+                    assert torch.equal(ser, wf), (
+                        f"Wavefront/serial mismatch (bf16={use_bf16}, max_new={max_new}): {ser} vs {wf}"
+                    )
+                    assert torch.equal(wf, wf_via_api)
+                    assert stats["tokens_emitted"] == ser.shape[1]
 
         # stage1_only kill-switch differs from serial_stage4
         z4, _, _ = model(seq, cycles=4, decode_mode="serial_stage4", intra_doc_mask=False)
@@ -205,7 +211,7 @@ def main() -> None:
         h_eval, _ = final_hidden(model, seq, **evaluation_kwargs(model))
         assert h_eval.shape == (1, 18, 64)
 
-        # 7. Packed-document `<|eos|>` isolation + causality + active_mask diagnostic invariance
+        # 7. Packed-document `<|eos|>` isolation (full + cached) + causality + active_mask diagnostic invariance
         packed = torch.randint(2, 128, (2, 24))
         packed[:, 11] = 1
         packed[1, 12:] = packed[0, 12:]
@@ -215,6 +221,11 @@ def main() -> None:
         l_b, _, _ = model(packed_alt, cycles=4, intra_doc_mask=True)
         assert l_a is not None and l_b is not None
         torch.testing.assert_close(l_a[1, 12:], l_b[1, 12:], atol=1e-5, rtol=1e-5)
+        kv_iso = model.make_cache(batch_size=2, max_seq_len=32)
+        model(packed[:, :12], cycles=4, cache=kv_iso, prefix_only=True, intra_doc_mask=True)
+        c_iso = model(packed[:, 12:], cycles=4, cache=kv_iso, intra_doc_mask=True)[0]
+        torch.testing.assert_close(c_iso[0], c_iso[1], atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(c_iso, l_a[:, 12:], atol=1e-4, rtol=1e-4)
 
         # Future causality
         fut_alt = seq.clone()

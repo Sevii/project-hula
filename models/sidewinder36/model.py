@@ -76,13 +76,47 @@ class Sidewinder36KVCache:
         self.n_kv_heads = int(n_kv_heads)
         self.head_dim = int(head_dim)
         self.n_banks = int(n_banks)
-        self.seq_len = 0
+        self._seq_len = 0
+        self.initialized_stages: int | None = None
         self.k_banks = torch.empty(
             (n_banks, batch_size, n_kv_heads, max_seq_len, head_dim), device=device, dtype=dtype
         )
         self.v_banks = torch.empty(
             (n_banks, batch_size, n_kv_heads, max_seq_len, head_dim), device=device, dtype=dtype
         )
+        self._doc_ids: torch.Tensor | None = None
+        self._eos_cumsum: torch.Tensor | None = None
+
+    @property
+    def seq_len(self) -> int:
+        return self._seq_len
+
+    @seq_len.setter
+    def seq_len(self, value: int) -> None:
+        val = int(value)
+        self._seq_len = val
+        if val == 0:
+            self.initialized_stages = None
+
+    def update_doc_ids(self, input_ids: torch.Tensor, eos_id: int, start_pos: int) -> torch.Tensor:
+        """Track per-position document IDs across cached chunks and return `[B, start_pos + T]`."""
+        b, t = input_ids.shape
+        end_pos = start_pos + t
+        if self._doc_ids is None or self._eos_cumsum is None or self._doc_ids.device != input_ids.device:
+            self._doc_ids = torch.zeros((self.batch_size, self.max_seq_len), dtype=torch.int32, device=input_ids.device)
+            self._eos_cumsum = torch.zeros(
+                (self.batch_size, self.max_seq_len), dtype=torch.int32, device=input_ids.device
+            )
+        is_eos = (input_ids == int(eos_id)).to(torch.int32)
+        prev_eos = (
+            torch.zeros((b, 1), dtype=torch.int32, device=input_ids.device)
+            if start_pos == 0
+            else self._eos_cumsum[:, start_pos - 1 : start_pos]
+        )
+        cs = prev_eos + is_eos.cumsum(dim=-1, dtype=torch.int32)
+        self._eos_cumsum[:, start_pos:end_pos] = cs
+        self._doc_ids[:, start_pos:end_pos] = cs - is_eos
+        return self._doc_ids[:, :end_pos]
 
     def update(
         self, bank_idx: int, k: torch.Tensor, v: torch.Tensor, start_pos: int
@@ -216,29 +250,46 @@ class SidewinderCoreBlock(nn.Module):
         q = apply_partial_rope_single(self.q_norm(q), cos_pack, sin_pack, self.rotary_dim)
         k = apply_partial_rope_single(self.k_norm(k), cos_pack, sin_pack, self.rotary_dim)
 
-        # In-place per-row KV bank write + zero-copy attention against bank[bank_idx][0..pos]
+        # In-place per-row KV bank write + zero-copy GQA attention against bank[bank_idx][0..pos]
+        enable_gqa = self.n_rep > 1
         attn_rows: list[torch.Tensor] = []
         for r in range(m):
             k_full, v_full = cache.update(bank_indices[r], k[r : r + 1], v[r : r + 1], positions[r])
-            if self.n_rep > 1:
-                k_exp = k_full.repeat_interleave(self.n_rep, dim=1)
-                v_exp = v_full.repeat_interleave(self.n_rep, dim=1)
-            else:
-                k_exp, v_exp = k_full, v_full
-            out_r = F.scaled_dot_product_attention(q[r : r + 1], k_exp, v_exp, is_causal=False)
+            out_r = F.scaled_dot_product_attention(
+                q[r : r + 1], k_full, v_full, is_causal=False, enable_gqa=enable_gqa
+            )
             attn_rows.append(out_r.transpose(1, 2).contiguous().view(1, d))
 
         attn_pack = torch.cat(attn_rows, dim=0)  # [M, D]
         h_pack = h_pack + self.wo(attn_pack)
 
         zm = self.mlp_norm(h_pack, rmsnorm_backend).unsqueeze(0)  # [1, M, D]
-        d_moe, idx = self.moe(
-            zm,
-            (h_pack - anchor_pack).unsqueeze(0),
-            swiglu_backend=swiglu_backend,
-            moe_decode_backend=moe_decode_backend,
-            track_load=False,
-        )
+        delta_pack = (h_pack - anchor_pack).unsqueeze(0)
+        # On CUDA custom backend, N==1 and N>1 dispatch different kernels in trapdoor_moe_decode;
+        # use the exact same M=1 kernel path per row only when custom CUDA decode is active with m > 1.
+        if m > 1 and moe_decode_backend != "torch" and zm.is_cuda:
+            moe_rows = []
+            idx_rows = []
+            for r in range(m):
+                dm_r, ix_r = self.moe(
+                    zm[:, r : r + 1, :],
+                    delta_pack[:, r : r + 1, :],
+                    swiglu_backend=swiglu_backend,
+                    moe_decode_backend=moe_decode_backend,
+                    track_load=False,
+                )
+                moe_rows.append(dm_r)
+                idx_rows.append(ix_r)
+            d_moe = torch.cat(moe_rows, dim=1)
+            idx = torch.cat(idx_rows, dim=1)
+        else:
+            d_moe, idx = self.moe(
+                zm,
+                delta_pack,
+                swiglu_backend=swiglu_backend,
+                moe_decode_backend=moe_decode_backend,
+                track_load=False,
+            )
         return h_pack + d_moe.squeeze(0), idx
 
 
@@ -287,6 +338,7 @@ class Sidewinder36Transformer(nn.Module):
     prefix_cycles = 4
     uses_microbatch_aux = True
     uses_aux_token_weights = True
+    uses_global_aux_weight_norm = True
 
     def __init__(self, cfg: Sidewinder36ModelConfig, kernels: KernelConfig | None = None) -> None:
         super().__init__()
@@ -355,10 +407,11 @@ class Sidewinder36Transformer(nn.Module):
         self,
         batch_size: int = 1,
         max_seq_len: int | None = None,
-        device: torch.device | None = None,
+        device: torch.device | str | None = None,
         dtype: torch.dtype | None = None,
+        **_kwargs: Any,
     ) -> Sidewinder36KVCache:
-        dev = self.tok_emb.weight.device if device is None else device
+        dev = self.tok_emb.weight.device if device is None else torch.device(device)
         dt = self.tok_emb.weight.dtype if dtype is None else dtype
         if dt == torch.float32 and dev.type == "cuda" and torch.is_autocast_enabled("cuda"):
             dt = torch.get_autocast_dtype("cuda")
@@ -503,6 +556,7 @@ class Sidewinder36Transformer(nn.Module):
         *,
         valid_mask: torch.Tensor | None,
         token_weights: torch.Tensor | None,
+        weight_denom: float | None = None,
         rmsnorm_b: str,
         swiglu_b: str,
     ) -> tuple[torch.Tensor | None, dict[str, float]]:
@@ -537,7 +591,11 @@ class Sidewinder36Transformer(nn.Module):
             flat_z1 = z1_f.reshape(b * t, -1)[flat_mask]
             flat_z4 = z4_f.reshape(b * t, -1)[flat_mask]
             flat_y = targets.reshape(-1)[flat_mask].long()
-            norm_w = flat_w.sum().clamp_min(1e-6)
+            norm_w = (
+                torch.tensor(float(weight_denom), dtype=torch.float32, device=device).clamp_min(1e-6)
+                if weight_denom is not None
+                else flat_w.sum().clamp_min(1e-6)
+            )
 
             ce1_per = F.cross_entropy(flat_z1, flat_y, reduction="none")
             ce1 = (ce1_per * flat_w).sum() / norm_w
@@ -578,6 +636,7 @@ class Sidewinder36Transformer(nn.Module):
         aux_roles: torch.Tensor | None = None,
         aux_domains: list[str] | None = None,
         aux_token_weights: torch.Tensor | None = None,
+        aux_weight_denom: float | None = None,
     ) -> tuple[torch.Tensor | None, torch.Tensor | None, dict[str, Any] | None]:
         """Run Sidewinder-36M returning `(final_hidden, stage1_hidden_or_None, diagnostics)`."""
         del aux_roles, aux_domains
@@ -610,6 +669,10 @@ class Sidewinder36Transformer(nn.Module):
         if cache is not None:
             if cache.batch_size != b or end_pos > cache.max_seq_len or cache.n_banks != self.cfg.n_kv_banks:
                 raise ValueError("Incompatible Sidewinder36KVCache shape or overflow")
+            if start_pos > 0 and cache.initialized_stages is not None and c_req > cache.initialized_stages:
+                raise ValueError(
+                    f"Cannot run cycles={c_req} on cache initialized only through {cache.initialized_stages} stages"
+                )
 
         cos = self.rope_cos[:, :, start_pos:end_pos, :]
         sin = self.rope_sin[:, :, start_pos:end_pos, :]
@@ -620,7 +683,18 @@ class Sidewinder36Transformer(nn.Module):
         use_intra = self.cfg.intra_doc_mask if intra_doc_mask is None else bool(intra_doc_mask)
         block_mask = None
         dense_mask = None
-        if cache is None and use_intra:
+        if cache is not None:
+            all_doc_ids = cache.update_doc_ids(input_ids, self.cfg.eos_id, start_pos)
+            if use_intra:
+                q_doc = all_doc_ids[:, start_pos:end_pos]
+                same_doc = q_doc[:, :, None] == all_doc_ids[:, None, :]
+                if t == 1:
+                    dense_mask = same_doc[:, None, :, :]
+                else:
+                    q_pos = torch.arange(start_pos, end_pos, device=input_ids.device).view(t, 1)
+                    k_pos = torch.arange(end_pos, device=input_ids.device).view(1, end_pos)
+                    dense_mask = (same_doc & (k_pos <= q_pos))[:, None, :, :]
+        elif use_intra:
             doc_ids = compute_doc_ids(input_ids, eos_id=self.cfg.eos_id)
             if input_ids.is_cuda and t >= 128 and use_flex_mask:
                 block_mask = self._document_mask(doc_ids)
@@ -641,7 +715,7 @@ class Sidewinder36Transformer(nn.Module):
             start_pos=start_pos,
         )
 
-        # 2. S stages of shared (C0, C1) MoE Core (KV banks 1..8)
+        # 2. S stages of shared MoE Core blocks (`0..n_core_blocks-1`)
         h = e_prelude
         h_stage1: torch.Tensor | None = None
         use_ckpt = self.cfg.grad_checkpoint_burrow and self.training and torch.is_grad_enabled() and not return_diagnostics
@@ -656,50 +730,41 @@ class Sidewinder36Transformer(nn.Module):
                 stage_tag = self.e_stage[s].to(h.dtype).view(1, 1, self.cfg.d_model)
                 bank_base = 1 + s * self.cfg.n_core_blocks
 
-                def _run_stage(h_in, anchor_in, tag_in, f0, f1):
+                def _run_stage(h_in, anchor_in, tag_in, *frozen_blocks):
                     x_s, _ = self.sync_anchor(h_in + tag_in, anchor_in)
-                    x_s, idx0 = self.core_blocks[0](
-                        x_s,
-                        anchor_in,
-                        cos,
-                        sin,
-                        rmsnorm_backend=rmsnorm_b,
-                        swiglu_backend=swiglu_b,
-                        moe_decode_backend=moe_dec_b,
-                        block_mask=block_mask,
-                        dense_mask=dense_mask,
-                        cache=cache,
-                        bank_idx=bank_base,
-                        start_pos=start_pos,
-                        frozen_idx=f0,
-                    )
-                    if len(self.core_blocks) == 1:
-                        return x_s, idx0, idx0
-                    x_s, idx1 = self.core_blocks[1](
-                        x_s,
-                        anchor_in,
-                        cos,
-                        sin,
-                        rmsnorm_backend=rmsnorm_b,
-                        swiglu_backend=swiglu_b,
-                        moe_decode_backend=moe_dec_b,
-                        block_mask=block_mask,
-                        dense_mask=dense_mask,
-                        cache=cache,
-                        bank_idx=bank_base + 1,
-                        start_pos=start_pos,
-                        frozen_idx=f1,
-                    )
-                    return x_s, idx0, idx1
+                    idxs: list[torch.Tensor] = []
+                    for bi, blk in enumerate(self.core_blocks):
+                        x_s, idx_b = blk(
+                            x_s,
+                            anchor_in,
+                            cos,
+                            sin,
+                            rmsnorm_backend=rmsnorm_b,
+                            swiglu_backend=swiglu_b,
+                            moe_decode_backend=moe_dec_b,
+                            block_mask=block_mask,
+                            dense_mask=dense_mask,
+                            cache=cache,
+                            bank_idx=bank_base + bi,
+                            start_pos=start_pos,
+                            frozen_idx=frozen_blocks[bi],
+                        )
+                        idxs.append(idx_b)
+                    return (x_s, *idxs)
 
-                f0 = first_idx[0] if (freeze_burrow1_routing and s > 0) else None
-                f1 = first_idx[1] if (freeze_burrow1_routing and s > 0 and len(self.core_blocks) > 1) else None
+                frozen_for_stage = [
+                    first_idx[bi] if (freeze_burrow1_routing and s > 0) else None
+                    for bi in range(len(self.core_blocks))
+                ]
                 if use_ckpt and cache is None:
-                    h, idx0, idx1 = checkpoint(_run_stage, h, e_prelude, stage_tag, f0, f1, use_reentrant=False)
+                    stage_out = checkpoint(
+                        _run_stage, h, e_prelude, stage_tag, *frozen_for_stage, use_reentrant=False
+                    )
                 else:
-                    h, idx0, idx1 = _run_stage(h, e_prelude, stage_tag, f0, f1)
+                    stage_out = _run_stage(h, e_prelude, stage_tag, *frozen_for_stage)
+                h = stage_out[0]
+                stage_idxs = stage_out[1:]
 
-                stage_idxs = (idx0, idx1) if len(self.core_blocks) > 1 else (idx0,)
                 for bi, idx_b in enumerate(stage_idxs):
                     if track_load:
                         self.core_blocks[bi].moe.record_load(idx_b, valid_bool)
@@ -726,6 +791,10 @@ class Sidewinder36Transformer(nn.Module):
 
         if cache is not None:
             cache.seq_len = end_pos
+            if start_pos == 0 or cache.initialized_stages is None:
+                cache.initialized_stages = c_req
+            else:
+                cache.initialized_stages = min(cache.initialized_stages, c_req)
         if prefix_only:
             return None, None, None
 
@@ -755,6 +824,7 @@ class Sidewinder36Transformer(nn.Module):
                 aux_targets,
                 valid_mask=valid_bool,
                 token_weights=aux_token_weights,
+                weight_denom=aux_weight_denom,
                 rmsnorm_b=rmsnorm_b,
                 swiglu_b=swiglu_b,
             )
@@ -820,6 +890,7 @@ class Sidewinder36Transformer(nn.Module):
         aux_roles: torch.Tensor | None = None,
         aux_domains: list[str] | None = None,
         aux_token_weights: torch.Tensor | None = None,
+        aux_weight_denom: float | None = None,
     ) -> tuple[torch.Tensor | None, torch.Tensor | None, dict[str, Any] | None]:
         """Forward pass returning `(logits, loss_or_None, diagnostics)`."""
         # When called directly with `targets` (outside mantis50/training.py), compute full joint dual loss!
@@ -846,6 +917,7 @@ class Sidewinder36Transformer(nn.Module):
             aux_roles=aux_roles,
             aux_domains=aux_domains,
             aux_token_weights=aux_token_weights,
+            aux_weight_denom=aux_weight_denom,
         )
         if prefix_only or h_out is None:
             return None, None, diag

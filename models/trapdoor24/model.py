@@ -412,15 +412,16 @@ class RoutedExpertBank(nn.Module):
         k = idx.shape[1]
         swiglu_fn = get_op("swiglu", swiglu_backend)  # type: ignore[arg-type]
 
-        if n_tok == 1:
-            sel = idx[0]
-            z_k = z_flat.expand(k, -1).unsqueeze(-1)
+        if n_tok <= 8:
+            sel = idx.reshape(-1)
+            z_k = z_flat.repeat_interleave(k, dim=0).unsqueeze(-1)
             g_k = torch.bmm(self.w_gate[sel].to(z_flat.dtype), z_k).squeeze(-1)
-            up_k = z_k if up_flat is None else up_flat.expand(k, -1).unsqueeze(-1)
+            up_k = z_k if up_flat is None else up_flat.repeat_interleave(k, dim=0).unsqueeze(-1)
             u_k = torch.bmm(self.w_up[sel].to(z_flat.dtype), up_k).squeeze(-1)
             act_k = swiglu_fn(g_k, u_k)
             out_k = torch.bmm(self.w_down[sel].to(z_flat.dtype), act_k.unsqueeze(-1)).squeeze(-1)
-            return (out_k * weights[0].unsqueeze(-1).to(out_k.dtype)).sum(dim=0, keepdim=True)
+            out_k = out_k.view(n_tok, k, -1)
+            return (out_k * weights.unsqueeze(-1).to(out_k.dtype)).sum(dim=1)
 
         flat_idx = idx.reshape(-1)
         flat_w = weights.reshape(-1, 1).to(z_flat.dtype)

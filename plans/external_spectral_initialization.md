@@ -1,8 +1,8 @@
 # Experiment A — Can spectral initialization replace part of pretraining?
 
-**Start with the [single-H100 screen](kestrel_graft_starter.md).** Allow 115 minutes for up to six Kestrel-25M pilots. Run scratch, Qwen and its shuffle first. Use the remaining time to separate Raptor's embeddings, front end and post-training effects.
+**Next test — can Qwen match 100M scratch after 90M or 80M positions?** The [single-H100 screen](kestrel_graft_starter.md) finished all six arms in about 57 minutes. Use its scratch result as the seed-1729 target. The [next six runs](#next-six-runs) test whether the Qwen advantage survives a shorter schedule.
 
-**Full donor panel** · Nine matched Kestrel-25M pilots, seed 1729, 100M training positions each. Budget about three hours on `popos` including evaluation. The starter adds a post-trained Raptor arm and defers Nemotron, Inkling and their controls. Shorter runs and other recipients are separate follow-ups.
+**Full donor panel** · Five of the nine original 100M arms are complete. Nemotron and Inkling each need a real and shuffled arm. The starter also tested post-trained Raptor. These four outstanding donor runs can proceed independently of the shorter Qwen experiments.
 
 The decisive comparison is a **finished shorter run** against a finished scratch run. A useful result would be “90M positions with a graft matched 100M from scratch, and scratch at 90M fell short.” If scratch at 90M also matches, the shorter schedule deserves the credit.
 
@@ -12,7 +12,48 @@ The decisive comparison is a **finished shorter run** against a finished scratch
 | What makes a donor compatible? | Each real donor against its shuffled version, plus Raptor with and without a fitted front end | Whether token identity matters, and what fitting additional layers buys |
 | Do some models receive grafts better? | Give the same external donors to fresh Kestrel-25M, Kestrel-50M and Raptor-50M models | How much each recipient improves over its own controls |
 
-## What we know going in
+## Next six runs
+
+Start each arm from its original initialization, seed 1729, with fresh optimizer and EMA state. Scale the entire v3 schedule, including warmup, depth growth, data mix transitions and cooldown. Match the token stream and training depths within each budget. Keep the original 12-cycle scoring set fixed. Freeze a separate confirmation set before starting.
+
+| Stage | Fresh arms | Cooldown starts | Final update | Question |
+|---|---|---:|---:|---|
+| 1 | S90, Q90, Qs90 | 72M | 1,786 | Can we save about 10% of positions? |
+| 2 | S80, Q80, Qs80 | 64M | 1,588 | If 90M succeeds, can we save about 20%? |
+
+S is scratch, Q is the aligned Qwen projection and Qs is its length-matched shuffle. Use the same 6,850 positions in the vocabulary and the same projected vectors for Q and Qs. Reuse the completed S100 score of **1.1346033965480247 raw bits per byte** for this screening seed only. If the data, scoring or training recipe changes, repeat the full-budget control.
+
+| Outcome at a shorter budget | Decision |
+|---|---|
+| Q exceeds S100 in BPB | The saving failed at this budget. Stop the descent. |
+| Q matches or beats S100, but shorter S also matches | The shorter schedule suffices. Test the next smaller budget to see where they separate. |
+| Shorter S falls short, but Q and Qs both match S100 | Both initializations save positions on this seed. Correct token mapping was unnecessary to clear this target. Measure Q vs Qs separately. |
+| Only Q matches or beats S100 | Strongest case for a benefit from assigning the vectors to the right tokens. Confirm the result on fresh seeds. |
+
+Check the [quality and retention criteria](#test-shorter-finished-runs) before advancing. If Qs alone passes, report that result and investigate the control before selecting a winner. After an 80M pass, try 50M with the same trio. Use 70M to narrow the gap if 50M fails. A 20M vs 100M trial would test the proposed 80% reduction at pilot scale. The eventual **200M vs 1B** test needs its own finished 1B scratch run and 200M scratch, aligned and shuffled runs. Each begins at step zero.
+
+**Resources.** Allow roughly 30 minutes on one H100 for stage 1 or 50–60 minutes for both stages together, plus any extra retention scoring. The [starter measurements](../docs/audits/kestrel25_h100_graft_starter_v1.json) give median warm-worker times of 363 seconds in training and 132 seconds of other work per 100M arm. Scaling only the training component and allowing seven minutes for startup and first-use compilation gives about 51 minutes for six arms. The first scratch run paid for compilation. Use equally warmed runs for time-saving claims.
+
+**Before launch.** The [starter worker](../scripts/kestrel_starter.py), [measurement schedule](../shared/spectral_graft/cohorts.py), [comparison reader](../shared/spectral_graft/comparison.py) and [Modal supervisor](../scripts/modal_kestrel_starter.py) assume 100M. Derive measurement points and final steps from each actual schedule, separate output paths by seed and budget, and verify the paired cursors within each budget. Keep this batch separate from the completed starter.
+
+## What the completed H100 screen showed
+
+The [matched curves](../docs/audits/kestrel25_h100_graft_starter_v1.json) contain 15 observations per arm. All six used the same data cursor and training depth at each measurement. Lower bits per byte (BPB) is better.
+
+| Arm | At initialization | At 80M before cooldown | Final 100M | First sustained match to S at 80M |
+|---|---:|---:|---:|---:|
+| S · scratch | 4.46514 | 1.17710 | 1.13460 | 76.02M |
+| Q · Qwen | 4.41309 | 1.13805 | 1.09153 | 66.06M |
+| Qs · shuffled Qwen | 4.43160 | 1.16510 | 1.10235 | 68.03M |
+| RE · Raptor pretrained embeddings | 4.47528 | 1.16904 | 1.11882 | 66.06M |
+| RF · RE plus front end | 4.42663 | 1.16652 | 1.12175 | 76.02M |
+| ME · post-trained Raptor embeddings | 4.42424 | 1.14422 | 1.12001 | 66.06M |
+
+No step-zero graft approached finished scratch. Qwen finished 3.80% below scratch and 0.98% below its shuffle. Qwen first held the 80M scratch score 13.1% earlier than scratch on the measured deep-phase grid. The shuffle also got there 10.5% earlier. At 80M, Qwen still scored 0.30% worse than finished scratch. None of these comparisons measures the savings from finishing a shorter schedule.
+
+RE was the best Raptor recipe at 100M. Add RE90 and then RE80 if an internal donor comparison is wanted. RF and ME can wait. For a separate test of why the shuffle helped, compare Q and Qs with random vectors on the same mask at the same rank and RMS, then with randomized directions preserving the projected singular values. The latter control still uses donor statistics.
+
+## Earlier evidence
 
 In the [original Kestrel run](../docs/results/spectral_graft_results.md#experiment-2--kestrel-25m-spectral-initialization), Raptor embeddings plus the front end improved raw bits per byte (BPB, lower is better) by 11.1% at 20M positions. That lead disappeared at 65M. At 100M the graft scored **1.11001** against **1.11993** from scratch, a 0.89% advantage on one seed. The previous embeddings-only arm mixed three donors. It cannot tell us how much Raptor's front end contributed.
 
@@ -62,9 +103,9 @@ For the learning curves, record the earliest measured point that stays at or bel
 
 ### Test shorter finished runs
 
-1. **Select on 1729.** Advance at most one external arm and one Raptor arm. Require lower 100M raw BPB than S and, for external donors, lower than the matching shuffle. Choose the lowest eligible BPB within each group. Report all nine arms even if none qualify. A null screen leaves shorter budgets unproven.
-2. **Try 90M first.** Retrain each finalist, scratch and the matching external shuffle from step zero with the full schedule scaled to 90M. Include RE whenever testing RF. Scale warmup, batch ramp, domain transitions, growth and cooldown together using [the pilot scaler](../models/kestrel25/config.py). Pair loaders and schedules within each budget. An intermediate checkpoint from the 100M schedule has only partially cooled down.
-3. **Find the smallest passing budget.** On the screening seed, try 80M only if 90M passes, then 50M only if 80M passes. Apply the quality and retention rules below on 1729 using the original cohort. Stop when the graft misses full-budget quality or fails a retention guardrail. If shortened scratch also matches, try the next smaller budget to see where they separate. Log actual positions after batch rounding. Lock one budget per finalist before confirmation.
+1. **Select on 1729.** Require lower 100M raw BPB than S and, for external donors, lower than the matching shuffle. Q qualifies from the starter. Reserve the donor ranking until N, Ns, I and Is have also finished. RE is the internal finalist.
+2. **Try 90M first.** Retrain the selected graft and controls from step zero with the full schedule scaled to 90M. Include RE whenever testing RF. Scale warmup, batch ramp, domain transitions, growth and cooldown together using [the pilot scaler](../models/kestrel25/config.py). Pair loaders and schedules within each budget. At 80M the original run was only entering cooldown.
+3. **Find the smallest passing budget.** On the screening seed, try 80M only if 90M passes, then 50M only if 80M passes. Apply the quality and retention rules below on 1729 using the original cohort. Stop reducing the budget when the graft misses full-budget quality or fails a retention guardrail. A failed 50M test after a successful 80M test leaves room to try 70M. If shortened scratch also matches, try the next smaller budget to see where they separate. Log actual positions after batch rounding. Lock one budget per finalist before confirmation.
 4. **Confirm on 1730 and 1731.** Repeat the chosen shortened arms and controls, plus a fresh 100M S and 100M finalist for each seed. Use the same seed for each comparison. Report screening and confirmation results separately. Score the reserved documents only after locking the choices. If the effect reverses across seeds, report it as unresolved.
 
 **Proposed pass rule to lock before launch.** On each confirmation seed, the shortened graft must equal or beat 100M S on raw BPB on both cohorts. It must beat same-budget S and its external shuffle where applicable. Only count replacement attributable to the graft when shortened S falls short of 100M S. If it also matches, credit the schedule for that budget reduction. Attribute the front-end benefit only when RF beats equal-budget RE. Flag a trade-off if full weighted validation loss rises by more than 0.5%, any domain BPB rises by more than 1%, or the paired 95% Lua interval is entirely below zero against 100M S. Use 10,000 paired Lua resamples within family. These are proposed guardrails. Report individual seed deltas and paired document or family-stratified pair intervals, keeping seed variation separate.
@@ -74,7 +115,9 @@ For the learning curves, record the earliest measured point that stays at or bel
 | 100M | 1,984 | 100,007,936 | — |
 | 90M | 1,786 | 90,046,464 | 9.96% |
 | 80M | 1,588 | 80,052,224 | 19.95% |
+| 70M | 1,390 | 70,090,752 | 29.91% |
 | 50M | 992 | 50,003,968 | 50.00% |
+| 20M | 398 | 20,054,016 | 79.95% |
 
 The completed 80M recipe has 32,768 more positions than the 80M milestone of a 100M run because the ramp rounds differently. Derive milestones from the active configuration and verify them against the loader log.
 

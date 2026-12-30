@@ -25,5 +25,6 @@ jobs:
       - --micro-batch-size
       - "4"
       - --no-grad-ckpt
+      - --no-ckpt-c12-only
       - --kernels
       - custom

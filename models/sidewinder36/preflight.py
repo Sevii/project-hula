@@ -12,7 +12,7 @@ from pathlib import Path
 import torch
 
 from models.kestrel25.data import budget_plan, training_loader, validation_data
-from models.mantis50.data import MANIFEST_SHA256, check_manifest, next_batch
+from models.mantis50.data import check_manifest, next_batch
 from models.mantis50.nextgen_data import build_role_weights_for_cfg as _build_role_weights
 from models.mantis50.preflight import MAX_DECODE_ERROR, MAX_DECODE_MAE, timestamp
 from models.mantis50.training import build_optimizer, train_step
@@ -27,6 +27,7 @@ PILOT_TRAIN_ARGS = (
     "--micro-batch-size",
     "4",
     "--no-grad-ckpt",
+    "--no-ckpt-c12-only",
     "--kernels",
     "custom",
 )
@@ -111,6 +112,10 @@ def check_decode_and_wavefront(model: Sidewinder36Transformer, length: int) -> d
     wf, wf_stats = model.generate_wavefront(ids, max_new_tokens=32)
     t_wf1 = timestamp()
     s1 = model.generate_asymmetric(ids, max_new_tokens=32, decode_mode="stage1_only")
+    if not torch.equal(ser, wf):
+        raise RuntimeError(
+            f"Wavefront/serial mismatch at prompt length {length}: {wf.tolist()} != {ser.tolist()}"
+        )
 
     return {
         "prompt": length,
@@ -119,7 +124,7 @@ def check_decode_and_wavefront(model: Sidewinder36Transformer, length: int) -> d
         "serial_decode_tok_s": 63.0 / max(1e-6, end - first),
         "wavefront_32tok_s": 32.0 / max(1e-6, t_wf1 - t_wf0),
         "serial_32tok_s": 32.0 / max(1e-6, t_ser1 - t_ser0),
-        "wavefront_exact_match": bool(torch.equal(ser, wf)),
+        "wavefront_exact_match": True,
         "stage1_differs_from_stage4": not bool(torch.equal(ser, s1)),
         "wavefront_stats": wf_stats,
         "cached_full_mae": mae,
@@ -129,30 +134,42 @@ def check_decode_and_wavefront(model: Sidewinder36Transformer, length: int) -> d
 
 
 def check_kernels(cfg) -> dict:
-    """Verify BF16 stability, custom vs torch backend parity, and stage1_only vs serial_stage4 separation."""
+    """Verify BF16 stability, custom vs torch backend parity (including M<=8 MoE decode), and kill-switches."""
     torch.manual_seed(cfg.seed)
     model = Sidewinder36Transformer(cfg.model, cfg.kernels).cuda().eval()
-    ids = torch.randint(2, cfg.model.vocab_size, (1, 32), device="cuda")
+    ref_model = Sidewinder36Transformer(cfg.model).cuda().eval()
+    ref_model.load_state_dict(model.state_dict())
 
+    ids = torch.randint(2, cfg.model.vocab_size, (1, 32), device="cuda")
     with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
         z4 = model(ids, cycles=4, intra_doc_mask=False, decode_mode="serial_stage4")[0]
         z1 = model(ids, cycles=4, intra_doc_mask=False, decode_mode="stage1_only")[0]
+        ref_out = ref_model(ids, cycles=4, intra_doc_mask=False)[0]
 
     if not torch.isfinite(z4).all() or not torch.isfinite(z1).all():
         raise RuntimeError("Nonfinite BF16 output in Sidewinder-36M")
     if torch.equal(z4, z1):
         raise RuntimeError("Sidewinder-36M stage1_only kill-switch had no effect")
 
-    ref_model = Sidewinder36Transformer(cfg.model).cuda().eval()
-    ref_model.load_state_dict(model.state_dict())
-    with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
-        ref_out = ref_model(ids, cycles=4, intra_doc_mask=False)[0]
     backend_err = (z4.float() - ref_out.float()).abs().max().item()
     if backend_err > 5e-2:
-        raise RuntimeError(f"Torch vs custom backend BF16 mismatch: max_err={backend_err}")
+        raise RuntimeError(f"Torch vs custom backend BF16 mismatch (T=32): max_err={backend_err}")
+
+    # Exercise custom trapdoor_moe_decode at its active decode widths (M=4 wavefront & M=1 serial, both <= 8)
+    decode_errs: dict[str, float] = {}
+    for m_tok in (4, 1):
+        ids_m = ids[:, :m_tok]
+        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+            cust_m = model(ids_m, cycles=4, intra_doc_mask=False)[0]
+            ref_m = ref_model(ids_m, cycles=4, intra_doc_mask=False)[0]
+        err_m = (cust_m.float() - ref_m.float()).abs().max().item()
+        if not torch.isfinite(cust_m).all() or err_m > 5e-2:
+            raise RuntimeError(f"Torch vs custom backend BF16 mismatch (T={m_tok}): max_err={err_m}")
+        decode_errs[f"custom_vs_torch_m{m_tok}_bf16_max_err"] = err_m
 
     return {
         "custom_vs_torch_bf16_max_err": backend_err,
+        **decode_errs,
         "stage1_vs_stage4_max_diff": (z4.float() - z1.float()).abs().max().item(),
         "kill_switches_active": True,
     }
@@ -252,34 +269,32 @@ def exercise(cfg, *, check_decode: bool) -> dict:
 
 
 def main() -> None:
-    from models.mantis50.data import V3_ROOT
-
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-dir", default=V3_ROOT)
-    parser.add_argument("--data-recipe", default="v3_1b")
+    parser.add_argument("--data-dir", default=None)
+    parser.add_argument("--data-recipe", default="mantis50_v1")
     parser.add_argument("--output", "--out", dest="output", default=None)
     args = parser.parse_args()
 
-    cfg = parse_args(
-        [
-            "--stage",
-            "pilot",
-            "--run-name",
-            "sidewinder36_preflight",
-            "--data-dir",
-            args.data_dir,
-            "--data-recipe",
-            args.data_recipe,
-            *PILOT_TRAIN_ARGS,
-        ]
-    )
-    check_manifest(cfg)
+    cli_args = [
+        "--stage",
+        "pilot",
+        "--run-name",
+        "sidewinder36_preflight",
+        "--data-recipe",
+        args.data_recipe,
+        *PILOT_TRAIN_ARGS,
+    ]
+    if args.data_dir is not None:
+        cli_args.extend(["--data-dir", args.data_dir])
+
+    cfg = parse_args(cli_args)
+    manifest_sha = check_manifest(cfg)
     t0 = time.perf_counter()
     report = {
         "arch": cfg.model.arch,
         "param_count": SIDEWINDER36_EXACT_PARAMS,
         "data_recipe": cfg.data_recipe,
-        "manifest_sha256": MANIFEST_SHA256 if cfg.data_recipe == "v3_1b" else "custom",
+        "manifest_sha256": manifest_sha,
         "budget": budget_plan(cfg),
         "kernels": check_kernels(cfg),
         "preflight": exercise(cfg, check_decode=True),

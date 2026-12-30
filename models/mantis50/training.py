@@ -180,6 +180,7 @@ def _gradients(cfg, model, opt, batch, cycles, *, fp32=False, diagnose=False):
     weighted_loss = loss = 0.0
     uses_mb_aux = bool(getattr(model, "uses_microbatch_aux", False))
     uses_aux_weights = bool(getattr(model, "uses_aux_token_weights", False))
+    uses_global_aux_norm = bool(getattr(model, "uses_global_aux_weight_norm", False))
     uses_tok_mult = bool(getattr(model, "uses_token_weight_multipliers", False))
     primary_ce_w = float(getattr(model, "primary_ce_weight", 1.0))
     max_fb = getattr(model, "max_forward_batch_size", None)
@@ -207,6 +208,8 @@ def _gradients(cfg, model, opt, batch, cycles, *, fp32=False, diagnose=False):
             }
             if uses_aux_weights:
                 extra_fwd["aux_token_weights"] = tw
+            if uses_global_aux_norm:
+                extra_fwd["aux_weight_denom"] = float(weights)
         with torch.autocast(
             device, dtype=torch.bfloat16, enabled=device == "cuda" and not fp32
         ):
@@ -242,7 +245,7 @@ def _gradients(cfg, model, opt, batch, cycles, *, fp32=False, diagnose=False):
         if uses_mb_aux:
             mb_aux = model.consume_microbatch_aux_loss()
             if mb_aux is not None:
-                objective = objective + mb_aux / n_mbs
+                objective = objective + (mb_aux if uses_global_aux_norm else mb_aux / n_mbs)
         if diagnose:
             print(f"Diagnostic microbatch {index} | {doms_sl}", flush=True)
             with torch.autograd.set_detect_anomaly(True):
