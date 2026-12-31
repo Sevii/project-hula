@@ -1,0 +1,160 @@
+# Osprey-50M Phase 4-5 full 1B from-scratch 32K length ladder (15,259 updates = 1,000,013,824 scheduled positions).
+batch: osprey50_scratch_32k_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 35
+
+jobs:
+  - name: osprey50_data_scratch_32k
+    group: cpu
+    description: "Build versioned osprey_packed_v1 dataset for 2K/8K/16K/32K scratch ladder + 1,000-world test splits"
+    est_min: 45
+    artifact: /home/nsledgianowski/Projects/hula_shards/osprey50_scratch_32k/manifest.json
+    requires_paths:
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+    cmd:
+      - python
+      - -m
+      - models.osprey50.prepare_data
+      - --profile
+      - scratch_32k
+      - --out-dir
+      - /home/nsledgianowski/Projects/hula_shards/osprey50_scratch_32k
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --replay-shards-dir
+      - /home/nsledgianowski/Projects/hula_shards/shards_8k_nextgen_v1
+      - --seed
+      - "1729"
+
+  - name: osprey50_preflight_32k
+    group: gpu
+    description: "Verify 20x C12 <=12 GiB reserved / >=2 GiB free VRAM across 2K, 8K, 16K, and 32K before 1B launch"
+    est_min: 12
+    artifact: runs/osprey50/preflight_32k_v1.json
+    requires_paths:
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.osprey50.preflight
+      - --lengths
+      - "2048,8192,16384,32768"
+      - --updates
+      - "20"
+      - --max-reserved-gib
+      - "12.0"
+      - --min-free-gib
+      - "2.0"
+      - --kernels
+      - custom
+      - --output
+      - runs/osprey50/preflight_32k_v1.json
+
+  - name: osprey50_scratch_32k_train
+    group: gpu
+    depends_on:
+      - osprey50_data_scratch_32k
+      - osprey50_preflight_32k
+    description: "From-scratch 1B Osprey-50M: 10,681@2K + 1,526@8K + 1,526@16K + 1,526@32K = 1,000,013,824 pos"
+    est_min: 480
+    run_dir: runs/osprey50/osprey50_scratch_32k_v1
+    artifact: runs/osprey50/osprey50_scratch_32k_v1/summary.json
+    requires_paths:
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - models.osprey50.train
+      - --recipe
+      - scratch_32k
+      - --run-name
+      - osprey50_scratch_32k_v1
+      - --data-dir
+      - /home/nsledgianowski/Projects/hula_shards/osprey50_scratch_32k
+      - --kernels
+      - custom
+      - --compact-queries
+      - --retry-nonfinite
+      - --val-every
+      - "500"
+      - --ckpt-every
+      - "1000"
+
+  - name: osprey50_scratch_eval_8k
+    group: gpu
+    depends_on:
+      - osprey50_scratch_32k_train
+    description: "Held-out 1,000-world promotion eval at 8K (exact vs ROLM 4-read/3-read + bootstrap CIs)"
+    est_min: 30
+    run_dir: runs/osprey50/osprey50_scratch_32k_v1
+    artifact: runs/osprey50/osprey50_scratch_32k_v1/eval_test_8k.json
+    requires_paths:
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - models.osprey50.eval
+      - --ckpt
+      - runs/osprey50/osprey50_scratch_32k_v1/ckpt_final_ema.pt
+      - --eval-jsonl
+      - /home/nsledgianowski/Projects/hula_shards/osprey50_scratch_32k/eval/test_8192.jsonl
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --kernels
+      - custom
+      - --include-ablations
+      - --out-json
+      - runs/osprey50/osprey50_scratch_32k_v1/eval_test_8k.json
+
+  - name: osprey50_scratch_eval_16k
+    group: gpu
+    depends_on:
+      - osprey50_scratch_eval_8k
+    description: "Held-out 1,000-world promotion eval at 16K"
+    est_min: 45
+    run_dir: runs/osprey50/osprey50_scratch_32k_v1
+    artifact: runs/osprey50/osprey50_scratch_32k_v1/eval_test_16k.json
+    requires_paths:
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - models.osprey50.eval
+      - --ckpt
+      - runs/osprey50/osprey50_scratch_32k_v1/ckpt_final_ema.pt
+      - --eval-jsonl
+      - /home/nsledgianowski/Projects/hula_shards/osprey50_scratch_32k/eval/test_16384.jsonl
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --kernels
+      - custom
+      - --out-json
+      - runs/osprey50/osprey50_scratch_32k_v1/eval_test_16k.json
+
+  - name: osprey50_scratch_eval_32k
+    group: gpu
+    depends_on:
+      - osprey50_scratch_eval_16k
+    description: "Held-out 1,000-world promotion eval at 32K"
+    est_min: 60
+    run_dir: runs/osprey50/osprey50_scratch_32k_v1
+    artifact: runs/osprey50/osprey50_scratch_32k_v1/eval_test_32k.json
+    requires_paths:
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - models.osprey50.eval
+      - --ckpt
+      - runs/osprey50/osprey50_scratch_32k_v1/ckpt_final_ema.pt
+      - --eval-jsonl
+      - /home/nsledgianowski/Projects/hula_shards/osprey50_scratch_32k/eval/test_32768.jsonl
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --kernels
+      - custom
+      - --out-json
+      - runs/osprey50/osprey50_scratch_32k_v1/eval_test_32k.json

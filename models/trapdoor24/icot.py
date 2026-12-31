@@ -1444,6 +1444,8 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
         raw_model.enable_ctc_bridge()
     mask_router = supports_kwarg(raw_model.forward, "active_mask")
     is_mantis = _is_mantis(raw_model)
+    use_nine_cycle = is_mantis and int(getattr(raw_model.cfg, "default_eval_cycles", 9)) == 9
+    base_grad_ckpt = bool(getattr(raw_model.cfg, "grad_checkpoint_burrow", False))
     if cfg.kernels == "custom":
         raw_model.kernels.overrides.update({
             "trapdoor_sinkhorn": "custom",
@@ -1620,8 +1622,8 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             ptr_cursor += 1
         return out
 
-    eval_depth = 9 if is_mantis else 12
-    eval_pq_depths = (0, 3, 9, 12) if is_mantis else (0, 4, 12, 16)
+    eval_depth = 9 if use_nine_cycle else 12
+    eval_pq_depths = (0, 3, 9, 12) if use_nine_cycle else (0, 4, 12, 16)
 
     def _run_eval(cur_step: int, tag: str = "") -> dict[str, Any]:
         raw_model.eval()
@@ -1778,7 +1780,7 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
                     pg["lr"] = adam_lr
 
             r_burrow = _sample_r_burrow(
-                step, p2a_end, p2b_end, rng, allow_r20=cfg.r_burrow_max_20, is_mantis=is_mantis
+                step, p2a_end, p2b_end, rng, allow_r20=cfg.r_burrow_max_20, is_mantis=use_nine_cycle
             )
             use_kl_now = (step >= p2b_end) and (cfg.kl_coeff > 0.0) and (teacher_model is not None)
 
@@ -1922,110 +1924,119 @@ def run_icot(cfg: Trapdoor24ICoTConfig) -> Path:
             lf_mb_ce_tensors: list[tuple[str, torch.Tensor]] = []
             step_toks = 0
             step_flops = 0.0
-            for mb_index, (inputs, targets, weights, valid, use_intra, ss, sl, t_pack, ctc_entries) in enumerate(mbs):
-                w_sum = weights.sum().clamp_min(1e-6)
-                v_cnt = valid.sum().to(torch.float32).clamp_min(1.0)
-                mb_ctc_count = (
-                    sum(1 for e in ctc_entries if e is not None) if ctc_entries is not None else 0
-                )
-                # Normalize each chunk by the full logical batch, including the z-loss.
-                limit = cfg.lf_microbatch_tokens if mb_index < len(lf_mb_families) else None
-                mb_ce_t = torch.zeros((), dtype=torch.float32, device=device)
-                is_replay_mb = mb_index == replay_mb_index
-                replay_roles = replay.last_roles if (is_replay_mb and replay is not None) else None
-                row_slices = list(_lf_slices(inputs, limit))
-                n_row_chunks = max(1, len(row_slices))
-                for rows in row_slices:
-                    xs, ys, ws, vm = inputs[rows], targets[rows], weights[rows], valid[rows]
-                    slice_ctc = ctc_entries[rows] if ctc_entries is not None else None
-                    need_tape = (
-                        use_weaver_ctc
-                        and slice_ctc is not None
-                        and any(e is not None for e in slice_ctc)
-                        and r_burrow > 0
+            if arch_name == "nautilus24" and not base_grad_ckpt:
+                raw_model.cfg.grad_checkpoint_burrow = r_burrow >= 16
+            try:
+                for mb_index, (inputs, targets, weights, valid, use_intra, ss, sl, t_pack, ctc_entries) in enumerate(mbs):
+                    w_sum = weights.sum().clamp_min(1e-6)
+                    v_cnt = valid.sum().to(torch.float32).clamp_min(1.0)
+                    mb_ctc_count = (
+                        sum(1 for e in ctc_entries if e is not None) if ctc_entries is not None else 0
                     )
-                    # Count real prompt and target inputs, excluding right padding from router stats.
-                    load_kw = {"active_mask": xs.ne(pad_id)} if mask_router else {}
-                    tape_kw = {"return_tape": True} if need_tape else {}
-                    extra_kw: dict[str, Any] = {}
-                    if supports_aux_roles:
-                        if is_replay_mb:
-                            if replay_roles is not None:
-                                extra_kw["aux_roles"] = replay_roles[rows]
-                        else:
-                            extra_kw["aux_roles"] = _icot_aux_roles(xs, vm, pad_id=pad_id)
-                    if uses_portia_aux:
-                        extra_kw["aux_targets"] = ys
-                    with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
-                        logits, _, diag = compiled_model(
-                            xs,
-                            targets=None,
-                            **_depth_kw(raw_model, r_burrow),
-                            intra_doc_mask=use_intra,
-                            use_flex_mask=use_intra,
-                            track_load=True,
-                            **load_kw,
-                            **tape_kw,
-                            **extra_kw,
+                    # Normalize each chunk by the full logical batch, including the z-loss.
+                    limit = cfg.lf_microbatch_tokens if mb_index < len(lf_mb_families) else None
+                    mb_ce_t = torch.zeros((), dtype=torch.float32, device=device)
+                    is_replay_mb = mb_index == replay_mb_index
+                    replay_roles = replay.last_roles if (is_replay_mb and replay is not None) else None
+                    row_slices = list(_lf_slices(inputs, limit))
+                    n_row_chunks = max(1, len(row_slices))
+                    for rows in row_slices:
+                        xs, ys, ws, vm = inputs[rows], targets[rows], weights[rows], valid[rows]
+                        slice_ctc = ctc_entries[rows] if ctc_entries is not None else None
+                        need_tape = (
+                            use_weaver_ctc
+                            and slice_ctc is not None
+                            and any(e is not None for e in slice_ctc)
+                            and r_burrow > 0
                         )
-                    eff_ws = ws
-                    if uses_tok_mult:
-                        tok_mult = raw_model.consume_token_weight_multipliers()
-                        if tok_mult is not None:
-                            ws_f = ws.float()
-                            vm_f = vm.float()
-                            base_s = (ws_f * vm_f).sum()
-                            scaled_ws = ws_f * tok_mult.to(device=ws.device, dtype=torch.float32)
-                            scaled_s = (scaled_ws * vm_f).sum()
-                            if float(scaled_s.item()) > 0.0 and float(base_s.item()) > 0.0:
-                                eff_ws = scaled_ws * (base_s / scaled_s)
+                        # Count real prompt and target inputs, excluding right padding from router stats.
+                        load_kw = {"active_mask": xs.ne(pad_id)} if mask_router else {}
+                        tape_kw = {"return_tape": True} if need_tape else {}
+                        extra_kw: dict[str, Any] = {}
+                        if supports_aux_roles:
+                            if is_replay_mb:
+                                if replay_roles is not None:
+                                    extra_kw["aux_roles"] = replay_roles[rows]
                             else:
-                                eff_ws = scaled_ws
-                    ce_sum, unwt_sum, _, z_sum = weighted_cross_entropy_sum_and_z_loss(
-                        logits, ys, eff_ws, valid_mask=vm, z_loss_coeff=cfg.z_loss_coeff
-                    )
-                    mb_loss = (ce_sum / w_sum + z_sum / v_cnt) / float(n_mbs)
-                    if uses_portia_aux:
-                        mb_aux = raw_model.consume_microbatch_aux_loss()
-                        if mb_aux is not None:
-                            mb_loss = mb_loss + mb_aux / float(n_mbs * n_row_chunks)
-                    if need_tape and diag is not None and "sym_tape" in diag:
-                        assert slice_ctc is not None
-                        ctc_chunk = _compute_weaver_ctc_loss(
-                            raw_model,
-                            diag["sym_tape"],
-                            slice_ctc,
-                            pad_id=pad_id,
-                            mb_ctc_count=mb_ctc_count,
+                                extra_kw["aux_roles"] = _icot_aux_roles(xs, vm, pad_id=pad_id)
+                        if uses_portia_aux:
+                            extra_kw["aux_targets"] = ys
+                        with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
+                            logits, _, diag = compiled_model(
+                                xs,
+                                targets=None,
+                                **_depth_kw(raw_model, r_burrow),
+                                intra_doc_mask=use_intra,
+                                use_flex_mask=use_intra,
+                                track_load=True,
+                                **load_kw,
+                                **tape_kw,
+                                **extra_kw,
+                            )
+                        eff_ws = ws
+                        if uses_tok_mult:
+                            tok_mult = raw_model.consume_token_weight_multipliers()
+                            if tok_mult is not None:
+                                ws_f = ws.float()
+                                vm_f = vm.float()
+                                base_s = (ws_f * vm_f).sum()
+                                scaled_ws = ws_f * tok_mult.to(device=ws.device, dtype=torch.float32)
+                                scaled_s = (scaled_ws * vm_f).sum()
+                                if float(scaled_s.item()) > 0.0 and float(base_s.item()) > 0.0:
+                                    eff_ws = scaled_ws * (base_s / scaled_s)
+                                else:
+                                    eff_ws = scaled_ws
+                        ce_sum, unwt_sum, _, z_sum = weighted_cross_entropy_sum_and_z_loss(
+                            logits, ys, eff_ws, valid_mask=vm, z_loss_coeff=cfg.z_loss_coeff
                         )
-                        if ctc_chunk is not None:
-                            mb_loss = mb_loss + (cfg.ctc_coeff / float(n_ctc_mbs)) * ctc_chunk
-                            step_ctc_t = step_ctc_t + ctc_chunk.detach() / float(n_ctc_mbs)
-                    if t_pack is not None and teacher_model is not None:
-                        txs, ts, tl = t_pack
-                        kl_val = _compute_teacher_kl(
-                            logits, ss, sl, teacher_model, txs, ts, tl,
-                            teacher_r_burrow=cfg.teacher_r_burrow,
-                            kl_temp=cfg.kl_temp,
-                            use_bf16=use_bf16,
-                            device_type=device.type,
-                        )
-                        mb_loss = mb_loss + (cfg.kl_coeff / float(n_kl_mbs)) * kl_val
-                        step_kl_t = step_kl_t + kl_val.detach() / float(n_kl_mbs)
-                    mb_loss.backward()
-                    mb_ce_t = mb_ce_t + unwt_sum.detach() / v_cnt
-                step_ce_t = step_ce_t + mb_ce_t / float(n_mbs)
-                if mb_index < len(lf_mb_families):
-                    lf_mb_ce_tensors.append((lf_mb_families[mb_index], mb_ce_t))
-                btoks = int(inputs.numel())
-                step_toks += btoks
-                step_flops += raw_model.cfg.training_flops_per_token(inputs.shape[1], **_depth_kw(raw_model, r_burrow)) * btoks
+                        mb_loss = (ce_sum / w_sum + z_sum / v_cnt) / float(n_mbs)
+                        if uses_portia_aux:
+                            mb_aux = raw_model.consume_microbatch_aux_loss()
+                            if mb_aux is not None:
+                                mb_loss = mb_loss + mb_aux / float(n_mbs * n_row_chunks)
+                        if need_tape and diag is not None and "sym_tape" in diag:
+                            assert slice_ctc is not None
+                            ctc_chunk = _compute_weaver_ctc_loss(
+                                raw_model,
+                                diag["sym_tape"],
+                                slice_ctc,
+                                pad_id=pad_id,
+                                mb_ctc_count=mb_ctc_count,
+                            )
+                            if ctc_chunk is not None:
+                                mb_loss = mb_loss + (cfg.ctc_coeff / float(n_ctc_mbs)) * ctc_chunk
+                                step_ctc_t = step_ctc_t + ctc_chunk.detach() / float(n_ctc_mbs)
+                        if t_pack is not None and teacher_model is not None:
+                            txs, ts, tl = t_pack
+                            kl_val = _compute_teacher_kl(
+                                logits, ss, sl, teacher_model, txs, ts, tl,
+                                teacher_r_burrow=cfg.teacher_r_burrow,
+                                kl_temp=cfg.kl_temp,
+                                use_bf16=use_bf16,
+                                device_type=device.type,
+                            )
+                            mb_loss = mb_loss + (cfg.kl_coeff / float(n_kl_mbs)) * kl_val
+                            step_kl_t = step_kl_t + kl_val.detach() / float(n_kl_mbs)
+                        mb_loss.backward()
+                        mb_ce_t = mb_ce_t + unwt_sum.detach() / v_cnt
+                    step_ce_t = step_ce_t + mb_ce_t / float(n_mbs)
+                    if mb_index < len(lf_mb_families):
+                        lf_mb_ce_tensors.append((lf_mb_families[mb_index], mb_ce_t))
+                    btoks = int(inputs.numel())
+                    step_toks += btoks
+                    step_flops += raw_model.cfg.training_flops_per_token(inputs.shape[1], **_depth_kw(raw_model, r_burrow)) * btoks
+            finally:
+                if arch_name == "nautilus24" and not base_grad_ckpt:
+                    raw_model.cfg.grad_checkpoint_burrow = base_grad_ckpt
 
             grad_norm = float(torch.nn.utils.clip_grad_norm_(raw_model.parameters(), cfg.grad_clip).item())
             if not math.isfinite(grad_norm):
                 raise RuntimeError(f"Nonfinite grad_norm={grad_norm} at step {step}")
             optimizer.step()
-            lb_stats = raw_model.update_load_balance_biases(cfg.load_balance_eta)
+            if arch_name == "nautilus24":
+                lb_stats = raw_model.update_load_balance_biases(cfg.load_balance_eta, zero_center=True)
+            else:
+                lb_stats = raw_model.update_load_balance_biases(cfg.load_balance_eta)
             if ema is not None:
                 ema.update(raw_model)
 

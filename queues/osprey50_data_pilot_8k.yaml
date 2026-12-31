@@ -1,0 +1,29 @@
+# Build and audit the Osprey-50M 8K pilot dataset (`osprey_packed_v1`: 2K, 4K, 8K + dev/test eval splits).
+batch: osprey50_data_pilot_8k_v1
+defaults:
+  group: cpu
+  snapshot: true
+  min_free_disk_gb: 10
+
+jobs:
+  - name: osprey50_data_pilot_8k_build
+    description: "Generate paired work/direct worlds (4 families), replay mix, and disjoint 2K/4K/8K eval splits"
+    est_min: 15
+    artifact: data/osprey50_pilot_8k/manifest.json
+    requires_paths:
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+    cmd:
+      - python
+      - -m
+      - models.osprey50.prepare_data
+      - --profile
+      - pilot_8k
+      - --out-dir
+      - data/osprey50_pilot_8k
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --replay-shards-dir
+      - /home/nsledgianowski/Projects/hula_shards/shards_8k_nextgen_v1
+      - --seed
+      - "1729"

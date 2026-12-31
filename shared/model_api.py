@@ -11,6 +11,7 @@ RAPTOR_ARCHES = (
     "mantis_raptor_asymmetric",
     "mantis_raptor_adaptive",
     "mantis_raptor_memory",
+    "osprey50",
 )
 
 # Only these variants can skip the entire loop on prompt prefixes. Hive

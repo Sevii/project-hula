@@ -5,7 +5,7 @@ Verifies:
   2. Exact deep-chamber shielding (when pointer sits at d=4, chambers 0..3 stay bit-exact untouched!)
   3. Live-occupancy LIFO algebra: popped chambers vacate cleanly (zero stale contamination) & tiny-prob pushes avoid attenuation
   4. CPU BF16 autocast forward/backward (multi-token & single-token), 12 KiB/token BF16 chambers & strict FP32 `read_top()`
-  5. Persistent `op_tau` annealing (`1.0 -> 0.25`) + cooldown STE activation and `state_dict()` save/restore
+  5. Persistent `op_tau` annealing (`1.0 -> 0.25`), default soft cooldown, opt-in STE & `state_dict()` save/restore
   6. Disjoint MuonAdamW `param_groups()` hygiene + step-0/step-1 finite non-zero gradients
   7. Asymmetric C=0 prefill, cached decode parity, packed-document isolation & `active_mask`-invariant diagnostics
   8. Checkpointed vs. uncheckpointed BPTT gradient & exact MoE `_load_total` parity (`top_k=3`)
@@ -159,15 +159,22 @@ def main() -> None:
         loss_b.backward()
         assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in bf16_m.parameters())
 
-    # 5. op_tau annealing + cooldown STE schedule & state_dict persistence
+    # 5. op_tau annealing (default soft cooldown) + opt-in cooldown STE & state_dict persistence
     model.on_train_step_start(seen=0, total_tokens=1000, stable_end_tokens=800)
     assert math.isclose(float(model.stacks.op_tau.item()), 1.0, rel_tol=1e-6) and not model.stacks.ste_ops
     model.on_train_step_start(seen=400, total_tokens=1000, stable_end_tokens=800)
     assert math.isclose(float(model.stacks.op_tau.item()), 0.625, rel_tol=1e-6) and not model.stacks.ste_ops
     model.on_train_step_start(seen=900, total_tokens=1000, stable_end_tokens=800)
-    assert math.isclose(float(model.stacks.op_tau.item()), 0.25, rel_tol=1e-6) and model.stacks.ste_ops
-    clone_ste = Nautilus24Transformer(_tiny_cfg())
-    clone_ste.load_state_dict(model.state_dict())
+    assert math.isclose(float(model.stacks.op_tau.item()), 0.25, rel_tol=1e-6) and not model.stacks.ste_ops
+    clone_soft = Nautilus24Transformer(_tiny_cfg())
+    clone_soft.load_state_dict(model.state_dict())
+    assert math.isclose(float(clone_soft.stacks.op_tau.item()), 0.25, rel_tol=1e-6) and not clone_soft.stacks.ste_ops
+
+    ste_model = Nautilus24Transformer(_tiny_cfg(cooldown_ste_ops=True)).eval()
+    ste_model.on_train_step_start(seen=900, total_tokens=1000, stable_end_tokens=800)
+    assert math.isclose(float(ste_model.stacks.op_tau.item()), 0.25, rel_tol=1e-6) and ste_model.stacks.ste_ops
+    clone_ste = Nautilus24Transformer(_tiny_cfg(cooldown_ste_ops=True))
+    clone_ste.load_state_dict(ste_model.state_dict())
     assert math.isclose(float(clone_ste.stacks.op_tau.item()), 0.25, rel_tol=1e-6) and clone_ste.stacks.ste_ops
     model.set_op_tau(1.0)
     model.set_ste_ops(False)

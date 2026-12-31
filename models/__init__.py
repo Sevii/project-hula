@@ -157,6 +157,10 @@ def load_model_from_ckpt(
                 from models.bombardier30.train import bombardier30_custom_kernels
 
                 kernels = bombardier30_custom_kernels()
+            elif arch == "osprey50":
+                from models.osprey50.model import osprey50_custom_kernels
+
+                kernels = osprey50_custom_kernels()
             else:
                 from models.mantis50.cli import custom_kernels
 
@@ -307,6 +311,15 @@ def load_model_from_ckpt(
 
             model = MantisRaptorMemoryTransformer(
                 MantisRaptorMemoryModelConfig(**mcfg_dict), kernels
+            ).to(device)
+        elif arch == "osprey50":
+            from models.osprey50 import (
+                Osprey50ModelConfig,
+                Osprey50Transformer,
+            )
+
+            model = Osprey50Transformer(
+                Osprey50ModelConfig(**mcfg_dict), kernels
             ).to(device)
         elif arch == "mantis_hive":
             from models.mantis_hive.config import MantisHiveModelConfig

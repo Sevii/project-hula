@@ -1,0 +1,47 @@
+{
+  "lua_1200_confirmation": {
+    "path": "tmp/followup_panels/lua_1200_confirmation.json",
+    "sha256": "5f1eaa6edbba25c9e5b4800bf36dc1c01a7160eb9175915fdfd9eceba3fc7cb3",
+    "meta": {
+      "panel_name": "lua_1200_confirmation",
+      "pair_count": 1200,
+      "ordered_id_sha256": "a036675a3b2abc344339037657d3275c6af50742010979569c207a93d6de1cfe",
+      "family_counts": {
+        "local_functions": 200,
+        "local_state": 200,
+        "lua_builtins": 200,
+        "lua_truthiness": 200,
+        "numeric_for": 200,
+        "table_pointer": 200
+      },
+      "slice_counts": {
+        "one_lookup_suffices": 12,
+        "primary_outside_two": 1086,
+        "substring": 102
+      },
+      "wasm_verified": true,
+      "wasm_passed": 2400,
+      "panel_sha256": "f7d5c583ffb9a4f5bd2ffddff15f2a7447941b10a5ea5be98b3f82f6b2d0da0d"
+    }
+  },
+  "pointer_stress_1200": {
+    "path": "tmp/followup_panels/pointer_stress_1200.json",
+    "sha256": "b3cd11725f0456ec499232352d4067676b59a4738315ff1abad094cdd7bf5011",
+    "meta": {
+      "panel_name": "pointer_stress_identical_first_lookup",
+      "seed": 20261231,
+      "pairs_per_cell": 100,
+      "pair_count": 1200,
+      "wasm_verified": true,
+      "wasm_passed": 2400,
+      "panel_sha256": "445f51c8b01a52525454e86b978235bdddfeba751755f192f70c8f7c355d4524"
+    }
+  },
+  "bridge_sft_16k_pairs": {
+    "path": "tmp/followup_panels/bridge_sft_16k_pairs.jsonl",
+    "sha256": "97593d287fbabf90f7574a502290f26db6c3dbb9de7824ecebacd2f4ca8eb36d",
+    "lines": 16000,
+    "source_train_sha256": "744b5107f07cc970790922dd6a486c2b43a3a4e148dd2d23f860187849f94f23"
+  },
+  "bridge_val_sha256": "f1adcf1adcf0608f215ba97a2d4a650304efd2a45353fc0b23b9ba8e7ca69d42"
+}

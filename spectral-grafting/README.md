@@ -156,6 +156,8 @@ Our winning recipe compiles **all 8 transformer blocks and the tied embedding ta
 
 ## Open Questions & Next Steps
 
+The [follow-up review and experiment plan](next-experiments.md) breaks down the 300M Lua gains by program type, compares time to the same BPB and proposes controls for donor trajectories, token alignment and cooldown.
+
 1. **Multi-seed & shorter finished schedules:** All Loop30 Stage-0 runs used seed `1729`. Replicating `G_v2_wide_rsmuon` vs `S_rsmuon` on fresh seeds and testing finished shorter schedules (e.g., `240M` vs `300M` scratch) will directly verify wall-clock/dollar pretraining savings.
-2. **1B pretraining & Loop30 Stage-2 (`4×4` looped core) recurrence transfer:** Continuing from our saved 300M `G_v2_wide_rsmuon` vs `S_rsmuon` checkpoints (volume `hula-loop30-stage0-screen/5d68ddee79e54c2d910ca4f213d9bfdf/`) tests whether permanent spine retention (`SpineCos = +0.442`) accelerates looped recurrence, Lua execution, and PrOntoQA reasoning at 1B scale.
+2. **1B pretraining and [Loop30 Stage 2](../models/loop30/README.md) recurrence transfer.** Use the saved 300M graft, embedding-only and scratch weights (volume `hula-loop30-stage0-screen/5d68ddee79e54c2d910ca4f213d9bfdf/`) to test whether a second pass through the four-block core improves Lua execution and PrOntoQA reasoning more after grafting. Pair each with a compute-matched one-pass continuation.
 3. **Porting Stage-0 v2 to Kestrel-25M/50M & Mantis:** Extending equalized `final_norm`, `b0 = 5.0`, live free body init, and row-normalized wide free consensus embeddings beyond `Loop30` reuses the exact same cached `hula-stage0-donor-bundles` volume.

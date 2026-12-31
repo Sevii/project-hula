@@ -33,6 +33,7 @@ def main():
     parser.add_argument(
         "--tokenizer", type=Path, default=Path("data/lua_sft/tokenizer.json")
     )
+    parser.add_argument("--cycles", type=int, default=9)
     args = parser.parse_args()
     if digest(args.tokenizer) != TOKENIZER_SHA:
         parser.error("Expected the audited Mantis tokenizer")
@@ -61,13 +62,13 @@ def main():
     kernels = "custom" if device.type == "cuda" else "torch"
     report = {
         "inputs": {f.name: digest(f) for f in [val, *paths.values()]},
-        "cycles": 9,
+        "cycles": int(args.cycles),
         "tokenizer": TOKENIZER_SHA,
         "kernels": kernels,
         "groups_per_family": 40,
         "models": [],
     }
-    kwargs = {"r_burrow": 9, "device": device}
+    kwargs = {"r_burrow": int(args.cycles), "device": device}
     for ckpt in args.checkpoints:
         model, state = load_model_from_ckpt(ckpt, device, kernel_backend=kernels)
         check_tokenizer(model.cfg, state, TOKENIZER_SHA, tok)

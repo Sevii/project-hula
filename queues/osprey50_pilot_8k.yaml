@@ -1,0 +1,136 @@
+# Osprey-50M Phase 0-3 end-to-end pipeline: data build -> 8K preflight -> Raptor-adapted 8K pilot -> 8K decision-gate eval.
+batch: osprey50_pilot_8k_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 20
+
+jobs:
+  - name: osprey50_data_pilot_8k
+    group: cpu
+    description: "Build versioned osprey_packed_v1 dataset for 2K/4K/8K pilot + 800-world dev eval"
+    est_min: 15
+    artifact: data/osprey50_pilot_8k/manifest.json
+    requires_paths:
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+    cmd:
+      - python
+      - -m
+      - models.osprey50.prepare_data
+      - --profile
+      - pilot_8k
+      - --out-dir
+      - data/osprey50_pilot_8k
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --replay-shards-dir
+      - /home/nsledgianowski/Projects/hula_shards/shards_8k_nextgen_v1
+      - --seed
+      - "1729"
+
+  - name: osprey50_preflight_8k
+    group: gpu
+    description: "Verify CUDA ROLM parity, isolation, ring cache, and 20x C12 <=12 GiB VRAM through 8K"
+    est_min: 8
+    artifact: runs/osprey50/preflight_8k_v1.json
+    requires_paths:
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.osprey50.preflight
+      - --lengths
+      - "2048,4096,8192"
+      - --updates
+      - "20"
+      - --max-reserved-gib
+      - "12.0"
+      - --min-free-gib
+      - "2.0"
+      - --kernels
+      - custom
+      - --output
+      - runs/osprey50/preflight_8k_v1.json
+
+  - name: osprey50_pilot_8k_train
+    group: gpu
+    depends_on:
+      - osprey50_data_pilot_8k
+      - osprey50_preflight_8k
+    description: "Raptor-donor (1B EMA shadow) 8K adaptation pilot: 1,526 updates (382@2K + 381@4K + 763@8K = 100M pos)"
+    est_min: 75
+    run_dir: runs/osprey50/osprey50_pilot_8k_v1
+    artifact: runs/osprey50/osprey50_pilot_8k_v1/summary.json
+    requires_paths:
+      - runs/mantis_raptor/mantis_raptor_continue_1b_l40s_v1/ckpt_final.pt
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - models.osprey50.train
+      - --recipe
+      - pilot_8k
+      - --run-name
+      - osprey50_pilot_8k_v1
+      - --data-dir
+      - data/osprey50_pilot_8k
+      - --donor-ckpt
+      - runs/mantis_raptor/mantis_raptor_continue_1b_l40s_v1/ckpt_final.pt
+      - --kernels
+      - custom
+      - --compact-queries
+      - --retry-nonfinite
+
+  - name: osprey50_pilot_8k_eval_dev
+    group: gpu
+    depends_on:
+      - osprey50_pilot_8k_train
+    description: "8K pilot primary decision gate on 800 dev worlds (200/family): exact work vs direct vs local-only vs 4-read ROLM"
+    est_min: 60
+    run_dir: runs/osprey50/osprey50_pilot_8k_v1
+    artifact: runs/osprey50/osprey50_pilot_8k_v1/eval_dev_8k.json
+    requires_paths:
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - models.osprey50.eval
+      - --ckpt
+      - runs/osprey50/osprey50_pilot_8k_v1/ckpt_final_ema.pt
+      - --eval-jsonl
+      - data/osprey50_pilot_8k/eval/dev_8192.jsonl
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --kernels
+      - custom
+      - --out-json
+      - runs/osprey50/osprey50_pilot_8k_v1/eval_dev_8k.json
+
+  - name: osprey50_pilot_8k_eval_ablations
+    group: gpu
+    depends_on:
+      - osprey50_pilot_8k_eval_dev
+    description: "8K pilot depth & ROLM ablations on 200 dev worlds (C6/C9, 3-read, frozen, upstream spans, oracle, no-evidence)"
+    est_min: 35
+    run_dir: runs/osprey50/osprey50_pilot_8k_v1
+    artifact: runs/osprey50/osprey50_pilot_8k_v1/eval_dev_8k_ablations.json
+    requires_paths:
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - models.osprey50.eval
+      - --ckpt
+      - runs/osprey50/osprey50_pilot_8k_v1/ckpt_final_ema.pt
+      - --eval-jsonl
+      - data/osprey50_pilot_8k/eval/dev_8192.jsonl
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --kernels
+      - custom
+      - --max-worlds
+      - "200"
+      - --include-ablations
+      - --out-json
+      - runs/osprey50/osprey50_pilot_8k_v1/eval_dev_8k_ablations.json

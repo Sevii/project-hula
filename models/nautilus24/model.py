@@ -11,7 +11,7 @@ Architecture:
       3. Top-of-Stack Burrow Core: Latch Cross-Attention + `32`-expert `d_expert=240` (`top_k=3`, `0` shared)
          Micro-MoE (`15x16` Tensor-Core aligned for `F.grouped_mm`).
       4. Pushdown Controller emitting `{PUSH, POP, REPLACE, NOOP}` per stack with checkpointed temperature
-         annealing (`op_tau: 1.0 -> 0.25`) and cooldown Straight-Through hard ops (`ste_ops_active`).
+         annealing (`op_tau: 1.0 -> 0.25`); soft ops stay active through cooldown by default (`cooldown_ste_ops=False`).
   - Exit: `W_stack_exit` on final `concat(top_A, top_B)` -> `RMS(p) + 0.1 * RMS(h_sync)` -> Coda SwiGLU (1,280).
 """
 

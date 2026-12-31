@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from dataclasses import replace
 
 from models.mantis50.cli import parse_pretrain_args
@@ -27,8 +28,23 @@ def nautilus24_custom_kernels() -> KernelConfig:
 
 
 def parse_args(argv=None) -> Nautilus24TrainConfig:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    resume_cd_override: bool | None = None
+    if "--resume-from" in raw_argv and (
+        "--no-cooldown-ste-ops" in raw_argv or "--cooldown-ste-ops" in raw_argv
+    ):
+        filtered: list[str] = []
+        for tok in raw_argv:
+            if tok == "--no-cooldown-ste-ops":
+                resume_cd_override = False
+            elif tok == "--cooldown-ste-ops":
+                resume_cd_override = True
+            else:
+                filtered.append(tok)
+        raw_argv = filtered
+
     cfg = parse_pretrain_args(
-        argv,
+        raw_argv,
         __doc__,
         Nautilus24TrainConfig,
         Nautilus24ModelConfig,
@@ -51,12 +67,16 @@ def parse_args(argv=None) -> Nautilus24TrainConfig:
             },
             "cooldown_ste_ops": {
                 "action": argparse.BooleanOptionalAction,
-                "help": "Enable Straight-Through discrete one-hot pushdown ops during cooldown (default: True)",
+                "help": "Opt-in Straight-Through discrete one-hot pushdown ops during cooldown (default: False)",
             },
         },
         dense_decode=False,
         continue_from_pilot=Nautilus24TrainConfig.continue_from_pilot,
     )
+    if resume_cd_override is not None:
+        cfg = Nautilus24TrainConfig.resume(
+            cfg.resume_from, cfg.run_name, cooldown_ste_ops=resume_cd_override
+        )
     if cfg.resume_from is None and cfg.kernels.overrides:
         cfg = replace(cfg, kernels=nautilus24_custom_kernels())
     return cfg

@@ -1,0 +1,30 @@
+# Osprey-50M GPU preflight: native CUDA ROLM parity, isolation, ring-cache rollover, and 20x C12 VRAM ladder.
+batch: osprey50_preflight_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 5
+
+jobs:
+  - name: osprey50_preflight_v1
+    description: "Osprey-50M BF16 preflight: CUDA ROLM parity, 37 MiB 32K ring cache, and 20x C12 <=12 GiB gate across 2K..32K"
+    est_min: 12
+    artifact: runs/osprey50/preflight_v1.json
+    requires_paths:
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.osprey50.preflight
+      - --lengths
+      - "2048,4096,8192,16384,32768"
+      - --updates
+      - "20"
+      - --max-reserved-gib
+      - "12.0"
+      - --min-free-gib
+      - "2.0"
+      - --kernels
+      - custom
+      - --output
+      - runs/osprey50/preflight_v1.json

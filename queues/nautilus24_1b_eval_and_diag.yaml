@@ -1,0 +1,145 @@
+# Evaluate Nautilus-24M 1B (ckpt_final_ema.pt vs 800M ckpt_stable.pt) + diagnose 800M STE shock.
+batch: nautilus24_1b_eval_and_diag_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 10
+
+jobs:
+  - name: nautilus24_1b_ste_diag_v1
+    description: "Diagnose 800M STE gradient explosion (custom vs torch ref, ste=True vs False) + C0/8/12/16/20 & kill-switches on stable_800m and final_ema_1b"
+    est_min: 4
+    run_dir: runs/nautilus24/nautilus24_nextgen1b_1b_v1
+    artifact: runs/nautilus24/nautilus24_nextgen1b_1b_v1/evals/ste_diag_v1.json
+    requires_paths:
+      - "~/Projects/hula/runs/nautilus24/nautilus24_nextgen1b_1b_v1/ckpt_stable.pt"
+      - "~/Projects/hula/runs/nautilus24/nautilus24_nextgen1b_1b_v1/ckpt_final_ema.pt"
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+    cmd:
+      - python
+      - -m
+      - scripts.diagnose_nautilus_ste
+      - --run-dir
+      - runs/nautilus24/nautilus24_nextgen1b_1b_v1
+      - --out
+      - runs/nautilus24/nautilus24_nextgen1b_1b_v1/evals/ste_diag_v1.json
+      - --replay-steps
+      - "6"
+
+  - name: nautilus24_1b_eval_final_ema_v1
+    description: "Cycle sweep (0,8,12,16,20), kill-switches, PrOntoQA pairs & Lua ID/OOD on 1B ckpt_final_ema.pt"
+    est_min: 6
+    run_dir: runs/nautilus24/nautilus24_nextgen1b_1b_v1
+    artifact: runs/nautilus24/nautilus24_nextgen1b_1b_v1/evals/eval_final_ema.json
+    requires_paths:
+      - "~/Projects/hula/runs/nautilus24/nautilus24_nextgen1b_1b_v1/ckpt_final_ema.pt"
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl"
+      - "~/Projects/hula/data/loop_fuel/lua_eval_v1/eval/val_id.jsonl"
+      - "~/Projects/hula/data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl"
+    cmd:
+      - python
+      - -m
+      - models.mantis_turbo.eval
+      - --ckpt
+      - runs/nautilus24/nautilus24_nextgen1b_1b_v1/ckpt_final_ema.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --data-dir
+      - /home/nsledgianowski/Projects/hula_shards/shards_8k_nextgen_v1
+      - --prontoqa-pairs
+      - /home/nsledgianowski/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl
+      - --lua-exec-id
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - --lua-exec-ood
+      - data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl
+      - --cycle-sweep
+      - "0,8,12,16,20"
+      - --max-em
+      - "200"
+      - --kernels
+      - custom
+      - --out-json
+      - runs/nautilus24/nautilus24_nextgen1b_1b_v1/evals/eval_final_ema.json
+
+  - name: nautilus24_1b_eval_stable_800m_v1
+    description: "Cycle sweep (0,8,12,16,20), kill-switches, PrOntoQA pairs & Lua ID/OOD on pre-STE 800M ckpt_stable.pt"
+    est_min: 6
+    run_dir: runs/nautilus24/nautilus24_nextgen1b_1b_v1
+    artifact: runs/nautilus24/nautilus24_nextgen1b_1b_v1/evals/eval_stable_800m.json
+    requires_paths:
+      - "~/Projects/hula/runs/nautilus24/nautilus24_nextgen1b_1b_v1/ckpt_stable.pt"
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl"
+      - "~/Projects/hula/data/loop_fuel/lua_eval_v1/eval/val_id.jsonl"
+      - "~/Projects/hula/data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl"
+    cmd:
+      - python
+      - -m
+      - models.mantis_turbo.eval
+      - --ckpt
+      - runs/nautilus24/nautilus24_nextgen1b_1b_v1/ckpt_stable.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --data-dir
+      - /home/nsledgianowski/Projects/hula_shards/shards_8k_nextgen_v1
+      - --prontoqa-pairs
+      - /home/nsledgianowski/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl
+      - --lua-exec-id
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - --lua-exec-ood
+      - data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl
+      - --cycle-sweep
+      - "0,8,12,16,20"
+      - --max-em
+      - "200"
+      - --kernels
+      - custom
+      - --out-json
+      - runs/nautilus24/nautilus24_nextgen1b_1b_v1/evals/eval_stable_800m.json
+
+  - name: nautilus24_1b_lua_pairs_v1
+    description: "600 paired Lua programs at C=12 on 1B ckpt_final_ema.pt and 800M ckpt_stable.pt"
+    est_min: 4
+    run_dir: runs/nautilus24/nautilus24_nextgen1b_1b_v1
+    artifact: runs/nautilus24/nautilus24_nextgen1b_1b_v1/evals/lua_pairs_c12.json
+    requires_paths:
+      - "~/Projects/hula/runs/nautilus24/nautilus24_nextgen1b_1b_v1/ckpt_final_ema.pt"
+      - "~/Projects/hula/runs/nautilus24/nautilus24_nextgen1b_1b_v1/ckpt_stable.pt"
+      - "~/Projects/hula/data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl"
+    cmd:
+      - python
+      - -m
+      - scripts.eval_mantis_lua_pairs
+      - --checkpoints
+      - runs/nautilus24/nautilus24_nextgen1b_1b_v1/ckpt_final_ema.pt
+      - runs/nautilus24/nautilus24_nextgen1b_1b_v1/ckpt_stable.pt
+      - --cycles
+      - "12"
+      - --per-family
+      - "100"
+      - --out
+      - runs/nautilus24/nautilus24_nextgen1b_1b_v1/evals/lua_pairs_c12.json
+
+  - name: nautilus24_1b_lua_pairs_flat_v1
+    description: "600 paired Lua kill-switch (stack_mode=flat_register) at C=12 on 1B ckpt_final_ema.pt"
+    est_min: 2
+    run_dir: runs/nautilus24/nautilus24_nextgen1b_1b_v1
+    artifact: runs/nautilus24/nautilus24_nextgen1b_1b_v1/evals/lua_pairs_c12_flat.json
+    requires_paths:
+      - "~/Projects/hula/runs/nautilus24/nautilus24_nextgen1b_1b_v1/ckpt_final_ema.pt"
+      - "~/Projects/hula/data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl"
+    cmd:
+      - python
+      - -m
+      - scripts.eval_mantis_lua_pairs
+      - --checkpoints
+      - runs/nautilus24/nautilus24_nextgen1b_1b_v1/ckpt_final_ema.pt
+      - --cycles
+      - "12"
+      - --per-family
+      - "100"
+      - --stack-mode
+      - flat_register
+      - --out
+      - runs/nautilus24/nautilus24_nextgen1b_1b_v1/evals/lua_pairs_c12_flat.json

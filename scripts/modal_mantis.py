@@ -85,12 +85,20 @@ def latest_raw(directory, cooldown_step, pre_growth_step=None):
     return candidates[max(candidates)] if candidates else None
 
 
-def should_launch(model, run_name, resume, data, runs):
+def should_launch(
+    model,
+    run_name,
+    resume,
+    data,
+    runs,
+    *,
+    stage_hint="scripts/stage_hive_data.py",
+):
     if not run_name or Path(run_name).name != run_name or run_name == "..":
         raise ValueError("Choose a run name without path components")
     # The staging script publishes the manifest last. Check before renting a GPU.
     if "MANIFEST.json" not in {f.path.lstrip("/") for f in data.listdir("/")}:
-        raise FileNotFoundError("Finish scripts/stage_hive_data.py before training")
+        raise FileNotFoundError(f"Finish {stage_hint} before training")
     prefix = f"{model}/{run_name}/"
     files = {f.path.lstrip("/") for f in runs.listdir("/", recursive=True)}
     if prefix + "summary.json" in files:
@@ -115,6 +123,8 @@ def train_worker(
     stage=None,
     extra_args=None,
     check_model=None,
+    local_shards_dir="/tmp/shards_8k_kestrel_v3",
+    micro_batch_size=4,
 ):
     import shutil
     import time
@@ -148,7 +158,7 @@ def train_worker(
 
     # Keep the memmapped shuffled reads on local disk. The trainer verifies
     # every copied file against the pinned manifest before the first update.
-    local = "/tmp/shards_8k_kestrel_v3"
+    local = str(local_shards_dir)
     directory = Path("runs") / model_cls.ARCH / run_name
     summary = directory / "summary.json"
     if summary.exists():
@@ -171,7 +181,7 @@ def train_worker(
                 "--data-dir",
                 local,
                 "--micro-batch-size",
-                "4",
+                str(int(micro_batch_size)),
                 "--no-grad-ckpt",
                 "--kernels",
                 "custom",
@@ -209,7 +219,7 @@ def train_worker(
     verify_sinkhorn_extremes(torch.device("cuda"))
     if check_model is not None:
         check_model(cfg)
-    print("Copying v3 pools to local scratch and checking hashes", flush=True)
+    print(f"Copying {Path(local).name} pools to local scratch and checking hashes", flush=True)
     shutil.copytree("/shards", local, copy_function=shutil.copyfile)
     try:
         run_training(cfg, model_cls, retry_nonfinite=True)

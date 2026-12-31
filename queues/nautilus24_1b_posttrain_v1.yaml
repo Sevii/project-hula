@@ -1,0 +1,574 @@
+# Full Nautilus-24M 1B post-training + SFT + RL + matched benchmark suite on popos:
+#   - Parent checkpoint: fixed soft-cooldown 1B EMA (nautilus24_nextgen1b_1b_noste_v1/ckpt_final_ema.pt)
+#   - Native Nautilus-24M depth schedule: C in {8, 12, 16, 20} (primary eval C=12, C>=16 grad-ckpt in Path A)
+#   - Includes flat_register stack kill-switches across Path A, M5 SFT, and Lua RLOO to verify stack preservation
+batch: nautilus24_1b_posttrain_v1
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 25
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 0. Raw fixed 1B EMA baseline on frozen math_lua_v1 pilot (C=12)
+  # ---------------------------------------------------------------------------
+  - name: nautilus24_1b_base_math_lua_c12_v1
+    est_min: 5
+    description: "Frozen math_lua_v1 pilot on fixed 1B base EMA Nautilus-24M at 12 cycles"
+    run_dir: runs/nautilus24/nautilus24_nextgen1b_1b_noste_v1/evals/base_math_lua_c12
+    artifact: runs/nautilus24/nautilus24_nextgen1b_1b_noste_v1/evals/base_math_lua_c12/latest_summary.json
+    requires_paths:
+      - runs/nautilus24/nautilus24_nextgen1b_1b_noste_v1/ckpt_final_ema.pt
+      - data/eval/math_lua_v1/manifest.json
+      - data/lua_sft/lua.wasm
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m shared.evaluation.math_lua run
+      --ckpt runs/nautilus24/nautilus24_nextgen1b_1b_noste_v1/ckpt_final_ema.pt
+      --tokenizer data/lua_sft/tokenizer.json
+      --tokenizer-sha256 de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d
+      --split pilot --lua wasm --kernels custom --depth 12
+      --output runs/nautilus24/nautilus24_nextgen1b_1b_noste_v1/evals/base_math_lua_c12
+
+  # ---------------------------------------------------------------------------
+  # 1. Stage 2 Path A: Loop Fuel 10-family iCoT + matched 1B benchmarks
+  # ---------------------------------------------------------------------------
+  - name: nautilus24_1b_stage2_pathA_v1
+    est_min: 80
+    description: "Nautilus-24M 1B Loop Fuel release_v1 Path A (10k steps, 25% replay, native C=8/12/16/20, 2048-pos chunks)"
+    run_dir: runs/nautilus24/nautilus24_1b_stage2_pathA_v1
+    artifact: runs/nautilus24/nautilus24_1b_stage2_pathA_v1/ckpt_final_ema.pt
+    requires_paths:
+      - runs/nautilus24/nautilus24_nextgen1b_1b_noste_v1/ckpt_final_ema.pt
+      - data/lua_sft/tokenizer.json
+      - data/loop_fuel/release_v1/audit.json
+      - data/loop_fuel/release_v1/manifest.json
+      - data/loop_fuel/release_v1/train.jsonl
+      - data/loop_fuel/release_v1/val.jsonl
+      - data/loop_fuel/release_v1/reserve.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+      - "~/Projects/hula_shards/shards_8k"
+    cmd:
+      - python
+      - scripts/run_loop_fuel_release.py
+      - --init-from
+      - runs/nautilus24/nautilus24_nextgen1b_1b_noste_v1/ckpt_final_ema.pt
+      - --runs-dir
+      - runs/nautilus24
+      - --run-name
+      - nautilus24_1b_stage2_pathA_v1
+      - --total-steps
+      - "10000"
+      - --eval-every
+      - "2000"
+      - --verify-sha-only
+      - --train-only
+      - --no-compile
+      - --save-mid-phase2b-ckpt
+      - --lf-microbatch-tokens
+      - "2048"
+
+  - name: nautilus24_1b_pathA_depth_v1
+    depends_on: [nautilus24_1b_stage2_pathA_v1]
+    est_min: 6
+    description: "Nautilus-24M 1B (Path A EMA and fixed 1B base EMA) at 8/12/16 cycles: PrOntoQA pairs, Lua, mazes and latency"
+    run_dir: runs/nautilus24/nautilus24_1b_stage2_pathA_v1/benchmarks_v1
+    artifact: runs/nautilus24/nautilus24_1b_stage2_pathA_v1/benchmarks_v1/depth.json
+    requires_paths:
+      - runs/nautilus24/nautilus24_nextgen1b_1b_noste_v1/ckpt_final_ema.pt
+      - "~/Projects/hula/maze_loop_fuel/outputs/pilot/boards.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_depth_pairs.jsonl"
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.eval_mantis_depth
+      --checkpoints
+      runs/nautilus24/nautilus24_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      runs/nautilus24/nautilus24_nextgen1b_1b_noste_v1/ckpt_final_ema.pt
+      --cycles 8 12 16 --limit 200 --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --out runs/nautilus24/nautilus24_1b_stage2_pathA_v1/benchmarks_v1/depth.json
+
+  - name: nautilus24_1b_pathA_lua_pairs_v1
+    depends_on: [nautilus24_1b_stage2_pathA_v1]
+    est_min: 3
+    description: "Nautilus-24M 1B (Path A EMA and fixed 1B base EMA) on 600 counterfactual Lua pairs at 12 cycles"
+    run_dir: runs/nautilus24/nautilus24_1b_stage2_pathA_v1/benchmarks_v1
+    artifact: runs/nautilus24/nautilus24_1b_stage2_pathA_v1/benchmarks_v1/lua_pairs.json
+    requires_paths:
+      - runs/nautilus24/nautilus24_nextgen1b_1b_noste_v1/ckpt_final_ema.pt
+      - data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.eval_mantis_lua_pairs
+      --checkpoints
+      runs/nautilus24/nautilus24_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      runs/nautilus24/nautilus24_nextgen1b_1b_noste_v1/ckpt_final_ema.pt
+      --cycles 12 --per-family 100
+      --out runs/nautilus24/nautilus24_1b_stage2_pathA_v1/benchmarks_v1/lua_pairs.json
+
+  - name: nautilus24_1b_pathA_lua_pairs_flat_v1
+    depends_on: [nautilus24_1b_stage2_pathA_v1]
+    est_min: 2
+    description: "Nautilus-24M 1B Path A EMA flat_register kill-switch on 600 counterfactual Lua pairs at 12 cycles"
+    run_dir: runs/nautilus24/nautilus24_1b_stage2_pathA_v1/benchmarks_v1
+    artifact: runs/nautilus24/nautilus24_1b_stage2_pathA_v1/benchmarks_v1/lua_pairs_flat.json
+    requires_paths:
+      - data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.eval_mantis_lua_pairs
+      --checkpoints runs/nautilus24/nautilus24_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      --cycles 12 --per-family 100 --stack-mode flat_register
+      --out runs/nautilus24/nautilus24_1b_stage2_pathA_v1/benchmarks_v1/lua_pairs_flat.json
+
+  - name: nautilus24_1b_pathA_validation_v1
+    depends_on: [nautilus24_1b_stage2_pathA_v1]
+    est_min: 2
+    description: "Nautilus-24M 1B (fixed 1B base EMA and Path A EMA) on shared Mantis-50M validation at 8/12/16 cycles"
+    run_dir: runs/nautilus24/nautilus24_1b_stage2_pathA_v1/benchmarks_v1
+    artifact: runs/nautilus24/nautilus24_1b_stage2_pathA_v1/benchmarks_v1/validation.json
+    requires_paths:
+      - runs/nautilus24/nautilus24_nextgen1b_1b_noste_v1/ckpt_final_ema.pt
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.eval_mantis_validation
+      --checkpoints
+      runs/nautilus24/nautilus24_nextgen1b_1b_noste_v1/ckpt_final_ema.pt
+      runs/nautilus24/nautilus24_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      --out runs/nautilus24/nautilus24_1b_stage2_pathA_v1/benchmarks_v1/validation.json
+
+  - name: nautilus24_1b_pathA_retention_v1
+    depends_on: [nautilus24_1b_stage2_pathA_v1]
+    est_min: 3
+    description: "Nautilus-24M 1B Path A EMA on 12-cycle Loop Fuel families and strict PrOntoQA"
+    run_dir: runs/nautilus24/nautilus24_1b_stage2_pathA_v1/benchmarks_v1
+    artifact: runs/nautilus24/nautilus24_1b_stage2_pathA_v1/benchmarks_v1/retention.json
+    requires_paths:
+      - data/loop_fuel/release_v1/val.jsonl
+      - data/loop_fuel/release_v1/audit.json
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_depth_pairs.jsonl"
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.eval_mantis_posttrain_retention
+      --checkpoints runs/nautilus24/nautilus24_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      --cycles 12
+      --out runs/nautilus24/nautilus24_1b_stage2_pathA_v1/benchmarks_v1/retention.json
+
+  - name: nautilus24_1b_pathA_math_lua_c12_v1
+    depends_on: [nautilus24_1b_stage2_pathA_v1]
+    est_min: 5
+    description: "Frozen math_lua_v1 pilot on Path A EMA Nautilus-24M at 12 cycles"
+    run_dir: runs/nautilus24/nautilus24_1b_stage2_pathA_v1/benchmarks_v1/pathA_math_lua_c12
+    artifact: runs/nautilus24/nautilus24_1b_stage2_pathA_v1/benchmarks_v1/pathA_math_lua_c12/latest_summary.json
+    requires_paths:
+      - data/eval/math_lua_v1/manifest.json
+      - data/lua_sft/lua.wasm
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m shared.evaluation.math_lua run
+      --ckpt runs/nautilus24/nautilus24_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      --tokenizer data/lua_sft/tokenizer.json
+      --tokenizer-sha256 de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d
+      --split pilot --lua wasm --kernels custom --depth 12
+      --output runs/nautilus24/nautilus24_1b_stage2_pathA_v1/benchmarks_v1/pathA_math_lua_c12
+
+  # ---------------------------------------------------------------------------
+  # 2. M5 Part 1: Plain-prompt Alignment SFT + matched benchmarks
+  # ---------------------------------------------------------------------------
+  - name: nautilus24_1b_m5_align_sft_v1
+    depends_on: [nautilus24_1b_stage2_pathA_v1]
+    est_min: 4
+    description: "Nautilus-24M 1B M5 plain-prompt alignment SFT from Path A EMA (1 epoch at 12/16 cycles)"
+    run_dir: runs/nautilus24/nautilus24_1b_m5_align_sft_v1
+    artifact: runs/nautilus24/nautilus24_1b_m5_align_sft_v1/ckpt_final_ema.pt
+    requires_paths:
+      - data/loop_fuel/m5_sft_v1/sft_train.jsonl
+      - data/loop_fuel/m5_sft_v1/manifest.json
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - scripts/run_m5_alignment_sft.py
+      - --init-from
+      - runs/nautilus24/nautilus24_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      - --sft-jsonl
+      - data/loop_fuel/m5_sft_v1/sft_train.jsonl
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --run-dir
+      - runs/nautilus24/nautilus24_1b_m5_align_sft_v1
+      - --epochs
+      - "1"
+      - --batch-size
+      - "16"
+      - --micro-batch-size
+      - "4"
+      - --peak-lr
+      - "3e-5"
+      - --kernels
+      - custom
+
+  - name: nautilus24_1b_m5_sft_math_lua_c12_v1
+    depends_on: [nautilus24_1b_m5_align_sft_v1]
+    est_min: 5
+    description: "Frozen math_lua_v1 pilot on M5 SFT EMA Nautilus-24M at 12 cycles"
+    run_dir: runs/nautilus24/nautilus24_1b_m5_align_sft_v1/benchmarks_v1/sft_math_lua_c12
+    artifact: runs/nautilus24/nautilus24_1b_m5_align_sft_v1/benchmarks_v1/sft_math_lua_c12/latest_summary.json
+    requires_paths:
+      - data/eval/math_lua_v1/manifest.json
+      - data/lua_sft/lua.wasm
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m shared.evaluation.math_lua run
+      --ckpt runs/nautilus24/nautilus24_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      --tokenizer data/lua_sft/tokenizer.json
+      --tokenizer-sha256 de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d
+      --split pilot --lua wasm --kernels custom --depth 12
+      --output runs/nautilus24/nautilus24_1b_m5_align_sft_v1/benchmarks_v1/sft_math_lua_c12
+
+  - name: nautilus24_1b_m5_sft_depth_v1
+    depends_on: [nautilus24_1b_m5_align_sft_v1]
+    est_min: 4
+    description: "Nautilus-24M 1B M5 SFT EMA depth sweep (8/12/16 cycles)"
+    run_dir: runs/nautilus24/nautilus24_1b_m5_align_sft_v1/benchmarks_v1
+    artifact: runs/nautilus24/nautilus24_1b_m5_align_sft_v1/benchmarks_v1/depth.json
+    requires_paths:
+      - "~/Projects/hula/maze_loop_fuel/outputs/pilot/boards.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_depth_pairs.jsonl"
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.eval_mantis_depth
+      --checkpoints runs/nautilus24/nautilus24_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      --cycles 8 12 16 --limit 200 --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --out runs/nautilus24/nautilus24_1b_m5_align_sft_v1/benchmarks_v1/depth.json
+
+  - name: nautilus24_1b_m5_sft_lua_pairs_v1
+    depends_on: [nautilus24_1b_m5_align_sft_v1]
+    est_min: 2
+    description: "Nautilus-24M 1B M5 SFT EMA on 600 counterfactual Lua pairs at 12 cycles"
+    run_dir: runs/nautilus24/nautilus24_1b_m5_align_sft_v1/benchmarks_v1
+    artifact: runs/nautilus24/nautilus24_1b_m5_align_sft_v1/benchmarks_v1/lua_pairs.json
+    requires_paths:
+      - data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.eval_mantis_lua_pairs
+      --checkpoints runs/nautilus24/nautilus24_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      --cycles 12 --per-family 100
+      --out runs/nautilus24/nautilus24_1b_m5_align_sft_v1/benchmarks_v1/lua_pairs.json
+
+  - name: nautilus24_1b_m5_sft_lua_pairs_flat_v1
+    depends_on: [nautilus24_1b_m5_align_sft_v1]
+    est_min: 2
+    description: "Nautilus-24M 1B M5 SFT EMA flat_register kill-switch on 600 counterfactual Lua pairs at 12 cycles"
+    run_dir: runs/nautilus24/nautilus24_1b_m5_align_sft_v1/benchmarks_v1
+    artifact: runs/nautilus24/nautilus24_1b_m5_align_sft_v1/benchmarks_v1/lua_pairs_flat.json
+    requires_paths:
+      - data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.eval_mantis_lua_pairs
+      --checkpoints runs/nautilus24/nautilus24_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      --cycles 12 --per-family 100 --stack-mode flat_register
+      --out runs/nautilus24/nautilus24_1b_m5_align_sft_v1/benchmarks_v1/lua_pairs_flat.json
+
+  - name: nautilus24_1b_m5_sft_validation_v1
+    depends_on: [nautilus24_1b_m5_align_sft_v1]
+    est_min: 2
+    description: "Nautilus-24M 1B M5 SFT EMA on shared Mantis-50M validation at 8/12/16 cycles"
+    run_dir: runs/nautilus24/nautilus24_1b_m5_align_sft_v1/benchmarks_v1
+    artifact: runs/nautilus24/nautilus24_1b_m5_align_sft_v1/benchmarks_v1/validation.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_kestrel_v3/MANIFEST.json"
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.eval_mantis_validation
+      --checkpoints runs/nautilus24/nautilus24_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      --out runs/nautilus24/nautilus24_1b_m5_align_sft_v1/benchmarks_v1/validation.json
+
+  - name: nautilus24_1b_m5_sft_retention_v1
+    depends_on: [nautilus24_1b_m5_align_sft_v1]
+    est_min: 3
+    description: "Nautilus-24M 1B M5 SFT EMA on 12-cycle Loop Fuel families and strict PrOntoQA"
+    run_dir: runs/nautilus24/nautilus24_1b_m5_align_sft_v1/benchmarks_v1
+    artifact: runs/nautilus24/nautilus24_1b_m5_align_sft_v1/benchmarks_v1/retention.json
+    requires_paths:
+      - data/loop_fuel/release_v1/val.jsonl
+      - data/loop_fuel/release_v1/audit.json
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_depth_pairs.jsonl"
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.eval_mantis_posttrain_retention
+      --checkpoints runs/nautilus24/nautilus24_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      --cycles 12
+      --out runs/nautilus24/nautilus24_1b_m5_align_sft_v1/benchmarks_v1/retention.json
+
+  # ---------------------------------------------------------------------------
+  # 3. M5 Part 2: Verifiable Lua 5.4 WASM RLOO (probe + 60 steps) + evals
+  # ---------------------------------------------------------------------------
+  - name: nautilus24_1b_m5_rloo_lua_probe_v1
+    depends_on: [nautilus24_1b_m5_align_sft_v1]
+    est_min: 4
+    description: "Nautilus-24M 1B M5 Lua WASM RLOO reward-spread and logp-parity probe (64x8, C=12)"
+    run_dir: runs/nautilus24/nautilus24_1b_m5_rloo_lua_probe_v1
+    artifact: runs/nautilus24/nautilus24_1b_m5_rloo_lua_probe_v1/probe_summary.json
+    requires_paths:
+      - data/loop_fuel/m5_sft_v1/rloo_lua_code.jsonl
+      - data/lua_sft/lua.wasm
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - shared.posttrain
+      - rloo
+      - --task
+      - lua_code
+      - --ckpt
+      - runs/nautilus24/nautilus24_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --data-path
+      - data/loop_fuel/m5_sft_v1/rloo_lua_code.jsonl
+      - --run-dir
+      - runs/nautilus24/nautilus24_1b_m5_rloo_lua_probe_v1
+      - --wasm
+      - data/lua_sft/lua.wasm
+      - --probe-only
+      - --probe-prompts
+      - "64"
+      - --group-size
+      - "8"
+      - --max-new-tokens
+      - "128"
+      - --temperature
+      - "0.7"
+      - --kernels
+      - custom
+
+  - name: nautilus24_1b_m5_rloo_lua_v1
+    depends_on: [nautilus24_1b_m5_align_sft_v1]
+    est_min: 14
+    description: "Nautilus-24M 1B M5 verifiable Lua 5.4 WASM RLOO (60 steps, 3,840 rollouts, C=12)"
+    run_dir: runs/nautilus24/nautilus24_1b_m5_rloo_lua_v1
+    artifact: runs/nautilus24/nautilus24_1b_m5_rloo_lua_v1/ckpt_final.pt
+    requires_paths:
+      - data/loop_fuel/m5_sft_v1/rloo_lua_code.jsonl
+      - data/lua_sft/lua.wasm
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - shared.posttrain
+      - rloo
+      - --task
+      - lua_code
+      - --ckpt
+      - runs/nautilus24/nautilus24_1b_m5_align_sft_v1/ckpt_final_ema.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --data-path
+      - data/loop_fuel/m5_sft_v1/rloo_lua_code.jsonl
+      - --run-dir
+      - runs/nautilus24/nautilus24_1b_m5_rloo_lua_v1
+      - --wasm
+      - data/lua_sft/lua.wasm
+      - --steps
+      - "60"
+      - --prompts-per-step
+      - "8"
+      - --group-size
+      - "8"
+      - --max-new-tokens
+      - "128"
+      - --temperature
+      - "0.7"
+      - --peak-lr
+      - "5e-6"
+      - --kl-coeff
+      - "0.02"
+      - --score-microbatch-size
+      - "2"
+      - --kernels
+      - custom
+
+  - name: nautilus24_1b_m5_rloo_math_lua_c12_v1
+    depends_on: [nautilus24_1b_m5_rloo_lua_v1]
+    est_min: 5
+    description: "Frozen math_lua_v1 pilot on M5 Lua RLOO Nautilus-24M at 12 cycles"
+    run_dir: runs/nautilus24/nautilus24_1b_m5_rloo_lua_v1/benchmarks_v1/rloo_math_lua_c12
+    artifact: runs/nautilus24/nautilus24_1b_m5_rloo_lua_v1/benchmarks_v1/rloo_math_lua_c12/latest_summary.json
+    requires_paths:
+      - data/eval/math_lua_v1/manifest.json
+      - data/lua_sft/lua.wasm
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m shared.evaluation.math_lua run
+      --ckpt runs/nautilus24/nautilus24_1b_m5_rloo_lua_v1/ckpt_final.pt
+      --tokenizer data/lua_sft/tokenizer.json
+      --tokenizer-sha256 de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d
+      --split pilot --lua wasm --kernels custom --depth 12
+      --output runs/nautilus24/nautilus24_1b_m5_rloo_lua_v1/benchmarks_v1/rloo_math_lua_c12
+
+  - name: nautilus24_1b_m5_rloo_lua_pairs_v1
+    depends_on: [nautilus24_1b_m5_rloo_lua_v1]
+    est_min: 2
+    description: "Nautilus-24M 1B M5 Lua RLOO on 600 counterfactual Lua pairs at 12 cycles"
+    run_dir: runs/nautilus24/nautilus24_1b_m5_rloo_lua_v1/benchmarks_v1
+    artifact: runs/nautilus24/nautilus24_1b_m5_rloo_lua_v1/benchmarks_v1/lua_pairs.json
+    requires_paths:
+      - data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.eval_mantis_lua_pairs
+      --checkpoints runs/nautilus24/nautilus24_1b_m5_rloo_lua_v1/ckpt_final.pt
+      --cycles 12 --per-family 100
+      --out runs/nautilus24/nautilus24_1b_m5_rloo_lua_v1/benchmarks_v1/lua_pairs.json
+
+  - name: nautilus24_1b_m5_rloo_lua_pairs_flat_v1
+    depends_on: [nautilus24_1b_m5_rloo_lua_v1]
+    est_min: 2
+    description: "Nautilus-24M 1B M5 Lua RLOO flat_register kill-switch on 600 counterfactual Lua pairs at 12 cycles"
+    run_dir: runs/nautilus24/nautilus24_1b_m5_rloo_lua_v1/benchmarks_v1
+    artifact: runs/nautilus24/nautilus24_1b_m5_rloo_lua_v1/benchmarks_v1/lua_pairs_flat.json
+    requires_paths:
+      - data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.eval_mantis_lua_pairs
+      --checkpoints runs/nautilus24/nautilus24_1b_m5_rloo_lua_v1/ckpt_final.pt
+      --cycles 12 --per-family 100 --stack-mode flat_register
+      --out runs/nautilus24/nautilus24_1b_m5_rloo_lua_v1/benchmarks_v1/lua_pairs_flat.json
+
+  - name: nautilus24_1b_m5_rloo_retention_v1
+    depends_on: [nautilus24_1b_m5_rloo_lua_v1]
+    est_min: 3
+    description: "Nautilus-24M 1B M5 Lua RLOO on 12-cycle Loop Fuel families and strict PrOntoQA"
+    run_dir: runs/nautilus24/nautilus24_1b_m5_rloo_lua_v1/benchmarks_v1
+    artifact: runs/nautilus24/nautilus24_1b_m5_rloo_lua_v1/benchmarks_v1/retention.json
+    requires_paths:
+      - data/loop_fuel/release_v1/val.jsonl
+      - data/loop_fuel/release_v1/audit.json
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_dev_pairs.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_depth_pairs.jsonl"
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m scripts.eval_mantis_posttrain_retention
+      --checkpoints runs/nautilus24/nautilus24_1b_m5_rloo_lua_v1/ckpt_final.pt
+      --cycles 12
+      --out runs/nautilus24/nautilus24_1b_m5_rloo_lua_v1/benchmarks_v1/retention.json
+
+  # ---------------------------------------------------------------------------
+  # 4. Maze RL pilot (direct + guided RLOO from Path A EMA)
+  # ---------------------------------------------------------------------------
+  - name: nautilus24_1b_maze_rl_direct_baseline_v1
+    depends_on: [nautilus24_1b_stage2_pathA_v1]
+    est_min: 5
+    description: "Nautilus-24M 1B Path A EMA direct maze navigation baseline (C=12)"
+    run_dir: runs/nautilus24/nautilus24_1b_maze_rl_v1/baseline
+    artifact: runs/nautilus24/nautilus24_1b_maze_rl_v1/baseline/report.json
+    requires_paths: &maze_inputs
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+      - "~/Projects/hula/data/lua_sft/lua.wasm"
+      - "~/Projects/hula/maze_loop_fuel/outputs/pilot/boards.jsonl"
+      - "~/Projects/hula/maze_loop_fuel/outputs/pilot/audit.json"
+    cmd: >-
+      python -m maze_loop_fuel.rl
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --device cuda eval direct
+      --ckpt runs/nautilus24/nautilus24_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      --out runs/nautilus24/nautilus24_1b_maze_rl_v1/baseline
+
+  - name: nautilus24_1b_maze_rl_guided_baseline_v1
+    depends_on: [nautilus24_1b_stage2_pathA_v1]
+    est_min: 5
+    description: "Nautilus-24M 1B Path A EMA guided Lua maze baseline (C=12)"
+    run_dir: runs/nautilus24/nautilus24_1b_maze_rl_v1/baseline_guided
+    artifact: runs/nautilus24/nautilus24_1b_maze_rl_v1/baseline_guided/report.json
+    requires_paths: *maze_inputs
+    cmd: >-
+      python -m maze_loop_fuel.rl
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --device cuda eval guided
+      --ckpt runs/nautilus24/nautilus24_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      --out runs/nautilus24/nautilus24_1b_maze_rl_v1/baseline_guided
+
+  - name: nautilus24_1b_maze_rl_probe_lua_v1
+    depends_on: [nautilus24_1b_stage2_pathA_v1]
+    est_min: 5
+    description: "Nautilus-24M 1B Path A EMA unrestricted Lua maze rollout probe (C=12)"
+    run_dir: runs/nautilus24/nautilus24_1b_maze_rl_v1/probe_lua
+    artifact: runs/nautilus24/nautilus24_1b_maze_rl_v1/probe_lua/summary.json
+    requires_paths: *maze_inputs
+    cmd: >-
+      python -m maze_loop_fuel.rl
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --device cuda probe lua --steps 4 --batch-size 2
+      --ckpt runs/nautilus24/nautilus24_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      --out runs/nautilus24/nautilus24_1b_maze_rl_v1/probe_lua
+
+  - name: nautilus24_1b_maze_rl_train_direct_v1
+    depends_on: [nautilus24_1b_stage2_pathA_v1]
+    est_min: 14
+    description: "Nautilus-24M 1B Maze RL direct navigation (30 groups, RLOO, C=12)"
+    run_dir: runs/nautilus24/nautilus24_1b_maze_rl_v1/direct
+    artifact: runs/nautilus24/nautilus24_1b_maze_rl_v1/direct/ckpt_final.pt
+    requires_paths: *maze_inputs
+    cmd: >-
+      python -m maze_loop_fuel.rl
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --device cuda train direct --steps 30 --batch-size 2 --microbatch 1
+      --ckpt runs/nautilus24/nautilus24_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      --out runs/nautilus24/nautilus24_1b_maze_rl_v1/direct
+
+  - name: nautilus24_1b_maze_rl_eval_direct_v1
+    depends_on: [nautilus24_1b_maze_rl_train_direct_v1]
+    est_min: 5
+    description: "Evaluate Nautilus-24M 1B direct Maze RL checkpoint on 36 fresh + 20 Tiny games"
+    run_dir: runs/nautilus24/nautilus24_1b_maze_rl_v1/direct/eval
+    artifact: runs/nautilus24/nautilus24_1b_maze_rl_v1/direct/eval/report.json
+    requires_paths: *maze_inputs
+    cmd: >-
+      python -m maze_loop_fuel.rl
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --device cuda eval direct
+      --ckpt runs/nautilus24/nautilus24_1b_maze_rl_v1/direct/ckpt_final.pt
+      --out runs/nautilus24/nautilus24_1b_maze_rl_v1/direct/eval
+
+  - name: nautilus24_1b_maze_rl_train_guided_v1
+    depends_on: [nautilus24_1b_stage2_pathA_v1]
+    est_min: 14
+    description: "Nautilus-24M 1B Maze RL guided Lua policy (30 groups, RLOO, C=12)"
+    run_dir: runs/nautilus24/nautilus24_1b_maze_rl_v1/guided
+    artifact: runs/nautilus24/nautilus24_1b_maze_rl_v1/guided/ckpt_final.pt
+    requires_paths: *maze_inputs
+    cmd: >-
+      python -m maze_loop_fuel.rl
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --device cuda train guided --steps 30 --batch-size 2 --microbatch 1
+      --ckpt runs/nautilus24/nautilus24_1b_stage2_pathA_v1/ckpt_final_ema.pt
+      --out runs/nautilus24/nautilus24_1b_maze_rl_v1/guided
+
+  - name: nautilus24_1b_maze_rl_eval_guided_v1
+    depends_on: [nautilus24_1b_maze_rl_train_guided_v1]
+    est_min: 5
+    description: "Evaluate Nautilus-24M 1B guided Maze RL checkpoint on 36 fresh + 20 Tiny games"
+    run_dir: runs/nautilus24/nautilus24_1b_maze_rl_v1/guided/eval
+    artifact: runs/nautilus24/nautilus24_1b_maze_rl_v1/guided/eval/report.json
+    requires_paths: *maze_inputs
+    cmd: >-
+      python -m maze_loop_fuel.rl
+      --pilot /home/nsledgianowski/Projects/hula/maze_loop_fuel/outputs/pilot
+      --device cuda eval guided
+      --ckpt runs/nautilus24/nautilus24_1b_maze_rl_v1/guided/ckpt_final.pt
+      --out runs/nautilus24/nautilus24_1b_maze_rl_v1/guided/eval

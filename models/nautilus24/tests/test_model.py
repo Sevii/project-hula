@@ -97,25 +97,26 @@ def test_deep_chamber_shielding_occupancy_writes_and_tau_ste_schedule():
             )
         assert al_d2[..., 2:].abs().max().item() == 0.0
 
-    # Temperature annealing & cooldown STE schedule persist in state_dict
+    # Temperature annealing & default soft cooldown (cooldown_ste_ops=False)
     model.on_train_step_start(seen=400, total_tokens=1000, stable_end_tokens=800)
     assert model.stacks.op_tau.item() == pytest.approx(0.625, rel=1e-6)
     assert model.stacks.ste_ops is False and bool(model.stacks.ste_ops_active.item()) is False
 
     model.on_train_step_start(seen=800, total_tokens=1000, stable_end_tokens=800)
     assert model.stacks.op_tau.item() == pytest.approx(0.25, rel=1e-6)
-    assert model.stacks.ste_ops is True and bool(model.stacks.ste_ops_active.item()) is True
+    assert model.stacks.ste_ops is False and bool(model.stacks.ste_ops_active.item()) is False
 
-    clone = Nautilus24Transformer(tiny())
+    # Opt-in cooldown_ste_ops=True persists in state_dict
+    cd_ste = Nautilus24Transformer(tiny(cooldown_ste_ops=True))
+    cd_ste.on_train_step_start(seen=800, total_tokens=1000, stable_end_tokens=800)
+    assert cd_ste.stacks.op_tau.item() == pytest.approx(0.25, rel=1e-6)
+    assert cd_ste.stacks.ste_ops is True and bool(cd_ste.stacks.ste_ops_active.item()) is True
+
+    clone = Nautilus24Transformer(tiny(cooldown_ste_ops=True))
     assert clone.stacks.ste_ops is False
-    clone.load_state_dict(model.state_dict())
+    clone.load_state_dict(cd_ste.state_dict())
     assert clone.stacks.op_tau.item() == pytest.approx(0.25, rel=1e-6)
     assert clone.stacks.ste_ops is True and bool(clone.stacks.ste_ops_active.item()) is True
-
-    # Disabling cooldown_ste_ops keeps STE off during cooldown
-    no_cd_ste = Nautilus24Transformer(tiny(cooldown_ste_ops=False))
-    no_cd_ste.on_train_step_start(seen=900, total_tokens=1000, stable_end_tokens=800)
-    assert no_cd_ste.stacks.ste_ops is False
 
 
 def test_popped_chamber_vacates_and_tiny_prob_push_has_no_attenuation():

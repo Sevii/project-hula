@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 
 from models.mantis50.continuation import Mantis50ContinuationConfig
 from models.mantis50.model import Mantis50ModelConfig
@@ -27,7 +28,8 @@ class Nautilus24ModelConfig(Mantis50ModelConfig):
       - Top-of-Stack Burrow Core: Latch Cross-Attention + `32`-expert `d_expert=240` (`top_k=3`, `0` shared)
         Micro-MoE (`15x16` Tensor-Core aligned for `F.grouped_mm`)
       - Pushdown Controller: emits `{PUSH, POP, REPLACE, NOOP}` per stack with checkpointed temperature
-        annealing (`tau: 1.0 -> 0.25`) + cooldown Straight-Through hard ops (`cooldown_ste_ops=True`)
+        annealing (`tau: 1.0 -> 0.25`), keeping smooth soft ops through cooldown (`cooldown_ste_ops=False` by default;
+        hard cooldown STE caused a `8.7e8` grad spike and stack collapse at 800M)
       - Exit: `W_stack_exit` on final `concat(top_A, top_B)` -> `RMS(p) + 0.1 * RMS(h_sync)` -> Coda (1,280).
     """
 
@@ -49,7 +51,7 @@ class Nautilus24ModelConfig(Mantis50ModelConfig):
     op_tau_start: float = 1.0
     op_tau_end: float = 0.25
     ste_ops: bool = False  # Always-on Straight-Through discrete one-hot ops
-    cooldown_ste_ops: bool = True  # Enable Straight-Through discrete ops during cooldown (seen >= stable_end_tokens)
+    cooldown_ste_ops: bool = False  # Opt-in Straight-Through hard ops in cooldown (default False: soft tau=0.25 avoids 800M STE shock)
 
     # Primary eval/train loop depth triple: (8, 12, 16) -> R=12 primary eval
     default_eval_cycles: int = 12
@@ -200,5 +202,34 @@ class Nautilus24TrainConfig(Mantis50ContinuationConfig):
     zero_center_balance_bias: bool = True
 
     @classmethod
-    def resume(cls, path, name):
-        return cls._resume(path, name, NAUTILUS24_ARCH, Nautilus24ModelConfig)
+    def resume(cls, path, name, *, cooldown_ste_ops: bool | None = None):
+        cfg = cls._resume(path, name, NAUTILUS24_ARCH, Nautilus24ModelConfig)
+        if cooldown_ste_ops is not None:
+            cfg = replace(cfg, model=replace(cfg.model, cooldown_ste_ops=bool(cooldown_ste_ops)))
+        return cfg
+
+    def restore_checkpoint(self, state, model, opt, loader, schedule, device):
+        saved_cd_ste = bool(state["train_config"]["model"].get("cooldown_ste_ops", False))
+        if self.model.cooldown_ste_ops != saved_cd_ste:
+            if state.get("curriculum_state", {}).get("cooldown", False) or bool(
+                state["model_state_dict"]["stacks.ste_ops_active"].item()
+            ):
+                raise ValueError(
+                    "Cannot override cooldown_ste_ops on a checkpoint that already entered cooldown/STE"
+                )
+            if (
+                self.resume_from
+                and Path(self.resume_from).resolve().parent
+                == (Path(self.runs_dir) / self.run_name).resolve()
+            ):
+                raise ValueError(
+                    "Use a fresh --run-name when branching with a different cooldown_ste_ops setting"
+                )
+            prefix = replace(self, model=replace(self.model, cooldown_ste_ops=saved_cd_ste))
+            flags, ema = super(Nautilus24TrainConfig, prefix).restore_checkpoint(
+                state, model, opt, loader, schedule, device
+            )
+            model.cfg = self.model
+            model.set_ste_ops(bool(self.model.ste_ops))
+            return flags, ema
+        return super().restore_checkpoint(state, model, opt, loader, schedule, device)

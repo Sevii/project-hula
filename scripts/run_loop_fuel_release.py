@@ -151,9 +151,10 @@ def score(checkpoint: Path, corpus: Path) -> dict:
             val.setdefault(grp["family"], []).append(grp)
 
     is_mantis = _is_mantis(model)
-    eval_depth = 9 if is_mantis else 12
-    pronto_depths = (9, 12, 15) if is_mantis else (12, 16, 20)
-    lua_depths = (9, 12) if is_mantis else (12, 16)
+    use_nine_cycle = is_mantis and int(getattr(model.cfg, "default_eval_cycles", 9)) == 9
+    eval_depth = 9 if use_nine_cycle else 12
+    pronto_depths = (9, 12, 15) if use_nine_cycle else (12, 16, 20)
+    lua_depths = (9, 12) if use_nine_cycle else (12, 16)
     depth_prefix = "c" if is_mantis else "rb"
 
     # 1. All 10 families zero-CoT + Path-A compact-trace word_math_steps

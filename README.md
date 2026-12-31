@@ -2,7 +2,9 @@
 
 **Tiny, heavily looped transformers (`16M–50M` parameters) designed from scratch to train in hours on a single consumer GPU.**
 
-Project Hula is an open research repository exploring how far we can push weight-tied, recurrent ("looped") transformer architectures under a tight single-GPU budget. Every model in this repository is built end-to-end—architecture, training curriculum, custom CUDA kernels, post-training pipeline, causal ablations, and mechanistic diagnostics—so we can test new looping ideas against FLOP-matched controls in an afternoon rather than a month.
+Project Hula is an open research repository exploring how far we can push small, recurrent ("looped") transformer architectures under a tight single-GPU budget. Every model in this repository is built end-to-end—architecture, training curriculum, custom CUDA kernels, post-training pipeline, causal ablations, and mechanistic diagnostics—so we can test new looping ideas against controls in an afternoon rather than a month.
+
+
 
 ---
 

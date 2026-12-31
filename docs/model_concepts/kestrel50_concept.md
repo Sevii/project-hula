@@ -4,7 +4,7 @@
 
 Kestrel-50M is a **50,461,840-parameter** (`96.25 MiB` BF16) successor to [Kestrel-25M](kestrel25_concept.md) (`25.21M`), parameter-matched (`+0.79%`) to [Mantis-Prime](mantis_prime_concept.md) and [Mantis-Raptor](mantis_raptor_concept.md) (`50.07M`) and [Mantis-Hive](mantis_hive_concept.md) (`50.33M`) for Hula's 16 GB RTX 5070 Ti. It keeps Kestrel's defining speed advantage—zero per-cycle sparse MoE dispatch inside the recurrent loop and a **`4.17 MiB`** loop weight footprint (`12.4×` smaller than Raptor's `51.54 MiB`)—while targeting the exact architectural bottlenecks measured across Kestrel-25M and the Mantis-50M scaling study.
 
-**Status** — Design concept. Parameter counts, memory footprints, and MFLOP/token budgets are verified against the live `Mantis-50M` and `Kestrel-25M` configurations; a CPU reference (`scripts/check_kestrel50.py`), kernel extension, and 100M pilot remain to be run.
+**Status** — Implemented, 1B-pretrained on Modal H100, and fully post-trained & benchmarked (`Path A v2`, `M5 SFT v2`, `Lua RLOO v2`, `Maze RL v2`); see [kestrel50_1b_results.md](../results/kestrel50_1b_results.md) and the separate 300M Qwen graft study in [kestrel50_qwen_300m.md](../results/kestrel50_qwen_300m.md). (`mid_refresh=True` and CUDA-Graph decode benchmarks remain open follow-ups.)
 
 | Design quantity | Kestrel-25M | Mantis-Raptor | **Kestrel-50M** |
 | --- | ---: | ---: | ---: |

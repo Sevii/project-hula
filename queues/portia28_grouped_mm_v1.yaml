@@ -1,0 +1,19 @@
+# Popos job 323 is the last Portia evaluation, downstream of training job 319.
+batch: portia28_grouped_mm_v1
+jobs:
+  - name: portia28_grouped_mm_v1
+    group: gpu
+    depends_on: ["pueue:323"]
+    description: "Portia BF16 routed experts, grouped_mm vs per-expert mm, paired gradients and stress"
+    est_min: 20
+    requires_paths:
+      - runs/portia28/portia28_nextgen1b_1b_v1/ckpt_step_16000.pt
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+      - data/lua_sft/tokenizer.json
+    run_dir: runs/diagnostics/portia28_grouped_mm_v1
+    artifact: runs/diagnostics/portia28_grouped_mm_v1/summary.json
+    cmd: >-
+      python -m scripts.portia_grouped_mm
+      --checkpoint runs/portia28/portia28_nextgen1b_1b_v1/ckpt_step_16000.pt
+      --out runs/diagnostics/portia28_grouped_mm_v1
+      --blocks 72

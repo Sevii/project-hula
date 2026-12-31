@@ -1,0 +1,155 @@
+# Portia-28M GPU preflight + fresh 1B pretraining on nextgen_1b_v1 + full base eval & kill-switch suite.
+batch: portia28_nextgen1b_1b
+defaults:
+  group: gpu
+  snapshot: true
+  min_free_disk_gb: 25
+
+jobs:
+  - name: portia28_nextgen1b_preflight_v1
+    description: "Portia-28M BF16 preflight on nextgen_1b_v1 (custom sm_120 kernels, mb=4, 20x 65K C=8 <=12 GiB VRAM, kill-switches & cached decode)"
+    est_min: 6
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    artifact: runs/portia28/preflight_nextgen_1b_v1.json
+    cmd:
+      - python
+      - -m
+      - models.portia28.preflight
+      - --data-recipe
+      - nextgen_1b_v1
+      - --output
+      - runs/portia28/preflight_nextgen_1b_v1.json
+
+  - name: portia28_nextgen1b_1b_v1
+    description: "Fresh 1B Portia-28M pretrain on nextgen_1b_v1 (BF16 Muon, pretrain_v2 progressive C=4/6/8, mb=4, ckpt-c8-only, custom sm_120 kernels)"
+    depends_on:
+      - portia28_nextgen1b_preflight_v1
+    est_min: 300
+    run_dir: runs/portia28/portia28_nextgen1b_1b_v1
+    artifact: runs/portia28/portia28_nextgen1b_1b_v1/summary.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+      - "~/Projects/hula/data/lua_sft/tokenizer.json"
+    cmd:
+      - python
+      - -m
+      - models.portia28.train
+      - --stage
+      - 1b
+      - --data-recipe
+      - nextgen_1b_v1
+      - --run-name
+      - portia28_nextgen1b_1b_v1
+      - --pretrain-v2
+      - --micro-batch-size
+      - "4"
+      - --no-grad-ckpt
+      - --kernels
+      - custom
+
+  - name: portia28_1b_eval_final_ema_v1
+    description: "Cycle sweep (0,4,6,8,10), causal canvas kill-switches, PrOntoQA pairs & Lua ID/OOD on 1B ckpt_final_ema.pt"
+    depends_on:
+      - portia28_nextgen1b_1b_v1
+    est_min: 8
+    run_dir: runs/portia28/portia28_nextgen1b_1b_v1
+    artifact: runs/portia28/portia28_nextgen1b_1b_v1/evals/eval_final_ema.json
+    requires_paths:
+      - "~/Projects/hula_shards/shards_8k_nextgen_v1/MANIFEST.json"
+      - "~/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl"
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - models.mantis_turbo.eval
+      - --ckpt
+      - runs/portia28/portia28_nextgen1b_1b_v1/ckpt_final_ema.pt
+      - --tokenizer
+      - data/lua_sft/tokenizer.json
+      - --data-dir
+      - /home/nsledgianowski/Projects/hula_shards/shards_8k_nextgen_v1
+      - --prontoqa-pairs
+      - /home/nsledgianowski/Projects/trainingdata/trapdoor24_icot/prontoqa_test_in_range_pairs.jsonl
+      - --lua-exec-id
+      - data/loop_fuel/lua_eval_v1/eval/val_id.jsonl
+      - --lua-exec-ood
+      - data/loop_fuel/lua_eval_v1/eval/test_ood.jsonl
+      - --cycle-sweep
+      - "0,4,6,8,10"
+      - --max-em
+      - "200"
+      - --kernels
+      - custom
+      - --out-json
+      - runs/portia28/portia28_nextgen1b_1b_v1/evals/eval_final_ema.json
+
+  - name: portia28_1b_lua_pairs_v1
+    description: "600 counterfactual Lua pairs at C=6 on 1B Portia-28M ckpt_final_ema.pt"
+    depends_on:
+      - portia28_1b_eval_final_ema_v1
+    est_min: 3
+    run_dir: runs/portia28/portia28_nextgen1b_1b_v1
+    artifact: runs/portia28/portia28_nextgen1b_1b_v1/evals/lua_pairs_c6.json
+    requires_paths:
+      - data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - scripts.eval_mantis_lua_pairs
+      - --checkpoints
+      - runs/portia28/portia28_nextgen1b_1b_v1/ckpt_final_ema.pt
+      - --cycles
+      - "6"
+      - --per-family
+      - "100"
+      - --out
+      - runs/portia28/portia28_nextgen1b_1b_v1/evals/lua_pairs_c6.json
+
+  - name: portia28_1b_lua_pairs_diag_v1
+    description: "600 counterfactual Lua pairs kill-switch (canvas_mode=diagonal_isolated) at C=6 on 1B Portia-28M"
+    depends_on:
+      - portia28_1b_lua_pairs_v1
+    est_min: 3
+    run_dir: runs/portia28/portia28_nextgen1b_1b_v1
+    artifact: runs/portia28/portia28_nextgen1b_1b_v1/evals/lua_pairs_c6_diag.json
+    requires_paths:
+      - data/loop_fuel/lua_eval_v1/eval/val_pairs.jsonl
+      - data/lua_sft/tokenizer.json
+    cmd:
+      - python
+      - -m
+      - scripts.eval_mantis_lua_pairs
+      - --checkpoints
+      - runs/portia28/portia28_nextgen1b_1b_v1/ckpt_final_ema.pt
+      - --cycles
+      - "6"
+      - --per-family
+      - "100"
+      - --canvas-mode
+      - diagonal_isolated
+      - --out
+      - runs/portia28/portia28_nextgen1b_1b_v1/evals/lua_pairs_c6_diag.json
+
+  - name: portia28_1b_base_math_lua_c6_v1
+    description: "Frozen math_lua_v1 pilot on 1B Portia-28M base EMA at 6 cycles"
+    depends_on:
+      - portia28_1b_lua_pairs_diag_v1
+    est_min: 5
+    run_dir: runs/portia28/portia28_nextgen1b_1b_v1/evals/base_math_lua_c6
+    artifact: runs/portia28/portia28_nextgen1b_1b_v1/evals/base_math_lua_c6/latest_summary.json
+    requires_paths:
+      - data/eval/math_lua_v1/manifest.json
+      - data/lua_sft/lua.wasm
+      - data/lua_sft/tokenizer.json
+    cmd: >-
+      python -m shared.evaluation.math_lua run
+      --ckpt runs/portia28/portia28_nextgen1b_1b_v1/ckpt_final_ema.pt
+      --tokenizer data/lua_sft/tokenizer.json
+      --tokenizer-sha256 de37056106f0516cc6233a49e0c1029c9f17b55be51486ea8f914774f9d2a16d
+      --split pilot --lua wasm --kernels custom --depth 6
+      --output runs/portia28/portia28_nextgen1b_1b_v1/evals/base_math_lua_c6

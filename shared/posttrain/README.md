@@ -65,6 +65,8 @@ uv run python -m shared.posttrain rloo --task lua_sft \
 
 ## Companion Post-Training Pipelines
 
+The [Osprey-50M chain-of-thought post-training plan](../../plans/osprey50_cot_posttraining.md) proposes a shared reasoning trainer, verified work and a comparison of continued SFT, RLOO and GRPO. The current RL CLI supports the three Lua tasks above.
+
 Alongside `shared/posttrain/`, Project Hula uses two specialized post-training runners for looped silent reasoning:
 - **Loop-Fuel iCoT (`models/trapdoor24/icot.py`, `scripts/run_loop_fuel_release.py`):** 10-family progressive trace-dropping trainer shared by Trapdoor-24M, Mantis-Turbo, Kestrel-25M, and the Mantis-50M family.
 - **M5 Plain-Prompt Alignment & Lua RLOO (`scripts/run_m5_alignment_sft.py`, `scripts/run_m5_rloo_lua.py`):** Bridges Loop-Fuel checkpoints to plain-prompt GSM8K, BBH, and MBPP-Lua benchmarks.

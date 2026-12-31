@@ -225,7 +225,9 @@ def run_m5_sft(
             raise ValueError(f"Empty supervised M5 SFT batch at step {step}")
         accum = math.ceil(len(batch_examples) / micro_batch_size)
         if is_mantis:
-            depth = 9 if rng.random() < 0.7 else 12
+            base_d = int(getattr(model.cfg, "default_eval_cycles", 9))
+            deep_d = max(base_d, int(getattr(model.cfg, "max_train_cycles", 12)))
+            depth = base_d if rng.random() < 0.7 else deep_d
             depth_kw = {"cycles": depth}
         else:
             depth = 12 if rng.random() < 0.7 else 16

@@ -54,7 +54,7 @@ def test_preflight_and_pilot_queue_manifests():
     assert cfg.zero_center_balance_bias and cfg.ckpt_c12_only and cfg.horizon_scaled_ema
     assert cfg.resume_from is None and len(cfg.build_depth_schedule()) == 1984
     assert cfg.depth_triple == (8, 12, 16)
-    assert cfg.model.cooldown_ste_ops is True
+    assert cfg.model.cooldown_ste_ops is False
     assert job.run_dir == f"{cfg.runs_dir}/{cfg.run_name}"
     assert job.artifact == f"{job.run_dir}/summary.json"
 
@@ -252,14 +252,14 @@ def test_continue_pilot_and_exact_resume(recipe, monkeypatch):
     monkeypatch.setitem(cls.horizons, "continue_1b", 1000)
 
     pilot = run_training(replace(recipe, stage="pilot"))
-    # Verify op_tau annealed down to op_tau_end and cooldown STE activated & persisted in ckpt_final + EMA
+    # Verify op_tau annealed down to op_tau_end while soft ops remain active by default (cooldown_ste_ops=False)
     stable_model, _ = load_model_from_ckpt(pilot / "ckpt_stable.pt", device="cpu")
     assert stable_model.stacks.ste_ops is False
     final_model, _ = load_model_from_ckpt(pilot / "ckpt_final.pt", device="cpu")
     assert final_model.stacks.op_tau.item() == pytest.approx(final_model.cfg.op_tau_end, rel=1e-5)
-    assert final_model.stacks.ste_ops is True and bool(final_model.stacks.ste_ops_active.item()) is True
+    assert final_model.stacks.ste_ops is False and bool(final_model.stacks.ste_ops_active.item()) is False
     ema_model, _ = load_model_from_ckpt(pilot / "ckpt_final_ema.pt", device="cpu")
-    assert ema_model.stacks.ste_ops is True and bool(ema_model.stacks.ste_ops_active.item()) is True
+    assert ema_model.stacks.ste_ops is False and bool(ema_model.stacks.ste_ops_active.item()) is False
 
     with pytest.raises(ValueError, match="resumable"):
         cls.continue_from_pilot(pilot / "ckpt_final_ema.pt", "ema")
@@ -318,6 +318,64 @@ def test_continue_from_1b_stable_to_2b_and_exact_resume(recipe, monkeypatch):
         torch.testing.assert_close(expected[key], actual[key], rtol=0, atol=0)
     assert expected["loader_state"] == actual["loader_state"]
     assert expected["schedule_state"] == actual["schedule_state"]
+
+
+def test_branch_cooldown_no_ste_from_legacy_stable_checkpoint(recipe, monkeypatch):
+    cls = type(recipe)
+    monkeypatch.setitem(cls.horizons, "pilot", 630)
+
+    # Legacy run trained with cooldown_ste_ops=True saves ckpt_stable.pt right before STE activates.
+    legacy_cfg = replace(
+        recipe,
+        stage="pilot",
+        run_name="legacy_ste",
+        model=replace(recipe.model, cooldown_ste_ops=True),
+    )
+    legacy_dir = run_training(legacy_cfg)
+    legacy_final, _ = load_model_from_ckpt(legacy_dir / "ckpt_final.pt", device="cpu")
+    assert legacy_final.stacks.ste_ops is True
+
+    # Branching from ckpt_stable.pt with cooldown_ste_ops=False into a fresh run keeps soft ops through cooldown.
+    branch_cfg = cls.resume(
+        legacy_dir / "ckpt_stable.pt",
+        "branched_noste",
+        cooldown_ste_ops=False,
+    )
+    assert branch_cfg.model.cooldown_ste_ops is False
+    branch_dir = run_training(branch_cfg)
+    b_final, _ = load_model_from_ckpt(branch_dir / "ckpt_final.pt", device="cpu")
+    b_ema, _ = load_model_from_ckpt(branch_dir / "ckpt_final_ema.pt", device="cpu")
+    assert b_final.stacks.op_tau.item() == pytest.approx(b_final.cfg.op_tau_end, rel=1e-5)
+    assert b_final.stacks.ste_ops is False and bool(b_final.stacks.ste_ops_active.item()) is False
+    assert b_ema.stacks.ste_ops is False and bool(b_ema.stacks.ste_ops_active.item()) is False
+
+    # Verify parse_args accepts --no-cooldown-ste-ops alongside --resume-from.
+    import models.nautilus24.train as n24_train
+
+    monkeypatch.setattr(n24_train, "Nautilus24TrainConfig", cls)
+    parsed = parse_args(
+        [
+            "--resume-from",
+            str(legacy_dir / "ckpt_stable.pt"),
+            "--run-name",
+            "parsed_noste",
+            "--no-cooldown-ste-ops",
+        ]
+    )
+    assert parsed.model.cooldown_ste_ops is False and parsed.run_name == "parsed_noste"
+
+    # Reject overriding cooldown_ste_ops on a checkpoint that already entered cooldown/STE.
+    with pytest.raises(ValueError, match="already entered cooldown"):
+        run_training(
+            cls.resume(legacy_dir / "ckpt_final.pt", "bad_late_branch", cooldown_ste_ops=False)
+        )
+
+    # Reject overriding cooldown_ste_ops in-place inside an unfinished run directory.
+    (legacy_dir / "summary.json").unlink()
+    with pytest.raises(ValueError, match="fresh --run-name"):
+        run_training(
+            cls.resume(legacy_dir / "ckpt_stable.pt", "legacy_ste", cooldown_ste_ops=False)
+        )
 
 
 def test_registry_model_api_and_posttrain_probe(recipe, monkeypatch):
