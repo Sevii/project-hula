@@ -87,7 +87,7 @@ jobs:
     depends_on:
       - osprey50_pilot_8k_train
     description: "8K pilot primary decision gate on 800 dev worlds (200/family): exact work vs direct vs local-only vs 4-read ROLM"
-    est_min: 60
+    est_min: 30
     run_dir: runs/osprey50/osprey50_pilot_8k_v1
     artifact: runs/osprey50/osprey50_pilot_8k_v1/eval_dev_8k.json
     requires_paths:
@@ -112,7 +112,7 @@ jobs:
     depends_on:
       - osprey50_pilot_8k_eval_dev
     description: "8K pilot depth & ROLM ablations on 200 dev worlds (C6/C9, 3-read, frozen, upstream spans, oracle, no-evidence)"
-    est_min: 35
+    est_min: 20
     run_dir: runs/osprey50/osprey50_pilot_8k_v1
     artifact: runs/osprey50/osprey50_pilot_8k_v1/eval_dev_8k_ablations.json
     requires_paths:

@@ -1,4 +1,4 @@
-"""Osprey-50M operator registry (ROLM refresh & route: ref / torch / custom CUDA)."""
+"""Osprey-50M operator registry (ROLM refresh/route + Gear B 1-wave decode: ref / torch / custom CUDA)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import torch
 
 from models.osprey50.kernels import reference, torch_ops
 from models.osprey50.kernels.custom.rolm_ops import (
+    osprey_compare_raptor_decode_custom,
     osprey_rolm_refresh_custom,
     osprey_rolm_route_custom,
 )
@@ -20,6 +21,11 @@ register_op(
     "osprey_rolm_route",
     reference.osprey_rolm_route_ref,
     torch_ops.osprey_rolm_route_torch,
+)
+register_op(
+    "osprey_compare_raptor_decode",
+    reference.osprey_compare_raptor_decode_ref,
+    torch_ops.osprey_compare_raptor_decode_torch,
 )
 
 
@@ -100,5 +106,29 @@ def _rolm_route_dispatch(
     )
 
 
+def _compare_raptor_decode_dispatch(
+    lanes: torch.Tensor,
+    diff_in: torch.Tensor,
+    ctx_in: torch.Tensor,
+    write_w: torch.Tensor,
+    idx: torch.Tensor,
+    moe_w: torch.Tensor,
+    d_gate: torch.Tensor,
+    d_up: torch.Tensor,
+    d_down: torch.Tensor,
+    r_gate: torch.Tensor,
+    r_up: torch.Tensor,
+    r_down: torch.Tensor,
+) -> torch.Tensor:
+    if lanes.is_cuda:
+        return osprey_compare_raptor_decode_custom(
+            lanes, diff_in, ctx_in, write_w, idx, moe_w, d_gate, d_up, d_down, r_gate, r_up, r_down
+        )
+    return torch_ops.osprey_compare_raptor_decode_torch(
+        lanes, diff_in, ctx_in, write_w, idx, moe_w, d_gate, d_up, d_down, r_gate, r_up, r_down
+    )
+
+
 register_custom_kernel("osprey_rolm_refresh", _rolm_refresh_dispatch)
 register_custom_kernel("osprey_rolm_route", _rolm_route_dispatch)
+register_custom_kernel("osprey_compare_raptor_decode", _compare_raptor_decode_dispatch)

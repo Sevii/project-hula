@@ -25,8 +25,16 @@ from models.osprey50 import (
     ROLMConfig,
     fork_raptor_checkpoint,
 )
-from models.osprey50.kernels.reference import osprey_rolm_refresh_ref, osprey_rolm_route_ref
-from models.osprey50.kernels.torch_ops import osprey_rolm_refresh_torch, osprey_rolm_route_torch
+from models.osprey50.kernels.reference import (
+    osprey_compare_raptor_decode_ref,
+    osprey_rolm_refresh_ref,
+    osprey_rolm_route_ref,
+)
+from models.osprey50.kernels.torch_ops import (
+    osprey_compare_raptor_decode_torch,
+    osprey_rolm_refresh_torch,
+    osprey_rolm_route_torch,
+)
 from scripts.check_osprey50 import budget as ref_budget
 from shared.benchmarks import resolve_depth_kwargs
 from shared.model_api import causal_interventions, evaluation_kwargs, final_hidden
@@ -379,3 +387,61 @@ def test_phase_aware_generation_and_budget_enforcement():
     assert res.work_ids == [20, 21] and res.answer_ids == [30]
     # OPEN predicted exact (1), then 3 in-work steps (20, 21, CLOSE) use ROLM (3), then ANSWER/30/EOS exact (3).
     assert res.rolm_steps == 3 and res.exact_steps == 4
+
+
+@torch.no_grad()
+def test_compare_raptor_decode_ref_torch_and_module_parity():
+    torch.manual_seed(1729)
+    cfg = tiny(d_model=32, d_expert=16, n_routed_experts=4, top_k=2, compare_rank=8)
+    model = Osprey50Transformer(cfg).eval()
+    cmp = model.compare
+    lanes = torch.randn(1, 1, 4, 32)
+    ref_out, _, route = cmp(lanes, mode="compare")
+    assert route is not None
+
+    from models.mantis_turbo.kernels.reference import MODE_TO_ID
+    from shared.kernels.registry import get_op
+
+    qk = cmp.qk(lanes)
+    diff, context, write = get_op("mantis_compare_prep", "ref")(
+        lanes,
+        qk,
+        cmp.read,
+        cmp.write,
+        cmp.read_bias,
+        cmp.write_bias,
+        diff_floor=cmp.diff_floor,
+        eps=cmp.rmsnorm_eps,
+        mode_id=MODE_TO_ID["compare"],
+        out_bf16=False,
+    )
+    out_ref = osprey_compare_raptor_decode_ref(
+        lanes,
+        diff,
+        context,
+        write,
+        route.ids,
+        route.weights,
+        cmp.gate.weight,
+        cmp.up.weight,
+        cmp.down.weight,
+        cmp.moe.w_gate,
+        cmp.moe.w_up,
+        cmp.moe.w_down,
+    )
+    out_tch = osprey_compare_raptor_decode_torch(
+        lanes,
+        diff,
+        context,
+        write,
+        route.ids,
+        route.weights,
+        cmp.gate.weight,
+        cmp.up.weight,
+        cmp.down.weight,
+        cmp.moe.w_gate,
+        cmp.moe.w_up,
+        cmp.moe.w_down,
+    )
+    torch.testing.assert_close(out_ref, ref_out, atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(out_tch, ref_out, atol=1e-5, rtol=1e-5)

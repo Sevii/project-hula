@@ -59,7 +59,7 @@ jobs:
       - osprey50_data_scratch_32k
       - osprey50_preflight_32k
     description: "From-scratch 1B Osprey-50M: 10,681@2K + 1,526@8K + 1,526@16K + 1,526@32K = 1,000,013,824 pos"
-    est_min: 480
+    est_min: 360
     run_dir: runs/osprey50/osprey50_scratch_32k_v1
     artifact: runs/osprey50/osprey50_scratch_32k_v1/summary.json
     requires_paths:
@@ -88,7 +88,7 @@ jobs:
     depends_on:
       - osprey50_scratch_32k_train
     description: "Held-out 1,000-world promotion eval at 8K (exact vs ROLM 4-read/3-read + bootstrap CIs)"
-    est_min: 30
+    est_min: 90
     run_dir: runs/osprey50/osprey50_scratch_32k_v1
     artifact: runs/osprey50/osprey50_scratch_32k_v1/eval_test_8k.json
     requires_paths:

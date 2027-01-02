@@ -347,7 +347,7 @@ def validate_tier(
                         query_tile_size=tile_size,
                         compact_queries=compact_queries,
                         track_load=False,
-                        use_flex_mask=False,
+                        use_flex_mask=(device.type == "cuda"),
                     )
                 ce_raw_sum += float(ce_raw.item())
                 tok_sum += int(cnt)
@@ -522,7 +522,7 @@ def run_training(cfg: Osprey50TrainConfig) -> Path:
             )
 
         def _run_val(log: TelemetryLogger, seq_len: int, tag: str, *, averaged: bool = False) -> dict[str, Any]:
-            tile_sz = int(cfg.query_tile_size or cfg.model.query_tile_size)
+            tile_sz = int(cfg.query_tile_size or 512)
             eval_c = min(12, model.cfg.default_eval_cycles)
             cur_val = validate_tier(
                 model,

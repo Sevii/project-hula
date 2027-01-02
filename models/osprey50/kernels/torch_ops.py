@@ -147,3 +147,35 @@ def osprey_rolm_route_torch(
     out_near = torch.einsum("bkgn,bknd->bkgd", w_near.view(b, h_kv, gqa, header + tail), v_near).reshape(b, h_q, d)
     out_mid = torch.einsum("bhc,bhcd->bhd", w_chunks, values)
     return (out_near + out_mid).to(out_dtype), best
+
+
+def osprey_compare_raptor_decode_torch(
+    lanes: torch.Tensor,
+    diff_in: torch.Tensor,
+    ctx_in: torch.Tensor,
+    write_w: torch.Tensor,
+    idx: torch.Tensor,
+    moe_w: torch.Tensor,
+    d_gate: torch.Tensor,
+    d_up: torch.Tensor,
+    d_down: torch.Tensor,
+    r_gate: torch.Tensor,
+    r_up: torch.Tensor,
+    r_down: torch.Tensor,
+) -> torch.Tensor:
+    """PyTorch fallback for Gear B dense + top-k routed SwiGLU + 4-lane writeback."""
+    d_in = diff_in.reshape(-1, diff_in.shape[-1]).to(d_gate.dtype)
+    c_in = ctx_in.reshape(-1, ctx_in.shape[-1]).to(d_up.dtype)
+    dense = F.linear(F.silu(F.linear(d_in, d_gate)) * F.linear(c_in, d_up), d_down)
+    sel = idx.reshape(-1)
+    k = sel.numel()
+    z_d = d_in.expand(k, -1).unsqueeze(-1)
+    z_c = c_in.expand(k, -1).unsqueeze(-1)
+    g_k = torch.bmm(r_gate[sel].to(d_in.dtype), z_d).squeeze(-1)
+    u_k = torch.bmm(r_up[sel].to(c_in.dtype), z_c).squeeze(-1)
+    act_k = F.silu(g_k) * u_k
+    out_k = torch.bmm(r_down[sel].to(act_k.dtype), act_k.unsqueeze(-1)).squeeze(-1)
+    routed = (out_k * moe_w.reshape(k, 1).to(out_k.dtype)).sum(dim=0, keepdim=True)
+    upd = (dense + routed).float().view(*lanes.shape[:-2], 1, lanes.shape[-1])
+    return (lanes.float() + write_w.float().unsqueeze(-1) * upd).to(lanes.dtype)
+

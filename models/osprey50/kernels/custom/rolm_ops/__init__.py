@@ -1,20 +1,25 @@
-"""Blackwell (sm_120) CUDA bindings and custom_ops for Osprey-50M ROLM inference attention."""
+"""Blackwell (sm_120) CUDA bindings and custom_ops for Osprey-50M ROLM & Gear B decode."""
 
 from __future__ import annotations
 
+from functools import cache
 from pathlib import Path
 
 import torch
 
 from models.osprey50.cache import chunk_partition
-from models.osprey50.kernels.torch_ops import osprey_rolm_refresh_torch, osprey_rolm_route_torch
+from models.osprey50.kernels.torch_ops import (
+    osprey_compare_raptor_decode_torch,
+    osprey_rolm_refresh_torch,
+    osprey_rolm_route_torch,
+)
 from shared.kernels.cuda_loader import load_cuda_extension
 
 _SRC = str(Path(__file__).resolve().parent / "rolm_ops.cu")
 
 
 def _ext():
-    return load_cuda_extension("hula_osprey50_rolm_ops", (_SRC,))
+    return load_cuda_extension("hula_osprey50_rolm_ops_v4", (_SRC,))
 
 
 @torch.library.custom_op("hula::osprey_rolm_refresh_fwd", mutates_args=())
@@ -96,6 +101,45 @@ def _rolm_route_fwd_fake(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     del k, v, q0, m0, v0, g0, header, tail, max_chunks, frozen_reuse
     return torch.empty_like(q), torch.empty((q.shape[0], q.shape[1]), device=q.device, dtype=torch.int64)
+
+
+@torch.library.custom_op("hula::osprey_compare_raptor_decode_fwd", mutates_args=())
+def _compare_raptor_decode_fwd_op(
+    lanes: torch.Tensor,
+    diff_in: torch.Tensor,
+    ctx_in: torch.Tensor,
+    write_w: torch.Tensor,
+    idx: torch.Tensor,
+    moe_w: torch.Tensor,
+    d_gate: torch.Tensor,
+    d_up: torch.Tensor,
+    d_down: torch.Tensor,
+    r_gate: torch.Tensor,
+    r_up: torch.Tensor,
+    r_down: torch.Tensor,
+) -> torch.Tensor:
+    return _ext().osprey_compare_raptor_decode_fwd(
+        lanes, diff_in, ctx_in, write_w, idx, moe_w, d_gate, d_up, d_down, r_gate, r_up, r_down
+    )
+
+
+@_compare_raptor_decode_fwd_op.register_fake
+def _compare_raptor_decode_fwd_fake(
+    lanes: torch.Tensor,
+    diff_in: torch.Tensor,
+    ctx_in: torch.Tensor,
+    write_w: torch.Tensor,
+    idx: torch.Tensor,
+    moe_w: torch.Tensor,
+    d_gate: torch.Tensor,
+    d_up: torch.Tensor,
+    d_down: torch.Tensor,
+    r_gate: torch.Tensor,
+    r_up: torch.Tensor,
+    r_down: torch.Tensor,
+) -> torch.Tensor:
+    del diff_in, ctx_in, write_w, idx, moe_w, d_gate, d_up, d_down, r_gate, r_up, r_down
+    return torch.empty_like(lanes)
 
 
 def osprey_rolm_refresh_custom(
@@ -183,4 +227,43 @@ def osprey_rolm_route_custom(
         int(tail),
         int(max_chunks),
         bool(frozen_reuse),
+    )
+
+
+@cache
+def _gpu_has_64_sms(device_index: int) -> bool:
+    return int(torch.cuda.get_device_properties(device_index).multi_processor_count) >= 64
+
+
+def osprey_compare_raptor_decode_custom(
+    lanes: torch.Tensor,
+    diff_in: torch.Tensor,
+    ctx_in: torch.Tensor,
+    write_w: torch.Tensor,
+    idx: torch.Tensor,
+    moe_w: torch.Tensor,
+    d_gate: torch.Tensor,
+    d_up: torch.Tensor,
+    d_down: torch.Tensor,
+    r_gate: torch.Tensor,
+    r_up: torch.Tensor,
+    r_down: torch.Tensor,
+) -> torch.Tensor:
+    if (
+        not lanes.is_cuda
+        or not _gpu_has_64_sms(lanes.device.index or 0)
+        or lanes.numel() != 4 * 512
+        or diff_in.numel() != 512
+        or idx.numel() != 2
+        or d_gate.shape != (512, 512)
+        or r_gate.shape[1:] != (256, 512)
+        or lanes.dtype not in (torch.bfloat16, torch.float32)
+        or d_gate.dtype not in (torch.bfloat16, torch.float32)
+        or (lanes.dtype == torch.float32 and d_gate.dtype == torch.bfloat16)
+    ):
+        return osprey_compare_raptor_decode_torch(
+            lanes, diff_in, ctx_in, write_w, idx, moe_w, d_gate, d_up, d_down, r_gate, r_up, r_down
+        )
+    return _compare_raptor_decode_fwd_op(
+        lanes, diff_in, ctx_in, write_w, idx, moe_w, d_gate, d_up, d_down, r_gate, r_up, r_down
     )

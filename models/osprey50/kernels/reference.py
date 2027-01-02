@@ -161,3 +161,35 @@ def osprey_rolm_route_ref(
     weights = torch.cat((near_scores, mass), dim=-1).softmax(dim=-1)
     out = torch.einsum("bhn,bhnd->bhd", weights, torch.cat((v_near, values), dim=2)).to(out_dtype)
     return out, best
+
+
+def osprey_compare_raptor_decode_ref(
+    lanes: torch.Tensor,
+    diff_in: torch.Tensor,
+    ctx_in: torch.Tensor,
+    write_w: torch.Tensor,
+    idx: torch.Tensor,
+    moe_w: torch.Tensor,
+    d_gate: torch.Tensor,
+    d_up: torch.Tensor,
+    d_down: torch.Tensor,
+    r_gate: torch.Tensor,
+    r_up: torch.Tensor,
+    r_down: torch.Tensor,
+) -> torch.Tensor:
+    """FP32 reference for Gear B dense + top-k routed SwiGLU + 4-lane writeback (N=1 decode)."""
+    import torch.nn.functional as F
+
+    df = diff_in.reshape(-1, diff_in.shape[-1]).float()
+    cf = ctx_in.reshape(-1, ctx_in.shape[-1]).float()
+    dense = F.linear(F.silu(F.linear(df, d_gate.float())) * F.linear(cf, d_up.float()), d_down.float())
+    routed = torch.zeros_like(dense)
+    sel = idx.reshape(-1).tolist()
+    ws = moe_w.reshape(-1).float().tolist()
+    for e_id, w in zip(sel, ws, strict=True):
+        act = F.silu(F.linear(df, r_gate[e_id].float())) * F.linear(cf, r_up[e_id].float())
+        routed = routed + w * F.linear(act, r_down[e_id].float())
+    upd = (dense + routed).view(*lanes.shape[:-2], 1, lanes.shape[-1])
+    delta = write_w.float().unsqueeze(-1) * upd
+    return (lanes.float() + delta).to(lanes.dtype)
+

@@ -89,6 +89,7 @@ def evaluate_arm(
     rolm_config: ROLMConfig,
     local_only_control: bool = False,
     variant_source: str = "triple",  # "triple" | "oracle_base" | "evidence_removed_base"
+    shared_cache: Any = None,
 ) -> dict[str, Any]:
     """Run free generation + exact verification over all worlds for one evaluation arm."""
     world_results: dict[str, dict[str, Any]] = {}
@@ -132,6 +133,7 @@ def evaluate_arm(
                 cycles=cycles,
                 rolm_config=rolm_config,
                 local_only_control=local_only_control,
+                cache=shared_cache,
             )
             ver = verify_osprey_completion(
                 ex,
@@ -201,6 +203,25 @@ def evaluate_arm(
     decode_sorted = sorted(decode_ms_list)
     p95_idx = min(len(decode_sorted) - 1, int(0.95 * len(decode_sorted))) if decode_sorted else 0
     total_s = total_ms / 1e3
+
+    by_family: dict[str, dict[str, Any]] = {}
+    fam_groups: dict[str, list[dict[str, Any]]] = {}
+    for w_res in world_results.values():
+        fam_groups.setdefault(str(w_res["family"]), []).append(w_res)
+    for fam_name, items in sorted(fam_groups.items()):
+        f_worlds = len(items)
+        f_eps = sum(len(it["variants"]) for it in items)
+        f_final = sum(int(v["final_exact_match"]) for it in items for v in it["variants"].values())
+        f_strict = sum(int(v["strict_pass"]) for it in items for v in it["variants"].values())
+        by_family[fam_name] = {
+            "worlds": f_worlds,
+            "episodes": f_eps,
+            "final_exact_rate": f_final / max(1, f_eps),
+            "strict_pass_rate": f_strict / max(1, f_eps),
+            "complete_triple_final_rate": sum(int(it["triple_final_exact"]) for it in items) / max(1, f_worlds),
+            "complete_triple_strict_rate": sum(int(it["triple_strict_pass"]) for it in items) / max(1, f_worlds),
+        }
+
     return {
         "arm": arm_name,
         "mode": mode,
@@ -229,6 +250,7 @@ def evaluate_arm(
         "total_s": total_s,
         "gpu_s_per_correct": total_s / max(1, ep_strict_ok),
         "end_to_end_eps_per_s": total_episodes / max(1e-6, total_s),
+        "by_family": by_family,
         "by_world": world_results,
     }
 
@@ -376,12 +398,33 @@ def evaluate_decision_gates(
     return out
 
 
+def _interleave_by_family(worlds: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Round-robin interleave worlds across families so `--max-worlds` and audits stay balanced."""
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    for w in worlds:
+        buckets.setdefault(str(w.get("family", "")), []).append(w)
+    lists = list(buckets.values())
+    out: list[dict[str, Any]] = []
+    idx = 0
+    while True:
+        added = False
+        for lst in lists:
+            if idx < len(lst):
+                out.append(lst[idx])
+                added = True
+        if not added:
+            break
+        idx += 1
+    return out
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ckpt", type=Path, required=True)
     parser.add_argument("--eval-jsonl", type=Path, required=True)
     parser.add_argument("--tokenizer", type=Path, default=DEFAULT_TOKENIZER_PATH)
     parser.add_argument("--device", default="cuda")
+    parser.add_argument("--dtype", choices=("bf16", "fp32"), default="bf16", help="Inference weight dtype on CUDA")
     parser.add_argument("--kernels", choices=("torch", "custom"), default="custom")
     parser.add_argument("--max-worlds", type=int, default=None)
     parser.add_argument("--include-ablations", action="store_true", help="Also run 3-read, frozen, upstream-spans, oracle, no-evidence")
@@ -392,8 +435,12 @@ def main(argv: list[str] | None = None) -> None:
     model, ckpt = load_model_from_ckpt(args.ckpt, device=args.device, kernel_backend=args.kernels)
     if not isinstance(model, Osprey50Transformer):
         raise TypeError(f"Expected Osprey50Transformer checkpoint, got {type(model).__name__}")
+    if args.device.startswith("cuda") and args.dtype == "bf16":
+        model = model.to(torch.bfloat16)
+    model.eval()
 
     worlds = [json.loads(line) for line in args.eval_jsonl.read_text(encoding="utf-8").splitlines() if line.strip()]
+    worlds = _interleave_by_family(worlds)
     if args.max_worlds is not None:
         worlds = worlds[: args.max_worlds]
 
@@ -416,6 +463,38 @@ def main(argv: list[str] | None = None) -> None:
             ]
         )
 
+    # Allocate one reusable B=1 KV cache for the entire eval run (keeps Front-End CUDA graph cached!).
+    device = next(model.parameters()).device
+    param_dtype = next(model.parameters()).dtype
+    cache_dtype = torch.bfloat16 if (device.type == "cuda" and param_dtype == torch.float32) else param_dtype
+    max_target_len = max(
+        (int(w.get("seq_len", w.get("target_len", model.cfg.max_seq_len))) for w in worlds),
+        default=model.cfg.max_seq_len,
+    )
+    shared_cache = model.make_cache(
+        batch_size=1,
+        max_seq_len=min(model.cfg.max_seq_len, max(max_target_len + 1024, 2048)),
+        dtype=cache_dtype,
+        device=device,
+    )
+    # Warm up CUDA graphs and custom kernels once before timing any arm so arm-to-arm speedups are unbiased.
+    if device.type == "cuda" and worlds:
+        with torch.no_grad():
+            w_ex = OspreyWorldExample.from_dict(worlds[0]["base"])
+            w_pids = [BOS_ID, *encode_text_clean(tok, w_ex.prompt_text)]
+            if len(w_pids) + 4 <= shared_cache.max_seq_len:
+                w_t = torch.tensor([w_pids], dtype=torch.long, device=device)
+                use_amp_w = param_dtype == torch.float32
+                with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=use_amp_w):
+                    shared_cache.reset()
+                    model.forward_hidden(w_t[:, :-1], cycles=0, cache=shared_cache, prefix_only=True)
+                    s_pos = shared_cache.seq_len
+                    model(w_t[:, -1:], cycles=12, cache=shared_cache, rolm_config=ROLMConfig.exact(), in_work=True)
+                    shared_cache.seq_len = s_pos
+                    model(w_t[:, -1:], cycles=12, cache=shared_cache, rolm_config=ROLMConfig.four_read(), in_work=True)
+                shared_cache.reset()
+                torch.cuda.synchronize()
+
     arms: dict[str, dict[str, Any]] = {}
     for name, mode, cyc, rcfg, loc_only, vsrc in arm_specs:
         res = evaluate_arm(
@@ -428,11 +507,13 @@ def main(argv: list[str] | None = None) -> None:
             rolm_config=rcfg,
             local_only_control=loc_only,
             variant_source=vsrc,
+            shared_cache=shared_cache,
         )
         arms[name] = res
         print(
             f"[eval] {name}: final={res['final_exact_rate']:.1%} "
-            f"strict={res['strict_pass_rate']:.1%} triples={res['complete_triple_strict_rate']:.1%}",
+            f"strict={res['strict_pass_rate']:.1%} triples={res['complete_triple_strict_rate']:.1%} "
+            f"work={res['work_tok_per_s']:.1f} tok/s total={res['total_s']:.1f}s",
             flush=True,
         )
 
@@ -447,6 +528,7 @@ def main(argv: list[str] | None = None) -> None:
     report = {
         "ckpt": str(args.ckpt),
         "arch": ckpt.get("arch"),
+        "eval_dtype": str(next(model.parameters()).dtype),
         "eval_jsonl": str(args.eval_jsonl),
         "tokenizer_sha256": tok_sha,
         "worlds_evaluated": len(worlds),

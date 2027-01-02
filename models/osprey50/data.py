@@ -299,12 +299,10 @@ def build_replay_rows_from_stream(
     doc_ids = (np.cumsum(is_eos, axis=1) - is_eos + 1).astype(np.uint16)
     valid = (inp != eos_id) & (inp != pad_id) & (tgt != pad_id)
 
-    weights = np.zeros((n_rows, seq_len), dtype=np.float32)
     segments = np.where(valid, SEG_REPLAY, SEG_PAD).astype(np.uint8)
-    for i in range(n_rows):
-        cnt = int(valid[i].sum())
-        if cnt > 0:
-            weights[i, valid[i]] = float(per_row_weight) / float(cnt)
+    counts = valid.sum(axis=1, keepdims=True).astype(np.float32)
+    row_w = np.where(counts > 0.0, np.float32(per_row_weight) / np.maximum(counts, np.float32(1.0)), np.float32(0.0))
+    weights = np.where(valid, row_w, np.float32(0.0)).astype(np.float32)
     return inp, tgt, weights, segments, doc_ids
 
 

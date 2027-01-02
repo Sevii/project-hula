@@ -30,6 +30,7 @@ from models.loop30.model import Loop30Transformer
 from shared.blocks import build_rope_cache
 
 ReadoutMode = Literal["dual_tied", "shared_tied"]
+AttnCompileMode = Literal["v2_local", "multi_horizon_induction"]
 
 
 @dataclass(frozen=True)
@@ -691,6 +692,134 @@ def shuffle_consensus_targets(
     return out
 
 
+def same_token_shuffle_consensus(
+    cons: dict[str, Any],
+    t_ids_list: Sequence[Sequence[int]],
+    *,
+    seed: int = 1729 + 303,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Shuffle ONLY intermediate donor targets (depths 1..L-1) across occurrences of the SAME Hula token.
+
+    Preserves depth 0, depth L, `tok_emb_u`, `lm_head_u`, `lm_bias_u`, `H_readout_shared`,
+    passage starts (`pos == 0`), unmatched singleton tokens, and all validation positions.
+    """
+    rng = np.random.default_rng(seed)
+    all_ids = np.concatenate([np.array(x, dtype=np.int64) for x in t_ids_list])
+    fit_mask = cons["fit_mask"]
+    sink_free = np.concatenate([np.arange(len(ids)) >= 1 for ids in t_ids_list])
+    fit_sf = fit_mask & sink_free
+
+    by_tid: dict[int, list[int]] = {}
+    for idx in np.where(fit_sf)[0].tolist():
+        by_tid.setdefault(int(all_ids[idx]), []).append(idx)
+
+    perm = np.arange(len(all_ids), dtype=np.int64)
+    moved = 0
+    for idxs in by_tid.values():
+        if len(idxs) < 2:
+            continue
+        arr = np.array(idxs, dtype=np.int64)
+        sh = rng.permutation(arr)
+        perm[sh] = np.roll(sh, 1)
+        moved += len(idxs)
+
+    n_depths = len(cons["H_cons"])
+    h_new = [cons["H_cons"][0].copy()]
+    for s in range(1, n_depths - 1):
+        h_new.append(cons["H_cons"][s][perm].copy())
+    h_new.append(cons["H_cons"][-1].copy())
+
+    out = dict(cons)
+    out["H_cons"] = h_new
+    out["same_token_perm"] = perm
+    total_fit_sf = int(fit_sf.sum())
+    stats = {
+        "moved_positions": moved,
+        "total_fit_noninitial": total_fit_sf,
+        "moved_fraction": round(moved / max(1, total_fit_sf), 4),
+        "seed": seed,
+    }
+    return out, stats
+
+
+def linear_interp_consensus(
+    cons: dict[str, Any],
+    t_ids_list: Sequence[Sequence[int]],
+) -> dict[str, Any]:
+    """Replace ONLY intermediate donor targets (depths 1..L-1) by linear interpolation from depth 0 to L,
+    matching each intermediate layer's exact fit RMS.
+    """
+    fit_mask = cons["fit_mask"]
+    sink_free = np.concatenate([np.arange(len(ids)) >= 1 for ids in t_ids_list])
+    fit_sf = fit_mask & sink_free
+
+    h_orig = cons["H_cons"]
+    n_layers = len(h_orig) - 1
+    h0 = h_orig[0].astype(np.float64)
+    hL = h_orig[-1].astype(np.float64)
+    rms0 = float(np.sqrt(np.mean(np.sum(h0[fit_sf] ** 2, axis=1)))) + 1e-8
+    rmsL = float(np.sqrt(np.mean(np.sum(hL[fit_sf] ** 2, axis=1)))) + 1e-8
+    u0 = h0 / rms0
+    uL = hL / rmsL
+
+    h_new = [h_orig[0].copy()]
+    for s in range(1, n_layers):
+        alpha = s / float(n_layers)
+        hl = (1.0 - alpha) * u0 + alpha * uL
+        cur_rms = float(np.sqrt(np.mean(np.sum(hl[fit_sf] ** 2, axis=1)))) + 1e-8
+        tgt_rms = float(np.sqrt(np.mean(np.sum(h_orig[s][fit_sf].astype(np.float64) ** 2, axis=1)))) + 1e-8
+        h_new.append((hl * (tgt_rms / cur_rms)).astype(np.float32))
+    h_new.append(h_orig[-1].copy())
+
+    out = dict(cons)
+    out["H_cons"] = h_new
+    return out
+
+
+def copy_shared_free_init_from_ref(
+    model: Loop30Transformer,
+    ref_model: Loop30Transformer,
+    layout: Stage0Layout,
+    *,
+    cur_ends: Sequence[int] | None = None,
+) -> None:
+    """Copy exact shared `tok_emb`, `final_norm`, and free-complement init slices from `ref_model`.
+
+    Used by intermediate-trajectory mechanism controls (`G_same_tok_shuf`, `G_lin_interp`) so
+    literally ONLY the compiled spine weights (layers 0..7) differ from `G_v2_wide`.
+    """
+    with torch.no_grad():
+        model.tok_emb.weight.copy_(ref_model.tok_emb.weight)
+        model.final_norm.weight.copy_(ref_model.final_norm.weight)
+        f_lo, f_hi = layout.free_slice.start, layout.free_slice.stop
+        h_kv = model.cfg.n_kv_heads
+        d_h = model.cfg.head_dim
+        group = model.cfg.n_q_heads // h_kv
+        chunk = (layout.rank + h_kv - 1) // h_kv
+        for idx, (blk, rblk) in enumerate(zip(model.all_blocks(), ref_model.all_blocks(), strict=True)):
+            free_v_cols: list[int] = []
+            for kv_h in range(h_kv):
+                r_lo = kv_h * chunk
+                r_hi = min(layout.rank, (kv_h + 1) * chunk)
+                n_r = max(0, r_hi - r_lo)
+                kv_r0 = kv_h * d_h
+                if n_r < d_h:
+                    blk.wv.weight[kv_r0 + n_r : kv_r0 + d_h, f_lo:f_hi].copy_(
+                        rblk.wv.weight[kv_r0 + n_r : kv_r0 + d_h, f_lo:f_hi]
+                    )
+                    for q_off in range(group):
+                        q_h = kv_h * group + q_off
+                        free_v_cols.extend(range(q_h * d_h + n_r, q_h * d_h + d_h))
+            if free_v_cols:
+                blk.wo.weight[f_lo:f_hi, free_v_cols].copy_(rblk.wo.weight[f_lo:f_hi, free_v_cols])
+            if cur_ends is not None and idx < len(cur_ends):
+                ce = int(cur_ends[idx])
+                if ce < model.cfg.d_ff:
+                    blk.w_gate.weight[ce:, : layout.d_bias].copy_(rblk.w_gate.weight[ce:, : layout.d_bias])
+                    blk.w_up.weight[ce:, : layout.d_bias].copy_(rblk.w_up.weight[ce:, : layout.d_bias])
+                    blk.w_down.weight[f_lo:f_hi, ce:].copy_(rblk.w_down.weight[f_lo:f_hi, ce:])
+
+
 def _fit_ridge(features: np.ndarray, targets: np.ndarray, ridge: float) -> np.ndarray:
     """Solve (X^T X + ridge * I) W = X^T Y in FP64, returning FP32 W [F, out]."""
     xf = features.astype(np.float64, copy=False)
@@ -740,6 +869,7 @@ def compile_loop30_stage0(
     device: torch.device = torch.device("cpu"),
     *,
     readout_mode: ReadoutMode = "dual_tied",
+    attn_mode: AttnCompileMode = "v2_local",
     b0: float | None = None,
     univ_scale_end: float = 8.0,
     dial_emb_std: float = 0.02,
@@ -749,6 +879,7 @@ def compile_loop30_stage0(
     free_final_norm_scale: float = 0.05,
     free_out_std: float = 0.0,
     wide_tok_emb_u: np.ndarray | None = None,
+    override_final_norm: np.ndarray | None = None,
     n_proto: int = 384,
     attn_strength: float = 2.0,
     ridge_attn: float = 40.0,
@@ -800,6 +931,19 @@ def compile_loop30_stage0(
     lm_bias_rms = float(np.sqrt(np.mean(lm_bias_u * lm_bias_u))) + 1e-8
     rg_init = float(cons["readout_gain"]) if readout_mode == "dual_tied" else float(cons["readout_gain_shared"])
 
+    # For `shared_tied` with `equalize_final_norm=True`, rescale `H_readout_shared` to match
+    # `univ_scale_end` so Layer 7 never has to make an 8x norm jump, absorbing `shared_readout_scale`
+    # cleanly into `final_norm[:rank]` (~1.0-1.5, equalized with `final_norm[free]` and `final_norm[d_bias]`).
+    h_readout_shared_use = cons["H_readout_shared"]
+    shared_readout_scale = 1.0
+    if equalize_final_norm and readout_mode == "shared_tied":
+        h_sh_rms = (
+            float(np.sqrt(np.mean(np.sum(cons["H_readout_shared"][cons["fit_mask"]] ** 2, axis=1))))
+            + 1e-6
+        )
+        shared_readout_scale = h_sh_rms / max(1e-6, float(univ_scale_end))
+        h_readout_shared_use = (cons["H_readout_shared"] / shared_readout_scale).astype(np.float32)
+
     # Pre-estimate Layer-7 RMS so `equalize_final_norm=True` picks `out_emb_std` & `bias_emb_std`
     # yielding `final_norm[readout] ≈ 1.0` naturally BEFORE compiling Layers 0..7.
     if equalize_final_norm and readout_mode == "dual_tied":
@@ -818,6 +962,21 @@ def compile_loop30_stage0(
         )
         bias_std_use = (
             float(np.clip(rg_init * lm_bias_rms * (est_rms_d / max(1e-6, c_bias_target)), 0.05, 0.40))
+            if bias_emb_std is None
+            else float(bias_emb_std)
+        )
+    elif equalize_final_norm and readout_mode == "shared_tied":
+        est_fin_sq = (
+            float(univ_scale_end) ** 2
+            + b0_val ** 2
+            + c_bias_target ** 2
+            + n_free * (float(dial_emb_std) ** 2)
+        )
+        est_rms_d = math.sqrt(est_fin_sq / float(d_m) + cfg.rmsnorm_eps)
+        out_std_use = 0.10 if out_emb_std is None else float(out_emb_std)
+        # Match bias column scale so final_norm[d_bias] equals final_norm[:rank] = rg_init * shared_readout_scale * est_rms_d.
+        bias_std_use = (
+            float(np.clip(lm_bias_rms / max(1e-6, c_bias_target * shared_readout_scale), 0.05, 0.40))
             if bias_emb_std is None
             else float(bias_emb_std)
         )
@@ -886,6 +1045,9 @@ def compile_loop30_stage0(
     pos_dim = 2 * n_pos_pairs  # 32
     content_dim = d_h - pos_dim  # 32
 
+    # Precompute strictly fit-only sequence offsets for induction-head (t -> t-1) regression.
+    fit_pass_offsets = np.concatenate([[0], np.cumsum([len(x) for x in t_ids_list])])
+
     blocks = model.all_blocks()
     layer_metrics: List[dict[str, Any]] = []
 
@@ -898,6 +1060,23 @@ def compile_loop30_stage0(
         rms_in_fit = np.sqrt(np.mean(x_in_cat[fit_mask] ** 2, axis=1) + cfg.rmsnorm_eps)
         rms_in_mean = float(np.mean(rms_in_fit))
         z_rail_in = float(np.mean(b0_val / rms_in_fit))
+
+        # For `multi_horizon_induction` on odd layers, build strictly fit-only (u_t -> u_{t-1}) pairs
+        # so asymmetric induction heads match current Q(u_t) against preceding K(M_prev u_s) ≈ u_{s-1}.
+        u_cur_ind_fit = None
+        u_prev_ind_fit = None
+        if attn_mode == "multi_horizon_induction" and (n % 2 == 1):
+            cur_list, prev_list = [], []
+            for p_idx, ids in enumerate(t_ids_list):
+                if p_idx in cons["val_idx"] or len(ids) < 2:
+                    continue
+                st_p, en_p = int(fit_pass_offsets[p_idx]), int(fit_pass_offsets[p_idx + 1])
+                u_p = xu[st_p:en_p] / rms_in_mean
+                cur_list.append(u_p[1:])
+                prev_list.append(u_p[:-1])
+            if cur_list:
+                u_cur_ind_fit = np.concatenate(cur_list, axis=0)
+                u_prev_ind_fit = np.concatenate(prev_list, axis=0)
 
         wq = np.zeros((h_q * d_h, d_m), dtype=np.float32)
         wk = np.zeros((h_kv * d_h, d_m), dtype=np.float32)
@@ -912,6 +1091,14 @@ def compile_loop30_stage0(
                 ang = -delta * inv_freq[p]
                 wq[r0 + 2 * p, d_star] = (mult * c_rot * math.cos(ang)) / max(1e-6, z_rail_in)
                 wq[r0 + 2 * p + 1, d_star] = (mult * c_rot * math.sin(ang)) / max(1e-6, z_rail_in)
+
+        # Multi-horizon even-layer lookback schedule (zero RoPE phase aliasing: delta * inv_freq[flo] < pi).
+        mh_even_schedule = {
+            0: (2.0, 0),
+            2: (4.0, 2),
+            4: (8.0, 4),
+            6: (16.0, 6),
+        }
 
         free_v_cols: List[int] = []
         for kv_h in range(h_kv):
@@ -933,9 +1120,27 @@ def compile_loop30_stage0(
                 # Content key in low-frequency channels [pos_dim : pos_dim + n_c)
                 n_c = min(n_r, content_dim)
                 k_scale_h = math.sqrt(1.5 * math.sqrt(float(d_h)) / float(n_c)) / u_rms_h
-                wk[kv_r0 + pos_dim : kv_r0 + pos_dim + n_c, r_lo : r_lo + n_c] = (
-                    np.eye(n_c, dtype=np.float32) * k_scale_h
+                use_induction_key = (
+                    attn_mode == "multi_horizon_induction"
+                    and (n % 2 == 1)
+                    and (kv_h < max(1, h_kv // 2))
+                    and u_cur_ind_fit is not None
+                    and u_prev_ind_fit is not None
                 )
+                if use_induction_key:
+                    # Closed-form asymmetric induction key: K(s) ≈ u_{s-1,[r_lo:r_lo+n_c]} predicted from u_s!
+                    m_prev = _fit_ridge(
+                        u_cur_ind_fit, u_prev_ind_fit[:, r_lo : r_lo + n_c], ridge=15.0
+                    )  # [rank, n_c]
+                    pred_rms = float(np.sqrt(np.mean((u_cur_ind_fit @ m_prev) ** 2))) + 1e-6
+                    m_prev_scaled = m_prev * (u_rms_h / pred_rms)
+                    wk[kv_r0 + pos_dim : kv_r0 + pos_dim + n_c, :rank] = (m_prev_scaled.T * k_scale_h).astype(
+                        np.float32
+                    )
+                else:
+                    wk[kv_r0 + pos_dim : kv_r0 + pos_dim + n_c, r_lo : r_lo + n_c] = (
+                        np.eye(n_c, dtype=np.float32) * k_scale_h
+                    )
 
             # Free complement random initialization in unused value channels.
             if n_r < d_h and free_hi > free_lo:
@@ -950,12 +1155,19 @@ def compile_loop30_stage0(
             h0 = kv_h * group
             set_rope_q(h0, delta=1.0, mult=1.2)
 
-            # Query head 1: alternate between sharp delta=2.0 (even layers) and content + local blur (odd layers).
+            # Query head 1: multi-horizon ladder (even) + induction/content (odd) in v3, or v2 local default.
             if group >= 2:
                 if n % 2 == 0:
-                    set_rope_q(h0 + 1, delta=2.0, mult=1.1)
+                    if attn_mode == "multi_horizon_induction":
+                        delta_h, flo_h = mh_even_schedule.get(n, (2.0, 0))
+                        n_act = max(1, n_pos_pairs - flo_h)
+                        mult_h = 1.1 * math.sqrt(float(n_pos_pairs) / float(n_act))
+                        set_rope_q(h0 + 1, delta=delta_h, flo=flo_h, fhi=n_pos_pairs, mult=mult_h)
+                    else:
+                        set_rope_q(h0 + 1, delta=2.0, mult=1.1)
                 else:
-                    set_rope_q(h0 + 1, delta=0.5, flo=max(1, n_pos_pairs // 4), fhi=n_pos_pairs, mult=0.6)
+                    rec_mult = 0.45 if attn_mode == "multi_horizon_induction" else 0.6
+                    set_rope_q(h0 + 1, delta=0.5, flo=max(1, n_pos_pairs // 4), fhi=n_pos_pairs, mult=rec_mult)
                     if n_r > 0:
                         n_c = min(n_r, content_dim)
                         q_scale_h = math.sqrt(1.5 * math.sqrt(float(d_h)) / float(n_c)) / u_rms_h
@@ -985,7 +1197,7 @@ def compile_loop30_stage0(
 
         c_cat = np.concatenate(ctx_list, axis=0)
         if is_last and readout_mode == "shared_tied":
-            y_attn_tgt = cons["H_readout_shared"] - xu
+            y_attn_tgt = h_readout_shared_use - xu
         else:
             y_attn_tgt = h_cons[n + 1] - xu
 
@@ -1012,7 +1224,7 @@ def compile_loop30_stage0(
         u_pa = xpa_cat[:, :rank]
 
         if is_last and readout_mode == "shared_tied":
-            y_mlp = cons["H_readout_shared"] - u_pa
+            y_mlp = h_readout_shared_use - u_pa
         else:
             y_mlp = h_cons[n + 1] - u_pa
 
@@ -1120,7 +1332,7 @@ def compile_loop30_stage0(
             tgt = h_cons[n + 1]
         elif is_last and readout_mode == "shared_tied":
             xo_eval = xo_cat[:, :rank]
-            tgt = cons["H_readout_shared"]
+            tgt = h_readout_shared_use
         else:
             xo_eval = xo_cat[:, :rank]
             tgt = h_cons[n + 1]
@@ -1133,7 +1345,7 @@ def compile_loop30_stage0(
             np.sum(xo_eval[fit_mask] * tgt[fit_mask])
             / (np.linalg.norm(xo_eval[fit_mask]) * np.linalg.norm(tgt[fit_mask]) + 1e-9)
         )
-        layer_metrics.append({"layer": n, "fit_cos": round(fc, 4), "val_cos": round(vc, 4)})
+        layer_metrics.append({"layer": n, "fit_cos": round(fc, 4), "val_cos": round(vc, 4), "cur_end": int(cur_end)})
 
     # 2. Exact fit-only final_norm calibration for strictly tied readout.
     x_fin_fit = np.concatenate(x_clean, axis=0)[fit_mask]
@@ -1156,7 +1368,7 @@ def compile_loop30_stage0(
         norm_final[d_bias] = rg * bias_scale * (rms_d_mean / c_bias_target)
     else:
         rg = float(cons["readout_gain_shared"])
-        norm_final[:rank] = rg * rms_d_mean
+        norm_final[:rank] = rg * shared_readout_scale * rms_d_mean
         norm_final[d_bias] = rg * bias_scale * (rms_d_mean / c_bias_target)
 
     norm_final[free_lo:free_hi] = (
@@ -1165,54 +1377,128 @@ def compile_loop30_stage0(
 
     with torch.no_grad():
         model.tok_emb.weight.copy_(torch.from_numpy(tok_emb))
-        model.final_norm.weight.copy_(torch.from_numpy(norm_final))
+        if override_final_norm is not None:
+            model.final_norm.weight.copy_(torch.from_numpy(override_final_norm.astype(np.float32)))
+        else:
+            model.final_norm.weight.copy_(torch.from_numpy(norm_final))
 
-        # Fit-only fine 1D calibration of final_norm readout + bias gain against actual compiled hidden states!
-        # Uses strictly fit passages so the exact compiled hidden norm (not ceiling) is optimal.
-        fit_passages = [t_ids_list[i] for i in range(len(t_ids_list)) if i not in cons["val_idx"]]
-        h_fit_list, y_fit_list = [], []
-        tot = 0
-        for ids in fit_passages:
-            if len(ids) < 2:
-                continue
-            t_in = torch.tensor([ids[:-1]], dtype=torch.long, device=device)
-            h_out, _ = model.forward_hidden(t_in, intra_doc_mask=False, use_flex_mask=False)
-            h_fit_list.append(h_out[0])
-            y_fit_list.append(torch.tensor(ids[1:], dtype=torch.long, device=device))
-            tot += len(ids) - 1
-            if tot >= 2048:
-                break
-        if h_fit_list:
-            h_cat_f = torch.cat(h_fit_list, dim=0)
-            y_cat_f = torch.cat(y_fit_list, dim=0)
-            if equalize_final_norm:
-                mask_rb = torch.zeros(d_m, device=device)
-                mask_rb[layout.readout_slice] = 1.0
-                mask_rb[d_bias] = 1.0
-                lg_rb = F.linear(h_cat_f * mask_rb[None, :], model.tok_emb.weight)
-                lg_free = F.linear(h_cat_f * (1.0 - mask_rb)[None, :], model.tok_emb.weight)
-                alpha = golden_section_min(
-                    lambda g: float(F.cross_entropy(lg_rb * g + lg_free, y_cat_f).item()),
-                    lo=0.25,
-                    hi=2.5,
-                    iters=28,
-                )
-                model.final_norm.weight[layout.readout_slice].mul_(alpha)
-                model.final_norm.weight[d_bias].mul_(alpha)
-                fn_r = float(model.final_norm.weight[layout.readout_slice].mean().item())
-                model.final_norm.weight[layout.free_slice].fill_(fn_r)
-            else:
-                lg_base = F.linear(h_cat_f, model.tok_emb.weight)
-                alpha = golden_section_min(
-                    lambda g: float(F.cross_entropy(lg_base * g, y_cat_f).item()),
-                    lo=0.25,
-                    hi=2.5,
-                    iters=28,
-                )
-                model.final_norm.weight[layout.readout_slice].mul_(alpha)
-                model.final_norm.weight[d_bias].mul_(alpha)
+            # Fit-only fine 1D calibration of final_norm readout + bias gain against actual compiled hidden states!
+            # Uses strictly fit passages so the exact compiled hidden norm (not ceiling) is optimal.
+            fit_passages = [t_ids_list[i] for i in range(len(t_ids_list)) if i not in cons["val_idx"]]
+            h_fit_list, y_fit_list = [], []
+            tot = 0
+            for ids in fit_passages:
+                if len(ids) < 2:
+                    continue
+                t_in = torch.tensor([ids[:-1]], dtype=torch.long, device=device)
+                h_out, _ = model.forward_hidden(t_in, intra_doc_mask=False, use_flex_mask=False)
+                h_fit_list.append(h_out[0])
+                y_fit_list.append(torch.tensor(ids[1:], dtype=torch.long, device=device))
+                tot += len(ids) - 1
+                if tot >= 2048:
+                    break
+            if h_fit_list:
+                h_cat_f = torch.cat(h_fit_list, dim=0)
+                y_cat_f = torch.cat(y_fit_list, dim=0)
+                if equalize_final_norm:
+                    mask_rb = torch.zeros(d_m, device=device)
+                    mask_rb[layout.readout_slice] = 1.0
+                    mask_rb[d_bias] = 1.0
+                    lg_rb = F.linear(h_cat_f * mask_rb[None, :], model.tok_emb.weight)
+                    lg_free = F.linear(h_cat_f * (1.0 - mask_rb)[None, :], model.tok_emb.weight)
+                    alpha = golden_section_min(
+                        lambda g: float(F.cross_entropy(lg_rb * g + lg_free, y_cat_f).item()),
+                        lo=0.25,
+                        hi=2.5,
+                        iters=28,
+                    )
+                    model.final_norm.weight[layout.readout_slice].mul_(alpha)
+                    model.final_norm.weight[d_bias].mul_(alpha)
+                    fn_r = float(model.final_norm.weight[layout.readout_slice].mean().item())
+                    model.final_norm.weight[layout.free_slice].fill_(fn_r)
+                else:
+                    lg_base = F.linear(h_cat_f, model.tok_emb.weight)
+                    alpha = golden_section_min(
+                        lambda g: float(F.cross_entropy(lg_base * g, y_cat_f).item()),
+                        lo=0.25,
+                        hi=2.5,
+                        iters=28,
+                    )
+                    model.final_norm.weight[layout.readout_slice].mul_(alpha)
+                    model.final_norm.weight[d_bias].mul_(alpha)
 
     return model, layout, layer_metrics
+
+
+@torch.no_grad()
+def compile_loop30_emb512_dual(
+    cfg: Loop30ModelConfig,
+    donor_keys: Sequence[str],
+    data: Dict[str, dict],
+    *,
+    gpa_iters: int = 12,
+    seed: int = 1729,
+) -> Loop30Transformer:
+    """Strongest rail-free 512d Embedding-Only baseline (`E512_dual_emb`) using cached 384d donor bundles.
+
+    Fills all 512 tied embedding columns with zero body compilation and zero rails:
+      - `[0 : k_in)` (384 dims): pure-embedding 3-donor GPA over `emb_pca` (vocab-direct alignment).
+      - `[k_in : d_model)` (128 dims): top residual orthogonal directions of 3-donor GPA over
+        `head_last_svd` (output-head geometry orthogonalized against `[0 : k_in)`).
+    Each block is RMS-matched to Loop30's scratch `tok_emb` std (`cfg.init_std`).
+    """
+    donor_keys = list(donor_keys)
+    torch.manual_seed(seed)
+    model = Loop30Transformer(cfg).float()
+    d_m = int(cfg.d_model)
+    v_size = int(cfg.vocab_size)
+
+    def _pure_table_gpa(field: str) -> np.ndarray:
+        k = min(*(int(data[mk][field].shape[1]) for mk in donor_keys))
+        mats = {}
+        for mk in donor_keys:
+            x = data[mk][field][:, :k].astype(np.float64)
+            x = x - x.mean(axis=0, keepdims=True)
+            rms = float(np.sqrt(np.mean(x * x))) + 1e-12
+            mats[mk] = x / rms
+        cons_m = mats[donor_keys[0]].copy()
+        if len(donor_keys) > 1:
+            for _ in range(gpa_iters):
+                aligned = []
+                for mk in donor_keys:
+                    rm = orthogonal_procrustes_np(mats[mk], cons_m)
+                    aligned.append(mats[mk] @ rm)
+                cons_m = np.mean(aligned, axis=0)
+        # Rotate to consensus principal axes (descending variance)
+        cov = (cons_m.T @ cons_m) / float(v_size)
+        _, evecs = np.linalg.eigh(cov)
+        evecs = evecs[:, ::-1]
+        return (cons_m @ evecs).astype(np.float64)
+
+    e_in = _pure_table_gpa("emb_pca")  # [V, 384]
+    k_in = min(d_m, e_in.shape[1])
+    e_in_use = e_in[:, :k_in]
+
+    full = np.zeros((v_size, d_m), dtype=np.float64)
+    in_rms = float(np.sqrt(np.mean(e_in_use * e_in_use))) + 1e-12
+    full[:, :k_in] = e_in_use * (float(cfg.init_std) / in_rms)
+
+    rem = d_m - k_in
+    if rem > 0:
+        h_out = _pure_table_gpa("head_last_svd")  # [V, 384]
+        # Orthogonalize output-head consensus against input-embedding column span so the remaining
+        # 128 columns add strictly complementary readout geometry!
+        q_in, _ = np.linalg.qr(e_in_use, mode="reduced")  # [V, k_in]
+        h_perp = h_out - q_in @ (q_in.T @ h_out)
+        cov_p = (h_perp.T @ h_perp) / float(v_size)
+        _, ev_p = np.linalg.eigh(cov_p)
+        ev_p = ev_p[:, ::-1]
+        h_extra = (h_perp @ ev_p)[:, :rem]
+        ex_rms = float(np.sqrt(np.mean(h_extra * h_extra))) + 1e-12
+        full[:, k_in : k_in + rem] = h_extra * (float(cfg.init_std) / ex_rms)
+
+    model.tok_emb.weight.copy_(torch.from_numpy(full.astype(np.float32)))
+    return model
 
 
 @torch.no_grad()

@@ -88,28 +88,41 @@ def _load_replay_stream(
 ) -> np.ndarray:
     """Gather flat `uint16` replay tokens from existing Hula shard pools (or synthetic fallback)."""
     if replay_shards_dir is not None and replay_shards_dir.is_dir():
-        # Prefer standard prose/code/math/lua stream pools.
-        candidate_domains = ("prose_dclm", "prose", "finemath", "code", "science", "lua_oss")
+        # Prefer standard prose/code/math/lua stream pools with per-tier shard ordering & overflow pass.
+        rng = np.random.default_rng(seed)
+        candidate_domains = ("prose_dclm", "prose", "finemath", "code", "science", "lua_oss", "lua_starcoder_clean")
         chunks: list[np.ndarray] = []
         collected = 0
         per_dom = max(1, math.ceil(needed_tokens / len(candidate_domains)))
+        leftovers: list[tuple[Path, int]] = []
         for dom in candidate_domains:
             dom_dir = replay_shards_dir / dom / split
             if not dom_dir.is_dir():
                 continue
-            bins = sorted(dom_dir.glob("*.bin"))
+            bins = sorted(b for b in dom_dir.glob("*.bin") if not b.name.endswith(".role.bin"))
+            if len(bins) > 1:
+                bins = [bins[int(i)] for i in rng.permutation(len(bins))]
             dom_taken = 0
             for bpath in bins:
-                if bpath.name.endswith(".role.bin"):
-                    continue
                 arr = np.memmap(bpath, dtype=np.uint16, mode="r")
                 take = min(len(arr), per_dom - dom_taken)
                 if take > 0:
                     chunks.append(np.array(arr[:take], dtype=np.uint16))
                     dom_taken += take
                     collected += take
+                if take < len(arr):
+                    leftovers.append((bpath, take))
                 if dom_taken >= per_dom:
                     break
+        if collected < needed_tokens and leftovers:
+            for bpath, offset in leftovers:
+                if collected >= needed_tokens:
+                    break
+                arr = np.memmap(bpath, dtype=np.uint16, mode="r")
+                take = min(len(arr) - offset, needed_tokens - collected)
+                if take > 0:
+                    chunks.append(np.array(arr[offset : offset + take], dtype=np.uint16))
+                    collected += take
         if chunks and collected >= needed_tokens:
             return np.concatenate(chunks, axis=0)[:needed_tokens]
         if chunks:
@@ -405,6 +418,7 @@ def build_osprey_dataset(
                 "direct": write_packed_pool(split_dir / "direct", *d_packed),
                 "replay": write_packed_pool(split_dir / "replay", *r_packed),
             }
+            del w_exs, d_exs, w_packed, d_packed, replay_stream, r_packed
 
         tiers_manifest[str(seq_len)] = tier_meta
 

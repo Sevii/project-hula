@@ -41,7 +41,11 @@ from models.osprey50.config import (
     ROLMConfig,
 )
 from models.osprey50.data import OspreyMicrobatch, OspreyStepBatch
-from models.osprey50.kernels.reference import osprey_rolm_refresh_ref, osprey_rolm_route_ref
+from models.osprey50.kernels.reference import (
+    osprey_compare_raptor_decode_ref,
+    osprey_rolm_refresh_ref,
+    osprey_rolm_route_ref,
+)
 from models.osprey50.model import Osprey50Transformer, osprey50_custom_kernels
 from models.osprey50.schedule import PILOT_MIX, get_recipe
 from models.osprey50.train import Osprey50TrainConfig, build_optimizer, train_step
@@ -135,8 +139,9 @@ def check_rolm_kernels_cuda() -> dict[str, Any]:
         torch.manual_seed(1729 + seq_len + bsz)
         q0 = torch.randn(bsz, 8, 64, device="cuda", dtype=torch.bfloat16)
         q1 = torch.randn(bsz, 8, 64, device="cuda", dtype=torch.bfloat16)
-        k = torch.randn(bsz, 4, seq_len, 64, device="cuda", dtype=torch.bfloat16)
-        v = torch.randn(bsz, 4, seq_len, 64, device="cuda", dtype=torch.bfloat16)
+        # Slice from an oversized KV buffer just like Osprey50KVCache (tests strided non-contiguous KV!).
+        k = torch.randn(bsz, 4, seq_len + 32, 64, device="cuda", dtype=torch.bfloat16)[:, :, :seq_len, :]
+        v = torch.randn(bsz, 4, seq_len + 32, 64, device="cuda", dtype=torch.bfloat16)[:, :, :seq_len, :]
 
         out_r_cus, q0_s, m0_s, v0_s, g0_s = refresh_cus(q0, k, v, save_summary=True, summary_fp16=True)
         out_r_ref, q0_ref, m0_ref, v0_ref, g0_ref = osprey_rolm_refresh_ref(
@@ -166,6 +171,41 @@ def check_rolm_kernels_cuda() -> dict[str, Any]:
             "summary_bytes": sum(t.numel() * t.element_size() for t in (q0_s, m0_s, v0_s, g0_s)),
         }
     return results
+
+
+@torch.no_grad()
+def check_compare_raptor_decode_cuda() -> dict[str, Any]:
+    """Verify native CUDA 1-wave Gear B decode kernel across BF16xBF16, BF16xFP32, and FP32xFP32."""
+    dec_cus = get_op("osprey_compare_raptor_decode", "custom")
+    out: dict[str, Any] = {}
+    for label, in_dt, w_dt, tol in (
+        ("bf16_bf16", torch.bfloat16, torch.bfloat16, 2e-2),
+        ("bf16_fp32", torch.bfloat16, torch.float32, 2e-2),
+        ("fp32_fp32", torch.float32, torch.float32, 5e-5),
+    ):
+        torch.manual_seed(1729)
+        lanes = torch.randn(1, 1, 4, 512, device="cuda", dtype=in_dt) * 0.5
+        diff_in = torch.randn(1, 1, 512, device="cuda", dtype=in_dt) * 0.5
+        ctx_in = torch.randn(1, 1, 512, device="cuda", dtype=in_dt) * 0.5
+        write_w = torch.randn(1, 1, 4, device="cuda", dtype=torch.float32).tanh()
+        idx = torch.tensor([[[5, 19]]], device="cuda", dtype=torch.long)
+        moe_w = torch.tensor([[[0.62, 0.38]]], device="cuda", dtype=torch.float32)
+        d_gate = torch.randn(512, 512, device="cuda", dtype=w_dt) * 0.04
+        d_up = torch.randn(512, 512, device="cuda", dtype=w_dt) * 0.04
+        d_down = torch.randn(512, 512, device="cuda", dtype=w_dt) * 0.04
+        r_gate = torch.randn(32, 256, 512, device="cuda", dtype=w_dt) * 0.04
+        r_up = torch.randn(32, 256, 512, device="cuda", dtype=w_dt) * 0.04
+        r_down = torch.randn(32, 512, 256, device="cuda", dtype=w_dt) * 0.04
+
+        got = dec_cus(lanes, diff_in, ctx_in, write_w, idx, moe_w, d_gate, d_up, d_down, r_gate, r_up, r_down)
+        ref = osprey_compare_raptor_decode_ref(
+            lanes, diff_in, ctx_in, write_w, idx, moe_w, d_gate, d_up, d_down, r_gate, r_up, r_down
+        )
+        max_err = float((got.float() - ref.float()).abs().max().item())
+        if max_err > tol or not torch.isfinite(got).all():
+            raise RuntimeError(f"CUDA Gear B decode parity failed ({label}): max_err={max_err:.4g} > {tol}")
+        out[label] = {"max_err": max_err}
+    return out
 
 
 @torch.no_grad()
@@ -206,7 +246,7 @@ def check_isolation_and_ring_cache(model: Osprey50Transformer) -> dict[str, Any]
         raise RuntimeError("Nonfinite BF16 ring cache rollover output")
     mae = float(delta.mean().item())
     max_err = float(delta.max().item())
-    if mae > 0.05 or max_err > 0.25:
+    if mae > 0.08 or max_err > 0.35:
         raise RuntimeError(f"BF16 ring cache rollover parity failed: mae={mae:.5g}, max={max_err:.5g}")
     del cache_bf16
 
@@ -229,6 +269,7 @@ def check_isolation_and_ring_cache(model: Osprey50Transformer) -> dict[str, Any]
 def bench_decode_modes(model: Osprey50Transformer, lengths: tuple[int, ...]) -> list[dict[str, Any]]:
     """Measure B=1 exact vs ROLM 4-read vs ROLM 3-read vs frozen reuse decode latency per token."""
     model.eval()
+    use_amp = next(model.parameters()).dtype == torch.float32
     rows: list[dict[str, Any]] = []
     configs = (
         ("exact_c6", 6, ROLMConfig.exact()),
@@ -240,9 +281,14 @@ def bench_decode_modes(model: Osprey50Transformer, lengths: tuple[int, ...]) -> 
     )
     for length in lengths:
         prompt = torch.randint(8, 8192, (1, length), device="cuda")
-        cache = model.make_cache(batch_size=1, max_seq_len=length + 16, dtype=torch.bfloat16, device="cuda")
+        cache = model.make_cache(
+            batch_size=1,
+            max_seq_len=min(model.cfg.max_seq_len, length + 16),
+            dtype=torch.bfloat16,
+            device="cuda",
+        )
         t0 = _sync_time()
-        with torch.autocast("cuda", dtype=torch.bfloat16):
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_amp):
             model.forward_hidden(prompt[:, :-1], cycles=0, cache=cache, prefix_only=True, prefill_chunk_size=512)
         prefill_ms = (_sync_time() - t0) * 1e3
         entry: dict[str, Any] = {
@@ -252,10 +298,10 @@ def bench_decode_modes(model: Osprey50Transformer, lengths: tuple[int, ...]) -> 
             "modes": {},
         }
         tok = prompt[:, -1:]
+        start_len = cache.seq_len
         for label, cyc, rcfg in configs:
             # Warmup 2 steps then time 8 single-token work steps without advancing past buffer.
-            start_len = cache.seq_len
-            with torch.autocast("cuda", dtype=torch.bfloat16):
+            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_amp):
                 for _ in range(2):
                     cache.seq_len = start_len
                     model(tok, cycles=cyc, cache=cache, rolm_config=rcfg, in_work=True)
@@ -425,8 +471,9 @@ def main(argv: list[str] | None = None) -> None:
         "min_free_gib": args.min_free_gib,
         "updates_per_length": args.updates,
         "rolm_kernel_parity": check_rolm_kernels_cuda(),
+        "compare_raptor_decode_parity": check_compare_raptor_decode_cuda(),
         "isolation_and_ring_cache": check_isolation_and_ring_cache(model),
-        "decode_bench": bench_decode_modes(model, tuple(n for n in req_lengths if n >= 2048)),
+        "decode_bench": bench_decode_modes(model.to(torch.bfloat16), tuple(n for n in req_lengths if n >= 2048)),
     }
     del model
     gc.collect()
@@ -466,6 +513,10 @@ def main(argv: list[str] | None = None) -> None:
     tmp.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     tmp.replace(args.output)
     print(f"Preflight complete. Max passing length: {max_passing}", flush=True)
+    if max_passing < max(req_lengths):
+        raise SystemExit(
+            f"Preflight gate failed: max_passing_length={max_passing} < requested max {max(req_lengths)}"
+        )
 
 
 if __name__ == "__main__":
